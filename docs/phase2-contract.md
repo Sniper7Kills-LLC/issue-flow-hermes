@@ -372,7 +372,8 @@ lists, no shell). Options for every command: `--hermes-home DIR`. Executables fr
 | `list [--client C] [--cards] [--parked]` | Read the registry. Print `owner` for each project (section 12.20). With `--cards`, add for each project that this machine owns the count of cards by status from the file of the board, else from `hermes kanban --board B list --json` (section 12.98) (a board that cannot be read gives `"cards": null`). A project owned elsewhere has `cards` null, with no `hermes` call for its board (section 12.21). `--parked` does the same and adds `parkedCards` (section 12.42). | `{"projects": [...]}` |
 | `show --slug S` | One entry, with `owner` (section 12.20), `cards` as above (null for a project owned elsewhere, section 12.21), and `exists`: whether `path` is a git repository. | `{"project": {...}}` |
 | `machines` | Print the saved SSH machines (section 12.21). | `{"machines": [...]}` |
-| `remote-status --slug S` | Read the board of a project that another machine owns, over SSH, and the PM digest (section 12.21). | the object of section 12.21 |
+| `remote-status --slug S [--no-digest]` | Read the board of a project that another machine owns, over SSH, and the PM digest (section 12.21). With `--no-digest`, no digest (section 12.99). | the object of section 12.21 |
+| `digest --slug S` | Read the PM digest of a project alone, for every owner (section 12.99). | `{"slug", "digest"}` |
 | `parked show --slug S --card ID` | Read one parked card on the machine that owns the project (section 12.22). | the object of section 12.22 |
 | `parked answer --slug S --card ID --text-file F` | Write the answer of the operator to a parked card on that machine, and complete the card (section 12.22). | `{"slug", "card", "answered": true}` |
 | `request --slug S --title T --text-file F [--from NAME]` | Make one issue on the repository of the project, for every owner (section 12.42). | `{"slug", "issue", "url", "created": bool}` |
@@ -457,9 +458,9 @@ so the package also ships a desktop half.
 - All data goes through `ctx.rest` to the existing routes of `dashboard/plugin_api.py`.
   The backend does not change. A failing or disabled backend shows the error text in the
   page; it never throws out of the plugin.
-- Card counts and usage are slow (seconds): the page shows the registry first, marks
-  counts as "loading", and never shows "unavailable" before the request has ended. Section
-  12.98 makes the card counts faster: they come from the board file.
+- Usage is slow (seconds). The page never shows a count as "unavailable" before the request has
+  ended. Section 12.98 makes the card counts fast: they come from the board file. So the page
+  asks for the registry and the counts in one request (section 12.99).
 - `install.sh --dashboard-plugin` also makes the desktop half loadable on this host, in
   the way the Hermes source does it for a unified package (found by reading the source;
   cite file:line), and `--uninstall --dashboard-plugin` removes what it added. Any step
@@ -589,7 +590,8 @@ and `GET /clients/full`, `POST /clients`, `PATCH /clients/{slug}`, `DELETE /clie
 `GET /discord/channels`, `POST /discord/channels`, `GET /github/owners`, and `POST /projects`
 accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreate`,
 `discordName`). Each maps to one `projects.py` call. `GET /projects/{slug}/remote` maps to
-`remote-status` (section 12.21). `GET /projects/{slug}/parked/{card}` maps to `parked show` and
+`remote-status` (section 12.21) and `GET /projects/{slug}/digest` to `digest` (section 12.99).
+`GET /projects/{slug}/parked/{card}` maps to `parked show` and
 `POST /projects/{slug}/parked/{card}/answer` to `parked answer` (section 12.22).
 
 ### 11.6 The page (desktop half)
@@ -617,9 +619,9 @@ accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreat
   `issue-flow-pm` prompt of the README. Configured: nothing but the counts. If the SDK
   reference documents a way to open a chat with a prepared draft, offer it as a second
   control; if not, do not invent one.
-- Cleanup: one request in flight for each action with the control disabled meanwhile; every
+- Cleanup: one request in flight for each action with the control disabled meanwhile (the open forms of 12.99 still take text); every
   error as text beside what caused it; no control without an effect; card counts show
-  "loading" until their request ends; empty states say what to do next.
+  "loading" until their first request ends (section 12.99); empty states say what to do next.
 
 ### 11.7 Spec review in the Projects page
 
@@ -1405,7 +1407,8 @@ leaving for a conversation and coming back shows the same view. First view: Idea
   controls and panels. **Clients tab:** the clients panel and a line that says where the
   settings are (Settings > Plugins > Projects). Nothing else changes in these two.
 - Data loads as now (one load for the page); a tab change starts no request except the
-  per-idea state reads of the Ideas tab, which run only while that tab shows.
+  per-idea state reads of the Ideas tab, which run only while that tab shows, and the reads of
+  the Projects tab that are 30 seconds old or older (section 12.99).
 
 Tests: `tests/test_ideas.py` (`add --interview` with and without a kickoff: no message,
 `idea.md`, the commit, the stage; `interview` and `process` in `idea show`; `start`: each
@@ -2283,6 +2286,8 @@ any last argument and does write there.
   or `OPS:`. It is null for every other card.
 
 **The digest** comes from the forge, not over SSH. It is read also when the machine does not answer.
+With `--no-digest` it is not read, and `digest` and `digestError` are null. `digest --slug S` reads it
+alone (section 12.99).
 
 - The command is `gh issue list --repo <owner>/<repo> --state open --label flow:status
   --search sort:updated-desc --limit 100 --json body,updatedAt,url`. It ends after 25 seconds.
@@ -2338,7 +2343,8 @@ projects.py: no saved SSH machine 'thebeast' on this host
 `state.openCards` null. No `hermes` call is made for its board. The other projects do not change.
 
 **Route.** `GET /projects/{slug}/remote` maps to `remote-status`. It answers 200 with the object. It
-answers 409 for `is owned by this machine` and 503 for `no saved SSH machine`.
+answers 409 for `is owned by this machine` and 503 for `no saved SSH machine`. With `digest=false` it
+maps to `remote-status --no-digest` (section 12.99).
 
 Tests:
 
@@ -2707,19 +2713,20 @@ Section 12.92 adds the move controls. If `owner` is absent or `local`, the row s
 controls. It says `This project runs on <owner>. Add comments there.` Section 12.45 adds
 two sentences after these.
 
-When the Projects tab appears and on `Refresh`, the page shows the registry first.
-Each row with another owner asks `GET /projects/{slug}/remote` (12.21) independently.
-It shows `loading` until the reply. Then it shows:
+When the Projects tab appears and on `Refresh`, each row with another owner asks
+`GET /projects/{slug}/remote?digest=false` (12.21) independently. Section 12.99 says when a return to
+the tab asks again, and what the row shows during a read and after a failed one. It shows
+`loading…` until the first reply. Then it shows:
 
 - Parked cards first, under `Waiting for you`, with the kind and title.
 - Counts by status. Each running, review or blocked card shows its title, status and age.
   Age starts at `startedAt`, else `createdAt`. Without either time it says `age unknown`.
-- `Read at <fetchedAt>` and the newest `PM digest` if present. The digest starts closed.
-  It opens in place with its text, `updatedAt` and a link with the label `Open issue`. If the
-  digest cannot be read, the row says `PM digest: <reason>`.
+- `Read at <fetchedAt>` and `PM digest`. The digest starts closed. Opening it asks
+  `GET /projects/{slug}/digest` (12.99). It opens in place with its text, `updatedAt` and a link with
+  the label `Open issue`. If the digest cannot be read, the row says `PM digest: <reason>` there.
 
-If `ok` is false, the row says `<owner> did not answer: <error>`. `Try again` repeats
-the request for that row. The row still shows the digest if present.
+If `ok` is false, the row says `<owner> did not answer: <error>`, or `Offline. Last checked <time>.`
+with the last answer. `Retry` repeats the request for that row.
 
 Open a parked card to ask `GET /projects/{slug}/parked/{card}` (12.22). The page shows
 the body and comments as plain text. Every kind has an answer box with the label `Your answer`
@@ -2727,7 +2734,8 @@ and a character count.
 `Send answer` posts `{"text": "<exact input>"}` to `/projects/{slug}/parked/{card}/answer`.
 The control stays disabled for blank text, above 2000 characters and during the request.
 On success the row drops the card and says `Answer sent to <owner>.` On failure the box
-keeps the text and shows the error beside it. A refresh keeps an unsent answer.
+keeps the text and shows the error beside it. The box stays open for typing during the request. A
+refresh keeps an unsent answer, also when the card is gone (12.99).
 
 The cleanup rules of 11.6 apply. Each control has a label. The page uses the theme
 variables and wraps text at 400 pixels and at full width. It never treats remote text as HTML.
@@ -8670,7 +8678,7 @@ Both halves show, beside what 12.68 has:
   state, `off` too, when `restart` is true, because it is true then.
 
 An `update.json` without `open` shows no such notice. The page never shows `openBefore`. The plugin version is `0.6.1` in `plugin.yaml` and
-`dashboard/manifest.json` (12.91 raises it to `0.7.0`).
+`dashboard/manifest.json` (12.91 raises it to `0.7.0`, and 12.99 to `0.8.0`).
 
 #### Tests
 
@@ -12063,7 +12071,8 @@ body: a JSON object is required
 - An error of `inspect` that is no refusal, for example a `git fetch` that fails, names no side. It has the status that its words give, and
   that is 500 when no other rule fits.
 
-The plugin version is `0.7.0` in `plugin.yaml` and `dashboard/manifest.json`. This one change of the version covers 12.92 too.
+The plugin version is `0.7.0` in `plugin.yaml` and `dashboard/manifest.json`. This one change of the version covers 12.92 too. Section 12.99 raises it
+to `0.8.0`.
 
 #### README
 
@@ -12145,6 +12154,7 @@ For each non-null `gateway` it says `Restart the gateway of <machine>.` The old 
 The result stays until `Close`, also when the move ended while the page was closed (12.96, point 2).
 
 **Two owners.** On entry to the tab and on `Refresh`, the page asks `GET /machines/{machine}/projects` once per saved machine, and again after an end.
+A return to the tab does not ask a machine that answered less than 30 seconds ago (12.99).
 Section 12.96 says when an answer counts. When a move that the page saw fails or stops, the page also loads the registry again, because `take` can have changed
 the owner here. The report on the move stays when the row changes.
 Only after a failed read it says below the table: `<machine> did not answer, so the page cannot say whether it has the same projects.`
@@ -12168,6 +12178,7 @@ If the answer says that it does not, a later `Continue` that fails in an earlier
 The page knows this only while it is open, because the state file has only the last run.
 
 **The list of machines.** When a later read of `GET /machines` fails, the page keeps the list that it had. So the controls of each row stay.
+The page says that the read failed, and offers `Retry` (12.99).
 The page then asks each machine of that list for its projects, as after a good read.
 When the first read fails, the page has no list, and the rows have no control that needs one. The report, the steps and `Continue` do not
 need it (12.96, point 9).
@@ -12481,7 +12492,8 @@ review found one more order that it did not handle. These rules hold for all of 
    - When the file has no other end, the page never finds the `at`. The report then stays without `Close` until a reload.
 
 A row says what the last read of this page says. An event in another window is there after `Refresh` or a reload, and from then on the row is as
-the table says. A return to the tab reads the moves and the machines, but not the registry (12.92), so the owner in the row can be old until then.
+the table says. A return to the tab reads the registry, the moves and the machines when their last answers are 30 seconds old or older (12.99). Until
+then the owner in the row can be old.
 
 #### Causes and behaviour
 
@@ -12684,7 +12696,8 @@ Issue #212. This section overrides the older sentences on the read of the card c
 sections 12.21 and 12.42).
 
 **Cause.** The page waits for the card counts. For each board, `local_cards` started a whole `hermes` process that read each finished card, only
-to count the cards. `REMOTE_BOARD` did the same on the other machine. The board is a SQLite file already.
+to count the cards. `REMOTE_BOARD` did the same on the other machine. The board is a SQLite file already. Since the counts are fast, the page asks for
+the registry and the counts in one request (section 12.99).
 
 **What reads the file.** `list --cards`, `list --parked` and `show` for a board of this machine, and `remote-status` on the other machine
 (`REMOTE_BOARD`, in the same one SSH call). The function is `board_file_rows`. `REMOTE_BOARD` holds its source, so both machines run the same code.
@@ -12773,7 +12786,183 @@ env -i HOME="$HOME" PATH="$PATH" python3 scripts/projects.py --hermes-home "$HOM
 
 ### 12.99 The Projects page shows the last answer at once
 
-Reserved for issue #213. Not built yet.
+Issue #213. It describes the desktop half, which the Webapp shows too. It overrides the older sentences on the reads of that page in the sections
+10.5, 11.5, 11.6, 12.9, 12.21, 12.24, 12.92, 12.96 and 12.98. Each of them names this section.
+
+**Cause.**
+
+1. A refresh replaced what was there with `loading`. For a project on another machine, the counts, the cards and the time of the read went away, too,
+   each time the tab was opened.
+2. The board of another machine waited for the PM digest, a search with `gh`. The digest is closed on the page.
+3. The page asked for the list of projects two times, one after the other: first without the counts, then with them. Since 12.98 the first call saves
+   nothing. The machines and the channel names waited for it, too.
+4. A return to the tab after some seconds read everything over SSH again.
+5. A failed read of the machines said nothing. A failed read of the channel names said nothing and was never tried again.
+
+#### The sources and their states
+
+A source is one of these reads. Each one has its own state, and no source waits for another one unless it needs its answer.
+
+| Source | Request | Name in the state |
+|---|---|---|
+| the list of projects with its counts | `GET /projects?cards=true` | none |
+| the list of machines | `GET /machines` | `Machines:` |
+| the channel names | `GET /discord/channels` | `Channel names:` |
+| the board of one project on another machine | `GET /projects/{slug}/remote?digest=false` | none |
+| the PM digest of one project | `GET /projects/{slug}/digest` | none |
+
+| | Last good answer | Now | The page shows |
+|---|---|---|---|
+| 1 | none | reads | `loading…` |
+| 2 | none | the read failed | the error, and `Retry` |
+| 3 | there | nothing runs | the answer, and `Read at <time>` for a board |
+| 4 | there | reads | the answer, and `Updating` |
+| 5 | there | the read failed | the answer, and `Offline. Last checked <time>.` with `Retry` |
+
+- The states of the first three sources stand beside `Refresh`. The state of a board stands under its cards, and that of a digest in the open digest.
+  A name of the table stands before the text of the state.
+- `<time>` is the time of the last good answer of this source, in UTC, for example `2026-12-27T10:00:00Z`. For a board it is `fetchedAt`. In row 5 it
+  takes the place of `Read at <time>`. The title of the text in row 5 is the error.
+- The errors of row 2:
+  - The list: the reason. When only the counts cannot be read: `Card counts could not be read: <reason>`.
+  - The machines: `The list of machines could not be read.` It has no name before it, and the reason is its title. It stands in row 5, too, before `Offline.`
+  - The channel names: `Channel names: <reason>`.
+  - A board: `<owner> did not answer: <reason>`. An answer with `ok: false` is a failed read.
+  - A digest: `PM digest: <reason>`, for example `PM digest: the forge is gitea`.
+- A repository without a digest gives an answer: `This repository has no PM digest.`
+- A read that still runs is not started a second time. When a write or a move made it too old, a newer read takes its place, and the older answer counts
+  nowhere.
+- An unknown count is never shown as 0. It is `loading…` during the first read of the list, and `unavailable` after it.
+- A board, a digest and the counts belong to one project, by its `key` (12.106). When another project gets the slug, its row starts with none.
+- The sentence on an older backend (12.106) stands under the states. It is not there while the first read of the list or of the channel names has
+  failed and its error has the sentence already. In row 5 that error is only a title, so the sentence is there.
+- The last good answers are in the memory of the page, so a page that is closed and opened again shows them at once. They belong to the host and the
+  profile that the window is connected to: `connectionId` and `gatewayProfile` of `host.state`. Another host or profile starts with none, also on the way
+  back. While `gateway` of `host.state` is not `open`, the app can name no host, and the page keeps its answers. Nothing is written to a disk.
+
+**What the operator typed.** A new answer never removes a text that the operator typed, an open form or an open question, as long as its card or its
+project is still there. During a move of the project, the page hides them and does not remove them. When a card with an open answer is gone, the page
+shows its title, `This card is not open any more.`, the text and `Close`. The text can be selected and not changed. It stays until `Close`. A card is
+gone when it does not wait any more, when its project has another owner, and when its project is not in the registry.
+
+**One rule for each open form.** It holds for the answer to a parked card, the channel form, the question on a remove and the comment on a spec.
+
+1. An open form is a draft. The page keeps the drafts outside of the rows. A draft belongs to one project, by its `key` (12.106), to the owner of the
+   row, and to one card or one form. It holds the text, whether a request runs, the error of the last request, the open card and the check box of a
+   remove. So a row that goes away and comes back shows its form as before. The view of a spec with a draft opens again, too.
+2. While a request runs, the form says `Sending…`, and the comment on a spec says `Saving the comment…`. The operator can go on typing. The form sends
+   nothing a second time before the request ends, also when the row was away.
+3. When the request ends well, the draft goes away only when its text is still the one from the click, or empty. Else the new text stays, and it can
+   be sent. The page says in both cases that the first one was sent: `Answer sent to <owner>.`, the text on the changed channel, or the comment in the
+   list. The row says it also when it was away at that moment. After a failure the text stays, and the error is beside it.
+4. The controls of the channel form that send no typed text (`Create channel "<slug>"` and `Unbind the channel`) follow point 3 with the text from
+   the click.
+5. A draft never shows in the row of another `key`. When another project has the slug, the page shows the draft outside of the rows, with its title,
+   its text and `Close`. For the channel form, the question on a remove and the comment on a spec the sentence is
+   `This is another project now, so nothing changed here.` For an answer it is `This card is not open any more.`
+6. A form sends only for the `key` that it was opened for. `Create channel "<slug>"` has two requests, and the page compares the `key` before each one.
+   When it differs before the second one, the new channel is not bound, and the sentence of point 5 stands there.
+7. `Close` of the Spec view during the request only hides the view. After a failure the text is there when the view opens again.
+
+A comment on the plan of an idea follows the points 2 and 3, too. It goes away with its view.
+
+When the row of an open form is away, the page shows the draft like the answer to a card that is gone:
+
+- A typed comment on the spec stays in the same way when its project gets another owner. The title is `Comment on the spec of <slug>`, and the sentence is
+  `This project runs on <owner>. Add comments there.` For a project that is not in the registry it is `This project is not in the registry any more.`
+- The channel form and the question on a remove stay in the same way. The card has the title `Channel of <slug>` or `Remove <slug>`, and `Close`. Its
+  sentence is `This project runs on <owner>. Change its channel there.` or `This project runs on <owner>. Remove it there.` For a project that is not in
+  the registry it is the sentence above. The label `Channel id` stands before the id that the operator typed or chose. Nothing is sent.
+  - When the project comes back to this machine before `Close`, its form or its question is open again.
+  - The card is not there while a request of the form runs. After it worked, the card is there only for another text (point 3). After a failure it is
+    there.
+- A row, a notice or a client that comes or goes does not empty a form beside it. An open client form keeps its text when the numbers of the client change.
+
+#### What does not use a kept answer
+
+- **The owners and the moves.** The answers of `GET /machines/{machine}/projects` and the state of a move keep the rules of 12.96. A page that opens again
+  has none of them. A failed read makes the machine silent, and an answer from before the end of a move does not count. The 30 seconds of point 3 below
+  only say when the page reads them again. `Confirm` and `Continue` of a move always read the state of the move first (12.96, rule 1).
+- **A write.** The answer to a parked card goes to `parked answer`, which reads the card at the owner first (12.22). `Confirm` of `It runs on <M>` asks
+  `<M>` first (12.96, point 8), also directly after an answer.
+- **After a write** the page reads the sources again that the write changes:
+
+| Write | Read again |
+|---|---|
+| a project is added, changed or removed, a client is changed, an owner is named | the list |
+| a move that ends | the list, and the board of the project |
+| a parked card is answered, also when that failed | the board |
+| a channel is chosen or made, a project is added, the settings are saved | the channel names |
+| the hand-off of an idea, also when it failed | the list and the channel names |
+
+#### The calls
+
+1. The first load sends the list with the counts, the list of machines and the channel names beside each other. Only when the list with the counts
+   fails, the page asks for `GET /projects?cards=false`. It then shows the projects, and each project keeps the last counts that the page knows.
+2. The board comes without its digest. The page reads the digest when the operator opens it, and again with `Refresh` while it is open.
+3. A return to the tab less than 30 seconds after the last good answer of a source does not read this source. After 30 seconds it does. `Refresh` always
+   reads each source, the channel names included, and a digest only while it is open. As before, `Refresh` is disabled while the list is read.
+4. The reads of the moves and the owners follow point 3, too. Two things differ:
+   - `Refresh` sends them also while an older one runs, and the newer one counts (12.96, rule 4).
+   - While a move runs, each return to the tab asks the machines, and the timer of 12.92 reads the move.
+
+**`projects.py remote-status --slug S --no-digest`** starts no `gh`. `digest` and `digestError` are then null. Without the option nothing changes.
+
+**`projects.py digest --slug S`** reads only the digest, for a project of each owner. It opens no SSH connection. It prints the object `digest` of 12.21, or
+null for a repository without one:
+
+```
+{"slug": "widgets", "digest": {"text", "url", "updatedAt"} or null}
+```
+
+A digest that cannot be read gives exit 1 and `projects.py: <digestError>` with a text of 12.21, for example
+`projects.py: no digest: the forge is gitea`.
+
+**Routes.** `GET /projects/{slug}/remote` has the parameter `digest`, which is true without it. `digest=false` maps to `--no-digest`.
+`GET /projects/{slug}/digest` maps to `digest`. It answers 409 when the forge is not GitHub, and 502 when `gh` fails. An unknown project gives 404.
+
+The oversight plugin calls `remote-status` without the option, so it gets the digest as before.
+
+#### Tests
+
+- `tests/test_projects.py` `DigestAlone`: `remote-status --no-digest` starts no `gh`, also when the machine does not answer. Without the option the output
+  is as before. The whole output of `digest` for another owner, for this machine and without a digest, and its errors.
+- `tests/test_projects_plugin.py` `Errors` and `RouterLayer`: the arguments, the status codes and both routes.
+- `DesktopHalf.test_stub_sdk_run`: the block "Contract 12.99" of `tests/fixtures/projects/desktop/driver.mjs`. The driver sets the clock, so no case waits.
+  - Each source goes through each row of the table. A case compares the text on the page.
+  - The list without the counts, a repository without a digest, and `Refresh` after a failed read of the machines and of the channel names.
+  - No call 29 seconds after the answers, and each call after 31 seconds. Each source has its own time. A move that runs.
+  - A typed answer, a half-filled form and an open question after new answers, a failed read, a return to the tab and a move. A card that is gone in each
+    of the three ways.
+  - A typed spec comment, the add form and a client form, when a project moves, a notice goes away or a client gets a project. An open Spec view of
+    another machine, when that machine gets a card.
+  - The channel form with a typed id, with a chosen channel and without a text, and the question on a remove, when the project gets another owner, comes
+    back, or is not in the registry any more. No request is sent. A request that runs at that moment, and its failure.
+  - One rule for each open form. `Refresh` takes the row away and brings it back while a request runs, for an answer (its card, and its project), the
+    channel, a remove and a spec comment: the draft and its state are there, and no second request goes out. The operator then types another text, and
+    the end of the first request leaves it. The same text goes away. An empty one goes away. A failure keeps the text and shows the error.
+  - Another project with the same slug, for each of the four forms: its row shows nothing of the draft, the page says the sentence, and a click from
+    before sends nothing. The slug changes between the two requests of a new channel. `Close` of the Spec view during the request.
+  - Another project with the same slug: its row shows no board, no digest and no counts of the older one.
+  - The answer to a card and the choice of an owner directly after an answer. A read from before a write that answers last.
+  - A page that opens again, a lost connection, another host and another profile.
+- The block of 12.24 in the driver: the board is there before the digest, and only opening the digest reads it. `check_loading`: the calls of the first load.
+- `ParkedAnswer` in `tests/test_projects.py` is not changed: a parked card that is done or not blocked is refused at the machine.
+
+**The changed cases of 12.92 and 12.96.** Each one still compares the same texts and controls. In all cases one answer to `cards=true` takes the place
+of the answers to `cards=false` and `cards=true`. These cases changed in another way, too:
+
+| Block | Case | Change |
+|---|---|---|
+| 12.92 | the machines are asked on a return to the tab (`dual`) | The return is 31 seconds later. It asks lab again, and not box, whose request still runs: one call and not two. |
+| 12.92 | a refusal behind the file of an older run (`behind`, two returns, and `first`) | The return is 31 seconds later, so it reads the state of the move. |
+| 12.96 | `an older read answers last` | Two clicks on `Refresh` make the two reads. A return to the tab starts no second one. |
+| 12.96 | another window moves the project and closes its report | The return is 31 seconds later. |
+| 12.96 | the registry cannot be read, after a failure and on `Refresh` | Both lists fail, with and without the counts. |
+
+The driver cases of 12.106 (`identity`) are not changed.
+
+The plugin version is `0.8.0` in `plugin.yaml` and `dashboard/manifest.json`.
 
 ### 12.100 The Projects page starts with what needs the operator
 

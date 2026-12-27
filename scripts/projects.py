@@ -18,7 +18,8 @@
     projects.py [--hermes-home DIR] remove --slug S [--archive-board]
     projects.py [--hermes-home DIR] channel-prompt --slug S
     projects.py [--hermes-home DIR] machines
-    projects.py [--hermes-home DIR] remote-status --slug S
+    projects.py [--hermes-home DIR] remote-status --slug S [--no-digest]
+    projects.py [--hermes-home DIR] digest --slug S
     projects.py [--hermes-home DIR] parked show --slug S --card ID | answer --slug S --card ID --text-file F
     projects.py [--hermes-home DIR] request --slug S --title T --text-file F [--from NAME]
     projects.py [--hermes-home DIR] pm-session --slug S
@@ -69,7 +70,8 @@ the project are refused (contract 12.95). `list` and `machine-projects` give the
 machines can use one slug for two projects. `remove` deletes the state of the last move (contract 12.106).
 
 `machines` and `remote-status` (contract 12.21) only read. `remote-status` asks the owner of a project for its board
-over SSH ($ISSUE_FLOW_SSH_BIN, default `ssh`) and reads the newest PM digest from the forge with `gh`.
+over SSH ($ISSUE_FLOW_SSH_BIN, default `ssh`) and reads the newest PM digest from the forge with `gh`. With `--no-digest`
+it starts no `gh`. `digest` (contract 12.99) reads only that digest, for every owner.
 
 `parked show` and `parked answer` (contract 12.22) read and answer one parked card on the machine that owns the project.
 For another machine they make one SSH call. `parked answer` comments the card there and completes it.
@@ -757,8 +759,17 @@ def cmd_remote_status(home, args):
         out["counts"], out["cards"] = remote_cards(machine, entry.get("board"))
     except RemoteError as error:
         out.update(ok=False, error=str(error))
-    out["digest"], out["digestError"] = forge_digest(entry.get("forge"))
+    out["digest"], out["digestError"] = (None, None) if args.no_digest else forge_digest(entry.get("forge"))
     return out
+
+
+def cmd_digest(home, args):
+    """The PM digest alone, for every owner: it comes from the forge, so no other machine is asked (contract 12.99)."""
+    entry = find(load_registry(home), args.slug)
+    digest, error = forge_digest(entry.get("forge"))
+    if error:
+        raise ProjectsError(error)
+    return {"slug": entry.get("slug"), "digest": digest}
 
 
 # ---- parked cards (contract 12.22) -----------------------------------------------------------
@@ -8397,6 +8408,9 @@ def build_parser():
     command("machines")
     p = command("remote-status")
     p.add_argument("--slug", required=True)
+    p.add_argument("--no-digest", action="store_true")
+    p = command("digest")
+    p.add_argument("--slug", required=True)
     g = group("parked")
     for name in ("show", "answer"):
         p = command(name, g)
@@ -8547,6 +8561,7 @@ COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("sh
             ("transfer", None): cmd_transfer, ("transfer-step", None): cmd_transfer_step,
             ("transfer-status", None): cmd_transfer_status, ("machine-projects", None): cmd_machine_projects,
             ("machines", None): cmd_machines, ("remote-status", None): cmd_remote_status,
+            ("digest", None): cmd_digest,
             ("parked", "show"): cmd_parked_show, ("parked", "answer"): cmd_parked_answer,
             ("request", None): cmd_request,
             ("update", None): cmd_update, ("update-look", None): cmd_update_look, ("version", None): cmd_version,

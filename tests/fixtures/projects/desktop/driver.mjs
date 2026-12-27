@@ -55,7 +55,9 @@ function expand(node, path, index) {
     return expand(out, here, 0)
   }
   const { children, ...props } = node.props
-  return { tag: node.type, props, kids: [].concat(expand(children === undefined ? null : children, here, 0) ?? []).flat(Infinity) }
+  // As React: one child and a list with one child are the same place, so a list that shrinks to one row keeps it.
+  const kids = Array.isArray(children) ? children : [children]
+  return { tag: node.type, props, kids: kids.map((kid, i) => expand(kid, here, i)).flat(Infinity).filter(kid => kid !== null) }
 }
 let root = null
 let tree = null
@@ -223,11 +225,17 @@ async function loaded(projects = REGISTRY, clients = CLIENTS, settings = SETTING
   const h = makeCtx(); mountRoot(h)
   await reply(h, '/clients/full', { clients })
   await reply(h, '/settings', { settings, file: {} })
-  await reply(h, '/projects?cards=false', { projects })
   await reply(h, '/projects?cards=true', { projects: projects.map(p => ({ ...p, cards: { todo: 1 }, state: p.state ? { ...p.state, openCards: 1 } : undefined })) })
   if (channels) await reply(h, '/discord/channels', channels) // the page's own lookup of the channel names
+  // The page asks for the machines at once. The cases of the Projects tab answer that themselves.
+  if (startTab !== 'projects') await reply(h, '/machines', { machines: [] })
   return h
 }
+// The clock of the page. A case moves it, so no case waits.
+const realNow = Date.now
+let ahead = 0
+Date.now = () => realNow() + ahead
+const later = (ms = 31000) => { ahead += ms }
 
 // register: one page, one nav entry, one settings page, only listed ctx members
 {
@@ -245,7 +253,7 @@ async function loaded(projects = REGISTRY, clients = CLIENTS, settings = SETTING
   }
 }
 
-// loading: the registry first, counts "loading" until the counts request has ended
+// loading: one request for the registry with its counts, beside the machines and the channel names (contract 12.99)
 {
   const h = makeCtx(); mountRoot(h)
   const s = { steps: [] }
@@ -253,20 +261,18 @@ async function loaded(projects = REGISTRY, clients = CLIENTS, settings = SETTING
   snap('mounted')
   await reply(h, '/clients/full', { clients: CLIENTS })
   await reply(h, '/settings', { settings: SETTINGS, file: {} })
-  await reply(h, '/projects?cards=false', { projects: REGISTRY }); snap('registry')
-  await settle(); snap('registry-later')
   await reply(h, '/projects?cards=true', { projects: [
     { ...REGISTRY[0], cards: { todo: 2, done: 1 } }, { ...REGISTRY[1], cards: {} }, { ...REGISTRY[2], cards: null }] }); snap('counts')
   out.scenarios.loading = s
 }
 
-// the counts request fails: the registry stays, the error is text, counts are unavailable only now
+// the request with the counts fails: the registry is read without them, the error is text, counts are unavailable only then
 {
   const h = makeCtx(); mountRoot(h)
   const s = { steps: [] }
-  const snap = label => s.steps.push({ label, text: pageText() })
-  await reply(h, '/projects?cards=false', { projects: REGISTRY })
-  snap('before'); await fail(h, '/projects?cards=true', new Error('504: {"detail":"projects.py did not finish in 180 seconds"}')); snap('after')
+  const snap = label => s.steps.push({ label, text: pageText(), calls: h.calls.filter(c => c.path.startsWith('/projects?')).map(c => c.path) })
+  await fail(h, '/projects?cards=true', new Error('504: {"detail":"projects.py did not finish in 180 seconds"}'))
+  snap('before'); await reply(h, '/projects?cards=false', { projects: REGISTRY }); snap('after')
   out.scenarios.countsFail = s
 }
 
@@ -281,7 +287,8 @@ const failures = {
 out.scenarios.failures = {}
 for (const [name, error] of Object.entries(failures)) {
   const h = makeCtx(); mountRoot(h)
-  await fail(h, '/projects?cards=false', error)
+  await reply(h, '/machines', { machines: [] }); await reply(h, '/discord/channels', CHANNELS)
+  await fail(h, '/projects?cards=true', error); await fail(h, '/projects?cards=false', error)
   out.scenarios.failures[name] = { text: pageText(), calls: h.calls.length }
 }
 {
@@ -292,7 +299,7 @@ for (const [name, error] of Object.entries(failures)) {
   const h = makeCtx(); mountRoot(h)
   await fail(h, '/clients/full', new Error('500: {"detail":"clients are broken"}'))
   await fail(h, '/settings', new Error('500: {"detail":"settings are broken"}'))
-  await reply(h, '/projects?cards=false', { projects: REGISTRY })
+  await reply(h, '/projects?cards=true', { projects: REGISTRY })
   const projectsText = pageText(); await click('Clients')
   out.scenarios.partial = { text: projectsText + ' ' + pageText() }
 }
@@ -455,7 +462,7 @@ async function openForm(h) { await click('Add project', 0) }
   const h = makeCtx(); mountRoot(h)
   await reply(h, '/clients/full', { clients: CLIENTS })
   await fail(h, '/settings', new Error('500: {"detail":"settings are broken"}'))
-  await reply(h, '/projects?cards=false', { projects: [] })
+  await reply(h, '/projects?cards=true', { projects: [] })
   await click('Add project', 0)
   await type('ifp-client', 'acme'); await type('ifp-slug', 'abc')
   const m = h.calls.length
@@ -467,7 +474,7 @@ async function openForm(h) { await click('Add project', 0) }
   const h = makeCtx(); mountRoot(h)
   await reply(h, '/clients/full', { clients: [] })
   await reply(h, '/settings', { settings: SETTINGS, file: {} })
-  await reply(h, '/projects?cards=false', { projects: [] }); await reply(h, '/projects?cards=true', { projects: [] })
+  await reply(h, '/projects?cards=true', { projects: [] })
   const projectsText = pageText(); await click('Clients')
   out.scenarios.empty = { text: projectsText, clientsText: pageText() }
 }
@@ -483,8 +490,11 @@ async function openForm(h) { await click('Add project', 0) }
   ]
   const h = makeCtx(); mountRoot(h)
   await reply(h, '/clients/full', { clients: CLIENTS }); await reply(h, '/settings', { settings: { ...SETTINGS, pmProfile: 'boss' }, file: {} })
+  await fail(h, '/projects?cards=true', new Error('No counts.'))
   await reply(h, '/projects?cards=false', { projects: states })
-  const s = { loadingCounts: pageText() }
+  const s = {}
+  await click('Refresh')
+  s.loadingCounts = pageText()
   await reply(h, '/projects?cards=true', { projects: states.map(p => ({ ...p, cards: {}, state: p.state ? { ...p.state, openCards: p.state.configured ? 4 : 0 } : undefined })) })
   s.all = pageText()
   await click('Copy the text', 0); s.clip1 = [...h.clipboard]
@@ -501,7 +511,6 @@ async function openForm(h) { await click('Add project', 0) }
   // no channel: the command; the copy control can fail; the chat control can fail
   const h = makeCtx('pending', { clipboardFails: true }); mountRoot(h)
   await reply(h, '/clients/full', { clients: CLIENTS }); await reply(h, '/settings', { settings: SETTINGS, file: {} })
-  await reply(h, '/projects?cards=false', { projects: [w('solo', 'acme', { path: '/src/acme/solo' })] })
   await reply(h, '/projects?cards=true', { projects: [w('solo', 'acme', { path: '/src/acme/solo' })] })
   const s = { text: pageText() }
   await click('Copy the command', 0); s.clip = [...h.clipboard]; s.copyFailed = pageText().includes('Could not copy')
@@ -520,7 +529,6 @@ async function openForm(h) { await click('Add project', 0) }
   await click('Add project', 0)
   const fresh = w('brand', 'acme')
   await reply(h, '/projects', { project: fresh, created: { repo: true } })
-  await reply(h, '/projects?cards=false', { projects: [...REGISTRY, fresh] })
   await reply(h, '/projects?cards=true', { projects: [...REGISTRY, fresh].map(p => ({ ...p, cards: {} })) })
   s.text = pageText()
   s.nextStepPanels = (s.text.match(/Next step/g) || []).length
@@ -595,7 +603,7 @@ async function openForm(h) { await click('Add project', 0) }
   out.scenarios.clients = s
 }
 
-// the Discord channel names: one lookup per page, after the registry, never blocking; ids stay when it fails
+// the Discord channel names: a lookup beside the registry, on the first load and on Refresh; neither waits for the other
 {
   const named = [
     w('widgets', 'acme', { discordChannel: '600000000000000002' }),
@@ -604,10 +612,9 @@ async function openForm(h) { await click('Add project', 0) }
   const h = makeCtx(); mountRoot(h); const s = {}
   await reply(h, '/clients/full', { clients: CLIENTS }); await reply(h, '/settings', { settings: SETTINGS, file: {} })
   s.lookupsBeforeRegistry = h.calls.filter(c => c.path === '/discord/channels').length
-  await reply(h, '/projects?cards=false', { projects: named })
+  await reply(h, '/projects?cards=true', { projects: named.map(p => ({ ...p, cards: {} })) })   // the list does not wait for the names
   s.afterRegistry = summary(h).filter(c => c[1] === '/discord/channels' || c[1].startsWith('/projects'))
   s.idsWhileLoading = pageText().includes('600000000000000002') && !pageText().includes('#widgets')
-  await reply(h, '/projects?cards=true', { projects: named.map(p => ({ ...p, cards: {} })) })   // the list does not wait for the names
   s.listDone = pageText().includes('no cards') && !pageText().includes('#widgets')
   await reply(h, '/discord/channels', CHANNELS)
   s.titled = findAll('span', x => x.props.title === '600000000000000002').map(x => [textOf(x).trim(), x.props.title])
@@ -615,7 +622,7 @@ async function openForm(h) { await click('Add project', 0) }
   s.text = pageText()
   s.lookups = h.calls.filter(c => c.path === '/discord/channels').length
   await click('Refresh', 0)
-  await reply(h, '/projects?cards=false', { projects: named }); await reply(h, '/projects?cards=true', { projects: named.map(p => ({ ...p, cards: {} })) })
+  await reply(h, '/projects?cards=true', { projects: named.map(p => ({ ...p, cards: {} })) })
   s.lookupsAfterRefresh = h.calls.filter(c => c.path === '/discord/channels').length
   s.stillNamed = pageText().includes('#widgets')
   out.scenarios.channelNames = s
@@ -623,7 +630,6 @@ async function openForm(h) { await click('Add project', 0) }
 {
   const h = makeCtx(); mountRoot(h); const s = {}
   const named = [w('widgets', 'acme', { discordChannel: '600000000000000002' })]
-  await reply(h, '/projects?cards=false', { projects: named })
   await fail(h, '/discord/channels', new Error('503: {"detail":"DISCORD_BOT_TOKEN is not set"}'))
   await reply(h, '/projects?cards=true', { projects: named.map(p => ({ ...p, cards: {} })) })
   s.text = pageText()
@@ -812,7 +818,7 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   await type('ifp-spec-text', '   '); s.blankDisabled = buttonDisabled('Add comment')
   const n = h.calls.length
   await type('ifp-spec-section', 'a-flows'); await type('ifp-spec-text', '  Explain the flows.\nTwo lines.  ')
-  await click('Add comment'); s.post = summary(h, n); s.busy = { add: buttonDisabled('Add comment'), text: byId('ifp-spec-text').props.disabled, section: byId('ifp-spec-section').props.disabled, saving: pageText().includes('Saving the comment…') }
+  await click('Add comment'); s.post = summary(h, n); s.busy = { add: buttonDisabled('Add comment'), text: !!byId('ifp-spec-text').props.disabled, section: byId('ifp-spec-section').props.disabled, saving: pageText().includes('Saving the comment…') }
   await fail(h, showPath + '/comments', new Error('409: {"detail":"projects.py: review-comments.md is not UTF-8 text; it is not rewritten"}'))
   s.error = pageText(); s.textKept = val('ifp-spec-text'); s.enabledAgain = !buttonDisabled('Add comment')
   await click('Add comment'); s.again = summary(h, n + 1)
@@ -848,7 +854,7 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   r = await openSpec({ ...SPEC, comments: [{ ...SPEC.comments[0] }, { ...SPEC.comments[0], id: 'c-dddddddddd' }, { ...SPEC.comments[1], status: 'open', id: 'c-eeeeeeeeee' }], open: 3 })
   s.three = pageText(); await clickLast('Copy the text'); s.threeClip = r.h.clipboard.slice()
   const failing = makeCtx('pending', { clipboardFails: true }); mountRoot(failing)
-  for (const [path, value] of [['/clients/full', { clients: CLIENTS }], ['/settings', { settings: SETTINGS, file: {} }], ['/projects?cards=false', { projects: REGISTRY }], ['/projects?cards=true', { projects: REGISTRY }], ['/discord/channels', CHANNELS]]) await reply(failing, path, value)
+  for (const [path, value] of [['/clients/full', { clients: CLIENTS }], ['/settings', { settings: SETTINGS, file: {} }], ['/projects?cards=true', { projects: REGISTRY }], ['/discord/channels', CHANNELS]]) await reply(failing, path, value)
   await click('Spec', 0); await reply(failing, showPath, SPEC); await reply(failing, pagePath('spec.html'), { path: 'spec.html', html: '<p>x</p>', warnings: [] })
   await clickLast('Copy the text'); s.copyFailed = pageText().includes('Could not copy. Select the text and copy it by hand.')
   r = await openSpec({ ...SPEC, commentsError: 'review-comments.md is not UTF-8 text; it is not rewritten', comments: [], open: 0 })
@@ -856,10 +862,10 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   // where to give the text
   const withChannel = [{ ...REGISTRY[1], discordChannel: '123456789012345678' }]
   const hc = makeCtx(); mountRoot(hc)
-  for (const [path, value] of [['/clients/full', { clients: CLIENTS }], ['/settings', { settings: { ...SETTINGS, pmProfile: 'boss' }, file: {} }], ['/projects?cards=false', { projects: withChannel }], ['/projects?cards=true', { projects: withChannel }], ['/discord/channels', CHANNELS]]) await reply(hc, path, value)
+  for (const [path, value] of [['/clients/full', { clients: CLIENTS }], ['/settings', { settings: { ...SETTINGS, pmProfile: 'boss' }, file: {} }], ['/projects?cards=true', { projects: withChannel }], ['/discord/channels', CHANNELS]]) await reply(hc, path, value)
   await click('Spec', 0); await reply(hc, showPath, SPEC); s.whereChannel = pageText().includes('Give it to the PM in the Discord channel of this project.')
   const hp = makeCtx(); mountRoot(hp)
-  for (const [path, value] of [['/clients/full', { clients: CLIENTS }], ['/settings', { settings: { ...SETTINGS, pmProfile: 'boss' }, file: {} }], ['/projects?cards=false', { projects: [REGISTRY[1]] }], ['/projects?cards=true', { projects: [REGISTRY[1]] }], ['/discord/channels', CHANNELS]]) await reply(hp, path, value)
+  for (const [path, value] of [['/clients/full', { clients: CLIENTS }], ['/settings', { settings: { ...SETTINGS, pmProfile: 'boss' }, file: {} }], ['/projects?cards=true', { projects: [REGISTRY[1]] }], ['/discord/channels', CHANNELS]]) await reply(hp, path, value)
   await click('Spec', 0); await reply(hp, showPath, SPEC); s.whereChat = pageText().includes('Give it to the PM in a chat: cd /src/gadgets && hermes -p boss')
   out.scenarios.specNotices = s
 }
@@ -917,7 +923,6 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
     const projects = REGISTRY.map(p => p.slug === 'gadgets' ? { ...p, ...gadgets } : p)
     const h = makeCtx('pending', ctxOpts); mountRoot(h)
     await reply(h, '/clients/full', { clients: CLIENTS }); await reply(h, '/settings', { settings: SETTINGS, file: {} })
-    await reply(h, '/projects?cards=false', { projects })
     await reply(h, '/projects?cards=true', { projects: projects.map(p => ({ ...p, cards: { todo: 1 }, state: p.state ? { ...p.state, openCards: 1 } : undefined })) })
     await reply(h, '/discord/channels', CHANNELS)
     for (const slug of ['widgets', 'gadgets', 'zed']) {
@@ -942,7 +947,7 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
     const projects = [w('plan', 'acme'), w('hasspec', 'acme', { state: { exists: true, configured: false, spec: true, openCards: null, specStatus: 'draft' } }),
       w('done', 'acme', { state: { exists: true, configured: true, spec: false, openCards: null } }), w('gone', 'acme', { state: { exists: false, configured: false, spec: false, openCards: null } }),
       w('legacy', 'acme', { state: undefined }), w('zed', 'zeta', { state: { exists: true, configured: true, spec: true, openCards: null } })]
-    await reply(h, '/projects?cards=false', { projects })
+    await reply(h, '/projects?cards=true', { projects })
     s.asked = h.calls.filter(c => c.path.endsWith('/pm-session')).map(c => [c.options.method, c.path, c.options.body === undefined ? null : c.options.body])
   }
 
@@ -1011,7 +1016,7 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
     const before = count('Approve the spec')
     await clickLast('Reload')
     await reply(h, showPath, none)
-    await reply(h, '/projects?cards=false', { projects: REGISTRY.map(p => p.slug === 'gadgets' ? { ...p, state: at('review', 'approval') } : p) })
+    await reply(h, '/projects?cards=true', { projects: REGISTRY.map(p => p.slug === 'gadgets' ? { ...p, state: at('review', 'approval') } : p) })
     await reply(h, '/projects/gadgets/pm-session', { session: null })
     s.ready.reload = [before, count('Approve the spec')]
   }
@@ -1681,7 +1686,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   for (const slug of made.projects) {
     const h = await viewLoaded(made, entry(made, finished))
     await click('Show project ' + slug)
-    await reply(h, '/projects?cards=false', { projects: REGISTRY })
+    await reply(h, '/projects?cards=true', { projects: REGISTRY })
     const panel = flat(byId('ifp-panel-projects'))
     hand.links.push([byId('ifp-tab-projects').props['aria-selected'], made.projects.filter(p => panel.includes(p))])
     await click('Show all projects')
@@ -2320,7 +2325,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     log.rpc = true; log.requests = []
     const h = makeCtx(); startTab = 'projects'; mountRoot(h)
     const bodies = {
-      '/clients/full': { clients: CLIENTS }, '/settings': { settings: SETTINGS, file: {} }, '/projects?cards=false': { projects: REGISTRY },
+      '/clients/full': { clients: CLIENTS }, '/settings': { settings: SETTINGS, file: {} }, '/machines': { machines: [] },
       '/projects?cards=true': { projects: REGISTRY }, '/discord/channels': CHANNELS, '/ideas': { ideas: [] }
     }
     for (let round = 0; round < 12; round++) {
@@ -2347,55 +2352,55 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   rows.remote = controls()
 
   const { default: assert } = await import('node:assert/strict')
-  const path = '/projects/gadgets/remote'
+  const path = '/projects/gadgets/remote?digest=false', digestPath = '/projects/gadgets/digest'
   const projects = [REGISTRY[0], remote]
   startTab = 'ideas'
   const h = await loaded(projects)
-  const reads = () => summary(h).filter(c => c[1].endsWith('/remote')).map(c => c.slice(0, 3))
+  const reads = (where = path) => summary(h).filter(c => c[1] === where).map(c => c.slice(0, 3))
   assert.deepEqual(reads(), [])
   await click('Projects')
   assert.deepEqual(reads(), [['GET', path, null]])
   assert.ok(pageText().includes('widgets') && hasButton('Edit channel'))
-  assert.equal(findAll('span', n => textOf(n) === 'loading').length, 1)
+  assert.equal(findAll('span', n => textOf(n) === 'loading…').length, 1)
   const failed = { ok: false, error: 'offline', cards: [], counts: null, fetchedAt: '2026-12-25T12:00:00Z' }
   const html = '<img src=x onerror=...>'
   const digest = { text: 'Digest ' + html, url: 'https://github.com/acme/gadgets/issues/8', updatedAt: '2026-12-25T10:00:00Z' }
-  function checkDigest() {
-    const details = findAll('details')[0]
-    assert.ok(details && !details.props.open)
-    assert.equal(textOf(details), 'PM digest ' + digest.updatedAt + ' Open issue ' + digest.text)
-    assert.equal(findAll('a')[0].props.href, digest.url)
-    assert.equal(findAll('img').length, 0)
-  }
-  await reply(h, path, { ...failed, digest })
-  checkDigest()
+  const toggle = async open => { findAll('details')[0].props.onToggle({ currentTarget: { open } }); render(); await settle() }
+  await reply(h, path, failed)
   assert.equal(textOf(findAll('div', n => n.props.role === 'alert')[0]), 'thebeast did not answer: offline')
-  const retry = button('Try again').props.onClick
+  const retry = button('Retry').props.onClick
   retry(); retry(); render()
   assert.deepEqual(reads(), [['GET', path, null], ['GET', path, null]])
   const now = Date.now
   Date.now = () => 10000000
-  const status = { ok: true, digest, fetchedAt: failed.fetchedAt, counts: { running: 1, review: 1, blocked: 1 }, cards: [
+  const status = { ok: true, digest: null, digestError: null, fetchedAt: failed.fetchedAt, counts: { running: 1, review: 1, blocked: 1 }, cards: [
     { id: 't_aaaa', title: 'Build', status: 'running', startedAt: 9880, createdAt: 9000 },
     { id: 't_bbbb', title: 'Check', status: 'review', startedAt: null, createdAt: 6400 },
     { id: 't_cccc', title: 'Wait', status: 'blocked', createdAt: null }
   ] }
   await reply(h, path, status)
-  checkDigest()
+  // The board is there, and nothing has asked for the digest. Only opening it does (contract 12.99).
+  assert.deepEqual([findAll('details')[0].props.open, textOf(findAll('details')[0]), reads(digestPath)], [false, 'PM digest', []])
+  await toggle(true); await toggle(true)
+  assert.deepEqual([textOf(findAll('details')[0]), reads(digestPath)], ['PM digest loading…', [['GET', digestPath, null]]])
+  assert.ok(pageText().includes('Build running'))
+  await reply(h, digestPath, { slug: 'gadgets', digest })
+  assert.equal(textOf(findAll('details')[0]), 'PM digest ' + digest.updatedAt + ' Open issue ' + digest.text)
+  assert.equal(findAll('a')[0].props.href, digest.url)
+  assert.equal(findAll('img').length, 0)
+  await toggle(false)
   for (const line of ['blocked 1 review 1 running 1', 'Build running · 2 min', 'Check review · 1 h', 'Wait blocked · age unknown', 'Read at ' + status.fetchedAt]) {
     assert.ok(pageText().includes(line), line)
   }
   Date.now = now
 
   const cards = ['OPS', 'WILL', 'AIBOX'].map((parked, i) => ({ id: 't_123' + i, parked, status: 'blocked', title: parked + ': Choose ' + html }))
-  const board = { ...status, cards: [...status.cards, ...cards], counts: { ...status.counts, blocked: 4 } }
+  let board = { ...status, cards: [...status.cards, ...cards], counts: { ...status.counts, blocked: 4 } }
   async function refresh() {
     await click('Refresh')
-    assert.ok(!pending(h, path))
-    await reply(h, '/projects?cards=false', { projects })
-    assert.ok(pending(h, path))
-    await reply(h, '/projects?cards=true', { projects })
+    assert.ok(pending(h, path) && !pending(h, digestPath), 'no source waits for another one, and a closed digest is not read')
     await reply(h, path, board)
+    await reply(h, '/projects?cards=true', { projects })
   }
   await refresh()
   assert.ok(pageText().includes('Waiting for you') && pageText().indexOf('Waiting for you') < pageText().indexOf('Build'))
@@ -2426,6 +2431,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       await fail(h, show + '/answer', new Error('Cannot send.'))
       assert.equal(val(id), text)
       assert.equal(textOf(findAll('div', n => n.props.role === 'alert')[0]), 'Cannot send.')
+      await reply(h, path, board) // the page looks whether the card is still there
+      assert.deepEqual([val(id), textOf(findAll('div', n => n.props.role === 'alert')[0])], [text, 'Cannot send.'])
     }
     const send = button('Send answer').props.onClick
     const start = h.calls.length
@@ -2435,6 +2442,11 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.deepEqual(summary(h, start).map(c => c.slice(0, 3)), [['POST', show + '/answer', { text }]])
     await reply(h, show + '/answer', { card: card.id, status: 'done' })
     assert.ok(!pageText().includes(card.title))
+    assert.equal(textOf(findAll('div', n => n.props.role === 'status')[0]), 'Answer sent to thebeast.')
+    assert.ok(!pageText().includes('This card is not open any more.'))
+    // The answer changed the board, so the page reads it again.
+    board = { ...board, cards: board.cards.filter(c => c.id !== card.id) }
+    await reply(h, path, board)
     assert.equal(textOf(findAll('div', n => n.props.role === 'status')[0]), 'Answer sent to thebeast.')
   }
   assert.ok(!pageText().includes('Waiting for you'))
@@ -2465,7 +2477,6 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   for (const answer of JSON.parse(process.argv[3])) {
     const from = loads.length ? h.calls.length : 0
     if (loads.length) await click('Refresh')
-    await reply(h, '/projects?cards=false', { projects: [REGISTRY[2]] })
     await reply(h, '/projects?cards=true', { projects: [{ ...REGISTRY[2], cards: {} }] })
     const blocks = () => byId('ifp-panel-projects').kids.map(n => ({ tag: n.tag, props: n.props, text: textOf(n).replace(/\s+/g, ' ').trim() }))
     const before = blocks()
@@ -2580,7 +2591,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const answer = async (host, where, value) => { while (pending(host, where)) await reply(host, where, value) }
   const reload = async (host, owner, report) => {
     await answer(host, lab, report)
-    await answer(host, '/projects?cards=false', { projects: [w('widgets', 'acme', { owner })] })
+    await answer(host, '/projects?cards=true', { projects: [w('widgets', 'acme', { owner })] })
     await answer(host, '/machines', { machines })
     await answer(host, lab, report)
   }
@@ -2619,7 +2630,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const result = { ...empty, dryRun: false, warnings: [warning], gateway: { source: {}, target: {} } }
   const success = async (host, from, to, owner) => {
     assert.equal(host.polls.size, 0)
-    await reply(host, '/projects?cards=false', { projects: [w('widgets', 'acme', { owner })] })
+    await reply(host, '/projects?cards=true', { projects: [w('widgets', 'acme', { owner })] })
     assert.ok(findAll('span').map(textOf).includes('Runs on ' + to))
     const messages = [`widgets runs on ${to} now.`, warning, `Restart the gateway of ${from}.`, `Restart the gateway of ${to}.`]
     assert.deepEqual(lines().filter(t => messages.includes(t)), messages)
@@ -2653,13 +2664,15 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   assert.deepEqual(reads(), pair)
   await reply(dual, lab, { ...owned, projects: [{ slug: 'widgets', owned: false, key: 'key-widgets' }, { slug: 'other', owned: true }] })
   assert.ok(!lines().includes(both))
-  await click('Clients'); await click('Projects'); await reply(dual, '/machines', { machines })
-  assert.deepEqual(reads(), [...pair, ...pair])
+  // A return to the tab: the answer of lab is old, and the request to box still runs (12.99).
+  await click('Clients'); later(); await click('Projects'); await reply(dual, '/machines', { machines })
+  await reply(dual, '/projects?cards=true', { projects: [w('widgets', 'acme')] })
+  assert.deepEqual(reads(), [...pair, pair[1]])
   await click('Refresh', 0)
-  await reply(dual, '/projects?cards=false', { projects: [w('widgets', 'acme')] })
+  await reply(dual, '/projects?cards=true', { projects: [w('widgets', 'acme')] })
   await reply(dual, '/machines', { machines })
-  assert.deepEqual(reads(), [...pair, ...pair, ...pair])
-  await reply(dual, lab, owned); await reply(dual, box, owned); await reply(dual, box, owned)
+  assert.deepEqual(reads(), [...pair, pair[1], ...pair])
+  await reply(dual, lab, owned); await reply(dual, box, owned)
   assert.ok(!lines().includes(both))
   await reply(dual, lab, owned)
   await reply(dual, box, { machine: 'box', ok: false, projects: [], error: 'Private diagnostic.' })
@@ -2681,7 +2694,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   assert.deepEqual(posts(dual), [['POST', ownerPath, { owner: 'lab' }]])
   const remote = w('widgets', 'acme', { owner: 'lab' })
   await reply(dual, ownerPath, { project: remote, warnings: [warning] })
-  await reply(dual, '/projects?cards=false', { projects: [remote] })
+  await reply(dual, '/projects?cards=true', { projects: [remote] })
   line(warning)
   assert.ok(!lines().includes(both) && hasButton(bring))
   assert.ok(findAll('span').map(textOf).includes('Runs on lab'))
@@ -2700,14 +2713,14 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   refused(busy)
   await reload(behind, 'local', owned)
   refused(busy); line(both)
-  await click('Clients'); await click('Projects'); await reply(behind, path, old)
+  await click('Clients'); later(); await click('Projects'); await reply(behind, path, old)
   refused(busy)
   await click('Continue'); await reply(behind, path, old); await refuse(behind, unsaved)
   refused(unsaved)
   await answer(behind, path, old)
   refused(unsaved)
   await reload(behind, 'local', owned)
-  await click('Close'); await click('Clients'); await click('Projects'); await reply(behind, path, old)
+  await click('Close'); await click('Clients'); later(); await click('Projects'); await reply(behind, path, old)
   assert.ok(!lines().includes(unsaved) && !hasButton('Continue'))
   await click('The move stopped. Show it'); refused(unsaved)
   await click('Continue'); await reply(behind, path, old); await refuse(behind, failed.message)
@@ -2719,7 +2732,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await click(move); await click(show); await reply(first, path, empty)
     await click(ask); await click('Confirm'); await reply(first, path, file); await refuse(first, unsaved); await reply(first, path, file)
     refused(unsaved)
-    await click('Clients'); await click('Projects'); await reply(first, path, file)
+    await click('Clients'); later(); await click('Projects'); await reply(first, path, file)
     refused(unsaved)
   }
   const choice = written(failed)
@@ -2753,7 +2766,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
         await reply(named, where, { slug, state: 'none' })
         line('Check both machines: running')
         await reply(named, where, { ...result, slug, from: owner, to: other, warnings })
-        await reply(named, '/projects?cards=false', { projects: [w(slug, slug, { owner: other })] })
+        await reply(named, '/projects?cards=true', { projects: [w(slug, slug, { owner: other })] })
         assert.ok(findAll('span').map(textOf).includes('Runs on ' + to))
         const report = [`${slug} runs on ${to} now.`, ...warnings, `Restart the gateway of ${from}.`, `Restart the gateway of ${to}.`]
         assert.deepEqual(lines().filter(t => [...report, warning].includes(t)), report)
@@ -2767,7 +2780,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await answer(twin, lab, { ...owned, projects: [{ slug, owned: true, key: 'key-' + slug }] })
     const shown = w(slug, slug, { owner: 'lab' })
     await reply(twin, '/projects/' + slug + '/owner', { project: shown, warnings: [warning] })
-    await reply(twin, '/projects?cards=false', { projects: [shown] })
+    await reply(twin, '/projects?cards=true', { projects: [shown] })
     line(warning); assert.ok(hasButton(bring))
   }
 }
@@ -2779,6 +2792,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const machines = [{ id: 'lab', label: 'Lab' }, { id: 'box', label: 'Box' }]
   const HOLD = Symbol('no answer yet')
   const offline = () => new Error('Hermes gateway unavailable')
+  const noList = async h => { for (const cards of ['true', 'false']) await fail(h, '/projects?cards=' + cards, offline()) }
   const refusal = detail => new Error('409: ' + JSON.stringify({ detail }))
   const none = { slug: 'widgets', state: 'none' }
   const result = (from, to, more = {}) => ({ slug: 'widgets', from, to, dryRun: false, pushed: [], warnings: ['One warning.'],
@@ -2801,7 +2815,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     if (where.startsWith('/projects?')) return world.registry || { projects }
     if (where === '/machines') return world.machines instanceof Error || world.machines === HOLD ? world.machines : { machines: world.machines }
     if (where === path) return world.move
-    if (where === '/projects/widgets/remote') return { ok: true, cards: [], counts: {}, fetchedAt: null }
+    if (where.startsWith('/projects/widgets/remote')) return { ok: true, cards: [], counts: {}, fetchedAt: null }
     const asked = /^\/machines\/(.*)\/projects$/.exec(where)
     if (!asked) return { clients: CLIENTS, settings: SETTINGS, ideas: [], ...CHANNELS, session: null }
     const owned = world.owns[asked[1]], key = 'key' in world ? world.key : 'key-widgets'
@@ -3006,11 +3020,11 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     // Two projects ask one machine. The answer to the first end is older than the second end, so it counts for the first one only.
     const h = makeCtx(); mountRoot(h)
     const pair = { projects: ['one', 'two'].map(slug => w(slug, slug)) }
-    await reply(h, '/projects?cards=false', pair); await reply(h, '/machines', { machines: [machines[0]] })
+    await reply(h, '/projects?cards=true', pair); await reply(h, '/machines', { machines: [machines[0]] })
     const says = owned => ({ machine: 'lab', ok: true, projects: ['one', 'two'].map(slug => ({ slug, owned, key: 'key-' + slug })), error: null })
     const lab = () => h.calls.filter(c => c.path === '/machines/lab/projects')
     await reply(h, '/projects/one/transfer', { ...file(out_, 'release', 'stopped'), slug: 'one' })
-    while (pending(h, '/projects?cards=false')) await reply(h, '/projects?cards=false', pair)
+    while (pending(h, '/projects?cards=true')) await reply(h, '/projects?cards=true', pair)
     const failed = { ...file(out_, 'release', 'stopped'), slug: 'two' }
     // The row of `two` reads its state only now. Its end is new, and the request for `one` runs.
     const asked = lab().length
@@ -3275,7 +3289,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       const h = await open(world)
       const reads = () => h.calls.filter(c => c.path === path && c.options.method === 'GET' && !c.done)
       world.move = HOLD
-      for (let n = 0; n < 2; n++) { await click('Clients'); await click('Projects'); await serve(h, world) }
+      for (let n = 0; n < 2; n++) await refresh(h, world) // a return to the tab starts no second read (12.99)
       const [first, second] = reads()
       second.resolve(file(out_, 'push', 'failed')); await settle(); first.resolve(none); await settle()
       is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE])
@@ -3337,7 +3351,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       const world = worldOf('lab', none, { lab: null, box: false })
       const h = await open(world); await click('Refresh')
       world.move = file(in_, 'release', 'stopped'); await reply(h, path, world.move)
-      await reply(h, '/projects?cards=false', { projects: [w('widgets', 'acme', { owner: 'lab' })] })
+      await reply(h, '/projects?cards=true', { projects: [w('widgets', 'acme', { owner: 'lab' })] })
       world.owner = 'local'; await serve(h, world)
       is([at('release', 'stopped'), BACK, TR], [CONTINUE, CLOSE])
       await click(CONTINUE); await serve(h, world)
@@ -3428,7 +3442,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const store = new Map(), world = worldOf('local', none, { lab: false })
     const h = await open(world, { store }); await click('Ideas')
     world.move = doneOut; world.owner = 'lab'; world.owns.lab = true; store.set('closedMoves', JSON.stringify([['widgets', doneOut.at]]))
-    await click('Projects'); await serve(h, world); is([], [BRING])
+    later(); await click('Projects'); await serve(h, world); is([], [BRING])
   }
   {
     // The text on a choice that changed nothing goes away with the next Refresh.
@@ -3450,7 +3464,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const h = await open(world); is([T2('box')], [MOVE, RUN_ON('box'), RUN_HERE])
     await click(MOVE); await click('Show what will happen'); await settlePost(h, preview); await click('Move the project'); await click('Confirm'); await serve(h, world)
     world.move = file(out_, 'push', 'failed'); await settlePost(h, refusal('projects.py: step push failed on the source machine: x'))
-    await fail(h, '/projects?cards=false', offline()); await serve(h, world)
+    await noList(h); await serve(h, world)
     is([at('push', 'failed'), BACK, PUSH(HERE), T2('box')], [CONTINUE, CLOSE, RUN_ON('box'), RUN_HERE])
   }
   {
@@ -3458,7 +3472,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const world = worldOf('local', none, { lab: false, box: false })
     const h = await open(world); is([], [MOVE])
     world.owns.lab = true; const before = h.calls.length
-    await click('Refresh'); await fail(h, '/projects?cards=false', offline()); await serve(h, world)
+    await click('Refresh'); await noList(h); await serve(h, world)
     const asked = h.calls.slice(before).map(c => c.path)
     for (const id of ['lab', 'box']) assert.equal(asked.filter(p => p === `/machines/${id}/projects`).length, 1, id + ' is asked once')
     is([T2('lab')], [MOVE, ...both], 'the registry cannot be read')
@@ -3597,7 +3611,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const slugs = ['one', 'two', 'three', 'four']
     const h = makeCtx(); mountRoot(h)
     const world = worldOf('local', none)
-    const first = h.calls.find(c => c.path === '/projects?cards=false')
+    const first = h.calls.find(c => c.path === '/projects?cards=true')
     first.resolve({ projects: slugs.map(slug => w(slug, 'acme')) }); await settle()
     await reply(h, '/machines', { machines })
     for (const slug of slugs) await reply(h, `/projects/${slug}/transfer`, { ...file(in_, 'release', 'done'), slug })
@@ -3630,9 +3644,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     // The same, but the page reads an old registry while the state is new already. It reads the registry once more after that.
     const world = worldOf('local', none, { lab: true })
     const h = await open(world); await click('Refresh')
-    await reply(h, path, doneOut); assert.ok(pending(h, '/projects?cards=false'))
-    await reply(h, '/projects?cards=false', { projects: [w('widgets', 'acme', { owner: 'local' })] })
-    assert.ok(pending(h, '/projects?cards=false'))
+    await reply(h, path, doneOut); assert.ok(pending(h, '/projects?cards=true'))
+    await reply(h, '/projects?cards=true', { projects: [w('widgets', 'acme', { owner: 'local' })] })
+    assert.ok(pending(h, '/projects?cards=true'))
     world.move = doneOut; world.owner = 'lab'; await serve(h, world)
     is(['widgets runs on lab now.', `Finished at ${doneOut.at}.`, GATE(HERE), GATE('lab')], [CLOSE])
   }
@@ -3974,6 +3988,504 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   }
   assert.ok(!failures.length, failures.join('\n'))
   out.scenarios.identity = Object.keys(identity)
+}
+
+// Contract 12.99: the last good answer of each source, and what happens to it. No case waits: `time` is the clock of the page.
+{
+  const { default: assert } = await import('node:assert/strict')
+  const clock = Date.now
+  let time = Date.parse('2026-12-27T10:00:00Z')
+  Date.now = () => time
+  const said = () => new Date(time).toISOString().replace('.000Z', 'Z')
+  const LIST = '/projects?cards=true', QUICK = '/projects?cards=false', MACHINES = '/machines', NAMES = '/discord/channels'
+  const BOARD = '/projects/gadgets/remote?digest=false', DIGEST = '/projects/gadgets/digest'
+  const OWNS = '/machines/lab/projects', MOVES = ['/projects/widgets/transfer', '/projects/gadgets/transfer']
+  const every = [LIST, MACHINES, NAMES, BOARD, DIGEST, OWNS, ...MOVES].sort()
+  const card = { id: 't_1', title: 'OPS: Choose', parked: 'OPS', status: 'blocked', createdAt: null }
+  const show = '/projects/gadgets/parked/t_1', field = 'ifp-answer-gadgets-t_1', GONE = 'This card is not open any more.'
+  const local = n => w('widgets', 'acme', { discordChannel: '600000000000000002', cards: { todo: n } })
+  const remote = { ...w('gadgets', 'acme', { owner: 'lab' }), cards: null }
+  // Each answer holds a number, so a case sees which one is on the page. `other` replaces the answer of some paths.
+  const answerOf = (path, n, other) => path in other ? other[path] : ({
+    [LIST]: { projects: [local(n), remote] }, [MACHINES]: { machines: [{ id: 'lab', label: 'Lab' }] },
+    [NAMES]: { ...CHANNELS, channels: [{ id: '600000000000000002', name: 'room-' + n, category: null, boundTo: 'widgets' }] },
+    [BOARD]: { slug: 'gadgets', owner: 'lab', ok: true, error: null, fetchedAt: said(), counts: { blocked: n }, cards: [card], digest: null, digestError: null },
+    [DIGEST]: { slug: 'gadgets', digest: { text: 'Digest ' + n, url: 'none', updatedAt: 'then' } },
+    [OWNS]: { machine: 'lab', ok: true, projects: [{ slug: 'gadgets', owned: true, key: 'key-gadgets' }], error: null }
+  })[path] || (MOVES.includes(path) ? { slug: path.split('/')[2], state: 'none' } : { clients: CLIENTS, settings: SETTINGS, ideas: [], session: null })
+  const serve = async (h, n = 1, held = [], other = {}) => {
+    for (let round = 0; round < 20; round++) {
+      const open = h.calls.filter(c => !c.done && c.options.method === 'GET' && !held.includes(c.path))
+      if (!open.length) return
+      open.forEach(c => c.resolve(answerOf(c.path, n, other)))
+      await settle()
+    }
+    throw new Error('the page asks without an end')
+  }
+  const toggle = async open => { findAll('details')[0].props.onToggle({ currentTarget: { open } }); render(); await settle() }
+  const open = async (held = [], other = {}, digest = false) => {
+    startTab = 'projects'
+    const h = makeCtx(); mountRoot(h); await serve(h, 1, held, other)
+    if (digest) { await toggle(true); await serve(h, 1, held, other) }
+    return h
+  }
+  const since = (h, from) => h.calls.slice(from).map(c => c.path).filter(p => every.includes(p) || p === QUICK).sort()
+  const flat = text => text.replace(/\s+/g, ' ').trim()
+  const head = () => /Refresh (.*?) ?Add project/.exec(pageText())[1]
+  const row = () => flat(textOf(findAll('div', n => n.kids.some(k => k.tag === 'details'))[0]))
+  const digestText = () => flat(textOf(findAll('details')[0]))
+  const titleOf = start => findAll('span', n => textOf(n).startsWith(start)).map(n => n.props.title)
+
+  // ---- the table: each row for each source ----
+  const boardText = (n, state, read) => `Waiting for you OPS: Choose blocked · age unknown blocked ${n}${state} ${read ? `Read at ${read} ` : ''}PM digest`
+  const lost = new Error('It broke.')
+  const sources = {
+    list: { path: LIST, says: () => head(), error: 'It broke.', has: n => pageText().includes('todo ' + n),
+      fail: async h => { await fail(h, LIST, lost); await fail(h, QUICK, lost) } },
+    machines: { path: MACHINES, says: () => head(), name: 'Machines: ', error: 'The list of machines could not be read.', again: 'The list of machines could not be read. ',
+      reason: 'It broke.', has: () => hasButton('Move to another machine') },
+    'channel names': { path: NAMES, says: () => head(), name: 'Channel names: ', error: 'Channel names: It broke.', again: 'Channel names: ',
+      has: n => pageText().includes('#room-' + n) },
+    board: { path: BOARD, error: 'lab did not answer: offline', has: n => row().includes('blocked ' + n),
+      fail: h => reply(h, BOARD, { ok: false, error: 'offline', counts: null, cards: [], fetchedAt: said() }) },
+    'board, no answer of the backend': { path: BOARD, error: 'lab did not answer: It broke.', has: n => row().includes('blocked ' + n) },
+    digest: { path: DIGEST, error: 'PM digest: gh failed: boom', has: n => digestText().includes('Digest ' + n),
+      fail: h => fail(h, DIGEST, new Error('502: {"detail":"projects.py: no digest: gh failed: boom"}')) }
+  }
+  out.scenarios.sources = []
+  for (const [name, { path, says, name: label = '', error, again = '', reason = error, has, fail: broken = h => fail(h, path, lost) }] of Object.entries(sources)) {
+    const h = await open([path], {}, path === DIGEST)
+    const seen = []
+    // The text of the state alone, without the answer and without `Read at`.
+    const state = says || (path === DIGEST ? () => digestText().replace(/^PM digest ?/, '').replace(/^then Digest \d ?/, '')
+      : () => row().replace(/^Waiting .* blocked \d ?/, '').replace(/ ?PM digest$/, '').replace(/ ?Read at \S+$/, ''))
+    const is = (number, text, answer) => {
+      assert.equal(state(), text, name + ', row ' + number)
+      for (const n of [1, 2]) if (path !== MACHINES || answer === null) assert.equal(has(n), n === answer, `${name}, row ${number}, answer ${n}`)
+      if (path === MACHINES && answer !== null) assert.ok(has())
+      seen.push(number)
+    }
+    const calls = () => h.calls.filter(c => c.path === path).length
+    is(1, label + 'loading…', null)
+    await broken(h); is(2, error + ' Retry', null)
+    const from = calls(), retry = button('Retry').props.onClick
+    retry(); retry(); render(); await settle()
+    assert.equal(calls(), from + 1, 'a read that runs is not started a second time')
+    is(1, label + 'loading…', null)
+    const first = said()
+    await serve(h, 1); is(3, '', 1)
+    if (path === BOARD) assert.equal(row(), boardText(1, '', first))
+    time += 40000; await click('Refresh'); await serve(h, 1, [path])
+    is(4, label + 'Updating', 1)
+    if (path === BOARD) assert.equal(row(), boardText(1, ' Updating', first))
+    time += 1000; await broken(h); is(5, `${again}Offline. Last checked ${first}. Retry`, 1)
+    if (path === BOARD) assert.equal(row(), boardText(1, ` Offline. Last checked ${first}. Retry`, ''))
+    assert.deepEqual(titleOf('Offline.'), [reason.replace(/^Channel names: /, '')], 'the reason is in the title')
+    await click('Retry'); is(4, label + 'Updating', 1)
+    await serve(h, 2); is(3, '', 2)
+    out.scenarios.sources.push([name, seen])
+  }
+
+  {
+    // The list with the counts fails, and the one without them works. A count that the page knows stays, and no unknown one is a 0.
+    const h = await open([LIST]), added = w('fresh', 'acme')
+    const text = 'Card counts could not be read: It broke.', quick = { [QUICK]: { projects: [{ ...local(0), cards: undefined }, remote, added] } }
+    await fail(h, LIST, lost); await serve(h, 1, [], quick)
+    assert.equal(head(), text + ' Retry'); assert.ok(pageText().includes('widgets') && pageText().includes('unavailable') && !pageText().includes('todo'))
+    await click('Retry'); await serve(h, 3); assert.ok(pageText().includes('todo 3')); const checked = said()
+    time += 1000; await click('Refresh'); await serve(h, 3, [LIST]); await fail(h, LIST, lost); await serve(h, 3, [], quick)
+    assert.equal(head(), `Offline. Last checked ${checked}. Retry`); assert.deepEqual(titleOf('Offline.'), [text])
+    assert.ok(pageText().includes('todo 3') && pageText().includes('fresh') && pageText().includes('unavailable'))
+    assert.ok(!pageText().includes('todo 0'))
+  }
+
+  {
+    // A repository without a digest is an answer, too.
+    const h = await open([], { [DIGEST]: { slug: 'gadgets', digest: null } })
+    assert.deepEqual(since(h, 0).filter(p => p === DIGEST), [], 'a closed digest is not read')
+    await toggle(true); await serve(h, 1, [], { [DIGEST]: { slug: 'gadgets', digest: null } })
+    assert.equal(digestText(), 'PM digest This repository has no PM digest.')
+    time += 1000; let from = h.calls.length; await click('Refresh'); assert.ok(since(h, from).includes(DIGEST), 'open: Refresh reads it')
+    await serve(h); await toggle(false)
+    from = h.calls.length; await click('Refresh'); assert.ok(!since(h, from).includes(DIGEST), 'closed: Refresh does not')
+  }
+
+  // ---- a failed read of the machines and of the names: Refresh tries both again ----
+  {
+    const h = await open([MACHINES, NAMES])
+    await fail(h, MACHINES, lost); await fail(h, NAMES, lost)
+    assert.equal(head(), 'The list of machines could not be read. Retry Channel names: It broke. Retry')
+    const from = h.calls.length; await click('Refresh')
+    assert.deepEqual(since(h, from).filter(p => [MACHINES, NAMES].includes(p)), [NAMES, MACHINES])
+    await serve(h); assert.equal(head(), '')
+  }
+
+  // ---- the 30 seconds ----
+  {
+    const h = await open([], {}, true)
+    const back = async ms => { const from = h.calls.length; await click('Clients'); time += ms; await click('Projects'); return from }
+    assert.deepEqual(since(h, await back(29000)), [], '29 seconds')
+    let from = await back(2000); await serve(h, 2)
+    assert.deepEqual(since(h, from), every, '31 seconds')
+    from = h.calls.length; await click('Refresh'); await serve(h, 3)
+    assert.deepEqual(since(h, from), every, 'Refresh reads each source')
+    // Each source has its own time: the board answers 20 seconds after the others.
+    await click('Refresh'); await serve(h, 3, [BOARD]); time += 20000; await serve(h, 3)
+    from = await back(11000); await serve(h, 3)
+    assert.deepEqual(since(h, from), every.filter(p => p !== BOARD))
+    // A read that runs is not started a second time by a return to the tab.
+    time += 31000; await back(0); from = await back(31000)
+    assert.deepEqual(since(h, from), [])
+  }
+  {
+    // While a move runs, each return asks the machines for the owners. The three seconds of 12.92 read the move.
+    const running = { [MOVES[0]]: { slug: 'widgets', from: 'local', to: 'lab', state: 'running', step: 'push', message: null, result: null } }
+    const h = await open([], running)
+    await click('Clients'); time += 1000; const from = h.calls.length; await click('Projects')
+    assert.deepEqual(since(h, from), [OWNS])
+  }
+
+  // ---- what the operator typed ----
+  const answering = async (text = 'My answer') => {
+    const h = await open()
+    await click(card.title); await reply(h, show, { body: 'Body', comments: [] })
+    if (text) await type(field, text)
+    return h
+  }
+  const board = cards => ({ [BOARD]: { ...answerOf(BOARD, 4, {}), cards } })
+  const alone = projects => ({ [LIST]: { projects } })
+  {
+    const h = await answering()
+    await click('Add project'); await type('ifp-slug', 'half-typed'); await click('Remove'); assert.ok(hasButton('Confirm remove'))
+    const kept = note => {
+      assert.deepEqual([val(field), byId(field).props.readOnly, hasButton('Send answer'), val('ifp-slug'), hasButton('Confirm remove')],
+        ['My answer', undefined, true, 'half-typed', true], note)
+      assert.ok(!pageText().includes(GONE), note)
+    }
+    await click('Refresh'); kept('while the page reads')
+    await serve(h, 2); kept('after the new answers')
+    await click('Refresh'); await fail(h, BOARD, lost); await serve(h, 2); kept('after a failed read')
+    await click('Clients'); time += 31000; await click('Projects'); await serve(h, 5); kept('after a return to the tab')
+    // A move of another window hides the answer, and does not remove it.
+    const move = { slug: 'gadgets', from: 'lab', to: 'local', state: 'running', step: 'push', message: null, result: null }
+    await click('Refresh'); await serve(h, 5, [], { [MOVES[1]]: move }); assert.ok(!has(field))
+    const [poll] = h.polls; h.polls.delete(poll); poll(); await settle(); await serve(h, 5); kept('after the move')
+  }
+  for (const [note, gone] of [['the card is done', board([])], ['the project runs here now', alone([local(4), { ...remote, owner: 'local' }])],
+    ['the project is not in the registry', alone([local(4)])]]) {
+    const h = await answering()
+    await click('Refresh'); await serve(h, 4, [], gone)
+    const there = () => [pageText().includes(GONE), has(field) && val(field), has(field) && byId(field).props.readOnly, hasButton('Send answer')]
+    assert.deepEqual(there(), [true, 'My answer', true, false], note)
+    await click('Refresh'); await serve(h, 4, [], gone); assert.deepEqual(there(), [true, 'My answer', true, false], note + ', and the text stays')
+    await click('Close'); assert.deepEqual(there(), [false, false, false, false], note + ', until Close')
+  }
+  {
+    // An open card without a text says it, too. A closed one without a text says nothing.
+    const h = await answering(''); await click('Refresh'); await serve(h, 4, [], board([])); assert.ok(pageText().includes(GONE) && !has(field))
+    const closed = await answering(''); await click(card.title); await click('Refresh'); await serve(closed, 4, [], board([])); assert.ok(!pageText().includes(GONE))
+  }
+
+  {
+    // The rows, the notices and the cards around a form change in number. React names a child without a key by its position.
+    const spec = '/projects/alpha/spec', page = spec + '/page?path=spec.html'
+    const alpha = { ...w('alpha', 'acme'), state: { exists: true, configured: true, spec: true, openCards: null }, cards: { todo: 1 } }
+    const beta = owner => ({ ...w('beta', 'acme', { owner }), cards: null })
+    const others = { [spec]: SPEC, [page]: { path: 'spec.html', html: '<p>x</p>', warnings: [] } }
+    const lists = (...projects) => ({ ...others, ...alone(projects) })
+    const h = await open([], lists(alpha, beta('local')))
+    await click('Spec'); await serve(h, 1, [], lists(alpha, beta('local'))); await type('ifp-spec-text', 'My comment')
+    await click('Refresh'); await serve(h, 1, [], lists(alpha, beta('lab')))
+    assert.equal(val('ifp-spec-text'), 'My comment', 'another project of the client moved')
+    // The project itself moves. Its comment form is not there any more, and the text is.
+    const moved = lists({ ...alpha, owner: 'lab' }, beta('lab')), id = 'ifp-answer-alpha-spec'
+    await click('Refresh'); await serve(h, 1, [], moved)
+    assert.deepEqual([val(id), byId(id).props.readOnly, has('ifp-spec-text'), pageText().includes(GONE)], ['My comment', true, false, false])
+    assert.ok(pageText().includes('Comment on the spec of alpha This project runs on lab. Add comments there. Comment Close'))
+    await click('Refresh'); await serve(h, 1, [], moved); assert.equal(val(id), 'My comment')
+    await click('Close'); assert.ok(!has(id))
+
+    // A text that was sent, or that the operator closed, is not kept.
+    for (const end of [async g => { await click('Add comment'); await reply(g, spec + '/comments', { comment: { ...SPEC.comments[0], id: 'c-new' }, open: 1 }) },
+      async () => { await click('Close') }]) {
+      const g = await open([], lists(alpha))
+      await click('Spec'); await serve(g, 1, [], lists(alpha)); await type('ifp-spec-text', 'My comment'); render(); await end(g)
+      await click('Refresh'); await serve(g, 1, [], lists({ ...alpha, owner: 'lab' })); assert.ok(!has(id))
+    }
+  }
+  {
+    const notice = JSON.parse(process.argv[3])[1] // the notice on the restart
+    const h = await open([], { '/version': notice })
+    await click('Add project'); await type('ifp-slug', 'half-typed')
+    const notices = () => findAll('div', n => n.props.role === 'status').length
+    const before = notices(); assert.ok(before)
+    await click('Refresh'); await fail(h, '/version', lost); await serve(h); assert.ok(notices() < before)
+    assert.equal(val('ifp-slug'), 'half-typed', 'a notice went away')
+    // A client gets one more project while its form is open.
+    await click('Clients'); await click('Edit', 0); await type('ifp-c-name-acme', 'New name')
+    await click('Projects'); await click('Refresh'); await serve(h, 1, [], { '/clients/full': { clients: [{ ...CLIENTS[0], projects: 3 }] } })
+    await click('Clients'); assert.ok(pageText().includes('3 projects')); assert.equal(val('ifp-c-name-acme'), 'New name')
+    await click('Cancel'); await click('Edit', 0); assert.equal(val('ifp-c-name-acme'), 'Acme Corp')
+  }
+  {
+    // One more card on the other machine. The open Spec view stays the same one, so it does not read the spec again.
+    const lists = { ...alone([local(1), { ...remote, state: { exists: true, configured: true, spec: true, openCards: null } }]),
+      [showPath]: SPEC, [pagePath('spec.html')]: { path: 'spec.html', html: '<p>x</p>', warnings: [] } }
+    const h = await open([], lists); await click('Spec'); await serve(h, 1, [], lists)
+    const reads = () => h.calls.filter(c => c.path === showPath).length
+    assert.equal(reads(), 1); await click('Refresh')
+    await serve(h, 4, [], { ...lists, ...board([card, { ...card, id: 't_2', title: 'Build', parked: null, status: 'running' }]) })
+    assert.ok(pageText().includes('Build')); assert.equal(reads(), 1)
+  }
+  {
+    // The channel form and the question on a remove belong to a row of this machine. The project gets another owner while they are open.
+    const path = '/projects/widgets', other = alone([{ ...local(1), owner: 'lab' }, remote]), typed = '700000000000000007', id = 'ifp-answer-widgets-channel'
+    const input = () => findAll('input', n => n.props.placeholder === 'channel id')[0]
+    const writes = h => h.calls.filter(c => c.options.method !== 'GET').map(c => [c.options.method, c.path])
+    const gone = () => findAll('div', n => n.kids.length > 1 && /^(Channel of|Remove) widgets$/.test(textOf(n.kids[0]))).map(n => flat(textOf(n)))
+    const CHANNEL_GONE = 'Channel of widgets This project runs on lab. Change its channel there.', NOT_THERE = 'This project is not in the registry any more.'
+    const editing = async (text = typed) => {
+      const h = await open(); await click('Edit channel'); await fail(h, NAMES, lost); await serve(h)
+      if (text) { input().props.onChange({ target: { value: text } }); render() }
+      return h
+    }
+    const h = await editing()
+    await click('Refresh'); await serve(h, 2); assert.equal(input().props.value, typed, 'the project is still here')
+    await click('Refresh'); await serve(h, 2, [], other)
+    for (const note of ['the owner changed', 'and the text stays']) {
+      assert.deepEqual([gone(), val(id), byId(id).props.readOnly, !!input(), hasButton('Use this id')], [[CHANNEL_GONE + ' Channel id Close'], typed, true, false, false], note)
+      await click('Refresh'); await serve(h, 2, [], other)
+    }
+    // The project comes back, and its form is there again. The host names its channels now, and the text is none of them.
+    await click('Refresh'); await serve(h, 2)
+    assert.deepEqual(gone(), []); assert.ok(hasButton('Cancel') && !hasButton('Edit channel') && buttonDisabled('Use this channel'))
+    await click('Refresh'); await serve(h, 2, [], other); assert.equal(val(id), typed)
+    await click('Close'); assert.ok(!has(id)); assert.deepEqual(gone(), [])
+    await click('Refresh'); await serve(h, 2); assert.ok(hasButton('Edit channel'), 'after Close the form is not there again')
+    assert.deepEqual(writes(h), [], 'nothing is sent')
+
+    // A channel of the list, a form without a text, and a project that is not in the registry.
+    const picked = await open(); await click('Edit channel'); await serve(picked)
+    findAll('select', n => n.kids.some(k => textOf(k).startsWith('#room-')))[0].props.onChange({ target: { value: '600000000000000002' } }); render()
+    await click('Refresh'); await serve(picked, 2, [], other); assert.deepEqual([gone(), val(id)], [[CHANNEL_GONE + ' Channel id Close'], '600000000000000002'])
+    const empty = await editing(''); await click('Refresh'); await serve(empty, 2, [], other); assert.deepEqual([gone(), has(id)], [[CHANNEL_GONE + ' Close'], false])
+    const removed = await editing(); await click('Refresh'); await serve(removed, 2, [], alone([remote]))
+    assert.deepEqual([gone(), val(id)], [[`Channel of widgets ${NOT_THERE} Channel id Close`], typed])
+    const cancelled = await editing(); await click('Cancel'); await click('Refresh'); await serve(cancelled, 2, [], other); assert.deepEqual(gone(), [])
+
+    // The question on a remove.
+    const asks = await open(); await click('Remove'); await click('Refresh'); await serve(asks, 2, [], other)
+    assert.deepEqual([gone(), hasButton('Confirm remove')], [['Remove widgets This project runs on lab. Remove it there. Close'], false])
+    await click('Close'); assert.deepEqual(gone(), []); assert.deepEqual(writes(asks), [])
+
+    // A request on its way: its form is not gone because of it. After a failure the text is there.
+    for (const works of [true, false]) {
+      const s = await editing(); await click('Use this id'); assert.deepEqual(writes(s), [['PATCH', path]])
+      await click('Refresh'); await serve(s, 2, [], other); assert.deepEqual(gone(), [], 'the answer is not there yet')
+      if (works) await reply(s, path, { project: local(1) }); else await fail(s, path, lost)
+      await serve(s, 2, [], other); assert.deepEqual(gone(), works ? [] : [CHANNEL_GONE + ' Channel id Close'])
+      const r = await open(); await click('Remove'); await click('Confirm remove'); await click('Refresh'); await serve(r, 2, [], alone([remote])); assert.deepEqual(gone(), [])
+      const [call] = r.calls.filter(c => !c.done && c.options.method === 'DELETE')
+      if (works) call.resolve({}); else call.reject(lost)
+      await settle(); await serve(r, 2, [], alone([remote])); assert.deepEqual(gone(), works ? [] : [`Remove widgets ${NOT_THERE} Close`])
+    }
+  }
+  {
+    // Another project has the slug now (12.106). No kept answer of the old project is on its row.
+    const h = await open([], {}, true); assert.ok(row().includes('blocked 1') && digestText().includes('Digest 1'))
+    const swapped = alone([{ ...local(1), key: 'another' }, { ...remote, key: 'another' }])
+    await click('Refresh'); await serve(h, 2, [BOARD, DIGEST], swapped)
+    assert.equal(row(), 'loading… PM digest loading…')
+    await serve(h, 3, [], swapped); assert.ok(row().includes('blocked 3') && digestText().includes('Digest 3'))
+    await click('Refresh'); await serve(h, 3, [LIST], swapped); await fail(h, LIST, lost)
+    await serve(h, 3, [], { [QUICK]: { projects: [{ ...local(0), cards: undefined, key: 'a third one' }, remote] } })
+    assert.ok(pageText().includes('unavailable') && !pageText().includes('todo 1'), 'the counts are of the old project')
+  }
+
+  // ---- one rule for each open form: the draft is outside of the row, and it belongs to one project ----
+  {
+    const SENDING = 'Sending…', SENT = 'Answer sent to lab.', ANOTHER = 'This is another project now, so nothing changed here.'
+    const writes = h => h.calls.filter(c => c.options.method !== 'GET').map(c => [c.options.method, c.path, c.options.body ?? null])
+    // `Refresh` takes the row away and brings it back, while the request that began before still runs.
+    const awayAndBack = async (h, away, back = {}) => {
+      await click('Refresh'); await serve(h, 2, [], away); const between = pageText()
+      await click('Refresh'); await serve(h, 3, [], back)
+      return between
+    }
+
+    // An answer. The card goes away, or its whole project does.
+    const shown = () => [val(field), pageText().includes(SENDING), buttonDisabled('Send answer')]
+    for (const [note, away] of [['the card', board([])], ['the project', alone([local(2)])]]) {
+      for (const works of [true, false]) {
+        const h = await answering('Text A'); await click('Send answer')
+        assert.deepEqual(shown(), ['Text A', true, true], note)
+        const between = await awayAndBack(h, away)
+        assert.ok(!between.includes(card.title) && !between.includes(GONE), note + ' is away')
+        assert.deepEqual(shown(), ['Text A', true, true], note + ' is back with its draft and its state')
+        assert.ok(!byId(field).props.disabled); await type(field, 'Text B')
+        button('Send answer').props.onClick(); render(); await settle()
+        assert.deepEqual(writes(h), [['POST', show + '/answer', { text: 'Text A' }]], 'no second send while the first one runs')
+        if (works) {
+          await reply(h, show + '/answer', { card: 't_1' }); await serve(h, 4, [], board([]))
+          assert.deepEqual([val(field), byId(field).props.readOnly, pageText().includes(SENT), pageText().includes(GONE), pageText().includes(SENDING)],
+            ['Text B', true, true, true, false], note + ': the end of A leaves B')
+        } else {
+          await fail(h, show + '/answer', lost); await serve(h, 4)
+          assert.deepEqual([...shown(), pageText().includes('It broke.'), pageText().includes(SENT)], ['Text B', false, false, true, false], note)
+          await click('Send answer'); assert.deepEqual(writes(h)[1], ['POST', show + '/answer', { text: 'Text B' }])
+        }
+      }
+      // The same text: it goes away. The row says that it was sent, also when it was away at that moment.
+      const same = await answering('Text A'); await click('Send answer'); await click('Refresh'); await serve(same, 2, [], away)
+      await click('Refresh'); await reply(same, show + '/answer', { card: 't_1' }); await serve(same, 4, [], board([]))
+      assert.deepEqual([has(field), pageText().includes(SENT), pageText().includes(GONE)], [false, true, false], note)
+      await click('Refresh'); await serve(same, 4, [], board([])); assert.ok(!pageText().includes(SENT))
+    }
+    const emptied = await answering('Text A'); await click('Send answer'); await type(field, '')
+    await reply(emptied, show + '/answer', { card: 't_1' }); await serve(emptied, 4, [], board([])); assert.ok(!pageText().includes(GONE))
+
+    // The channel.
+    const path = '/projects/widgets', A = '700000000000000007', B = '700000000000000008', away = alone([remote])
+    const CHANGED = 'Channel changed. A new or removed Discord route applies after the gateway is restarted.'
+    const input = () => findAll('input', n => n.props.placeholder === 'channel id')[0]
+    const typeId = text => { input().props.onChange({ target: { value: text } }); render() }
+    const editing = async text => {
+      const h = await open(); await click('Edit channel'); await fail(h, NAMES, lost); await serve(h); if (text) typeId(text)
+      return h
+    }
+    // The form reads the channels when it comes back. That read fails, so the typed id is shown.
+    const channelBack = async h => {
+      await click('Refresh'); await serve(h, 2, [], away); assert.ok(!pageText().includes('Channel of widgets'))
+      await click('Refresh'); await serve(h, 3, [NAMES]); while (pending(h, NAMES)) await fail(h, NAMES, lost)
+    }
+    for (const works of [true, false]) {
+      const h = await editing(A); await click('Use this id'); await channelBack(h)
+      assert.deepEqual([input().props.value, pageText().includes(SENDING), buttonDisabled('Use this id'), buttonDisabled('Cancel')], [A, true, true, true])
+      typeId(B); button('Use this id').props.onClick(); render(); await settle()
+      assert.deepEqual(writes(h), [['PATCH', path, { discordChannel: A }]])
+      if (works) await reply(h, path, { project: local(1) }); else await fail(h, path, lost)
+      assert.deepEqual([input().props.value, pageText().includes(CHANGED), pageText().includes(SENDING), buttonDisabled('Use this id')], [B, works, false, false])
+      if (!works) assert.equal(textOf(findAll('div', n => n.props.role === 'alert').at(-1)), 'It broke.')
+      await serve(h, 3); await click('Refresh'); await serve(h, 3, [], away); assert.equal(val('ifp-answer-widgets-channel'), B)
+    }
+    const sameId = await editing(A); await click('Use this id'); await channelBack(sameId)
+    await reply(sameId, path, { project: local(1) }); await serve(sameId); assert.ok(hasButton('Edit channel') && pageText().includes(CHANGED))
+
+    // The question on a remove, with its check box.
+    const box = () => findAll('input', n => n.props.type === 'checkbox')[0]
+    const r = await open(); await click('Remove'); box().props.onChange({ target: { checked: true } }); render()
+    await awayAndBack(r, away); assert.ok(box().props.checked, 'the choice is a part of the draft')
+    await click('Confirm remove'); await awayAndBack(r, away)
+    assert.deepEqual([box().props.checked, buttonDisabled('Confirm remove'), pageText().includes(SENDING)], [true, true, true])
+    button('Confirm remove').props.onClick(); render(); await settle()
+    assert.deepEqual(writes(r), [['DELETE', path + '?archive_board=true', null]])
+    await fail(r, path + '?archive_board=true', lost); assert.ok(pageText().includes('It broke.') && !buttonDisabled('Confirm remove'))
+
+    // The comment on a spec. Its view opens again with the row, and reads the comment that an older view sent.
+    const spec = '/projects/alpha/spec', id = 'ifp-spec-text', SAVING = 'Saving the comment…'
+    const alpha = { ...w('alpha', 'acme'), state: { exists: true, configured: true, spec: true, openCards: null }, cards: { todo: 1 } }
+    const withSpec = { ...alone([alpha, remote]), [spec]: SPEC, [spec + '/page?path=spec.html']: { path: 'spec.html', html: '<p>x</p>', warnings: [] } }
+    const commenting = async () => {
+      const h = await open([], withSpec); await click('Spec'); await serve(h, 1, [], withSpec); await type(id, 'Text A')
+      return h
+    }
+    for (const next of ['Text B', 'Text A']) {
+      const h = await commenting(); await click('Add comment'); await awayAndBack(h, alone([remote]), withSpec)
+      assert.deepEqual([val(id), pageText().includes(SAVING), buttonDisabled('Add comment')], ['Text A', true, true])
+      await type(id, next); button('Add comment').props.onClick(); render(); await settle()
+      assert.deepEqual(writes(h).map(c => c.slice(0, 2)), [['POST', spec + '/comments']])
+      const added = { ...SPEC.comments[0], id: 'c-new', page: SPEC.pages[0].id, body: 'Sent as A' }
+      await reply(h, spec + '/comments', { comment: added, open: 1 }); await serve(h, 1, [], { ...withSpec, [spec]: { ...SPEC, comments: [added] } })
+      assert.deepEqual([val(id), pageText().includes('Sent as A'), pageText().includes(SAVING)], [next === 'Text A' ? '' : next, true, false])
+    }
+    {
+      // `Close` during the request hides the view. After a failure the text and the reason are there again.
+      const h = await commenting(); await click('Add comment'); await click('Close'); await fail(h, spec + '/comments', lost)
+      await click('Spec'); await serve(h, 1, [], withSpec); assert.equal(val(id), 'Text A'); assert.ok(pageText().includes('It broke.'))
+    }
+
+    // Another project gets the slug while a form is open. Its row shows nothing of the form, and nothing is sent to it.
+    const swapped = alone([{ ...local(1), key: 'another' }, { ...remote, key: 'another' }])
+    const swap = async h => { await click('Refresh'); await serve(h, 2, [], swapped) }
+    const alones = title => findAll('div', n => n.kids.length > 1 && textOf(n.kids[0]) === title).map(n => flat(textOf(n)))
+    const c = await editing(A), use = button('Use this id').props.onClick, make = button('Create channel "widgets"').props.onClick
+    await swap(c); assert.deepEqual(alones('Channel of widgets'), [`Channel of widgets ${ANOTHER} Channel id Close`])
+    assert.deepEqual([val('ifp-answer-widgets-channel'), !!input(), hasButton('Edit channel')], [A, false, true])
+    use(); make(); await settle(); assert.deepEqual(writes(c), [], 'a click from before sends nothing')
+    await serve(c, 2, [], swapped); await click('Edit channel'); await fail(c, NAMES, lost); assert.equal(input().props.value, '', 'the form of the new project is empty')
+    await click('Cancel'); await click('Close'); assert.deepEqual(alones('Channel of widgets'), [])
+
+    const q = await open(); await click('Remove'); const confirm = button('Confirm remove').props.onClick
+    await swap(q); assert.deepEqual([alones('Remove widgets'), hasButton('Confirm remove'), hasButton('Remove')], [[`Remove widgets ${ANOTHER} Close`], false, true])
+    confirm(); await settle(); assert.deepEqual(writes(q), [])
+
+    // The slug goes to another project between the two requests of a new channel.
+    const n = await editing(); await click('Create channel "widgets"'); await click('Refresh'); await serve(n, 2, [NAMES], swapped)
+    n.calls.find(x => !x.done && x.options.method === 'POST').resolve({ channel: { id: B } }); await settle(); await serve(n, 2, [], swapped)
+    assert.deepEqual(writes(n), [['POST', NAMES, { name: 'widgets', client: 'acme' }]])
+    assert.deepEqual(alones('Channel of widgets'), [`Channel of widgets ${ANOTHER} Close`])
+
+    // An answer and a comment belong to one project in the same way.
+    const a = await answering('Text A'); await swap(a)
+    assert.deepEqual([val(field), byId(field).props.readOnly, hasButton('Send answer'), pageText().includes(GONE)], ['Text A', true, false, true])
+    const s = await commenting(); await click('Refresh'); await serve(s, 2, [], { ...withSpec, ...alone([{ ...alpha, key: 'another' }, remote]) })
+    assert.equal(val(id), ''); assert.deepEqual(alones('Comment on the spec of alpha'), [`Comment on the spec of alpha ${ANOTHER} Comment Close`])
+    assert.equal(val('ifp-answer-alpha-spec'), 'Text A')
+  }
+
+  // ---- a write never uses a kept answer ----
+  {
+    const h = await answering()
+    await click('Refresh'); const [old] = h.calls.filter(c => !c.done && c.path === BOARD)
+    await click('Send answer')
+    const sent = h.calls.filter(c => c.options.method === 'POST').map(c => [c.path, c.options.body])
+    assert.deepEqual(sent, [[show + '/answer', { text: 'My answer' }]], 'the backend asks the machine, and the page decides nothing')
+    let from = h.calls.length
+    await reply(h, show + '/answer', { card: 't_1' }); assert.deepEqual(since(h, from), [BOARD], 'the board is read again')
+    old.resolve(answerOf(BOARD, 7, {})); await settle()
+    assert.ok(!pageText().includes(card.title) && !pageText().includes('blocked 7'), 'the read from before the write counts nowhere')
+    await serve(h, 4, [], board([])); assert.ok(pageText().includes('Answer sent to lab.') && !pageText().includes(GONE))
+    // The kept board still shows a card that is done. The machine refuses the answer.
+    const late = await answering()
+    await click('Send answer'); await fail(late, show + '/answer', new Error('409: {"detail":"projects.py: card t_1 is done; it waits for no answer"}'))
+    assert.ok(pageText().includes('card t_1 is done; it waits for no answer') && val(field) === 'My answer')
+    await serve(late, 4, [], board([])); assert.ok(pageText().includes(GONE) && val(field) === 'My answer')
+  }
+  {
+    // The owner: a fresh answer says that lab has the project. The page asks lab once more, and its new answer decides.
+    const says = owned => ({ [OWNS]: { machine: 'lab', ok: true, projects: [{ slug: 'widgets', owned, key: 'key-widgets' }], error: null }, ...alone([local(1)]) })
+    const h = await open([], says(true)); await click('It runs on lab')
+    const from = h.calls.length; await click('Confirm')
+    assert.deepEqual(h.calls.slice(from).map(c => [c.options.method, c.path]), [['GET', OWNS]])
+    await serve(h, 1, [], says(false))
+    assert.ok(pageText().includes('lab does not count as owner now, so nothing changed here.'))
+    assert.ok(h.calls.every(c => c.options.method === 'GET'))
+  }
+
+  // ---- where the answers are ----
+  {
+    const h = await open()
+    const { connectionId, gatewayProfile, gateway } = sdk.host.state
+    const has1 = () => [pageText().includes('todo 1'), pageText().includes('#room-1'), pageText().includes('blocked 1'), pageText().includes('loading…')]
+    const from = h.calls.length
+    remount(h); await settle()
+    assert.deepEqual(has1(), [true, true, true, false], 'the page opens again')
+    assert.deepEqual(since(h, from), [OWNS, ...MOVES].sort(), 'the moves and the owners are no kept answers')
+    await serve(h); assert.equal(h.ctx.storage.get('closedMoves', null), null)
+    // A lost connection has no name for a moment. That is no other host.
+    gateway.set('closed'); connectionId.set(null); render(); await settle(); assert.deepEqual(has1(), [true, true, true, false])
+    connectionId.set('local'); gateway.set('open'); render(); await settle(); assert.deepEqual(has1(), [true, true, true, false])
+    for (const [atom, other, name] of [[connectionId, 'server', 'local'], [gatewayProfile, 'boss', 'default']]) {
+      atom.set(other); render(); await settle()
+      assert.ok(!pageText().includes('todo 1') && !pageText().includes('#room-1')); assert.equal(head(), 'loading… Machines: loading… Channel names: loading…')
+      const late = h.calls.filter(c => !c.done && c.path === LIST).at(-1)
+      atom.set(name); render(); await settle()
+      assert.ok(!pageText().includes('todo 1'), 'the first one starts with none again')
+      late.resolve(answerOf(LIST, 9, {})); await settle(); assert.ok(!pageText().includes('todo 9'), 'an answer of the other host counts nowhere')
+      await serve(h); assert.deepEqual(has1(), [true, true, true, false])
+    }
+  }
+  Date.now = clock
 }
 
 out.hostTouched = [...globalThis.__hostTouched].sort()
