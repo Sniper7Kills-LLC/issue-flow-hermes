@@ -47,6 +47,8 @@ refused command.
    When they differ, create nothing, and say so in the result.
 6. **Put a question on its issue** with `status:needs-feedback`, and go on with the other issues. A
    session of a card cannot park a second card, because `kanban_create` always needs an assignee.
+   Put an operator step into a comment on its issue and into the result. The issue keeps the label
+   that SKILL.md gives it.
 7. **Park each card that drives a browser: a verifier card and an explorer card.** Only one browser
    card may run, and Hermes refuses the list that shows it. Give the exact `cards.py verify` or
    `cards.py review-card` command and the text of the brief to the operator, in a comment on the
@@ -116,7 +118,7 @@ and the key `if-fix:<n>:<slug>`. Its comment is `fix worker launched: <card id>`
    with `--second` for the second check. It prints the verdict and removes the tree of the checker.
 
 The same key gives the old card back, and Hermes drops the new brief without a word. To check the same
-commit again, put `:2` at the end of the key.
+commit again, put `:2` at the end of the key. For each later check of that commit, use the next number.
 
 ## Send a worker back
 
@@ -157,8 +159,14 @@ The old card stays in `review` or `blocked`. Name it in the result.
 ## Make an auditor card or a scribe card
 
 An auditor card and a scribe card drive no browser. So a card makes them: an auditor card for a
-promotion and for a project review, a scribe card for a project review. The checkout and the brief
-are the ones of SKILL.md, *Promotion to live*, or of the `project-review` skill.
+promotion and for a project review, a scribe card for a project review. A card also makes the auditor
+card for [the audit of the parts](batching.md#the-audit-of-the-parts) of a batch.
+
+For the checkout and the brief, read one of these texts:
+
+- For the audit of the parts, read that section.
+- For a promotion, read SKILL.md, *Promotion to live*.
+- For a project review, read the `project-review` skill.
 
 **Make a scribe card when the results that it reads are there.** These are the results of the
 explorer cards. After a later exploration, and for a re-run of the `project-review` skill, make a new
@@ -225,10 +233,12 @@ second block of the same kind, Hermes moves the card to `triage`, and an unblock
 
 After the merge of a member, these steps are yours:
 
-1. Read the pull request. Go on only when it is merged at the tested head.
+1. Read the pull request. Go on only when it is merged at the tested head. When this merge makes
+   the text of another member untrue, send that member back (SKILL.md Stage C1 step 4).
 2. Run `worktree.py remove --project . --task worker_<n> --merged`. It also deletes the local branch.
 3. Delete the remote branch with `git push <remote> --delete issue/<n>-<slug>`.
-4. Run `forge.py status-set <n> status:batched`, and do the bookkeeping of SKILL.md Stage C1.
+4. Run `forge.py status-set <n> status:batched`. Then do SKILL.md Stage C1 step 4b. After it, do the
+   bookkeeping of step 6.
 5. Name each worker card of the issue in the result. The operator completes it outside a card with
    `cards.py finish --issue <n> --card <card id>`. `cards.py merge` refuses such a card, because it
    has no branch.
