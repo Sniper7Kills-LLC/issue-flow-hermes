@@ -818,7 +818,7 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   await type('ifp-spec-text', '   '); s.blankDisabled = buttonDisabled('Add comment')
   const n = h.calls.length
   await type('ifp-spec-section', 'a-flows'); await type('ifp-spec-text', '  Explain the flows.\nTwo lines.  ')
-  await click('Add comment'); s.post = summary(h, n); s.busy = { add: buttonDisabled('Add comment'), text: byId('ifp-spec-text').props.disabled, section: byId('ifp-spec-section').props.disabled, saving: pageText().includes('Saving the comment…') }
+  await click('Add comment'); s.post = summary(h, n); s.busy = { add: buttonDisabled('Add comment'), text: !!byId('ifp-spec-text').props.disabled, section: byId('ifp-spec-section').props.disabled, saving: pageText().includes('Saving the comment…') }
   await fail(h, showPath + '/comments', new Error('409: {"detail":"projects.py: review-comments.md is not UTF-8 text; it is not rewritten"}'))
   s.error = pageText(); s.textKept = val('ifp-spec-text'); s.enabledAgain = !buttonDisabled('Add comment')
   await click('Add comment'); s.again = summary(h, n + 1)
@@ -4300,6 +4300,137 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await click('Refresh'); await serve(h, 3, [LIST], swapped); await fail(h, LIST, lost)
     await serve(h, 3, [], { [QUICK]: { projects: [{ ...local(0), cards: undefined, key: 'a third one' }, remote] } })
     assert.ok(pageText().includes('unavailable') && !pageText().includes('todo 1'), 'the counts are of the old project')
+  }
+
+  // ---- one rule for each open form: the draft is outside of the row, and it belongs to one project ----
+  {
+    const SENDING = 'Sending…', SENT = 'Answer sent to lab.', ANOTHER = 'This is another project now, so nothing changed here.'
+    const writes = h => h.calls.filter(c => c.options.method !== 'GET').map(c => [c.options.method, c.path, c.options.body ?? null])
+    // `Refresh` takes the row away and brings it back, while the request that began before still runs.
+    const awayAndBack = async (h, away, back = {}) => {
+      await click('Refresh'); await serve(h, 2, [], away); const between = pageText()
+      await click('Refresh'); await serve(h, 3, [], back)
+      return between
+    }
+
+    // An answer. The card goes away, or its whole project does.
+    const shown = () => [val(field), pageText().includes(SENDING), buttonDisabled('Send answer')]
+    for (const [note, away] of [['the card', board([])], ['the project', alone([local(2)])]]) {
+      for (const works of [true, false]) {
+        const h = await answering('Text A'); await click('Send answer')
+        assert.deepEqual(shown(), ['Text A', true, true], note)
+        const between = await awayAndBack(h, away)
+        assert.ok(!between.includes(card.title) && !between.includes(GONE), note + ' is away')
+        assert.deepEqual(shown(), ['Text A', true, true], note + ' is back with its draft and its state')
+        assert.ok(!byId(field).props.disabled); await type(field, 'Text B')
+        button('Send answer').props.onClick(); render(); await settle()
+        assert.deepEqual(writes(h), [['POST', show + '/answer', { text: 'Text A' }]], 'no second send while the first one runs')
+        if (works) {
+          await reply(h, show + '/answer', { card: 't_1' }); await serve(h, 4, [], board([]))
+          assert.deepEqual([val(field), byId(field).props.readOnly, pageText().includes(SENT), pageText().includes(GONE), pageText().includes(SENDING)],
+            ['Text B', true, true, true, false], note + ': the end of A leaves B')
+        } else {
+          await fail(h, show + '/answer', lost); await serve(h, 4)
+          assert.deepEqual([...shown(), pageText().includes('It broke.'), pageText().includes(SENT)], ['Text B', false, false, true, false], note)
+          await click('Send answer'); assert.deepEqual(writes(h)[1], ['POST', show + '/answer', { text: 'Text B' }])
+        }
+      }
+      // The same text: it goes away. The row says that it was sent, also when it was away at that moment.
+      const same = await answering('Text A'); await click('Send answer'); await click('Refresh'); await serve(same, 2, [], away)
+      await click('Refresh'); await reply(same, show + '/answer', { card: 't_1' }); await serve(same, 4, [], board([]))
+      assert.deepEqual([has(field), pageText().includes(SENT), pageText().includes(GONE)], [false, true, false], note)
+      await click('Refresh'); await serve(same, 4, [], board([])); assert.ok(!pageText().includes(SENT))
+    }
+    const emptied = await answering('Text A'); await click('Send answer'); await type(field, '')
+    await reply(emptied, show + '/answer', { card: 't_1' }); await serve(emptied, 4, [], board([])); assert.ok(!pageText().includes(GONE))
+
+    // The channel.
+    const path = '/projects/widgets', A = '700000000000000007', B = '700000000000000008', away = alone([remote])
+    const CHANGED = 'Channel changed. A new or removed Discord route applies after the gateway is restarted.'
+    const input = () => findAll('input', n => n.props.placeholder === 'channel id')[0]
+    const typeId = text => { input().props.onChange({ target: { value: text } }); render() }
+    const editing = async text => {
+      const h = await open(); await click('Edit channel'); await fail(h, NAMES, lost); await serve(h); if (text) typeId(text)
+      return h
+    }
+    // The form reads the channels when it comes back. That read fails, so the typed id is shown.
+    const channelBack = async h => {
+      await click('Refresh'); await serve(h, 2, [], away); assert.ok(!pageText().includes('Channel of widgets'))
+      await click('Refresh'); await serve(h, 3, [NAMES]); while (pending(h, NAMES)) await fail(h, NAMES, lost)
+    }
+    for (const works of [true, false]) {
+      const h = await editing(A); await click('Use this id'); await channelBack(h)
+      assert.deepEqual([input().props.value, pageText().includes(SENDING), buttonDisabled('Use this id'), buttonDisabled('Cancel')], [A, true, true, true])
+      typeId(B); button('Use this id').props.onClick(); render(); await settle()
+      assert.deepEqual(writes(h), [['PATCH', path, { discordChannel: A }]])
+      if (works) await reply(h, path, { project: local(1) }); else await fail(h, path, lost)
+      assert.deepEqual([input().props.value, pageText().includes(CHANGED), pageText().includes(SENDING), buttonDisabled('Use this id')], [B, works, false, false])
+      if (!works) assert.equal(textOf(findAll('div', n => n.props.role === 'alert').at(-1)), 'It broke.')
+      await serve(h, 3); await click('Refresh'); await serve(h, 3, [], away); assert.equal(val('ifp-answer-widgets-channel'), B)
+    }
+    const sameId = await editing(A); await click('Use this id'); await channelBack(sameId)
+    await reply(sameId, path, { project: local(1) }); await serve(sameId); assert.ok(hasButton('Edit channel') && pageText().includes(CHANGED))
+
+    // The question on a remove, with its check box.
+    const box = () => findAll('input', n => n.props.type === 'checkbox')[0]
+    const r = await open(); await click('Remove'); box().props.onChange({ target: { checked: true } }); render()
+    await awayAndBack(r, away); assert.ok(box().props.checked, 'the choice is a part of the draft')
+    await click('Confirm remove'); await awayAndBack(r, away)
+    assert.deepEqual([box().props.checked, buttonDisabled('Confirm remove'), pageText().includes(SENDING)], [true, true, true])
+    button('Confirm remove').props.onClick(); render(); await settle()
+    assert.deepEqual(writes(r), [['DELETE', path + '?archive_board=true', null]])
+    await fail(r, path + '?archive_board=true', lost); assert.ok(pageText().includes('It broke.') && !buttonDisabled('Confirm remove'))
+
+    // The comment on a spec. Its view opens again with the row, and reads the comment that an older view sent.
+    const spec = '/projects/alpha/spec', id = 'ifp-spec-text', SAVING = 'Saving the comment…'
+    const alpha = { ...w('alpha', 'acme'), state: { exists: true, configured: true, spec: true, openCards: null }, cards: { todo: 1 } }
+    const withSpec = { ...alone([alpha, remote]), [spec]: SPEC, [spec + '/page?path=spec.html']: { path: 'spec.html', html: '<p>x</p>', warnings: [] } }
+    const commenting = async () => {
+      const h = await open([], withSpec); await click('Spec'); await serve(h, 1, [], withSpec); await type(id, 'Text A')
+      return h
+    }
+    for (const next of ['Text B', 'Text A']) {
+      const h = await commenting(); await click('Add comment'); await awayAndBack(h, alone([remote]), withSpec)
+      assert.deepEqual([val(id), pageText().includes(SAVING), buttonDisabled('Add comment')], ['Text A', true, true])
+      await type(id, next); button('Add comment').props.onClick(); render(); await settle()
+      assert.deepEqual(writes(h).map(c => c.slice(0, 2)), [['POST', spec + '/comments']])
+      const added = { ...SPEC.comments[0], id: 'c-new', page: SPEC.pages[0].id, body: 'Sent as A' }
+      await reply(h, spec + '/comments', { comment: added, open: 1 }); await serve(h, 1, [], { ...withSpec, [spec]: { ...SPEC, comments: [added] } })
+      assert.deepEqual([val(id), pageText().includes('Sent as A'), pageText().includes(SAVING)], [next === 'Text A' ? '' : next, true, false])
+    }
+    {
+      // `Close` during the request hides the view. After a failure the text and the reason are there again.
+      const h = await commenting(); await click('Add comment'); await click('Close'); await fail(h, spec + '/comments', lost)
+      await click('Spec'); await serve(h, 1, [], withSpec); assert.equal(val(id), 'Text A'); assert.ok(pageText().includes('It broke.'))
+    }
+
+    // Another project gets the slug while a form is open. Its row shows nothing of the form, and nothing is sent to it.
+    const swapped = alone([{ ...local(1), key: 'another' }, { ...remote, key: 'another' }])
+    const swap = async h => { await click('Refresh'); await serve(h, 2, [], swapped) }
+    const alones = title => findAll('div', n => n.kids.length > 1 && textOf(n.kids[0]) === title).map(n => flat(textOf(n)))
+    const c = await editing(A), use = button('Use this id').props.onClick, make = button('Create channel "widgets"').props.onClick
+    await swap(c); assert.deepEqual(alones('Channel of widgets'), [`Channel of widgets ${ANOTHER} Channel id Close`])
+    assert.deepEqual([val('ifp-answer-widgets-channel'), !!input(), hasButton('Edit channel')], [A, false, true])
+    use(); make(); await settle(); assert.deepEqual(writes(c), [], 'a click from before sends nothing')
+    await serve(c, 2, [], swapped); await click('Edit channel'); await fail(c, NAMES, lost); assert.equal(input().props.value, '', 'the form of the new project is empty')
+    await click('Cancel'); await click('Close'); assert.deepEqual(alones('Channel of widgets'), [])
+
+    const q = await open(); await click('Remove'); const confirm = button('Confirm remove').props.onClick
+    await swap(q); assert.deepEqual([alones('Remove widgets'), hasButton('Confirm remove'), hasButton('Remove')], [[`Remove widgets ${ANOTHER} Close`], false, true])
+    confirm(); await settle(); assert.deepEqual(writes(q), [])
+
+    // The slug goes to another project between the two requests of a new channel.
+    const n = await editing(); await click('Create channel "widgets"'); await click('Refresh'); await serve(n, 2, [NAMES], swapped)
+    n.calls.find(x => !x.done && x.options.method === 'POST').resolve({ channel: { id: B } }); await settle(); await serve(n, 2, [], swapped)
+    assert.deepEqual(writes(n), [['POST', NAMES, { name: 'widgets', client: 'acme' }]])
+    assert.deepEqual(alones('Channel of widgets'), [`Channel of widgets ${ANOTHER} Close`])
+
+    // An answer and a comment belong to one project in the same way.
+    const a = await answering('Text A'); await swap(a)
+    assert.deepEqual([val(field), byId(field).props.readOnly, hasButton('Send answer'), pageText().includes(GONE)], ['Text A', true, false, true])
+    const s = await commenting(); await click('Refresh'); await serve(s, 2, [], { ...withSpec, ...alone([{ ...alpha, key: 'another' }, remote]) })
+    assert.equal(val(id), ''); assert.deepEqual(alones('Comment on the spec of alpha'), [`Comment on the spec of alpha ${ANOTHER} Comment Close`])
+    assert.equal(val('ifp-answer-alpha-spec'), 'Text A')
   }
 
   // ---- a write never uses a kept answer ----

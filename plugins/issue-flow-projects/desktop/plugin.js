@@ -1686,43 +1686,34 @@ function IdeasList({ ideas, error, loading, clients, settings, formOpen, notice,
 
 // ---- one project -----------------------------------------------------------------------------
 
-// `text`: what the operator typed or chose before, when the project was away for a time. `onKeep` keeps the text, and whether a
-// request is on its way, outside this form: the project can get another owner (contract 12.99).
-function ChannelEditor({ project, api, text, onKeep, onDone, onCancel }) {
+// `draft`: the open form in `useDrafts`. Its `text` is the id that the operator typed or chose, or undefined before that.
+// `onSend(request)` sends it, and gives true when the request ended well.
+function ChannelEditor({ project, api, draft, onKeep, onSend, isAnother, onCancel }) {
   const { call } = api
   const [channels, setChannels] = useState({ state: 'loading', data: null, error: '' })
-  const [pick, setPick] = useState(text || project.discordChannel || '')
-  const [typed, setTyped] = useState(text || '')
-  const [busy, setSending] = useState(false)
-  const [error, setError] = useState('')
-  const setBusy = sending => { setSending(sending); onKeep({ sending }) }
+  const { text, sending: busy, error } = draft
+  const typed = text ?? '', pick = text ?? project.discordChannel ?? ''
   useEffect(() => {
     call('GET', '/discord/channels', undefined, LOOKUP_MS).then(
       data => setChannels({ state: 'done', data, error: '' }),
       err => setChannels({ state: 'failed', data: null, error: messageOf(err, LOOKUP_MS) })
     )
   }, [])
-  const failed = ms => err => {
-    setBusy(false)
-    setError(messageOf(err, ms))
-  }
   const names = () => api.sources.changed('channels')
+  const bind = channel => call('PATCH', '/projects/' + encodeURIComponent(project.slug), { discordChannel: channel }, SLOW_MS)
   function save(value) {
     if (value && !CHANNEL.test(value)) {
-      setError('Discord channel id: 17 to 20 digits.')
+      onKeep({ error: 'Discord channel id: 17 to 20 digits.' })
       return
     }
-    setBusy(true)
-    setError('')
-    call('PATCH', '/projects/' + encodeURIComponent(project.slug), { discordChannel: value || null }, SLOW_MS).then(() => { setBusy(false); names(); onDone() }, failed(SLOW_MS))
+    onSend(() => bind(value || null)).then(done => { if (done) names() })
   }
   function createNew() {
-    setBusy(true)
-    setError('')
-    call('POST', '/discord/channels', { name: project.slug, client: project.client }, LOOKUP_MS)
-      .then(made => call('PATCH', '/projects/' + encodeURIComponent(project.slug), { discordChannel: made.channel.id }, SLOW_MS))
-      .then(() => { setBusy(false); onDone() }, failed(SLOW_MS))
-      .then(names) // also after a failure: the channel can be there already
+    onSend(async () => {
+      const made = await call('POST', '/discord/channels', { name: project.slug, client: project.client }, LOOKUP_MS)
+      if (isAnother()) throw new Error(ANOTHER_PROJECT) // the slug went to another project during the first request
+      return bind(made.channel.id)
+    }).then(names) // also after a failure: the channel can be there already
   }
   const options = [{ value: '', label: 'Choose a channel…' }]
   if (channels.data) {
@@ -1740,18 +1731,19 @@ function ChannelEditor({ project, api, text, onKeep, onDone, onCancel }) {
     channels.state === 'failed' ? h(ErrorBox, { text: 'Discord channels: ' + channels.error }) : null,
     channels.state === 'done'
       ? div(S.row,
-          h('select', { style: S.input, value: listed ? pick : '', disabled: busy, onChange: e => { setPick(e.target.value); onKeep({ text: e.target.value }) } }, ...options.map(o => h('option', { key: o.value, value: o.value, disabled: !!o.disabled }, o.label))),
+          h('select', { style: S.input, value: listed ? pick : '', onChange: e => onKeep({ text: e.target.value }) }, ...options.map(o => h('option', { key: o.value, value: o.value, disabled: !!o.disabled }, o.label))),
           btn('Use this channel', () => save(pick), busy || !pick || !listed || pick === project.discordChannel))
       : null,
     channels.state === 'failed'
       ? div(S.row,
-          h('input', { style: S.input, value: typed, placeholder: 'channel id', disabled: busy, onChange: e => { setTyped(e.target.value); onKeep({ text: e.target.value }) } }),
+          h('input', { style: S.input, value: typed, placeholder: 'channel id', onChange: e => onKeep({ text: e.target.value }) }),
           btn('Use this id', () => save(typed.trim()), busy || !typed.trim()))
       : null,
     div(S.row,
       sbtn('Create channel "' + project.slug + '"', createNew, busy || channels.state === 'loading'),
       project.discordChannel ? dbtn('Unbind the channel', () => save(''), busy) : null,
-      sbtn('Cancel', onCancel, busy)),
+      sbtn('Cancel', onCancel, busy),
+      busy ? span(S.quiet, 'Sending…') : null),
     h(ErrorBox, { text: error })
   )
 }
@@ -1826,7 +1818,8 @@ const KIND_TITLES = { index: 'Index', feature: 'Features', page: 'Pages', mockup
 // The page list, the rendered page in the frame, the comments of that page, and the text to give the PM.
 // The frame gets the page as a data: URL. A link inside the page posts {type: 'ifp-spec-nav', path} to its parent;
 // only a message whose source is this frame's window, with that type and a path that is in the page list, navigates.
-function SpecView({ project, idea, api, pmProfile, session, typed, onTyped, onReloadSession, onClose }) {
+// `drafts`: the open forms of the page. An idea has none of its forms there, so its comment lives as long as this view.
+function SpecView({ project, idea, api, pmProfile, session, drafts, onReloadSession, onClose }) {
   const { call } = api
   const readOnly = !idea && project.owner && project.owner !== 'local'
   // An idea's plan is the same package in its planning folder (contract 12.12): the same view over the idea routes.
@@ -1835,13 +1828,12 @@ function SpecView({ project, idea, api, pmProfile, session, typed, onTyped, onRe
   const [show, setShow] = useState({ state: 'loading', data: null, error: '' })
   const [doc, setDoc] = useState({ state: 'idle', path: '', url: '', warnings: [], error: '', note: '' })
   const [sel, setSel] = useState('') // the page of the list that is chosen: the frame shows it when it is rendered
-  const [form, setForm] = useState({ section: '', text: typed || '' })
-  // `onTyped` keeps the comment outside this view, so it is still there when the project gets another owner (contract 12.99).
-  const setText = text => {
-    if (onTyped) onTyped(text)
-    setForm(old => ({ ...old, text }))
-  }
-  const [busy, setBusy] = useState('') // '' | 'comment' | 'remove:<id>'
+  const [section, setSection] = useState('')
+  const own = useDrafts()
+  const kept = drafts || own, form = formOf(project, 'spec')
+  const typed = kept.get(form) || {}
+  const comment = typed.text || '', saving = !!typed.sending
+  const [busy, setBusy] = useState('') // '' | 'remove:<id>'
   const [error, setError] = useState('')
   const [copyNote, setCopyNote] = useState('')
   const [copying, setCopying] = useState(false)
@@ -1942,44 +1934,43 @@ function SpecView({ project, idea, api, pmProfile, session, typed, onTyped, onRe
       stop()
     }
   }, [])
+  // An older view of this spec sent the comment. Only a new read shows it here.
+  const waits = useRef(false)
+  useEffect(() => {
+    if (saving) waits.current = !asking.current.comment
+    else if (waits.current) {
+      waits.current = false
+      loadShow()
+    }
+  }, [saving])
 
-  const problem = commentProblem(form.text)
+  const problem = commentProblem(comment)
   const sections = current ? current.sections || [] : []
   const mine = current && current.id ? comments.filter(c => c.page === current.id) : []
   const others = comments.length - mine.length
 
-  function addComment() {
-    if (asking.current.comment || !current || !current.id || !form.text.trim() || problem) return
+  async function addComment() {
+    if (asking.current.comment || !current || !current.id || !comment.trim() || problem) return
     asking.current.comment = true
-    setBusy('comment')
     setError('')
-    const body = { page: current.id, text: form.text.trim() }
-    if (form.section) body.section = form.section
-    ;(idea
-      ? call('POST', '/ideas/' + encodeURIComponent(slug) + '/spec/comments', body, LOOKUP_MS)
-      : call('POST', '/projects/' + encodeURIComponent(slug) + '/spec/comments', body, LOOKUP_MS)
-    ).then(
-      result => {
-        asking.current.comment = false
-        setText('') // also when the view is gone: the comment is in the file
-        if (!alive.current) return
-        setBusy('')
-        setShow(old => ({ ...old, data: { ...old.data, comments: [...old.data.comments, result.comment], open: result.open } }))
-      },
-      err => {
-        asking.current.comment = false
-        if (!alive.current) return
-        setBusy('')
-        setError(messageOf(err, LOOKUP_MS))
-      }
-    )
+    const body = { page: current.id, text: comment.trim() }
+    if (section) body.section = section
+    let result
+    const done = await kept.send(form, LOOKUP_MS, async () => {
+      result = await (idea
+        ? call('POST', '/ideas/' + encodeURIComponent(slug) + '/spec/comments', body, LOOKUP_MS)
+        : call('POST', '/projects/' + encodeURIComponent(slug) + '/spec/comments', body, LOOKUP_MS))
+    })
+    asking.current.comment = false
+    if (done && alive.current) setShow(old => ({ ...old, data: { ...old.data, comments: [...old.data.comments, result.comment], open: result.open } }))
   }
 
   function removeComment(id) {
-    if (asking.current.comment) return
+    if (asking.current.comment || saving) return
     asking.current.comment = true
     setBusy('remove:' + id)
     setError('')
+    if (typed.error) kept.keep(form, { error: '' })
     ;(idea
       ? call('DELETE', '/ideas/' + encodeURIComponent(slug) + '/spec/comments/' + encodeURIComponent(id), undefined, LOOKUP_MS)
       : call('DELETE', '/projects/' + encodeURIComponent(slug) + '/spec/comments/' + encodeURIComponent(id), undefined, LOOKUP_MS)
@@ -2020,7 +2011,7 @@ function SpecView({ project, idea, api, pmProfile, session, typed, onTyped, onRe
   const command = 'cd ' + project.path + ' && hermes -p ' + profile
   const text = fallback ? draft : data && handOff(data.open)
   const loadingShow = show.state === 'loading'
-  const working = busy !== ''
+  const working = busy !== '' || saving
   const where = idea
     ? 'Give it to the lead in the planning room: Bots > ' + (project.roomName || project.room || slug) + '.'
     : project.discordChannel
@@ -2095,18 +2086,18 @@ function SpecView({ project, idea, api, pmProfile, session, typed, onTyped, onRe
           !readOnly && current && current.id
             ? div(
                 S.fields,
-                h(Choice, { id: 'ifp-spec-section', label: 'Section', value: form.section, onChange: v => setForm(old => ({ ...old, section: v })), options: sectionOptions, disabled: working }),
+                h(Choice, { id: 'ifp-spec-section', label: 'Section', value: section, onChange: setSection, options: sectionOptions, disabled: working }),
                 div(
                   { ...S.field, flex: '1 1 320px' },
                   h('label', { htmlFor: 'ifp-spec-text' }, 'Comment'),
-                  h('textarea', { id: 'ifp-spec-text', style: { ...S.input, width: '100%', minHeight: '72px' }, value: form.text, disabled: working, onChange: e => setText(e.target.value) }),
+                  h('textarea', { id: 'ifp-spec-text', style: { ...S.input, width: '100%', minHeight: '72px' }, value: comment, onChange: e => kept.keep(form, { text: e.target.value }) }),
                   problem ? span(S.problem, problem) : span(S.quiet, 'Written to docs/specs/review-comments.md; the ' + (idea ? 'lead' : 'PM') + ' reads it on the next round.')
                 )
               )
             : null,
-          !readOnly && current && current.id ? div(S.row, btn('Add comment', addComment, working || !form.text.trim() || !!problem)) : null,
-          busy === 'comment' ? span(S.quiet, 'Saving the comment…') : null,
-          h(ErrorBox, { text: error })
+          !readOnly && current && current.id ? div(S.row, btn('Add comment', addComment, working || !comment.trim() || !!problem)) : null,
+          saving ? span(S.quiet, 'Saving the comment…') : null,
+          h(ErrorBox, { text: error || typed.error })
         )
       : null,
     readOnly ? h(ErrorBox, { text: data && data.commentsError }) : data && data.exists
@@ -2312,7 +2303,7 @@ function ownerIn(answer, slug, key) {
   return row.key === key && row.owned
 }
 
-// One value for each project, or for each open text (`draftKey`). `get` also gives a request that began earlier the newest value.
+// One value for each project, or for each open form (`draftKey`). `get` also gives a request that began earlier the newest value.
 // Each lookup by slug is a Map: a plain object already has a member `constructor`, and that is a valid slug.
 function useBySlug() {
   const [, draw] = useState(null)
@@ -2719,28 +2710,25 @@ function ProjectRow({ project, loading, channelNames, api, pmProfile, fresh, onC
   const moving = !!view.report && view.report.kind === 'running'
   // Hidden, not taken away: a move of another window must not remove what the operator typed.
   const unlessMoving = moving ? { display: 'none' } : null
-  const gone = goneDrafts(drafts, project.slug, 'local')
-  const comment = formOf(project.slug, 'spec')
-  const onTyped = text => { if (text) drafts.set(draftKey(comment), { ...comment, text }); else drafts.drop(draftKey(comment)) }
+  const gone = goneDrafts(drafts, project)
   const { call } = api
   const p = project
   const forge = p.forge || {}
-  // '', 'channel' or 'remove'. An open form is one of `drafts`, so it is still there when the project gets another owner.
-  const mode = ['channel', 'remove'].find(kind => drafts.get(draftKey(formOf(p.slug, kind)))) || ''
-  const keep = (kind, change) => {
-    const form = formOf(p.slug, kind), key = draftKey(form)
-    drafts.set(key, { ...form, ...drafts.get(key), ...change })
-  }
+  const spec = formOf(p, 'spec'), place = placeOf(p)
+  // '', 'channel' or 'remove'. An open form is one of `drafts`, so it is still there when the row comes back.
+  const mode = ['channel', 'remove'].find(kind => drafts.get(formOf(p, kind))) || ''
+  const draft = mode ? drafts.get(formOf(p, mode)) : {}
+  const keep = change => drafts.keep(formOf(p, mode), change)
   function setMode(next) {
-    for (const kind of ['channel', 'remove']) drafts.drop(draftKey(formOf(p.slug, kind)))
-    if (next) keep(next)
+    setError('')
+    for (const kind of ['channel', 'remove']) drafts.close(formOf(p, kind))
+    if (next) drafts.keep(formOf(p, next), {})
   }
-  const [archive, setArchive] = useState(false)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [usage, setUsage] = useState(null)
-  const [specOpen, setSpecOpen] = useState(false)
-  const [note, setNote] = useState('')
+  const [specOpen, setSpecOpen] = useState(() => !!drafts.get(spec))
+  const note = drafts.notes.get(place)
   const [pm, setPm] = useState(undefined) // undefined while the request runs, null without a conversation
   const alive = useRef(true)
   const pmAsk = useRef(0)
@@ -2771,48 +2759,44 @@ function ProjectRow({ project, loading, channelNames, api, pmProfile, fresh, onC
   }, [p.slug, p.discordChannel, wantsPm])
   const session = wantsPm ? pm : null
 
-  function done(message) {
-    setBusy('')
-    setMode('')
+  // `message`: what the row says when the request ended well. The result is true then.
+  async function send(kind, message, request) {
+    const done = await drafts.send(formOf(p, kind), SLOW_MS, request)
+    if (!done) return false
     setError('')
-    setNote(message || '')
+    drafts.notes.set(place, message)
     onChanged()
+    return true
   }
-  const failed = ms => err => {
-    setBusy('')
-    setError(messageOf(err, ms))
-  }
-  function remove() {
-    setBusy('remove')
-    setError('')
-    keep('remove', { sending: true })
-    call('DELETE', '/projects/' + encodeURIComponent(p.slug) + (archive ? '?archive_board=true' : ''), undefined, SLOW_MS).then(() => done(''), err => {
-      keep('remove', { sending: false })
-      failed(SLOW_MS)(err)
-    })
-  }
+  const remove = () => send('remove', '', () =>
+    call('DELETE', '/projects/' + encodeURIComponent(p.slug) + (draft.archive ? '?archive_board=true' : ''), undefined, SLOW_MS))
   function showUsage() {
     setBusy('usage')
     setError('')
     call('GET', '/projects/' + encodeURIComponent(p.slug) + '/usage', undefined, SLOW_MS).then(report => {
       setBusy('')
       setUsage(report)
-    }, failed(SLOW_MS))
+    }, err => {
+      setBusy('')
+      setError(messageOf(err, SLOW_MS))
+    })
   }
 
-  const working = busy !== ''
+  const working = busy !== '' || !!draft.sending
   let actions
   if (mode === 'channel') {
-    actions = h(ChannelEditor, { project: p, api, text: drafts.get(draftKey(formOf(p.slug, 'channel'))).text, onKeep: change => keep('channel', change),
-      onDone: () => done('Channel changed. A new or removed Discord route applies after the gateway is restarted.'), onCancel: () => setMode('') })
+    actions = h(ChannelEditor, { project: p, api, draft, onKeep: keep, isAnother: () => drafts.isAnother(draft),
+      onSend: request => send('channel', 'Channel changed. A new or removed Discord route applies after the gateway is restarted.', request), onCancel: () => setMode('') })
   } else if (mode === 'remove') {
     actions = div(
       S.box,
       span(null, 'Remove ' + p.slug + ' from the registry and unbind its channel? The clone and the board stay.' + (p.discordChannel ? ' The route of the channel is dropped after the gateway is restarted.' : '')),
       h('label', { style: S.row },
-        h('input', { type: 'checkbox', checked: archive, disabled: working, onChange: e => setArchive(e.target.checked) }),
+        h('input', { type: 'checkbox', checked: !!draft.archive, disabled: working, onChange: e => keep({ archive: e.target.checked }) }),
         'Also archive the board'),
-      div(S.row, dbtn('Confirm remove', remove, working), sbtn('Cancel', () => { setMode(''); setError('') }, working))
+      div(S.row, dbtn('Confirm remove', remove, working), sbtn('Cancel', () => setMode(''), working),
+        draft.sending ? span(S.quiet, 'Sending…') : null),
+      h(ErrorBox, { text: draft.error })
     )
   } else {
     actions = div(
@@ -2820,7 +2804,7 @@ function ProjectRow({ project, loading, channelNames, api, pmProfile, fresh, onC
       sbtn('Edit channel', () => setMode('channel'), working),
       sbtn('Usage', showUsage, working),
       p.state && p.state.spec ? sbtn('Spec', () => setSpecOpen(true), specOpen) : null,
-      dbtn('Remove', () => { setArchive(false); setMode('remove') }, working)
+      dbtn('Remove', () => setMode('remove'), working)
     )
   }
 
@@ -2846,16 +2830,16 @@ function ProjectRow({ project, loading, channelNames, api, pmProfile, fresh, onC
     ),
     showsMove(view, moves.notes.get(p.slug)) ? h('tr', { key: p.slug + ':move' }, h('td', { style: S.td, colSpan: 6 }, h(MoveBlock, { project, api, moves, view, style: S.group }))) : null,
     gone.length ? h('tr', { key: p.slug + ':gone', style: unlessMoving }, h('td', { style: S.td, colSpan: 6 },
-      ...gone.map(draft => h(GoneCard, { key: draftKey(draft), draft, close: () => drafts.drop(draftKey(draft)) })))) : null,
+      ...gone.map(draft => h(GoneCard, { key: draftKey(draft), draft, close: () => drafts.close(draft) })))) : null,
     nextStepKind(p) === 'configured'
       ? null
       : h('tr', { key: p.slug + ':next', style: unlessMoving }, h('td', { style: S.td, colSpan: 6 }, h(NextStep, { project: p, pmProfile, channelNames, api, fresh, session }))),
     specOpen
-      ? h('tr', { key: p.slug + ':spec', style: unlessMoving }, h('td', { style: S.td, colSpan: 6 }, h(SpecView, { project: p, api, pmProfile, session, typed: drafts.get(draftKey(comment))?.text, onTyped, onReloadSession: () => {
+      ? h('tr', { key: p.slug + ':spec', style: unlessMoving }, h('td', { style: S.td, colSpan: 6 }, h(SpecView, { key: p.key || '', project: p, api, pmProfile, session, drafts, onReloadSession: () => {
         if (wantsPm) loadPm()
         // The state of the plan comes with the list, and it decides on "Approve the spec" (contract 12.52).
         if (p.state && p.state.planning) onChanged()
-      }, onClose: () => { onTyped(''); setSpecOpen(false) } })))
+      }, onClose: () => { drafts.close(spec); setSpecOpen(false) } })))
       : null,
     usage
       ? h('tr', { key: p.slug + ':usage', style: unlessMoving }, h('td', { style: S.td, colSpan: 6 }, h(UsagePanel, { slug: p.slug, report: usage, onClose: () => setUsage(null) })))
@@ -2872,99 +2856,138 @@ function cardAge(card) {
   return Math.floor(seconds / 3600) + ' h'
 }
 
-// The texts that the operator has open: { slug, owner, card, text, sending }. The page keeps them above the rows, because a new
-// answer of a source can take away the card, or the whole row of its machine. A form of a row of this machine is one of them, too:
-// it has the name of the form as the id of its card.
+// ---- the open forms (contract 12.99) ----
+//
+// A form is { slug, project, owner, card }: `project` is the `key` of the project that it was opened for. A form of a row of this
+// machine has its name as the id of its card. The page keeps what is open above the rows, because a new answer of a source can
+// take away the card or the whole row, and bring it back.
 const FORMS = new Map([
   ['spec', { title: 'Comment on the spec of ', label: 'Comment', there: 'Add comments there.' }],
   ['channel', { title: 'Channel of ', label: 'Channel id', there: 'Change its channel there.' }],
   ['remove', { title: 'Remove ', there: 'Remove it there.' }]
 ])
-const formOf = (slug, kind) => ({ slug, owner: 'local', card: { id: kind, title: FORMS.get(kind).title + slug }, text: '', sending: false })
-const draftKey = ({ slug, owner, card }) => [slug, owner, card.id].join('\n')
+const placeOf = ({ slug, key, owner }) => [slug, key || '', owner || 'local'].join('\n')
+const formOf = ({ slug, key, owner }, kind) => ({ slug, project: key, owner: owner || 'local', card: { id: kind, title: FORMS.get(kind).title + slug } })
+const draftKey = ({ slug, project, owner, card }) => [placeOf({ slug, key: project, owner }), card.id].join('\n')
+const isOf = (draft, project) => draft.slug === project.slug && (draft.project || '') === (project.key || '')
 
-// The open texts whose card is not in the row of this owner any more. `board` is its last good answer, if it has one.
-// An answer on its way is not one of them: the card is gone because of it.
-function goneDrafts(drafts, slug, owner, board) {
-  const isThere = draft => draft.owner === owner && (!board || board.cards.some(c => c.parked && c.id === draft.card.id))
-  return drafts.all().filter(draft => draft.slug === slug && !draft.sending && !isThere(draft))
+// The drafts: each open form with its `text`, `sending`, the `error` of its last request, and more fields of the form.
+// `isAnother(slug, project)`: the row of this slug has another key now. Then `send` sends nothing.
+function useDrafts(isAnother = () => false) {
+  const values = useBySlug()
+  const get = form => values.get(draftKey(form))
+  const keep = (form, change) => values.set(draftKey(form), { ...form, ...get(form), ...change })
+  // The only place that sends a form. The result is true, false after a failure, or null when nothing was sent.
+  // The operator can type during the request. So the text goes away only when it is still the one of the request.
+  async function send(form, ms, request) {
+    const draft = get(form), text = draft?.text
+    if (draft?.sending || isAnother(form.slug, form.project)) return null
+    keep(form, { sending: true, error: '' })
+    try {
+      await request()
+    } catch (err) {
+      keep(form, { sending: false, error: messageOf(err, ms) })
+      return false
+    }
+    const now = get(form).text
+    if (!now || now === text) values.drop(draftKey(form))
+    else keep(form, { sending: false })
+    return true
+  }
+  return {
+    get, keep, send, all: values.all,
+    isAnother: form => isAnother(form.slug, form.project),
+    // A form whose request runs stays, so its end finds it.
+    close: form => { if (!get(form)?.sending) values.drop(draftKey(form)) },
+    // By `placeOf`: what a row says after a request, also when the row was away at that moment.
+    notes: useBySlug(), // a channel was changed
+    answered: useBySlug() // an answer was sent
+  }
 }
 
-// `owner`: the machine that the project runs on now, or nothing when it is not in the registry.
-function GoneCard({ draft, owner, close }) {
+// The drafts that the page shows alone when their form is away. A request on its way is not one of them: the card can be gone
+// because of it. A comment without a text says nothing.
+const canBeGone = draft => !draft.sending && !!(draft.text || draft.card.id !== 'spec')
+
+// The drafts of this project whose card is not in its row any more. `board` is its last good answer, if it has one.
+function goneDrafts(drafts, project, board) {
+  const isThere = draft => draft.owner === (project.owner || 'local') && (!board || board.cards.some(c => c.parked && c.id === draft.card.id))
+  return drafts.all().filter(draft => isOf(draft, project) && canBeGone(draft) && !isThere(draft))
+}
+
+// `owner`: the machine that the project runs on now, or nothing when it is not in the registry. `another`: another project has
+// its slug now.
+function GoneCard({ draft, owner, another, close }) {
   const id = 'ifp-answer-' + draft.slug + '-' + draft.card.id
   const form = FORMS.get(draft.card.id)
   return div(S.comment,
     span(S.title, draft.card.title),
     div(null, !form ? 'This card is not open any more.'
-      : owner ? 'This project runs on ' + owner + '. ' + form.there : 'This project is not in the registry any more.'),
+      : owner ? 'This project runs on ' + owner + '. ' + form.there
+        : another ? ANOTHER_PROJECT : 'This project is not in the registry any more.'),
     draft.text ? h('label', { htmlFor: id }, form ? form.label : 'Your answer') : null,
     draft.text ? h('textarea', { id, style: { ...S.input, minHeight: '72px', minWidth: 0 }, readOnly: true, value: draft.text }) : null,
     div(S.row, sbtn('Close', close)))
 }
 
-function ParkedCard({ card, slug, owner, api, drafts, onSend, onSent, onRefused }) {
-  const [detail, setDetail] = useState(null)
+// The draft holds the open card, too (`detail`), so a card that comes back is open as before.
+function ParkedCard({ card, project, api, drafts, onSend, onSent, onRefused }) {
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [loading, setLoading] = useState(false)
   const asking = useRef(false)
-  const projectId = encodeURIComponent(slug)
-  const cardId = encodeURIComponent(card.id)
+  const { slug } = project
+  const projectId = encodeURIComponent(slug), cardId = encodeURIComponent(card.id)
   const id = 'ifp-answer-' + slug + '-' + card.id
-  const key = draftKey({ slug, owner, card })
-  const keep = change => drafts.set(key, { slug, owner, card, text: '', sending: false, ...drafts.get(key), ...change })
-  const text = drafts.get(key)?.text || ''
+  const form = { slug, project: project.key, owner: project.owner, card }
+  const { text = '', detail, sending, error: refusal } = drafts.get(form) || {}
+  const busy = loading || !!sending
   const count = Array.from(text).length
   const invalid = !text.trim() || count > 2000
 
-  async function request(send) {
-    if (asking.current || (send && invalid)) return
+  async function show() {
+    if (asking.current) return
     asking.current = true
-    setBusy(true)
+    setLoading(true)
     setError('')
     try {
-      if (send) {
-        onSend()
-        keep({ sending: true })
-        await api.call('POST', '/projects/' + projectId + '/parked/' + cardId + '/answer', { text }, QUICK_MS)
-        drafts.drop(key)
-        onSent(card.id)
-      } else {
-        setDetail(await api.call('GET', '/projects/' + projectId + '/parked/' + cardId, undefined, QUICK_MS))
-        keep({})
-      }
+      drafts.keep(form, { detail: await api.call('GET', '/projects/' + projectId + '/parked/' + cardId, undefined, QUICK_MS) })
     } catch (err) {
-      if (send) {
-        keep({ sending: false })
-        onRefused() // the card can be done already, or the answer can be there after a lost connection
-      }
       setError(messageOf(err, QUICK_MS))
-    } finally {
-      asking.current = false
-      setBusy(false)
     }
+    asking.current = false
+    setLoading(false)
+  }
+  async function answer() {
+    if (invalid) return
+    const done = await drafts.send(form, QUICK_MS, () => {
+      onSend()
+      return api.call('POST', '/projects/' + projectId + '/parked/' + cardId + '/answer', { text }, QUICK_MS)
+    })
+    if (done) onSent(card.id)
+    else if (done === false) onRefused() // the card can be done already, or the answer can be there after a lost connection
   }
   function hide() {
-    setDetail(null)
-    if (!text) drafts.drop(key)
+    if (text) drafts.keep(form, { detail: null })
+    else drafts.close(form)
   }
 
   return div(S.comment,
     div(S.row,
       h('button', { type: 'button', style: { ...S.plain, textAlign: 'left', overflowWrap: 'anywhere', cursor: 'pointer' }, disabled: busy,
-        'aria-expanded': !!detail, onClick: () => detail ? hide() : request(false) }, card.title),
+        'aria-expanded': !!detail, onClick: () => detail ? hide() : show() }, card.title),
       span(S.quiet, card.status + ' · ' + cardAge(card))),
-    busy && !detail ? span(S.quiet, 'loading') : null,
+    loading ? span(S.quiet, 'loading') : null,
     detail ? div({ ...S.panel, gap: '8px', padding: '8px 0' },
       div(S.text, detail.body),
       ...detail.comments.map((comment, i) => h('div', { key: i, style: S.comment },
         span(S.quiet, comment.author), div(S.text, comment.body))),
       h('label', { htmlFor: id }, 'Your answer'),
-      h('textarea', { id, style: { ...S.input, minHeight: '72px', minWidth: 0 }, disabled: busy,
-        value: text, onChange: e => keep({ text: e.target.value }), 'aria-describedby': id + '-count' }),
-      div(S.row, btn('Send answer', () => request(true), invalid || busy),
-        h('span', { id: id + '-count', style: count > 2000 ? S.problem : S.quiet }, count + ' / 2000'))) : null,
-    h(ErrorBox, { text: error }))
+      h('textarea', { id, style: { ...S.input, minHeight: '72px', minWidth: 0 },
+        value: text, onChange: e => drafts.keep(form, { text: e.target.value }), 'aria-describedby': id + '-count' }),
+      div(S.row, btn('Send answer', answer, invalid || busy),
+        h('span', { id: id + '-count', style: count > 2000 ? S.problem : S.quiet }, count + ' / 2000'),
+        sending ? span(S.quiet, 'Sending…') : null)) : null,
+    h(ErrorBox, { text: error || refusal }))
 }
 
 function RemotePanel({ project, api, active, stamp, moves, drafts }) {
@@ -2976,16 +2999,15 @@ function RemotePanel({ project, api, active, stamp, moves, drafts }) {
   const digest = useSource(api, ['digest:' + slug, project.key || ''].join('\n'), () => askDigest(api.call, slug))
   const [digestOpen, setDigestOpen] = useState(false)
   const [specOpen, setSpecOpen] = useState(false)
-  const [sent, setSent] = useState(false)
+  const place = placeOf(project), sent = drafts.answered.get(place)
   useVisits(active, stamp, forced => {
-    setSent(false)
     visitSource(board, forced)
     if (digestOpen) visitSource(digest, forced)
   }, project.key)
 
   const readBoardAgain = () => api.sources.changed(boardKey(project))
   function onSent(id) {
-    setSent(true)
+    drafts.answered.set(place, true)
     api.sources.edit(boardKey(project), old => ({ ...old, cards: old.cards.filter(card => card.id !== id) }))
     readBoardAgain()
   }
@@ -3009,9 +3031,9 @@ function RemotePanel({ project, api, active, stamp, moves, drafts }) {
     div(moving ? { display: 'none' } : S.group,
       sent ? h('div', { role: 'status' }, 'Answer sent to ' + owner + '.') : null,
       parked.length ? span(S.title, 'Waiting for you') : null,
-      ...parked.map(card => h(ParkedCard, { key: card.id, card, slug, owner, api, drafts, onSend: () => setSent(false), onSent, onRefused: readBoardAgain })),
-      ...goneDrafts(drafts, slug, owner, report).map(draft =>
-        h(GoneCard, { key: 'gone:' + draftKey(draft), draft, owner, close: () => drafts.drop(draftKey(draft)) })),
+      ...parked.map(card => h(ParkedCard, { key: placeOf(project) + card.id, card, project, api, drafts, onSend: () => drafts.answered.drop(place), onSent, onRefused: readBoardAgain })),
+      ...goneDrafts(drafts, project, report).map(draft =>
+        h(GoneCard, { key: 'gone:' + draftKey(draft), draft, owner, close: () => drafts.close(draft) })),
       report ? div(S.row, h(CardCounts, { cards: report.counts })) : null,
       ...(report ? report.cards.filter(card => !card.parked) : []).map(card =>
         h('div', { key: card.id, style: S.line }, span(S.title, card.title), span(S.quiet, card.status + ' · ' + cardAge(card)))),
@@ -3024,7 +3046,7 @@ function RemotePanel({ project, api, active, stamp, moves, drafts }) {
         digestOpen && note ? div(S.text, note.text) : null,
         digestOpen && note === null ? span(S.quiet, 'This repository has no PM digest.') : null,
         digestOpen ? h(SourceState, { source: digest }) : null),
-      specOpen ? h(SpecView, { key: 'spec', project, api, onClose: () => setSpecOpen(false) }) : null))
+      specOpen ? h(SpecView, { key: 'spec:' + (project.key || ''), project, api, onClose: () => setSpecOpen(false) }) : null))
 }
 
 function ClientTable({ client, projects, loading, channelNames, api, pmProfile, freshSlug, onChanged, active, stamp, moves, drafts }) {
@@ -3334,7 +3356,6 @@ function ProjectsPage({ api }) {
   const channels = useSource(api, 'channels', () => askChannels(call))
   const projects = list.answer === undefined ? null : list.answer
   const loading = !!list.run
-  const drafts = useBySlug() // the open answers to parked cards, by `draftKey`
   const [clients, setClients] = useState(null)
   const [settings, setSettings] = useState(null)
   const [version, setVersion] = useState(null) // GET /version, or null
@@ -3420,6 +3441,9 @@ function ProjectsPage({ api }) {
     name: (slug, owner) => api.sources.edit('list', old => old.map(p => p.slug === slug ? { ...p, owner } : p)),
     again: () => { if (list.run) doubted.current = true; else load() }
   }, machines.answer)
+  const drafts = useDrafts(moves.isAnother)
+  // `Answer sent to <owner>.` stands until the next visit, also when its row comes back before that.
+  useVisits(tab === 'projects', refreshes, () => drafts.answered.clear())
   // An older backend is named once: a source that never had an answer shows its whole error at the top already.
   const saysOldBackend = [list, channels].some(s => s.at === null && !s.run && s.error.includes(OLD_BACKEND))
   useEffect(() => {
@@ -3553,9 +3577,10 @@ function ProjectsPage({ api }) {
         ? span(S.quiet, selected ? (loading ? 'Loading the registry…' : 'Project ' + selected + ' is not in the registry. Select Show all projects.')
           : 'No project yet. Use Add project: choose a client, name the project, and say where its code comes from.')
         : null,
-      // An open answer of a project that is not in the registry any more has no row.
-      ...(projects ? drafts.all().filter(d => !d.sending && !projects.some(p => p.slug === d.slug)) : []).map(draft =>
-        h('div', { key: 'gone:' + draftKey(draft), style: S.box }, span(S.quiet, draft.slug), h(GoneCard, { draft, close: () => drafts.drop(draftKey(draft)) }))),
+      // An open form of a project that is not in the registry any more has no row. Another project can have the slug now.
+      ...(projects ? drafts.all().filter(d => canBeGone(d) && !projects.some(p => isOf(d, p))) : []).map(draft =>
+        h('div', { key: 'gone:' + draftKey(draft), style: S.box }, span(S.quiet, draft.slug),
+          h(GoneCard, { draft, another: projects.some(p => p.slug === draft.slug), close: () => drafts.close(draft) }))),
       ...names.map(client => h(ClientTable, { key: client, client, projects: groups.get(client), loading: loading && list.at === null, channelNames: channelInfo.names, api, pmProfile,
         active: tab === 'projects', stamp: refreshes, moves, drafts, freshSlug: added && added.fresh ? added.slug : '', onChanged: load })),
       ...moves.answers.filter(r => !r.ok && !r.unasked).map(r => h('div', { key: r.machine, style: S.quiet },

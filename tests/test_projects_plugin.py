@@ -3448,7 +3448,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertTrue(c["problemDisabled"] and c["tooLongDisabled"] and c["blankDisabled"])
         self.assertEqual(c["post"], [["POST", "/projects/gadgets/spec/comments",
                                       {"page": "feature-a", "text": "Explain the flows.\nTwo lines.", "section": "a-flows"}, 130000]])
-        self.assertEqual(c["busy"], {"add": True, "text": True, "section": True, "saving": True}, "one request in flight")
+        self.assertEqual(c["busy"], {"add": True, "text": False, "section": True, "saving": True}, "one request in flight; the operator can go on typing (12.99)")
         self.assertIn("review-comments.md is not UTF-8 text; it is not rewritten", c["error"], "an error is text")
         self.assertEqual(c["textKept"], "  Explain the flows.\nTwo lines.  ", "a failed save keeps what was typed")
         self.assertTrue(c["enabledAgain"])
