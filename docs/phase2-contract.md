@@ -10815,3 +10815,7 @@ again (<https://docs.discord.com/developers/resources/message>). The plugin vers
 
 `tests/test_transfer.py`: the target keeps `discordGuide`. Its machines have no token, so a target that adds the project
 has the warning `target: no Discord bot token: …`.
+
+### 12.85 install.sh brings the plugin for the Discord channels into the PM profile
+
+Reserved for issue #179. Not built yet.
