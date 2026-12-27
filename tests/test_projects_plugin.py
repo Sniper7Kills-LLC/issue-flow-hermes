@@ -2913,9 +2913,9 @@ class DesktopHalf(unittest.TestCase):
         """Contract 12.9: three tabs in a tablist, what shows on each, no request by a tab change, the kept view."""
         t = self.sc["tabs"]
         self.assertEqual(t["tablists"], 1)
-        self.assertEqual(t["tabs"], [["Ideas", True], ["Projects", False], ["Clients", False]], "the first view is Ideas")
+        self.assertEqual(t["tabs"], [["Projects", False], ["Ideas", True], ["Clients", False]], "the operator chose Ideas")
         self.assertEqual(t["tabKinds"], ["button"] * 3, "plain buttons, not the SDK's Tabs")
-        self.assertEqual(t["tabControls"], [["ifp-tab-" + k, "ifp-panel-" + k] for k in ("ideas", "projects", "clients")])
+        self.assertEqual(t["tabControls"], [["ifp-tab-" + k, "ifp-panel-" + k] for k in ("projects", "ideas", "clients")])
         self.assertEqual(t["panels"], [["ifp-panel-" + k, "ifp-tab-" + k, d] for k, d in (("ideas", "flex"), ("projects", "none"), ("clients", "none"))],
                          "the panels stay mounted; the ones not shown are hidden")
         none = {"plan": False, "addProject": False, "addClient": False, "tables": False, "settingsLine": False, "rows": 0}
@@ -2923,8 +2923,8 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(t["projects"], {**none, "addProject": True, "tables": True})
         self.assertEqual(t["clients"], {**none, "addClient": True, "settingsLine": True})
         self.assertEqual(t["ideasAgain"], t["first"])
-        self.assertEqual(t["projectsTabs"], [["Ideas", False], ["Projects", True], ["Clients", False]])
-        self.assertEqual(t["clientsTabs"], [["Ideas", False], ["Projects", False], ["Clients", True]])
+        self.assertEqual(t["projectsTabs"], [["Projects", True], ["Ideas", False], ["Clients", False]])
+        self.assertEqual(t["clientsTabs"], [["Projects", False], ["Ideas", False], ["Clients", True]])
         self.assertEqual(t["panelsProjects"], [["ifp-panel-ideas", "none"], ["ifp-panel-projects", "flex"], ["ifp-panel-clients", "none"]])
         self.assertEqual((t["toProjects"], t["toClients"], t["toProjectsAgain"]), (3, 0, 0),
                          "Projects reads the last move of its three projects, and nothing again within 30 seconds (contract 12.99)")

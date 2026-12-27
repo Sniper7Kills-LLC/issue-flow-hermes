@@ -2,7 +2,7 @@
 // registry. One ESM file, no build step, no JSX, no external resource. Imports only what a disk
 // plugin may import: @hermes/plugin-sdk, react, react/jsx-runtime.
 //
-// One page "Projects" with a sidebar nav entry and three tabs (Ideas, Projects, Clients; contract 12.9), with the "Plan an idea with the team" form and the ideas (contract 12.5, 12.8, 12.9), and one settings page (Settings > Plugins); a project with a spec has a "Spec" control that shows the rendered spec read-only in the kit's SandboxedFrame, with a comment panel (SpecView below). All
+// One page "Projects" with a sidebar nav entry and three tabs (Projects, Ideas, Clients; contract 12.100), with the "Plan an idea with the team" form and the ideas (contract 12.5, 12.8, 12.9), and one settings page (Settings > Plugins); a project with a spec has a "Spec" control that shows the rendered spec read-only in the kit's SandboxedFrame, with a comment panel (SpecView below). All
 // data goes through the one function `call` below to the routes of dashboard/plugin_api.py; nothing else is
 // called. `call` asks the routes over the gateway's plugin JSON-RPC (host.request, the window's own agent:
 // contract 12.15), because Hermes sends ctx.rest to the agent of the chat in focus and the registry belongs to
@@ -2824,6 +2824,7 @@ function LocalProject(props) {
   const spec = formOf(p, 'spec'), place = placeOf(p)
   // '', 'channel' or 'remove'. An open form is one of `drafts`, so it is still there when the row comes back.
   const mode = ['channel', 'remove'].find(kind => drafts.get(formOf(p, kind))) || ''
+  const [manageOpen, setManageOpen] = useState(mode === 'remove')
   const draft = mode ? drafts.get(formOf(p, mode)) : {}
   const keep = change => drafts.keep(formOf(p, mode), change)
   const clicked = useRef(false) // the operator opened the form of this row (contract 12.101)
@@ -2914,15 +2915,18 @@ function LocalProject(props) {
       S.row,
       p.state && p.state.spec ? sbtn('Spec', () => setSpecOpen(true), specOpen) : null,
       sbtn('Usage', showUsage, working),
-      sbtn('Edit channel', () => setMode('channel'), working, 'channel'),
-      dbtn('Remove', () => setMode('remove'), working, 'remove')
+      sbtn('Edit channel', () => setMode('channel'), working, 'channel')
     )
   }
 
   return h(ProjectRow, { ...props, row: focus.row,
     next: nextStepKind(p) === 'configured' ? null : h(NextStep, { project: p, pmProfile, channelNames, api, fresh, session }),
+    manage: mode === 'channel' ? null : h('details', { open: manageOpen, onToggle: e => setManageOpen(e.currentTarget.open) },
+      h('summary', { style: { cursor: 'pointer' } }, 'Manage'),
+      mode === 'remove' ? h('div', { ref: focus.question, tabIndex: -1 }, actions)
+        : dbtn('Remove', () => { setManageOpen(true); setMode('remove') }, working, 'remove')),
     controls: div(null,
-      h('div', { ref: mode === 'remove' ? focus.question : null, tabIndex: -1 }, actions),
+      mode === 'remove' ? null : actions,
       busy === 'usage' ? span(S.quiet, 'Loading usage. This can take up to a minute.') : null,
       note ? span(S.quiet, note) : null,
       h(ErrorBox, { text: error }),
@@ -3079,7 +3083,7 @@ function ParkedCard({ card, project, api, drafts, onSend, onSent, onRefused }) {
     h(ErrorBox, { text: error || refusal }))
 }
 
-function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow, next, controls, channelNames, loading }) {
+function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow, next, controls, manage, channelNames, loading }) {
   const remoteRow = useRef(null)
   const row = localRow || remoteRow
   const { slug, owner, state, forge, discordChannel } = project
@@ -3149,7 +3153,8 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
     style: { ...S.panel, overflowWrap: 'anywhere', minWidth: 0, gap: '8px', padding: '12px 0', borderBottom: S.line.borderBottom } },
     div(S.row, span(S.title, slug), span(S.chip, 'Runs on ' + machine),
       remote && !report ? null : h(CardCounts, { cards: remote ? report.counts : project.cards, loading })),
-    h(ProjectBody, { project, api, moves, view, content }))
+    h(ProjectBody, { project, api, moves, view, content }),
+    moving ? null : manage)
 }
 
 function Project(props) {
@@ -3461,8 +3466,8 @@ function SettingsPage({ api }) {
 
 // The tab and the open idea, for the life of the app page: leaving for a conversation and coming back shows the same view.
 // register() starts them again (a new app page).
-const VIEW = { tab: 'ideas', idea: '' }
-const TABS = [{ key: 'ideas', label: 'Ideas' }, { key: 'projects', label: 'Projects' }, { key: 'clients', label: 'Clients' }]
+const VIEW = { tab: null, idea: '' }
+const TABS = [{ key: 'projects', label: 'Projects' }, { key: 'ideas', label: 'Ideas' }, { key: 'clients', label: 'Clients' }]
 
 const RESTART = 'Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: this page still runs the old version.'
 
@@ -3485,7 +3490,7 @@ function footOf(version) {
 
 function ProjectsPage({ api }) {
   const { call } = api
-  const [tab, setTabState] = useState(VIEW.tab)
+  const [tab, setTabState] = useState(VIEW.tab || 'projects')
   const [openSlug, setOpenSlug] = useState(VIEW.idea) // the idea of the idea view; '' is the list
   const [ideasStamp, setIdeasStamp] = useState(0) // the list's Refresh: each row reads its state again
   const setTab = key => { VIEW.tab = key; setTabState(key) }
@@ -3499,6 +3504,10 @@ function ProjectsPage({ api }) {
   const clientList = useSource(api, 'clients', () => askClients(call))
   const settingsSource = useSource(api, 'settings', () => askSettings(call))
   const projects = list.answer === undefined ? null : list.answer
+  // A late list must not change a tab the operator chose.
+  useEffect(() => {
+    if (!VIEW.tab && projects) setTab(projects.length ? 'projects' : 'ideas')
+  }, [projects])
   const loading = !!list.run
   const clients = clientList.answer ?? null
   const settings = settingsSource.answer ?? null
@@ -3773,7 +3782,7 @@ export default {
   id: ID,
   name: 'Projects',
   register(ctx) {
-    VIEW.tab = 'ideas'
+    VIEW.tab = null
     VIEW.idea = ''
     // Every request goes through here. A throw or a rejection ends as a rejected promise that the
     // page turns into text; nothing leaves the plugin as an exception.

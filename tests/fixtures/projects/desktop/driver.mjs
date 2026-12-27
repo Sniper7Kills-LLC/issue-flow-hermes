@@ -220,8 +220,8 @@ const plugin = (await import(pluginPath)).default
 const sdk = await import('@hermes/plugin-sdk')
 const out = { id: plugin.id, name: plugin.name, keys: Object.keys(plugin).sort(), scenarios: {} }
 
-// The page starts on the Ideas tab. The scenarios of the Projects and Clients tabs ask for theirs through `startTab`; the tab is
-// chosen at once, with no request (a tab change starts none).
+// A null startTab leaves the first tab to the registry.
+const digestDetails = () => findAll('details', d => textOf(d).startsWith('PM digest'))[0]
 let startTab = 'projects'
 const tabLabel = { ideas: 'Ideas', projects: 'Projects', clients: 'Clients' }
 function mountRoot(h, which = 'page') {
@@ -231,7 +231,7 @@ function mountRoot(h, which = 'page') {
   if (which === 'page') root = h.registered.find(c => c.area === sdk.ROUTES_AREA).render()
   else root = h.settingsPages[0].render()
   render()
-  if (which === 'page' && startTab !== 'ideas') { button(tabLabel[startTab]).props.onClick(); render() }
+  if (which === 'page' && startTab) { button(tabLabel[startTab]).props.onClick(); render() }
 }
 // The same app, a new page element (the user left the page and came back): register() is not run again, so the view is kept.
 function remount(h) {
@@ -1625,7 +1625,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await openIdeaView(h, 'one', entryOf(list[0]))
     remount(h); await fail(h, '/ideas', new Error('503: {"detail":"projects.py is not installed"}'))
     t.listFailed = { list: hasButton('Plan an idea with the team'), error: pageText().includes('Ideas: projects.py is not installed') }
-    // a new app page starts on the Ideas tab, in the list
+    // The Ideas tab of a new app starts in the list.
     const g = makeCtx(); mountRoot(g)
     t.freshApp = { tab: selected(), list: hasButton('Plan an idea with the team') }
     out.scenarios.ideaTabKept = t
@@ -2424,7 +2424,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const failed = { ok: false, error: 'offline', cards: [], counts: null, fetchedAt: '2026-12-25T12:00:00Z' }
   const html = '<img src=x onerror=...>'
   const digest = { text: 'Digest ' + html, url: 'https://github.com/acme/gadgets/issues/8', updatedAt: '2026-12-25T10:00:00Z' }
-  const toggle = async open => { findAll('details')[0].props.onToggle({ currentTarget: { open } }); render(); await settle() }
+  const toggle = async open => { digestDetails().props.onToggle({ currentTarget: { open } }); render(); await settle() }
   await reply(h, path, failed)
   assert.equal(textOf(findAll('div', n => n.props.role === 'alert')[0]), 'thebeast did not answer: offline')
   const retry = button('Retry').props.onClick
@@ -2439,12 +2439,12 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   ] }
   await reply(h, path, status)
   // The board is there, and nothing has asked for the digest. Only opening it does (contract 12.99).
-  assert.deepEqual([findAll('details')[0].props.open, textOf(findAll('details')[0]), reads(digestPath)], [false, 'PM digest', []])
+  assert.deepEqual([digestDetails().props.open, textOf(digestDetails()), reads(digestPath)], [false, 'PM digest', []])
   await toggle(true); await toggle(true)
-  assert.deepEqual([textOf(findAll('details')[0]), reads(digestPath)], ['PM digest loading…', [['GET', digestPath, null]]])
+  assert.deepEqual([textOf(digestDetails()), reads(digestPath)], ['PM digest loading…', [['GET', digestPath, null]]])
   assert.ok(pageText().includes('Build running'))
   await reply(h, digestPath, { slug: 'gadgets', digest })
-  assert.equal(textOf(findAll('details')[0]), 'PM digest ' + digest.updatedAt + ' Open issue ' + digest.text)
+  assert.equal(textOf(digestDetails()), 'PM digest ' + digest.updatedAt + ' Open issue ' + digest.text)
   assert.equal(findAll('a')[0].props.href, digest.url)
   assert.equal(findAll('img').length, 0)
   await toggle(false)
@@ -4092,7 +4092,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     }
     throw new Error('the page asks without an end')
   }
-  const toggle = async open => { findAll('details')[0].props.onToggle({ currentTarget: { open } }); render(); await settle() }
+  const toggle = async open => { digestDetails().props.onToggle({ currentTarget: { open } }); render(); await settle() }
   const open = async (held = [], other = {}, digest = false) => {
     startTab = 'projects'
     const h = makeCtx(); mountRoot(h); await serve(h, 1, held, other)
@@ -4103,7 +4103,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const flat = text => text.replace(/\s+/g, ' ').trim()
   const head = () => /Refresh (.*?) ?Add project/.exec(pageText())[1]
   const row = () => flat(textOf(findAll('div', n => n.props['data-ifp-row'] === 'gadgets')[0]))
-  const digestText = () => flat(textOf(findAll('details')[0]))
+  const digestText = () => flat(textOf(digestDetails()))
   const titleOf = start => findAll('span', n => textOf(n).startsWith(start)).map(n => n.props.title)
 
   // 12.100: both owners have the same order. An empty part has no label.
@@ -4682,18 +4682,21 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
 
   // ---- the tabs: one tab stop and the arrow keys ----
   {
-    startTab = 'projects'
-    const h = await loaded()
+    startTab = null
     const stops = () => findAll('button', x => x.props.role === 'tab').map(x => x.props.tabIndex)
     const selected = () => findAll('button', x => x.props.role === 'tab' && x.props['aria-selected']).map(flat)
+    await loaded([])
+    assert.deepEqual(selected(), ['Ideas'])
+    await loaded()
+    assert.deepEqual(selected(), ['Projects'])
     let prevented = 0
     const key = async (name, more = {}) => {
       const tab = findAll('button', x => x.props.role === 'tab' && x.props.tabIndex === 0)[0]
       tab.props.onKeyDown({ key: name, preventDefault: () => { prevented++ }, ...more }); render(); await settle()
     }
-    assert.deepEqual(stops(), [-1, 0, -1])
-    for (const [name, label, at] of [['ArrowRight', 'Clients', 2], ['ArrowRight', 'Ideas', 0], ['ArrowLeft', 'Clients', 2], ['ArrowLeft', 'Projects', 1],
-      ['Home', 'Ideas', 0], ['End', 'Clients', 2]]) {
+    assert.deepEqual(stops(), [0, -1, -1])
+    for (const [name, label, at] of [['ArrowRight', 'Ideas', 1], ['ArrowRight', 'Clients', 2], ['ArrowRight', 'Projects', 0], ['ArrowLeft', 'Clients', 2], ['ArrowLeft', 'Ideas', 1],
+      ['Home', 'Projects', 0], ['End', 'Clients', 2]]) {
       await key(name)
       assert.deepEqual([selected(), stops(), inFocus()], [[label], [0, 1, 2].map(i => (i === at ? 0 : -1)), ['button', label]], name)
       const panel = byId('ifp-panel-' + label.toLowerCase()).props
@@ -4708,7 +4711,11 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   {
     startTab = 'projects'
     const h = await loaded()
+    const manage = () => findAll('details', d => flat(d).startsWith('Manage'))[0]
+    assert.deepEqual([manage().props.open, textOf(manage())], [false, 'Manage Remove'])
+    manage().props.onToggle({ currentTarget: { open: true } }); render()
     await click('Remove', 0); assert.deepEqual(inFocus(), ['input', 'checkbox'])
+    assert.ok(textOf(manage()).includes('Remove widgets from the registry and unbind its channel? The clone and the board stay. The route of the channel is dropped after the gateway is restarted.'))
     await click('Cancel'); assert.deepEqual(inFocus(), ['button', 'Remove'])
     assert.equal(findAll('div', r => r.props['data-ifp-row'] === 'widgets').length, 1)
     await click('Edit channel', 0)
