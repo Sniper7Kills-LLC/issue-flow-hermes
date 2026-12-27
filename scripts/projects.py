@@ -3512,7 +3512,8 @@ PM_LINEAGE_COLUMNS = ("end_reason", "model_config", "created_source")
 def pm_session_continues(row, parent_reason):
     """True when the session `row` continues its parent, which ended with `parent_reason`.
 
-    False for a run of a delegated agent, a branch, a tool session, and any other parent."""
+    A branch continues its parent only after a `session_switch`. False for a run of a delegated agent,
+    any other branch, a tool session, and any other parent."""
     try:
         config = json.loads(row["model_config"] or "{}")
     except ValueError:
@@ -3524,8 +3525,12 @@ def pm_session_continues(row, parent_reason):
     owned = config.get("_reset_from") or config.get("_chat_adopted")
     if not owned and (config.get("_delegate_from") or row["created_source"] == "subagent"):
         return False
-    if row["source"] == "tool" or config.get("_branched_from") == parent:
+    if row["source"] == "tool":
         return False
+    if config.get("_branched_from") == parent:
+        # `/branch` in a chat ends the parent and moves the chat to the branch (contract 12.86).
+        # A parent that goes on, or that ended for another reason, leaves the branch a side conversation.
+        return parent_reason == "session_switch"
     if parent_reason == "compression":
         # A compression copies model_config, so only a marker that names this parent makes a fork.
         return parent not in (config.get("_delegate_from"), config.get("_reset_from"))
