@@ -619,7 +619,7 @@ accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreat
   `issue-flow-pm` prompt of the README. Configured: nothing but the counts. If the SDK
   reference documents a way to open a chat with a prepared draft, offer it as a second
   control; if not, do not invent one.
-- Cleanup: one request in flight for each action with the control disabled meanwhile (a text field stays open, 12.99); every
+- Cleanup: one request in flight for each action with the control disabled meanwhile (the open forms of 12.99 still take text); every
   error as text beside what caused it; no control without an effect; card counts show
   "loading" until their first request ends (section 12.99); empty states say what to do next.
 
@@ -12866,13 +12866,16 @@ gone when it does not wait any more, when its project has another owner, and whe
 
 A comment on the plan of an idea follows the points 2 and 3, too. It goes away with its view.
 
+When the row of an open form is away, the page shows the draft like the answer to a card that is gone:
+
 - A typed comment on the spec stays in the same way when its project gets another owner. The title is `Comment on the spec of <slug>`, and the sentence is
   `This project runs on <owner>. Add comments there.` For a project that is not in the registry it is `This project is not in the registry any more.`
 - The channel form and the question on a remove stay in the same way. The card has the title `Channel of <slug>` or `Remove <slug>`, and `Close`. Its
   sentence is `This project runs on <owner>. Change its channel there.` or `This project runs on <owner>. Remove it there.` For a project that is not in
   the registry it is the sentence above. The label `Channel id` stands before the id that the operator typed or chose. Nothing is sent.
   - When the project comes back to this machine before `Close`, its form or its question is open again.
-  - The card is not there while a request of the form runs, and not after it worked. After a failure it is there.
+  - The card is not there while a request of the form runs. After it worked, the card is there only for another text (point 3). After a failure it is
+    there.
 - A row, a notice or a client that comes or goes does not empty a form beside it. An open client form keeps its text when the numbers of the client change.
 
 #### What does not use a kept answer
