@@ -11,7 +11,9 @@ below prevent.
   brief. `cards.py` makes the worktree and gives its path to Kanban.
 - One card per issue, for the whole life of the issue. Rework, checkpoint and escalation
   are new runs of the **same card**, in the same worktree and on the same branch — see
-  [Rework](#rework-and-re-spawn) below.
+  [Rework](#rework-and-re-spawn) below. The one exception is a session of a card: there, each
+  further run is a new card in the same worktree
+  ([headless-card.md](headless-card.md#send-a-worker-back)).
 - Nobody in the run runs `git worktree add`, `remove` or `prune` on a card's worktree but
   the PM and the scripts — not a worker, not a worker's child. Plain `git worktree add` for
   the PM's own integration-branch work stays fine.
@@ -60,6 +62,8 @@ here. The hazards that do exist are these:
   tree from `HEAD`. Measured in the spike. That is why the checker card uses `dir:`.
 - **Two cards on one branch.** Git refuses a second checkout of a branch, and Kanban has no
   lock between cards that share a path. One card per issue avoids both.
+  In a session of a card, a new card starts only when the old one is `review` or `blocked`
+  ([headless-card.md](headless-card.md#send-a-worker-back)).
 
 ## What `cards.py launch` does instead
 

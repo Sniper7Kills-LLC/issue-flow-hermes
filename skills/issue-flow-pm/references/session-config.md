@@ -7,7 +7,9 @@ do, how much autonomy the PM has, and which engineering practices workers must f
 present; they are never applied silently. The user's answer this session becomes the new
 saved default. Two reasons: the answers are cheap to re-confirm and expensive to get
 wrong (an autonomous merge the user didn't expect), and the right answer changes run to
-run — "just this batch" today, "until the backlog is empty" tomorrow.
+run — "just this batch" today, "until the backlog is empty" tomorrow. The one exception is a
+session of a card: the committed configuration holds as it is, and the result names it
+([headless-card.md](headless-card.md#two-ways-to-run-the-loop)).
 
 ## Storage
 
@@ -157,7 +159,8 @@ Ask in **two batched `clarify` rounds** — four questions each, at most four ch
 question, saved values listed as the first choice and labeled `(saved)`. Never more than two rounds;
 anything unresolved falls back to the saved/default value and is stated in the digest. In an
 unattended run, ask nothing: the run instructions must confirm the saved configuration
-(SKILL.md, *Unattended run* point 1).
+(SKILL.md, *Unattended run* point 1). In a session of a card, the committed one holds without a
+confirmation ([headless-card.md](headless-card.md#two-ways-to-run-the-loop)).
 
 ### Round 1 — how this run should behave
 
