@@ -130,6 +130,7 @@ import fcntl
 import hashlib
 import html as htmllib
 import http.client
+import inspect
 import json
 import os
 import posixpath
@@ -508,25 +509,114 @@ def ssh_json(machine, command, script="", timeout=None, limit=300):
     raise RemoteError(NO_ANSWER)
 
 
-# Runs on the other machine. It only reads.
-REMOTE_BOARD = r'''
-import json, os, shutil, subprocess, sys
+# ---- the board file (contract 12.98) ---------------------------------------------------------
+
+# `REMOTE_BOARD` holds the source of the next three functions. So they use only their imports and each other.
+
+def kanban_root(home):
+    """The directory that holds the boards, as `hermes kanban` finds it for this HERMES_HOME.
+
+    `home` is empty when HERMES_HOME is not set.
+    """
+    override = os.environ.get("HERMES_KANBAN_HOME", "").strip()
+    if override:
+        return Path(override).expanduser()
+    native = Path.home() / (".hermes" + os.environ.get("HERMES_DATA_DIR_SUFFIX", ""))
+    if not str(home).strip():
+        return native
+    path = Path(os.path.expandvars(str(home).strip())).expanduser()
+    try:
+        path.resolve().relative_to(native.resolve())
+        return native
+    except ValueError:
+        if ".." in path.parts:
+            path = path.resolve()
+        return path.parent.parent if path.parent.name == "profiles" else path
+
+
+def card_epoch(value):
+    """Seconds since 1970 from a time cell, as `hermes kanban` reads it; None when the cell holds no time."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    text = str(value).strip()
+    try:
+        return int(text)
+    except ValueError:
+        pass
+    try:
+        return int(datetime.datetime.fromisoformat(text).timestamp())
+    except (ValueError, OSError):
+        return None
+
+
+def board_file_rows(home, board):
+    """The cards of a board from its file, or None when `hermes kanban list` must answer.
+
+    The rows have six keys of the objects of `list --json` and its order. It only reads. It does not make a
+    card ready, as the command does.
+    """
+    # With one of these, Hermes chooses the board another way.
+    if os.environ.get("HERMES_KANBAN_DB", "").strip() or os.environ.get("HERMES_KANBAN_TASK", "").strip():
+        return None
+    slug = str(board).strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", slug):
+        return None
+    try:
+        root = kanban_root(home)
+        if slug == "default":
+            path = root / "kanban.db"
+        else:
+            folder = root / "kanban" / "boards" / slug
+            # Hermes refuses a board without this file and an archived board.
+            meta = json.loads((folder / "board.json").read_text(encoding="utf-8-sig"))
+            if not isinstance(meta, dict) or meta.get("archived"):
+                return None
+            path = folder / "kanban.db"
+        # Not `immutable=1` and not a copy: a new card can be only in the write-ahead log.
+        db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
+        try:
+            db.text_factory = lambda raw: raw.decode("utf-8", "replace")
+            found = db.execute("SELECT id, title, assignee, status, created_at, started_at FROM tasks "
+                               "WHERE status != 'archived' ORDER BY priority DESC, created_at ASC").fetchall()
+        finally:
+            db.close()
+        rows = []
+        for cells in found:
+            number, title, assignee, status, created, started = (
+                cell.decode("utf-8", "replace") if isinstance(cell, bytes) else cell for cell in cells)
+            rows.append({"id": number, "title": title, "assignee": assignee, "status": status,
+                         "created_at": card_epoch(created), "started_at": card_epoch(started)})
+        return rows
+    except (OSError, ValueError, OverflowError, RuntimeError, sqlite3.Error):
+        return None
+
+
+# Runs on the other machine. It only reads. It reads the board file there, and it runs the command when the
+# file cannot answer.
+REMOTE_BOARD = "\n\n".join([
+    "import datetime, json, os, re, shutil, sqlite3, subprocess, sys\nfrom pathlib import Path",
+    *(inspect.getsource(part) for part in (kanban_root, card_epoch, board_file_rows)),
+    r'''
 request = json.loads(sys.argv[1])
 hermes = request["hermes"] or shutil.which("hermes") or "~/.local/bin/hermes"
 if hermes.startswith("~/"):
     hermes = os.path.expanduser(hermes)
 try:
-    done = subprocess.run([hermes, "kanban", "--board", request["board"], "list", "--json"],
-                          capture_output=True, text=True, timeout=20)
-    if done.returncode != 0:
-        lines = (done.stderr or done.stdout).strip().splitlines()
-        raise RuntimeError(lines[-1] if lines else "hermes exit %d" % done.returncode)
-    keep = ("id", "title", "assignee", "status", "created_at", "started_at")
-    cards = [{key: row.get(key) for key in keep} for row in json.loads(done.stdout)]
+    cards = board_file_rows(os.environ.get("HERMES_HOME", ""), request["board"])
+    if cards is None:
+        done = subprocess.run([hermes, "kanban", "--board", request["board"], "list", "--json"],
+                              capture_output=True, text=True, timeout=20)
+        if done.returncode != 0:
+            lines = (done.stderr or done.stdout).strip().splitlines()
+            raise RuntimeError(lines[-1] if lines else "hermes exit %d" % done.returncode)
+        keep = ("id", "title", "assignee", "status", "created_at", "started_at")
+        cards = [{key: row.get(key) for key in keep} for row in json.loads(done.stdout)]
     print(json.dumps({"ok": True, "cards": cards}))
 except Exception as error:
     print(json.dumps({"ok": False, "error": str(error)}))
-'''
+'''])
 
 
 def remote_cards(machine, board):
@@ -1400,6 +1490,15 @@ def local_cards(home, board, env=None):
     return board_view(rows)
 
 
+def shown_cards(home, board):
+    """`local_cards` for a display: the file of the board first, the command when the file cannot answer.
+
+    A check that decides whether something may happen does not call this.
+    """
+    rows = board_file_rows(home, board)
+    return local_cards(home, board) if rows is None else board_view(rows)
+
+
 def has_local_board(entry):
     """The board of a project owned elsewhere is on that machine. The board of the same name here is old."""
     return bool(entry.get("board")) and owner_of(entry) == "local"
@@ -1410,7 +1509,7 @@ def with_cards(home, entries, parked=False):
     with a prefix, as `remote-status` shows them."""
     entries = [dict(e) for e in entries]
     with concurrent.futures.ThreadPoolExecutor(max_workers=KANBAN_JOBS) as pool:
-        results = list(pool.map(lambda e: local_cards(home, e["board"]) if has_local_board(e) else (None, None),
+        results = list(pool.map(lambda e: shown_cards(home, e["board"]) if has_local_board(e) else (None, None),
                                 entries))
     for entry, (counts, cards) in zip(entries, results):
         entry["cards"] = counts
@@ -3739,7 +3838,7 @@ def cmd_list(home, args):
 def cmd_show(home, args):
     entry = dict(find(load_registry(home), args.slug))
     entry["owner"] = owner_of(entry)
-    entry["cards"] = local_cards(home, entry["board"])[0] if has_local_board(entry) else None
+    entry["cards"] = shown_cards(home, entry["board"])[0] if has_local_board(entry) else None
     entry["exists"] = is_git_repo(Path(entry.get("path", "")))
     return {"project": with_state([entry])[0]}
 
