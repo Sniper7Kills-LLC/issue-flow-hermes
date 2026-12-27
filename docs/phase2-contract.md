@@ -11260,7 +11260,8 @@ registry lock:
 3. The channel is described (12.84).
 
 Without a channel, only the first step runs. Each failure is a warning with the text of its section, and the owner stays
-`local`. When the topic of the channel names another project, step 3 writes nothing there (12.93). `set --owner local` for a project of this machine does the steps again, and so does a second run of a transfer.
+`local`. When the topic of the channel names another project, step 3 writes nothing there (12.93). `set --owner local` for
+a project of this machine does the steps again, and so does a second run of a transfer.
 The second run files no chat: a run before it can have added the entry, and then the channel is new on this machine.
 
 #### The order of the settings
