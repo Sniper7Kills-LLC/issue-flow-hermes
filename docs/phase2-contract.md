@@ -3249,9 +3249,9 @@ form changes, and the demand stays. Another demand is a product question.
    says that it is the second round.
 5. When a rework finds another path of the same rule, the next findings ask for one place that
    covers all paths.
-6. A red base: the fix of the base merges first, also when a waiting member calls what the fix
-   changes (12.87). Then each waiting member merges the new base. Its checks run at its new head. A
-   member that is in its checks does the same.
+6. A red base: the fix of the base merges first. It does not wait for a member that calls what the
+   fix changes (12.87). Then each waiting member merges the new base. Its checks run at its new head.
+   A member that is in its checks does the same.
 7. A check brief carries these questions when they fit, as an indented line under the criterion
    that they concern:
    - A decision rests on a read directly before a write: is the read consistent, and is there a
@@ -11263,7 +11263,7 @@ The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is
 | S, Stage C1 step 1c | "A criterion is made narrower after a verdict only when it cannot be built as written, or when it would break something." | Three cases. The third is a criterion that is wider than the rule of the issue that it tests |
 | S, Stage C1 step 1c | "Never narrow a criterion that states a behavior that the code just does not have." | "When the rule demands a behavior that the code just does not have, never narrow the criterion." |
 | S, Stage C1 step 1c | "When the new text demands more than the old one, run both checks again." | The same, and: "When it demands less, a verdict that met the stricter text stays." |
-| S, Stage C1 step 1c, "A red base", and point 6 of the list in 12.29 | "the fix of the base merges first. Then the members merge the new base before their checks." | The fix merges first, also when a waiting member calls what the fix changes. Each waiting member then merges the new base. Its checks run at its new head. A member that is in its checks does the same |
+| S, Stage C1 step 1c, "A red base", and point 6 of the list in 12.29 | "the fix of the base merges first. Then the members merge the new base before their checks." | The fix merges first. It does not wait for a member that calls what the fix changes. Each waiting member then merges the new base. Its checks run at its new head. A member that is in its checks does the same |
 | S, Stage C1 step 4 | "a "hold this" posted a minute ago outranks your gate — then merge the member with one command" | The look at the other members stands before the merge |
 | S, Stage C2 step 6 | "the epic closes when its last child does" and "Close the tracking issue, and each member that you close by hand, with" the command, "with the comment that links the batch PR in the file" | Both have the exception of row 40. The command and its file are in three short sentences |
 | S, Stage A step 2 | "The epic closes when its children do." | "The epic closes when its children do, except as Stage C2 step 6 says." |

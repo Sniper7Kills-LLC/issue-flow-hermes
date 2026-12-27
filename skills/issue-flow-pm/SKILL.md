@@ -1069,7 +1069,7 @@ reproduce that claim before anything else of this card. Then act on the `outcome
      - **A rework round holds the criteria that failed, and nothing else.** Add no new criterion to it. A side note of a checker becomes its own issue when it passes the filing gate, or a pending repair.
      - **A second rework round is allowed, once for each issue,** when one small named gap is left and the repair is clear. It is also allowed when only one checker names the gap. It comes before the escalation. Both checks must be green on the new head. A card that started on `strong` gets it, too. Its forge comment says that it is the second rework round, so that a later session can count. An issue that was escalated gets none.
      - **When a rework finds another path of the same rule,** the next findings ask for one place that covers all paths.
-     - **A red base:** the fix of the base merges first, also when a waiting member calls what the fix changes (step 4). Then each waiting member merges the new base. Its checks run at its new head. A member that is in its checks does the same.
+     - **A red base:** the fix of the base merges first. It does not wait for a member that calls what the fix changes (step 4). Then each waiting member merges the new base. Its checks run at its new head. A member that is in its checks does the same.
      - **Questions for the check brief, when they fit.** Write the question as an indented line under the criterion that it concerns. The checker then answers it in the evidence of that criterion.
        - A decision rests on a read directly before a write: is the read consistent, and is there a condition in the write?
        - The change adds a storage prefix or a resource: does the role of the function have the right for it?

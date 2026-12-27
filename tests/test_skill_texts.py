@@ -1486,8 +1486,8 @@ class FailedCheckTest(TextCase):
             "`strong` gets it, too.",
             "**When a rework finds another path of the same rule,** the next findings ask for one "
             "place that covers all paths.",
-            "**A red base:** the fix of the base merges first, also when a waiting member calls "
-            "what the fix changes (step 4). Then each waiting member merges the new base. Its "
+            "**A red base:** the fix of the base merges first. It does not wait for a member that "
+            "calls what the fix changes (step 4). Then each waiting member merges the new base. Its "
             "checks run at its new head. A member that is in its checks does the same.",
             "**Questions for the check brief, when they fit.**",
             "is the read consistent, and is there a condition in the write?",
