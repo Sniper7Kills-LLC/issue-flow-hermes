@@ -14,6 +14,8 @@
   var API = "/api/plugins/issue-flow-projects";
   var NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;
   var CHANNEL = /^[0-9]{17,20}$/;
+  var RESTART = "Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: " +
+    "this page still runs the old version.";
 
   function request(path, method, body) {
     var init = { method: method || "GET" };
@@ -261,13 +263,35 @@
           : null));
   }
 
+  // What the operator must know about the version in use (contract 12.68 and 12.72).
+  function noticesOf(version) {
+    var update = (version && version.update) || {};
+    var open = Array.isArray(update.open) ? update.open : [];     // an older update.json has no `open`
+    var notices = [];
+    if (version && version.restart === true) notices.push(RESTART);
+    if ((update.state === "stopped" || update.state === "failed") && update.message) notices.push(update.message);
+    if (open.length) {
+      notices.push((open.length === 1 ? "1 point needs" : open.length + " points need") + " a person: " + open.join("; ") + ".");
+    }
+    return notices;
+  }
+
+  // The quiet line at the foot of the list: the version, and why a new one waits.
+  function footOf(version) {
+    var update = (version && version.update) || {};
+    return [version && version.message, update.state === "waiting" && update.message].filter(Boolean).join(" ");
+  }
+
   function ProjectsPage() {
     var st = useState(null), projects = st[0], setProjects = st[1];
     var er = useState(""), error = er[0], setError = er[1];
     var ld = useState(true), loading = ld[0], setLoading = ld[1];
     var ad = useState(false), adding = ad[0], setAdding = ad[1];
+    var ve = useState(null), version = ve[0], setVersion = ve[1];     // GET /version, or null
 
     var load = useCallback(function () {
+      // Once for each load, never in a loop. An older backend answers 404: then the page shows nothing (contract 12.68).
+      request("/version").then(setVersion, function () { setVersion(null); });
       setLoading(true);
       // First the registry alone (fast), then again with the card counts (one `hermes` call per board).
       request("/projects?cards=false").then(function (quick) {
@@ -303,6 +327,9 @@
               "Registry, boards and Discord channels of issue-flow. Cards by status come from each board."),
           ),
           error ? h("div", { className: "ifp-error", role: "alert" }, error) : null)),
+      noticesOf(version).map(function (notice) {
+        return h("div", { key: notice, className: "ifp-panel", role: "status" }, notice);
+      }),
       adding ? h(AddForm, { onAdded: function () { setAdding(false); load(); },
                             onCancel: function () { setAdding(false); } }) : null,
       projects !== null && !clients.length
@@ -311,7 +338,9 @@
         : null,
       clients.map(function (client) {
         return h(ClientTable, { key: client, client: client, projects: groups[client], onChanged: load });
-      }));
+      }),
+      footOf(version)
+        ? h("p", { className: "text-sm text-muted-foreground" }, footOf(version)) : null);
   }
 
   window.__HERMES_PLUGINS__.register("issue-flow-projects", ProjectsPage);

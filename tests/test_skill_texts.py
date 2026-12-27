@@ -5,8 +5,12 @@ No script enforces these rules, so a lost sentence changes each run and nothing 
 
 import importlib.util
 import json
+import os
 import re
+import subprocess
 import sys
+import tempfile
+import unicodedata
 import unittest
 from pathlib import Path
 
@@ -530,6 +534,309 @@ class PromotionHoldTest(TextCase):
         ])
 
 
+class PmNotesTest(TextCase):
+    """The rules on answers, parked cards and a release that another role runs (12.81)."""
+
+    ANSWERS = "issue-flow-pm/references/operator-answers.md"
+    DEPLOY = "issue-flow-pm/references/deploy.md"
+    HEADLESS = "issue-flow-pm/references/headless-card.md"
+    # The step of SKILL.md (its first line, the line after its end) and the links that it has.
+    LINKS = [
+        ("## Unattended run", "## ", [
+            "headless-card.md",
+            "operator-answers.md#create-a-card-only-when-none-fits",
+            "operator-answers.md#hand-work-to-a-role-outside-this-board"]),
+        ("5. **Before each merge into dev, look for a promotion.**", "6. ", [
+            "deploy.md#checks-for-a-backend-that-cloudformation-deploys"]),
+        ("10. **Co-operator check.**", "11. ", [
+            "operator-answers.md#a-chat-session-beside-an-unattended-run"]),
+        ("2. **Apply what humans said.**", "3. ", [
+            "operator-answers.md#an-answer-that-is-older-than-the-state",
+            "operator-answers.md#a-short-answer-with-no-question-in-this-chat",
+            "operator-answers.md#a-decision-that-changes-the-plan"]),
+        ("6. **The merge names the reviewed head", "7. ", [
+            "deploy.md#a-release-that-another-role-runs",
+            "deploy.md#deletes-in-a-preview-that-are-not-deletes"]),
+        ("### Deploy failed", "## Stage E", [
+            "deploy.md#a-release-that-another-role-runs"]),
+    ]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+        cls.answers = read(cls.ANSWERS)
+        cls.release = between(read(cls.DEPLOY), "## A release that another role runs", "## ")
+
+    @property
+    def headless(self):
+        return read(self.HEADLESS)
+
+    @staticmethod
+    def anchors(text):
+        """Return the anchor of each heading, as the forge makes it."""
+        return [re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-")
+                for title in re.findall(r"^#{1,6} (.+)$", text, re.M)]
+
+    def assert_target(self, folder, link):
+        name, _, anchor = link.partition("#")
+        path = folder / name
+        self.assertTrue(path.is_file(), link)
+        if anchor:
+            self.assertIn(anchor, self.anchors(path.read_text(encoding="utf-8")), link)
+
+    def test_each_step_links_to_its_part_and_the_target_exists(self):
+        folder = SKILLS / "issue-flow-pm/references"
+        for start, end, links in self.LINKS:
+            step = between(self.skill, start, end)
+            for link in links:
+                with self.subTest(step=start, link=link):
+                    self.assertIn(f"](references/{link})", step)
+                    self.assert_target(folder, link)
+
+    def test_each_section_of_the_new_file_has_a_link_from_a_step(self):
+        linked = {link.partition("#")[2] for _, _, links in self.LINKS for link in links}
+        sections = self.anchors("\n".join(re.findall(r"^## .+$", self.answers, re.M)))
+        self.assertEqual(len(sections), 6)
+        self.assertEqual([name for name in sections if name not in linked], [])
+
+    def test_the_links_of_the_new_parts_have_a_target(self):
+        links = re.findall(r"\]\(([\w-]+\.md#[\w-]+)\)", self.answers + self.release + self.headless)
+        self.assertGreaterEqual(len(links), 5)
+        for link in links:
+            with self.subTest(link=link):
+                self.assert_target(SKILLS / "issue-flow-pm/references", link)
+
+    def test_the_sections_on_answers_have_their_rules(self):
+        for title, rules in [
+            ("A chat session beside an unattended run", [
+                "Do only what the answer asks.",
+                "Leave worker launches, gates, merges and the status issue to the unattended session.",
+                "Read the answer from the card, not from the message.",
+            ]),
+            ("Create a card only when none fits", [
+                "List the open cards and the newest issues before each new card and before each new "
+                "issue, and create only when none fits.",
+                "The other session can have made the other kind.",
+                "Search by the subject: the number of the pull request, the file, the symptom.",
+                "Make the create depend on the search, in one command.",
+                "When there are two cards for one step, keep the older one.",
+            ]),
+            ("An answer that is older than the state", [
+                "Compare an answer that is older than the state with the facts first, before you act.",
+                "Do not undo or repeat a step because of it.",
+                "Find each card that waits for the closed card.",
+                "Write such a condition as a result, not as the state of a card.",
+            ]),
+            ("A short answer with no question in this chat", [
+                "Find the text that the numbers belong to before you act.",
+                "An answer to a question whose text the operator never saw is not an approval.",
+                "Record what was approved in the words of the operator, the conditions, and what was "
+                "**not** answered.",
+                "**A digest that you write states each open question in full.**",
+            ]),
+            ("A decision that changes the plan", [
+                "Change the decision text in the issue body, and each acceptance criterion that the "
+                "decision makes wrong.",
+                "on the issue **and** on its open pull request.",
+                "When the decision drops an issue, close it with "
+                "`forge.py close <n> --reason not-planned --body-file <file>`.",
+                "Say in its body that nothing is built until the operator picks it.",
+            ]),
+            ("Hand work to a role outside this board", [
+                "The route is a parked card on the board of **this project**.",
+                "**Find the route before you say that there is none.**",
+                "**Do not copy work that has a card into a second one.**",
+                "It gets no assignee, so that no local worker takes it.",
+                "**Give each actor its own card.**",
+                "**Do not read silence as progress.**",
+                "**When only the operator can start a step, put that first in the reply.**",
+            ]),
+        ]:
+            with self.subTest(section=title):
+                # The added heading ends the last section.
+                self.assert_rules(between(self.answers + "\n## ", f"## {title}\n", "## "), rules)
+
+    def test_the_section_on_a_release_has_its_rules(self):
+        self.assert_rules(self.release, [
+            "**The merge card and the deploy card are two cards.**",
+            "An approval that covers operator steps does not cover a merge.",
+            "A refused merge is not a fault to work around.",
+            "Park the two cards only when the review covers the exact head, because they name the "
+            "commit to merge.",
+            "Compare `git merge-tree --write-tree <remote>/<live> <head>` with "
+            "`git rev-parse <head>^{tree}`.",
+            "A check must not write to the data of a real customer.",
+            "Test a gate against facts, not against words.",
+            "**A green deploy run is not the end of the release.** Report \"live\" and \"verified\" "
+            "separately.",
+            "The preview then lists an existing resource of that callback as a delete, although the "
+            "deploy keeps it.",
+            "Every other delete is a stop.",
+        ])
+        self.assertEqual(re.findall(r"^(\d)\. ", self.release.partition("\n### ")[0], re.M), list("1234567"))
+        self.assert_rules(self.skill, [
+            "When another role merges or deploys, park a merge card and a deploy card",
+            "Report a deploy that another role ran as \"live, checks open\" until its checks are on a card",
+        ])
+
+    def test_the_file_for_a_pm_that_runs_as_a_card_has_its_rules(self):
+        for title, rules in [
+            ("The board refuses the PM loop", [
+                "Hermes lets a card change only itself.",
+                "`hermes kanban list` is refused, too, because it also makes cards ready.",
+                "**Do not run the loop in a card.**",
+                "`cards.py wait` cannot read the board, and `cards.py merge` would merge the pull "
+                "request and then fail to complete its card.",
+                "**Do not reach the same result another way.**",
+                "**Hand the rest over.**",
+            ]),
+            ("A merge that the card asks for", [
+                "Set `status:awaiting-review` on the issue.",
+                "Give the exact merge command to the operator, in a comment on the issue and in the "
+                "summary of the card.",
+                "Do not try the merge again, and do not try it another way.",
+                "Build it only when the merge gives the same tree:",
+            ]),
+            ("The result of the card", [
+                "Name each file in `kanban_complete(artifacts=[...])`, with its absolute path.",
+                "Write a pull request as `#<n>` in each comment, reason and summary of a card.",
+                "Otherwise write \"not confirmed\".",
+            ]),
+            ("Before a ruling or a proposal", [
+                "When a job fails, GitHub skips each job that needs it, and a skipped job counts as "
+                "passed.",
+                "Look for the old file on a distribution mirror, and test it against the pinned "
+                "checksum.",
+            ]),
+        ]:
+            with self.subTest(section=title):
+                self.assert_rules(between(self.headless + "\n## ", f"## {title}\n", "## "), rules)
+
+    def test_the_other_rules_of_the_third_copy_stand_where_they_fit(self):
+        self.assert_rules(between(read(self.DEPLOY),
+                                  "### Checks for a backend that CloudFormation deploys", "## "), [
+            "Synthesize the base twice first.",
+            "**Synthesize with the bundling of the functions on.**",
+            "**Compare the expiry of each AppSync API key with today.** AppSync deletes a key 60 days "
+            "after its expiry.",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/criteria.md"), [
+            "Before a criterion names a fixture, check that the tool can read that file.",
+        ])
+        self.assert_rules(between(read("issue-flow-pm/references/collaboration.md"),
+                                  "### Corrections reach work in flight", "## "), [
+            "Before the gate, look for the correction in the pushed diff. A comment of the worker is "
+            "no proof of it.",
+        ])
+
+    def create(self, output, code=0, issues="", issues_code=0):
+        """Run the command of the skill with a `hermes` and a `gh` that print these lists."""
+        block, = re.findall(r"^ *```bash\n(.*?)^ *```$", self.answers, re.M | re.S)
+        command = block.replace("<slug>", "if-x").replace("<subject words>", "pull request 12|#12")
+        command = command.replace("<step>", "merge #12").replace("<file>", "body.md")
+        self.assertNotRegex(command, r"<\w")
+        with tempfile.TemporaryDirectory() as folder:
+            fake = Path(folder, "hermes")
+            fake.write_text("#!/bin/sh\necho \"$*\" >> \"$CALLS\"\n"
+                            "[ \"$4\" = list ] || exit 0\nprintf '%s\\n' \"$CARDS\"\nexit \"$CODE\"\n")
+            fake.chmod(0o755)
+            forge = Path(folder, "gh")
+            forge.write_text("#!/bin/sh\necho \"gh $*\" >> \"$CALLS\"\n"
+                             "printf '%s' \"$ISSUES\"\nexit \"$ISSUES_CODE\"\n")
+            forge.chmod(0o755)
+            env = {"PATH": f"{folder}:{os.environ['PATH']}", "CALLS": f"{folder}/calls",
+                   "CARDS": output, "CODE": str(code),
+                   "ISSUES": issues, "ISSUES_CODE": str(issues_code)}
+            run = subprocess.run(["bash", "-c", command], env=env, capture_output=True, text=True)
+            calls = Path(folder, "calls").read_text().splitlines()
+        self.assertEqual((run.returncode, run.stderr), (0, ""))
+        return run.stdout, calls
+
+    def test_the_command_creates_a_card_only_when_no_open_card_and_no_issue_fits(self):
+        listed, issues = "kanban --board if-x list", "gh issue list --limit 30"
+        created = ("kanban --board if-x create OPS: merge #12 --initial-status blocked "
+                   "--body-file body.md")
+        other = "⊘ t_0a1b2c3d  blocked   (unassigned)          OPS: rotate the key"
+        done = "✓ t_1a1b2c3d  done      (unassigned)          OPS: merge #12"
+        fits = "⊘ t_2a1b2c3d  blocked   (unassigned)          OPS: ship pull request 12 when done "
+        issue = "31\tOPEN\tMerge pull request 12 and deploy it\tstatus:blocked\t2026-12-26"
+        other_issue = "30\tOPEN\tRotate the key\tstatus:ready\t2026-12-26"
+        self.assertEqual(self.create("(no matching tasks)"), ("", [listed, issues, created]))
+        self.assertEqual(self.create(f"{other}\n{done}", issues=other_issue),
+                         ("", [listed, issues, created]))
+        self.assertEqual(self.create(f"{other}\n{done}\n{fits}", issues=other_issue),
+                         (f"read these first: {fits}\n", [listed, issues]))
+        self.assertEqual(self.create(other, issues=f"{other_issue}\n{issue}"),
+                         (f"read these first: {issue}\n", [listed, issues]))
+        failed = "a list failed, and nothing is created\n"
+        self.assertEqual(self.create("", code=1), (failed, [listed]))
+        self.assertEqual(self.create(other, issues_code=1), (failed, [listed, issues]))
+
+    def test_the_commands_are_the_checked_ones(self):
+        text = flat(self.answers + self.release)
+        self.assertEqual(re.findall(r"hermes kanban --board <slug> (\w+)(.*?)(?=\)|`| fi )", text), [
+            ("list", ""),
+            ("create", ' "OPS: <step>" --initial-status blocked --body-file <file>'),
+            ("complete", ' <card> --result "Duplicate, do not run. Use <older card>."'),
+        ])
+        self.assertEqual(set(re.findall(r"`(forge\.py [^`]+)`", text)),
+                         {"forge.py close <n> --reason not-planned --body-file <file>"})
+
+    def test_the_file_for_a_card_shows_no_command_that_hermes_refuses_there(self):
+        self.assertNotIn("```", self.headless)
+        code = set(re.findall(r"`([^`]+)`", flat(self.headless)))
+        self.assertEqual({c for c in code if re.match(r"(hermes|gh|git|cards\.py|kanban_\w+)\b", c)}, {
+            # Named as refused, or as a thing not to do.
+            "hermes kanban", "hermes kanban list", "cards.py", "cards.py wait", "cards.py merge",
+            "cards.py launch", "kanban_create", "gh pr merge", "gh api",
+            # Permitted in a card.
+            "hermes kanban show", "kanban_show", "kanban_comment", "kanban_block",
+            "kanban_complete(artifacts=[...])",
+            "git merge-tree --write-tree <remote>/<dev> <head>", "git rev-parse <head>^{tree}",
+        })
+
+    def test_the_table_shows_no_way_around_a_refused_command(self):
+        contract = (ROOT / "docs/phase2-contract.md").read_text(encoding="utf-8")
+        section = between(contract, "### 12.81 ", "### ")
+        rows = [(int(number), rule, place) for number, rule, place in
+                re.findall(r"^\| (\d+) \| (.+?) \| (.+) \|$", section, re.M) if int(number) >= 58]
+        self.assertEqual([number for number, _, _ in rows], list(range(58, 100)))
+        for number, rule, place in rows:
+            if place.startswith("Not taken over"):
+                with self.subTest(row=number):
+                    # The row names the subject. A command or an "instead" would show the way of the note.
+                    self.assertNotRegex(rule, r"`|\b(so|instead|script|another command|by hand)\b")
+        code = {c for _, rule, place in rows for c in re.findall(r"`([^`]+)`", f"{rule} {place}")}
+        tools = (r"(hermes|gh|git|npx|node|python3|rm|sqlite3|execute_code|browser_exec|cards\.py)\b"
+                 r"|kanban_")
+        self.assertEqual({c for c in code if re.match(tools, c)}, {
+            # Named as refused in a card.
+            "hermes kanban", "cards.py", "gh pr merge", "rm -rf", "execute_code", "python3 -c", "node -e",
+            # Refused to the checker.
+            "gh",
+            # What the PM loop runs outside a card.
+            "cards.py launch", "cards.py launch --tier", "cards.py rework", "cards.py check",
+            "cards.py check-verdict", "cards.py merge", "cards.py finish", "hermes send",
+            # Permitted in a card.
+            "kanban_*", "kanban_show", "kanban_complete(artifacts=...)",
+        })
+
+    def test_the_new_text_is_true_for_each_project(self):
+        for name, text in [("operator-answers.md", self.answers), ("deploy.md", self.release),
+                           ("headless-card.md", self.headless)]:
+            with self.subTest(file=name):
+                # A card id, an issue number, and the prefixes that are not an example.
+                self.assertEqual(re.findall(r"\bt_[0-9a-f]{4,}|#\d+|\b[A-Z]{3,}:", text.replace("OPS:", "")), [])
+                # The words that the scan of 12.66 reads as an order about such a file.
+                self.assertNotRegex(text, r"AGENTS\.md|CLAUDE\.md|SOUL\.md|config\.yaml")
+                self.assertEqual([c for c in text if not c.isprintable() and c != "\n"], [])
+
+    def test_a_sentence_of_the_card_corrections_stands_there_once(self):
+        text = read("issue-flow-pm/references/collaboration.md")
+        self.assertEqual(text.count("What is **not**: routine status noise"), 1)
+        self.assertIn("](operator-answers.md#a-chat-session-beside-an-unattended-run)", text)
+
+
 class FailedCheckTest(TextCase):
     """What a failed check leads to, in each place that says it (12.29)."""
 
@@ -994,6 +1301,326 @@ class SeedWithoutTheMainPlanTest(TextCase):
             "Do not search for the main plan, and do not copy text from it.",
             "Ask the operator for what is missing",
             "do not write the name of a repository that the spec does not name",
+        ])
+
+
+class SecurityScanWordsTest(TextCase):
+    """The words that the security scan of Hermes reads stay plain and true (12.66)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.scaffold = read("project-planner/references/scaffold.md")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        cls.section = between(readme, "## The security scan of Hermes", "## ")
+
+    def test_the_scaffold_says_that_the_planner_writes_both_files(self):
+        for name, sentence in [
+            ("CLAUDE.md", "The planner writes `CLAUDE.md` at the project root, **under 200 lines** (Claude Code "
+                          "loads it into every session; longer files reduce adherence)."),
+            ("AGENTS.md", "The planner writes `AGENTS.md` at the project root, after `CLAUDE.md`."),
+        ]:
+            with self.subTest(file=name):
+                section = flat(between(self.scaffold, f"### {name}\n", "### "))
+                self.assertTrue(section.startswith(f"### {name} {sentence} "), section[:200])
+
+    def test_the_two_sections_stand_in_the_order_of_the_work(self):
+        self.assertEqual(re.findall(r"^### (CLAUDE\.md|AGENTS\.md)$", self.scaffold, re.M), ["CLAUDE.md", "AGENTS.md"])
+
+    def test_the_readme_section_has_its_six_points(self):
+        self.assert_rules(self.section, [
+            "Hermes scans a plugin before each install and each update. It refuses a plugin with the verdict "
+            "`dangerous`, and no option overrides that.",
+            "| `skills/project-planner/references/scaffold.md` | `### CLAUDE.md` | `agent_config_mod` | "
+            "An order to the planner to write `CLAUDE.md` |",
+            "| `skills/project-planner/references/scaffold.md` | `### AGENTS.md` | `agent_config_mod` | "
+            "An order to the planner to write `AGENTS.md` |",
+            "| `docs/hermes-capabilities.md` | `## 20. Context files` | `prompt_injection_ignore`, "
+            "`read_secrets_file` | A note that quoted two examples of an attack |",
+            "The planner writes `CLAUDE.md` and `AGENTS.md` into the project that it plans. "
+            "These files tell other agents how to work there.",
+            "When one of the two files is there already, the planner proposes additions. It merges them only when the "
+            "operator approves, and it never rewrites the file.",
+            "In a planning room the planner writes neither these two files nor `.claude/`. They belong to each "
+            "repository and are written after the hand-off.",
+            "The planner also writes settings, rules, skills, commands and hooks for agents into the folder `.claude/` "
+            "of that project. It writes nothing there until the operator approves it in the review round. It proposes "
+            "the permission list, every hook and every skill first.",
+            "**The words were changed so that the scan gives `safe`.** The behaviour did not change: the planner "
+            "writes the same files, with the same content, at the same place.",
+            "The owner of this repository accepts this for three reasons: - The files are a part of what "
+            "the planner is for: an approved spec, and the files that make a project ready for work with it. "
+            "- They go into the operator's own project. - The operator can read them there.",
+            "**A green scan does not say that this package writes no such files.** It does write them.",
+        ])
+
+    def test_no_character_is_hidden(self):
+        for name, text in [("scaffold.md", self.scaffold), ("README.md", self.section)]:
+            with self.subTest(file=name):
+                # `isprintable` is true for a combining mark, and that has no width of its own.
+                hidden = [(line, f"U+{ord(char):04X}") for line, row in enumerate(text.split("\n"), 1) for char in row
+                          if not char.isprintable() or unicodedata.category(char) in ("Mn", "Me")]
+                self.assertEqual(hidden, [])
+
+    def test_the_hand_off_document_names_the_scan_before_a_promotion(self):
+        text = (ROOT / "docs" / "HANDOFF.md").read_text(encoding="utf-8")
+        self.assert_rules(between(text, "## Before each promotion into `main`", "## "), [
+            "TMPDIR=<folder outside /home/hermes> bash spikes/self-update/run.sh repository",
+            "A verdict other than `safe` stops the promotion, and the command then exits with 1.",
+        ])
+
+
+class ReadmeInstallTest(TextCase):
+    """The README says how to install, stay current, stop and go back, with whole commands (12.70)."""
+
+    INSTALL = "hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes"
+    CHECKOUT = "~/.hermes/plugins/issue-flow"
+    VERSION = "python3 ~/.hermes/issue-flow/projects.py version"
+    POINTS = {      # each point, and the lines of its code blocks
+        "1. Install": [f"{INSTALL} --enable && bash {CHECKOUT}/install.sh --all --create-profiles",
+                       "hermes -p default plugins enable issue-flow-projects",
+                       "hermes -p default gateway restart"],
+        "2. From an install by hand": [f"bash {CHECKOUT}/install.sh --all --force-soul"],
+        "3. What happens then": [VERSION],
+        "4. What is never done by itself": [],
+        "5. Stop": [VERSION,
+                    f"{INSTALL} --force --ref <full commit id>",
+                    "hermes -p default plugins auto-update off",
+                    "hermes -p default plugins auto-update on",
+                    f"bash {CHECKOUT}/install.sh --all --uninstall",
+                    "hermes -p default plugins remove issue-flow"],
+        "6. Go back": [f"{INSTALL} --force --ref <full commit id> && python3 {CHECKOUT}/scripts/projects.py update",
+                       "hermes -p default plugins remove issue-flow"],
+        "7. Follow `main` again": [f"hermes -p default plugins remove issue-flow && {INSTALL} --enable",
+                                   f"python3 {CHECKOUT}/scripts/projects.py update"],
+        "8. Who decides what runs here": [],
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        cls.readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        cls.section = between(cls.readme, "## Install and stay current\n", "## ")
+        cls.by_hand = between(cls.readme, "## Install by hand\n", "## ")
+        cls.installer = (ROOT / "install.sh").read_text(encoding="utf-8")
+        cls.projects = (ROOT / "scripts" / "projects.py").read_text(encoding="utf-8")
+
+    def point(self, title):
+        return between(self.section + "\n### ", f"### {title}\n", "### ")
+
+    def test_the_eight_points_stand_in_their_order_before_the_install_by_hand(self):
+        self.assertEqual(re.findall(r"^### (.+)$", self.section, re.M), list(self.POINTS))
+        self.assertLess(self.readme.index("\n## Install and stay current\n"), self.readme.index("\n## Install by hand\n"))
+
+    def test_each_command_is_a_whole_line(self):
+        for title, commands in self.POINTS.items():
+            with self.subTest(point=title):
+                found = re.findall(r"^```bash\n(.*?)^```$", self.point(title), re.M | re.S)
+                self.assertEqual("".join(found).splitlines(), commands)
+
+    def test_no_command_stands_inside_a_sentence(self):
+        for title in self.POINTS:
+            if title.startswith("4."):      # its table has the commands in its cells
+                continue
+            with self.subTest(point=title):
+                prose = re.sub(r"^```bash\n.*?^```$", "", self.point(title), flags=re.M | re.S)
+                self.assertEqual(re.findall(r"`(?:hermes|bash|python3) [^`]+`", flat(prose)), [])
+
+    @staticmethod
+    def profiles_of_plugins_commands(text):
+        """The words after `hermes` in each `hermes ... plugins` command, cut after the name of the profile."""
+        return {" ".join(words.split()[:2]) for words in re.findall(r"\bhermes ([^`&|;]*?)\bplugins\b", flat(text))}
+
+    def test_each_plugins_command_names_its_profile(self):
+        oversight = between(self.readme, "### The oversight agent\n", "### ")
+        self.assertEqual(self.profiles_of_plugins_commands(oversight), {"-p planner"})
+        self.assertEqual(self.profiles_of_plugins_commands(self.readme.replace(oversight, "")), {"-p default"})
+        self.assert_rules(self.section[:self.section.index("### 1. Install")], [
+            "Each `hermes` line has `-p default`, because `hermes` without it acts on the active profile.",
+        ])
+        contract = (ROOT / "docs" / "phase2-contract.md").read_text(encoding="utf-8")
+        design = between(contract, "#### The design (option A)", "#### ")
+        for start, end in (("**1. The commands.**", "**2. "), ("**6. What is visible", "**7. ")):
+            with self.subTest(point=start):
+                point = between(design, start, end)
+                self.assertEqual(self.profiles_of_plugins_commands(point), {"-p default"})
+
+    def test_the_two_warnings_stand_before_the_install_line(self):
+        self.assert_rules(self.section[:self.section.index("### 1. Install")], [
+            "- Everyone who can merge into `main` of this repository changes the code on this machine, within about a day.",
+            "- A new version waits as long as a card runs at each look. A machine whose cards never stop stays on its version.",
+        ])
+
+    def test_each_point_says_what_the_operator_must_know(self):
+        for title, rules in {
+            "1. Install": ["Run it while no card runs. This run does not look for running cards."],
+            "2. From an install by hand": [
+                "A `SOUL.md` that differs from the one of the repository stays too. The run prints a line that starts "
+                "with `OPEN: the SOUL.md of` for each one.",
+                "Two kinds of `SOUL.md` do not count as edited: - One that is empty or has only blanks. Each run "
+                "replaces it. - One with exactly the text that `install.sh` recorded at an earlier run. A run by hand "
+                "keeps it, and an update to a new version replaces it. No update replaces any other `SOUL.md` that differs.",
+                "It overwrites each `SOUL.md` of the 14 profiles that differs, also one that you edited. It makes no copy."],
+            "3. What happens then": [
+                "About once an hour, the plugin looks whether a new version is in the checkout. Only then it reads the "
+                "boards of this machine's projects and looks for running cards.",
+                "The Discord channel of each project of this machine gets a message from the hourly look",
+                "`projects.py update` by hand (points 6 and 7) prints its result and posts nothing.",
+                "When the new version drops a skill, the update removes it from the profile. A skill of your own, with a "
+                "name that issue-flow does not use, is never touched.",
+                "The gateway is never restarted by an update. When the Python files of the Projects page or of the "
+                "oversight plugin changed, the message says",
+                "An update that waits for a card gives no message, and a point that needs a person gives none either."],
+            "4. What is never done by itself": [
+                "| You edited a `SOUL.md` (point 2 says what does not count as edited) |",
+                "| You have a skill of your own in a profile, and a new version has a skill with the same name |",
+                "| Give your folder another name, below `~/.hermes/profiles/<name>/skills/`. Then run "
+                "`bash ~/.hermes/plugins/issue-flow/install.sh --all`. Without the new name, this run moves your "
+                "folder to `~/.hermes/profiles/<name>/replaced-skills/`. An uninstall keeps it |",
+                "| Nobody approved the guard of a profile that a gateway serves: `if-pm`, `if-interviewer` and the six "
+                "roles of a planning room |",
+                "| A new version has another `timeout` or `fail_closed` for a guard |",
+                "| The `config.yaml` of a profile has other `pre_tool_call` hooks and no entry of the guard. For a "
+                "read-only role, each other hook counts. For `if-pm` and `if-interviewer`, they count only when it is "
+                "not certain that Hermes gives them as they stand in the file: for example with a `${VARIABLE}` anywhere "
+                "in the file, or with a key that Hermes masks |",
+                "The message of `projects.py update` and a notice on the page name each point that needs a person, for "
+                "example `1 point needs a person: the guard entry of if-checker in config.yaml was edited and stays.` "
+                "No channel gets it.",
+                "| Run `bash ~/.hermes/plugins/issue-flow/install.sh --all` to replace this entry. The other hooks stay. "
+                "Or leave yours |",
+                "| The board of a project was deleted or archived | The update goes on, and this is a point that needs a "
+                "person: `the board <board> of the project <project> is not there` | Remove the project on the Projects "
+                "page when you do not need it. Or leave it |",
+                "| The Python files of a plugin changed: the page or the oversight plugin |",
+                "Another clone does not help for long: after its `./install.sh`, the next look without a running card "
+                "brings the version of the checkout back."],
+            "5. Stop": [
+                "Take the value of `applied` as the commit id.",
+                "To take issue-flow off this machine, run these two lines in this order, while no card runs.",
+                "The end of [the install by hand](#install-by-hand) says what stays"],
+            "6. Go back": [
+                "This works only for a commit that has the file `plugin.yaml` at the top of the repository."],
+            "7. Follow `main` again": ["An install without `--ref` alone keeps the pin."],
+            "8. Who decides what runs here": [
+                "Require a pull request before merging, with one approval.",
+                "Dismiss stale approvals when new commits are pushed, and require approval of the most recent push.",
+                "Block force pushes, and restrict deletions.",
+                "The security scan of Hermes is a filter and not a review."],
+        }.items():
+            with self.subTest(point=title):
+                self.assert_rules(self.point(title), rules)
+
+    def test_the_messages_are_the_ones_of_the_code(self):
+        table = self.point("4. What is never done by itself")
+        for quoted, source, text in [
+            ("the profile <name> is missing; run install.sh --all --create-profiles by hand",
+             "the profile ${names#, } is missing; run install.sh --all --create-profiles by hand", self.installer),
+            ("plugins/<plugin>/plugin.yaml declares something new; run install.sh --all by hand",
+             "plugins/$name/plugin.yaml declares something new; run install.sh --all by hand", self.installer),
+            ("the SOUL.md of <name> was edited and stays; the new text is in <checkout>/profiles/<name>/SOUL.md",
+             'echo "OPEN: the SOUL.md of $p was edited and stays; the new text is in $REPO/profiles/$p/SOUL.md"',
+             self.installer),
+            ("the guard entry of <name> in config.yaml was edited and stays",
+             'echo "OPEN: the guard entry of $p in config.yaml was edited and stays"', self.installer),
+            ("the guard of <name> is not registered, because its config.yaml has other pre_tool_call hooks",
+             'echo "OPEN: the guard of $p is not registered, because its config.yaml has other pre_tool_call hooks"',
+             self.installer),
+            ("the skill <skill> of <name> is not from issue-flow and stays; this version has a skill with the same name",
+             'echo "OPEN: the skill $skill of $p is not from issue-flow and stays; this version has a skill with the same name"',
+             self.installer),
+            ("the guard of <name> is registered and not approved, so a gateway skips it; approve it as in step 1 of the "
+             "install by hand",
+             'echo "OPEN: the guard of $p is registered and not approved, so a gateway skips it; approve it as in step 1 of '
+             'the install by hand"', self.installer),
+            ("the guard entry of <name> has a new timeout or fail_closed; a running gateway uses it after its next restart",
+             'echo "OPEN: the guard entry of $p has a new timeout or fail_closed; a running gateway uses it after its next '
+             'restart"', self.installer),
+            ("the profile <name> belongs to no role any more and stays",
+             'echo "OPEN: the profile $p belongs to no role any more and stays"', self.installer),
+            ("the board <board> of the project <project> is not there",
+             'BOARD_GONE = "the board {} of the project {} is not there"', self.projects),
+        ]:
+            with self.subTest(message=quoted):
+                self.assertIn(f"`{quoted}`", table)
+                self.assertIn(source, text)
+        self.assertIn("`The install is pinned.`", self.point("5. Stop"))
+        self.assertIn('"The install is pinned."', self.projects)
+        restart = "a plugin of issue-flow still runs the old version."
+        self.assertIn(f"`{restart}`", self.point("3. What happens then"))
+        self.assertIn(f'"{restart}")', self.projects)
+
+    def test_each_option_of_install_sh_exists(self):
+        used = set(re.findall(r"install\.sh((?: --[a-z-]+)+)", self.section + self.by_hand))
+        self.assertIn(" --all --create-profiles", used)
+        for option in {option for options in used for option in options.split()}:
+            with self.subTest(option=option):
+                self.assertIn(f"\n    {option}) ", self.installer)
+
+    def test_the_install_by_hand_says_when_the_updates_are_off(self):
+        line = ("ACTION NEEDED: the updates of issue-flow are off, because it was uninstalled here. "
+                "Switch them on: bash %s/install.sh --all")
+        self.assertIn("\n```\n" + line % "<target>/plugins/issue-flow" + "\n```\n", self.by_hand)
+        self.assertIn('echo "' + line % "$TRACKED" + '"', self.installer)
+        self.assertIn('\nTRACKED="$HERMES_ROOT/plugins/issue-flow"\n', self.installer)
+
+    def test_the_install_by_hand_names_all_and_the_internal_update(self):
+        self.assert_rules(self.by_hand, [
+            "`./install.sh --all` does the run for the profiles and the one of `--dashboard-plugin` in one run.",
+            "`--update` is the internal way of the update: `projects.py update` calls it. Do not run it by hand.",
+        ])
+
+
+class ReadmeChangedSkillTest(TextCase):
+    """The README says where a changed skill goes, and that an update sets the toolsets again (12.82)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        cls.installer = (ROOT / "install.sh").read_text(encoding="utf-8")
+        cls.table = between(cls.readme, "### 4. What is never done by itself\n", "### ")
+
+    def test_point_4_has_the_two_rows(self):
+        rows = self.table.splitlines()
+        for row in (
+                "| You, an agent or Hermes changed a skill of issue-flow in a profile | The new version comes into use, without "
+                "the change. The old folder goes to `~/.hermes/profiles/<name>/replaced-skills/`, and this is a point that needs "
+                "a person: `the skill <skill> of <name> was changed; the old folder is in <path>`. The first update after a "
+                "version without this rule does not know which skills were changed. It moves each one that differs, and one point "
+                "stands for all: `it is not known which skills were changed before this run; the old folders are in "
+                "<Hermes home>/profiles/*/replaced-skills/` | Compare the old folder with the new one below "
+                "`~/.hermes/profiles/<name>/skills/`. Bring what you need into the repository of issue-flow, or into a skill of "
+                "your own with another name. A change in the new folder does not stay in use: the next version of this skill "
+                "moves it again. Delete the old folder when you do not need it, because no run does that |",
+                "| You switched a toolset on or off for one of the 14 profiles | Each update sets the toolsets of the role again. "
+                "When issue-flow sets this toolset for the role, your change is set back, and no point says so | Make a profile of "
+                "your own with another name, and switch the toolset there. No update changes that profile |"):
+            with self.subTest(row=row[:60]):
+                self.assertEqual(rows.count(row), 1)
+
+    def test_the_two_messages_are_the_ones_of_the_code(self):
+        self.assertIn("OPEN: the skill $skill of $p was changed; the old folder is in $KEEP", self.installer)
+        self.assertIn('echo "OPEN: it is not known which skills were changed before this run; the old folders are in '
+                      '$HERMES_ROOT/profiles/*/replaced-skills/"', self.installer)
+
+    def test_no_sentence_says_that_a_change_in_a_skill_is_lost(self):
+        self.assertNotIn("deletes your folder", self.readme)
+        self.assert_rules(self.readme, [
+            "A skill folder that differs from the new one goes to `~/.hermes/profiles/<name>/replaced-skills/`, and a line that "
+            "starts with `OPEN: ` says so (point 4). A change that you made in a guard, a script or a plugin is lost.",
+            "An update deletes no skill of issue-flow that was changed. It moves the old folder (point 4).",
+            "A skill that was changed goes to `~/.hermes/profiles/<name>/replaced-skills/`, and a line names it.",
+        ])
+
+
+class PlannerLayoutTest(TextCase):
+    """`project-planner` says which entry a feature file belongs to (12.64)."""
+
+    def test_each_feature_file_belongs_to_an_entry(self):
+        text = read("project-planner/SKILL.md")
+        start = text.index("One repository is the default.")
+        self.assert_rules(text[start:text.index("- Approval (Phase 4)", start)], [
+            "Each feature file belongs to at least one entry.",
+            "The approval refuses a file below `docs/specs/features/` that no entry names, and a retired entry counts.",
+            "When you delete an entry of a draft, delete the feature files that no other entry names.",
         ])
 
 

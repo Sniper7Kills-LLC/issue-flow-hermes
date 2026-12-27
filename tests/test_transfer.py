@@ -718,6 +718,10 @@ class PushAddress(TransferBase):
                     (f'[url "{other}"]\n\tpushInsteadOf = {self.origin}\n', other),
                     ('[remote "origin"]\n\tpushurl = https://me:secret@git.invalid/acme/gadgets\n',
                      "https://git.invalid/acme/gadgets"),
+                    ('[remote "origin"]\n\tpushurl = https://git.invalid/acme/gadgets?access_token=secret\n',
+                     "https://git.invalid/acme/gadgets"),
+                    ('[remote "origin"]\n\tpushurl = "https://git.invalid/acme/gadgets#secret"\n',
+                     "https://git.invalid/acme/gadgets"),
                     ('[remote "origin"]\n\tpushurl = me@git.invalid:acme/gadgets.git\n', "git.invalid:acme/gadgets.git")):
                 with self.subTest(way=way, lines=lines):
                     config.write_text(plain + lines)

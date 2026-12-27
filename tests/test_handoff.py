@@ -78,6 +78,16 @@ def invented_idea(test, status="approved", spec_status="approved"):
     return folder
 
 
+def write_plan_layout(folder, entries):
+    """Write the layout, and delete each feature file that no entry names: such a file is refused (contract 12.64)."""
+    specs = folder / "docs" / "specs"
+    (specs / "repositories.json").write_text(json.dumps({"repositories": entries}))
+    named = {f"{feature}" for entry in entries if isinstance(entry, dict) for feature in entry.get("features") or []}
+    for path in (specs / "features").iterdir():
+        if f"features/{path.name}" not in named:
+            path.unlink()
+
+
 class HandOffBase(projects_tests.Base):
     ARGS = ("idea", "hand-off", "--slug", "inventory", "--dry-run")
 
@@ -87,7 +97,7 @@ class HandOffBase(projects_tests.Base):
         self.folder = invented_idea(self)
 
     def write_layout(self, entries):
-        (self.folder / "docs" / "specs" / "repositories.json").write_text(json.dumps({"repositories": entries}))
+        write_plan_layout(self.folder, entries)
         self.commit()
 
     def commit(self, approve=True):
@@ -305,7 +315,8 @@ class Layout(HandOffBase):
 
     def test_a_bare_list_is_read_and_the_two_forms_agree_without_case(self):
         layout = self.folder / "docs" / "specs" / "repositories.json"
-        layout.write_text(json.dumps([{"name": "Tool", "owner": "Acme", "repository": "acme/tool"}]))
+        layout.write_text(json.dumps([{"name": "Tool", "owner": "Acme", "repository": "acme/tool",
+                                       "features": list(FEATURES)}]))
         self.commit()
         self.assertEqual([r["repository"] for r in self.ok(*self.ARGS)["repositories"]], ["acme/tool"])
 
@@ -503,8 +514,8 @@ class WriteBase(HandOffBase):
         self.github_root = self.tmp / "github"
         self.github_root.mkdir()
         git = self.tmp / "git"
-        # `git remote get-url` shows a URL after `insteadOf`, so that call must not have it.
-        git.write_text('#!/bin/sh\ncase " $* " in *" remote get-url "*) exec git "$@";; esac\n'
+        # These two calls show a URL after `insteadOf`, so they must not have it.
+        git.write_text('#!/bin/sh\ncase " $* " in *" remote get-url "*|*" ls-remote --get-url "*) exec git "$@";; esac\n'
                        f'exec git -c "url.{self.github_root}/.insteadOf=https://github.com/" "$@"\n')
         git.chmod(0o755)
         self.env.update(FAKE_GH_ROOT=str(self.github_root), ISSUE_FLOW_GIT_BIN=str(git))
@@ -2154,7 +2165,7 @@ class EarlierBase(ReadersBase, AmendBase):
         """The operator approves a plan with these entries. Returns its commit."""
         self.ok("idea", "amend", "--slug", "inventory", "--text", "Change the repositories.")
         self.set_spec_status("approved", "review")
-        (self.folder / "docs" / "specs" / "repositories.json").write_text(json.dumps({"repositories": entries}))
+        write_plan_layout(self.folder, entries)
         self.commit(approve=False)
         return self.approve()
 
@@ -2299,21 +2310,39 @@ class AddedAgain(EarlierBase):
     """Contract 12.61: `idea add` takes over a folder, and the earlier layouts still count."""
 
     def write_entries(self, entries):
-        (self.folder / "docs" / "specs" / "repositories.json").write_text(json.dumps({"repositories": entries}))
+        write_plan_layout(self.folder, entries)
         self.commit(approve=False)
+
+    def approved_refs(self):
+        return self.git("for-each-ref", "--format=%(refname)", "refs/issue-flow", cwd=self.folder).splitlines()
+
+    def without_approved_refs(self):
+        """The folder is one of an older version, which wrote no refs."""
+        self.assertNotEqual(self.approved_refs(), [])
+        for ref in self.approved_refs():
+            self.git("update-ref", "-d", ref, cwd=self.folder)
 
     def only_plan(self, entries):
         """The operator approves these entries, and no ref reaches a layout from before them."""
         self.git("checkout", "-q", "--orphan", "fresh", cwd=self.folder)
         self.write_entries(entries)
         self.git("branch", "-M", "main", cwd=self.folder)
-        return self.amend(entries)
+        commit = self.amend(entries)
+        self.without_approved_refs()
+        return commit
+
+    def remove_idea(self):
+        self.ok("idea", "remove", "--slug", "inventory")
 
     def add_again(self, entries):
         """Remove the idea, add it again, and approve these entries. Returns the entry after `idea add`."""
+        self.remove_idea()
+        return self.add_removed(entries)
+
+    def add_removed(self, entries):
+        """Add the removed idea again, and approve these entries. Returns the entry after `idea add`."""
         for profile in ("if-pm", "if-product"):
             (self.home / "profiles" / profile).mkdir(parents=True, exist_ok=True)
-        self.ok("idea", "remove", "--slug", "inventory")
         added = self.ok("idea", "add", "--client", "acme", "--slug", "inventory", "--name", PLAN_NAME,
                         "--members", "if-pm,if-product")
         self.assertEqual((added["created"]["folder"], added["idea"]["path"]), (False, str(self.folder)))
@@ -2328,11 +2357,60 @@ class AddedAgain(EarlierBase):
         """The four steps of issue #113. No hand-off ran before, so no project names the private repository."""
         self.only_plan(open_layout())
         self.add_again(self.without_the_vault())
-        self.assertTrue((self.folder / "docs" / "specs" / FEATURES[1]).is_file())      # the private feature file
         self.assertEqual(self.copies(), {"staff-desk": False, "web-kit": False, "docs-site": False})
         self.run_all(projects=self.ALL[1:], done=self.ALL[1:], warnings=[self.STAFF, self.WEB, self.DOCS])
         self.assertEqual(self.with_copy(), [])
         self.tells_nothing("acme/staff-desk")
+
+    def hidden_plan(self, *steps):
+        """These steps remove the idea and hide the approved private entry. The internal repository gets no copy."""
+        for step in steps:
+            step()
+        self.assertEqual(self.git("branch", "--contains", self.first, cwd=self.folder), "")
+        self.assertTrue((self.folder / "docs" / "specs" / FEATURES[1]).exists())     # deleted after `idea add`
+        entry = self.add_removed(self.without_the_vault())
+        self.assertFalse((self.folder / "docs" / "specs" / FEATURES[1]).exists())
+        self.assertEqual(self.copies(), {"staff-desk": False, "web-kit": False, "docs-site": False})
+        self.run_all(projects=self.ALL[1:], done=self.ALL[1:], warnings=[self.STAFF, self.WEB, self.DOCS])
+        self.assertEqual(self.with_copy(), [])
+        self.tells_nothing("acme/staff-desk")
+        return entry
+
+    def untrack_the_layout(self):
+        """A commit without the layout. The file stays on the disk, so the next commit has it again."""
+        self.git("rm", "-q", "--cached", "docs/specs/repositories.json", cwd=self.folder)
+        self.git("commit", "-q", "-m", "no layout", cwd=self.folder)
+
+    def rewrite_history(self):
+        """No branch has the approved commit any more, and its ref still has it."""
+        self.git("checkout", "-q", "--orphan", "fresh", cwd=self.folder)
+        self.untrack_the_layout()
+        self.git("branch", "-M", "main", cwd=self.folder)
+        self.assertEqual(self.approved_refs(), [f"refs/issue-flow/approved/{self.first}"])
+
+    def graft(self):
+        """The folder has no refs, and `.git/info/grafts` hides the approved commit from the branch."""
+        self.without_approved_refs()
+        self.untrack_the_layout()
+        (self.folder / ".git" / "info" / "grafts").write_text(f"{self.head()}\n")
+
+    def finds_the_approved_layout(self, *steps):
+        self.assertEqual(self.hidden_plan(*steps)["earlierLayouts"][0], self.git(
+            "log", "-1", "--format=%H", self.first, "--", "docs/specs/repositories.json", cwd=self.folder).strip())
+
+    def test_an_approved_private_entry_after_a_rewritten_history(self):
+        """Contract 12.64: the history is rewritten between `idea remove` and `idea add`."""
+        self.finds_the_approved_layout(self.remove_idea, self.rewrite_history)
+
+    def test_a_history_that_was_rewritten_before_the_idea_was_removed(self):
+        self.finds_the_approved_layout(self.rewrite_history, self.remove_idea)
+
+    def test_an_approved_private_entry_behind_a_graft(self):
+        """Contract 12.64: the graft is written between `idea remove` and `idea add`."""
+        self.hidden_plan(self.remove_idea, self.graft)
+
+    def test_a_graft_that_was_written_before_the_idea_was_removed(self):
+        self.hidden_plan(self.graft, self.remove_idea)
 
     def test_a_draft_that_nobody_approved_counts(self):
         self.only_plan(self.without_the_vault())
@@ -2405,6 +2483,11 @@ class PushAddress(ReadersBase):
                "https://github.com/acme/other")
         yield (f'[url "{self.github_root}/acme/other"]\n\tpushInsteadOf = https://github.com/acme/vault-core\n',
                f"{self.github_root}/acme/other.git")
+        yield ('[url "https://github.com/acme/other"]\n\tpushInsteadOf = https://github.com/acme/vault-core\n',
+               "https://github.com/acme/other.git")
+        # Contract 12.64: a token can stand in the query.
+        yield remote + "\tpushurl = https://github.com/acme/other?access_token=secret\n", "https://github.com/acme/other"
+        yield remote + '\tpushurl = "https://github.com/acme/other#secret"\n', "https://github.com/acme/other"
 
     def refused_for_each_address(self):
         before = self.refs()
@@ -2463,6 +2546,177 @@ class PushAddress(ReadersBase):
             with self.subTest(one=one, other=other):
                 self.assertEqual(script.names_one_repository(one, other), same)
                 self.assertEqual(script.names_one_repository(other, one), same)
+
+    def test_what_a_text_shows_of_an_address(self):
+        script = load("projects_for_shown_addresses", projects_tests.SCRIPT)
+        for url, shown in (
+                ("https://github.com/acme/web-kit.git", "https://github.com/acme/web-kit.git"),
+                ("https://me:pass@github.com/acme/web-kit?access_token=secret", "https://github.com/acme/web-kit"),
+                ("https://me:p@ss/word@github.com:443/acme/web-kit#secret", "https://github.com:443/acme/web-kit"),
+                ("https://github.com/acme/web-kit#a?b", "https://github.com/acme/web-kit"),
+                ("https://github.com/acme/web-kit?access_token=sec@ret", "https://github.com/acme/web-kit"),
+                ("git@github.com:acme/web-kit.git?secret", "github.com:acme/web-kit.git"),
+                ("/srv/acme/web-kit.git", "/srv/acme/web-kit.git"),
+                # The `?` or the `#` can stand in the password, so nothing is shown.
+                ("https://me:sec?ret@github.com/acme/web-kit", "***"),
+                ("https://sec#ret@github.com/acme/web-kit", "***"),
+                ("https://me:sec/more?ret@github.com/acme/web-kit", "***"),
+                ("https://me:s@ec/r/e?t@github.com/acme/web-kit", "***")):
+            with self.subTest(url=url):
+                self.assertEqual(script.shown_address(url), shown)
+
+
+class UnnamedFile(WriteBase):
+    """Contract 12.64: an older version could approve a plan with a feature file that no entry names."""
+
+    def test_the_dry_run_and_the_hand_off_are_refused(self):
+        entries = layout_entries()
+        entries[1]["features"] = [FEATURES[0]]
+        (self.folder / "docs" / "specs" / "repositories.json").write_text(json.dumps({"repositories": entries}))
+        self.commit()
+        before = self.snapshot()
+        for command in (self.ARGS, self.RUN):
+            self.assertEqual(self.refused(*command), (
+                "projects.py: no repository of the plan has these files: docs/specs/features/02-screens.md; name each one "
+                "in docs/specs/repositories.json, or delete it, and approve the change with idea amend\n"))
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual((self.gh_calls(), self.calls()), ([], []))
+        self.assertEqual(list(self.github_root.iterdir()), [])
+
+
+class OtherRepository(ReadersBase):
+    """Contract 12.64: `insteadOf` sends the clone of a private entry to a public repository."""
+
+    ONLY = PushAddress.ONLY
+    MINE = "acme/vault-core"
+    refs = PushAddress.refs
+    OTHER = ReadersBase.KIT_REPO
+
+    def setUp(self):
+        super().setUp()
+        self.clone_path = self.tmp / "data" / "acme" / "vault-core"
+        self.config, self.wrapper = self.tmp / "gitconfig", Path(self.env["ISSUE_FLOW_GIT_BIN"])
+        self.plain, self.git_text = self.config.read_text(), self.wrapper.read_text()
+        self.env["GIT_SSH_COMMAND"] = "false"
+        self.empty(self.OTHER, "public")
+
+    def instead(self, address, repository):
+        """`git remote get-url` gives `address`. Every other git command finds `repository` on the disk there."""
+        self.config.write_text(f'{self.plain}[url "{address}"]\n\tinsteadOf = https://github.com/acme/vault-core\n')
+        # The longest match wins, so this one is before the one of the config. No command opens a connection.
+        self.wrapper.write_text(self.git_text.replace("exec git -c ", (
+            f'exec git -c "url.{self.bare(repository)}.insteadOf=https://github.com/acme/vault-core.git" -c ')))
+
+    def no_redirect(self):
+        self.config.write_text(self.plain)
+        self.wrapper.write_text(self.git_text)
+
+    def refused_for_each_address(self, who):
+        """`who` reads the other repository. The dry run has the row, and the hand-off writes nothing."""
+        for address, shown in (
+                ("https://github.com/acme/web-kit", "https://github.com/acme/web-kit.git"),
+                ("git@github.com:acme/web-kit", "github.com:acme/web-kit.git"),
+                ("https://me:p@ss/word@github.com/acme/web-kit", "https://github.com/acme/web-kit.git"),
+                ("https://github.com/acme/web-kit?access_token=secret", "https://github.com/acme/web-kit"),
+                ("https://github.com/acme/web-kit#secret", "https://github.com/acme/web-kit")):
+            with self.subTest(address=address):
+                self.instead(address, self.OTHER)
+                reason = (f"{who} reads another repository than acme/vault-core: {shown}; look for insteadOf in the git "
+                          "configuration")
+                before, calls = self.snapshot(), len(self.gh_calls())
+                rows = self.ok(*self.ONLY, "--dry-run")["repositories"]
+                self.assertEqual([(row["name"], row["state"], row["reason"]) for row in rows],
+                                 [("vault-core", "refused", reason)])
+                r = self.cli(*self.ONLY)
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", f"projects.py: vault-core: {reason}\n"))
+                self.assertEqual(self.snapshot(), before)       # the repositories on GitHub are among these files
+                self.assertNotIn("create", [call[1] for call in self.gh_calls()[calls:]])
+        self.no_redirect()
+
+    def test_no_repository_and_no_clone(self):
+        self.refused_for_each_address("git")
+        self.assertFalse(self.bare(self.MINE).exists() or self.clone_path.exists())
+        self.assertEqual(self.ok(*self.ONLY)["done"], ["vault-core"])
+        self.assertTrue(self.with_copy_of_mine())
+
+    def test_an_empty_repository_without_a_clone(self):
+        self.empty(self.MINE, "private")
+        self.refused_for_each_address("git")
+        self.assertFalse(self.clone_path.exists())
+        self.assertEqual(self.ok(*self.ONLY)["done"], ["vault-core"])
+
+    def test_a_clone_that_was_there_before(self):
+        self.empty(self.MINE, "private")
+        subprocess.run([self.env["ISSUE_FLOW_GH_BIN"], "repo", "clone", "https://github.com/acme/vault-core.git",
+                        str(self.clone_path)], env=self.env, check=True, capture_output=True)
+        self.refused_for_each_address(f"the clone at {self.clone_path}")
+        self.assertEqual(self.ok(*self.ONLY)["done"], ["vault-core"])
+        self.assertTrue(self.with_copy_of_mine())
+
+    def test_a_rule_that_holds_only_in_the_new_clone(self):
+        """The dry run cannot see it, so the check directly after the clone stops the entry."""
+        self.empty(self.MINE, "private")
+        rule = self.tmp / "rule"
+        rule.write_text('[url "https://github.com/acme/web-kit"]\n\tinsteadOf = https://github.com/acme/vault-core\n')
+        self.config.write_text(f'{self.plain}[includeIf "gitdir:{self.clone_path}/"]\n\tpath = {rule}\n')
+        self.assertEqual(self.ok(*self.ONLY, "--dry-run")["repositories"][0]["state"], "empty")
+        before = self.refs()
+        r = self.cli(*self.ONLY)
+        reason = (f"the clone at {self.clone_path} reads another repository than acme/vault-core: "
+                  "https://github.com/acme/web-kit.git; look for insteadOf in the git configuration")
+        self.assertEqual((r.returncode, r.stderr), (
+            1, f"projects.py: vault-core: {reason}; 0 of 1 repositories are done; run the same command again to "
+               "continue\n"))
+        self.assertEqual(json.loads(r.stdout)["failed"], {"name": "vault-core", "reason": reason})
+        self.assertTrue(self.clone_path.exists())
+        self.assertEqual(self.refs(), before)
+
+    def with_copy_of_mine(self):
+        self.assertEqual(self.plan_files(self.OTHER), [])
+        return bool(self.plan_files(self.MINE))
+
+    def test_the_clone_of_a_project(self):
+        self.ok(*self.ONLY)
+        self.new_plan()
+        self.refused_for_each_address(f"the clone at {self.clone_path}")
+        self.assertEqual(self.ok(*self.ONLY)["updated"], ["vault-core"])
+        self.assertTrue(self.with_copy_of_mine())
+
+    def test_a_project_without_a_clone_here(self):
+        self.ok(*self.ONLY)
+        self.new_plan()
+        self.clone_path.rename(self.tmp / "away")
+        self.refused_for_each_address("git")
+
+    def test_the_clone_of_a_project_of_another_machine(self):
+        """Not even a fetch writes into the clone."""
+        self.ok(*self.ONLY)
+        self.new_plan()
+        self.edit_registry(lambda data: data["projects"][0].update(owner="ssh:box"))
+        before = self.git("for-each-ref", cwd=self.clone_path)
+        self.refused_for_each_address(f"the clone at {self.clone_path}")
+        self.assertEqual(self.git("for-each-ref", cwd=self.clone_path), before)
+        self.assertEqual(self.ok(*self.ONLY)["updated"], ["vault-core"])
+
+    def test_the_clone_of_a_project_that_left_the_layout(self):
+        self.ok(*self.ONLY)
+        self.write_layout([dict(entry, needs=[]) for entry in open_layout()[3:]])
+        self.edit_registry(lambda data: data["ideas"][0].update(status="approved"))
+        self.instead("https://github.com/acme/web-kit", self.OTHER)
+        before = self.refs()
+        self.assertEqual(json.loads(self.cli(*self.RUN).stdout)["failed"], {"name": "vault-core", "reason": (
+            f"the clone at {self.clone_path} reads another repository than acme/vault-core: "
+            "https://github.com/acme/web-kit.git; look for insteadOf in the git configuration")})
+        self.assertEqual(self.refs(), before)
+
+    def test_an_ssh_address_of_the_same_repository_still_works(self):
+        self.instead("git@github.com:acme/vault-core", self.MINE)
+        self.assertEqual(self.ok(*self.ONLY)["done"], ["vault-core"])
+        self.new_plan()
+        self.assertEqual(self.ok(*self.ONLY)["updated"], ["vault-core"])
+        self.assertEqual(self.git("remote", "get-url", "origin", cwd=self.clone_path),
+                         "git@github.com:acme/vault-core.git\n")
+        self.assertTrue(self.with_copy_of_mine())
 
 
 class SeedThatDiffers(ReadersBase):

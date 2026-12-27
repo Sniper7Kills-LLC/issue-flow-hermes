@@ -2442,6 +2442,26 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   assert.ok(!pageText().includes('Add comments there.') && !pageText().includes('You read the copy on this machine.'))
 }
 
+// The version line and the notices (contract 12.68). argv[3] is a JSON list of answers of GET /version, null for a 404. The page
+// is mounted once, and Refresh loads it again for each later answer.
+{
+  startTab = 'projects'
+  const h = makeCtx(); mountRoot(h)
+  const loads = out.scenarios.version = []
+  for (const answer of JSON.parse(process.argv[3])) {
+    const from = loads.length ? h.calls.length : 0
+    if (loads.length) await click('Refresh')
+    await reply(h, '/projects?cards=false', { projects: [REGISTRY[2]] })
+    await reply(h, '/projects?cards=true', { projects: [{ ...REGISTRY[2], cards: {} }] })
+    const blocks = () => byId('ifp-panel-projects').kids.map(n => ({ tag: n.tag, props: n.props, text: textOf(n).replace(/\s+/g, ' ').trim() }))
+    const before = blocks()
+    if (answer) await reply(h, '/version', answer)
+    else await fail(h, '/version', new Error('404: {"detail":"Not Found"}'))
+    await settle()
+    loads.push({ asked: h.calls.slice(from).filter(c => c.path === '/version').map(c => c.options.method), before, blocks: blocks() })
+  }
+}
+
 out.hostTouched = [...globalThis.__hostTouched].sort()
 out.ctxTouched = [...globalThis.__ctxTouched].sort()
 console.log(JSON.stringify(out))

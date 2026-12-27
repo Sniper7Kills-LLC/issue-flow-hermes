@@ -550,7 +550,7 @@ Also `messages`, `worker_executions` (`execution_id`, `session_id`, `kind` ∈ `
 **Mechanics:**
 - Startup files go into the system prompt; cap = `context_file_max_chars` if set, else scaled to the model window (floor 20,000, ceiling 500,000 chars), head/tail truncated.
 - Progressive discovery: when a tool call touches a path, that directory and up to 5 parents are checked once per session for `AGENTS.md` / `CLAUDE.md` / `.cursorrules`; the file (cap 32,000 chars) is appended to the tool result.
-- All project files are scanned for prompt-injection patterns and **blocked** on a hit (e.g. text like "ignore previous instructions", `cat .env`, hidden HTML comments) — relevant if issue-flow docs quote such phrases.
+- All project files are scanned for prompt-injection patterns and **blocked** on a hit (e.g. text that tells the agent to drop its earlier instructions, a command that prints an env file, hidden HTML comments) — relevant if issue-flow docs quote such phrases.
 - Outside a git repo, only the cwd is checked.
 - `hermes chat --ignore-rules` skips AGENTS.md, SOUL.md, .cursorrules, memory and preloaded skills.
 - Kanban workers anchor on the task workspace (§8); cron jobs only with `--workdir` (§16).

@@ -667,6 +667,14 @@ class AddAgainTests(Base):
         listed = self.again()["earlierLayouts"]
         self.assertEqual([commit for commit in listed if commit in (one, two)], [two, one])
 
+    def test_grafts_hide_no_commit(self):
+        """Contract 12.64: `--no-replace-objects` does not switch `.git/info/grafts` off."""
+        one, two = self.layout("a"), self.layout("b")
+        head = self.other_file()
+        (self.dir / ".git" / "info" / "grafts").write_text(f"{head}\n")     # the newest commit without a parent
+        self.assertEqual(self.git("rev-list", "--count", "HEAD", cwd=self.dir), "1\n")
+        self.assertEqual(self.again(), self.expected(earlierLayouts=[two, one]))
+
     def test_a_history_that_cannot_be_read_stops_before_the_room(self):
         self.layout("a")
         self.rooms.rooms.clear()
@@ -1617,7 +1625,7 @@ class ApproveTests(ProcessBase):
         specs = self.planned()
         (specs / "features" / "new.md").write_text("# New\n")
         self.uncommitted("docs/specs/features/new.md")
-        self.commit()
+        self.layout("features/a.md", "features/new.md")
         self.approves()
 
     def test_a_file_of_the_layout_that_git_ignores_is_refused(self):
@@ -1640,7 +1648,7 @@ class ApproveTests(ProcessBase):
         (specs / "pages").mkdir()
         (specs / "pages" / "costs.md").write_text("# Costs\n")
         (specs / "features" / "b.md").write_text("# B\n")
-        self.commit()
+        self.layout("features/a.md", "features/b.md")
         names = ("spec.md", "repositories.json", "features/b.md", "pages/costs.md")
         for flag in ("--assume-unchanged", "--skip-worktree"):
             with self.subTest(flag=flag):
@@ -1671,8 +1679,9 @@ class ApproveTests(ProcessBase):
         specs = self.planned()
         (self.dir / ".gitattributes").write_text("* text=auto\n")
         (specs / "features" / "a.md").write_bytes(b"# A\r\nmore\r\n")
+        (specs / "pages").mkdir()
         for name in (b"a\\b.md", b"caf\xe9.md"):
-            with open(os.path.join(os.fsencode(specs / "features"), name), "wb") as handle:
+            with open(os.path.join(os.fsencode(specs / "pages"), name), "wb") as handle:
                 handle.write(b"x\n")
         self.commit()
         self.assertEqual(self.git("show", "HEAD:docs/specs/features/a.md", cwd=self.dir), "# A\nmore\n")
@@ -1701,6 +1710,113 @@ class ApproveTests(ProcessBase):
     def test_a_new_file_of_open_review_comments_does_not_stop_the_approval(self):
         specs = self.planned()
         (specs / "review-comments.md").write_text("## c1\nstatus: open\n")
+        self.approves()
+
+    # -- a feature file that no entry names, and the refs of the approved commits (contract 12.64) --
+
+    def unnamed(self, *files):
+        """The refusal with the whole text; the room, the registry and the refs stay as they were."""
+        room, registry = list(self.rooms.rooms[self.room]["events"]), self.registry.read_bytes()
+        self.assertEqual(self.fails("idea", "approve", "--slug", "inventory"),
+                         f"projects.py: no repository of the plan has these files: {', '.join(files)}; name each one in "
+                         "docs/specs/repositories.json, or delete it\n")
+        self.assertEqual((self.rooms.rooms[self.room]["events"], self.registry.read_bytes()), (room, registry))
+        self.assertEqual(self.approved_refs(), {})
+
+    def approved_refs(self):
+        listed = self.git("for-each-ref", "--format=%(refname) %(objectname)", "refs/issue-flow", cwd=self.dir)
+        return dict(line.split(" ") for line in listed.splitlines())
+
+    def refs_of(self, *commits):
+        return {f"refs/issue-flow/approved/{commit}": commit for commit in commits}
+
+    def drafted(self):
+        """The draft had a private entry with two feature files. Only the entry was deleted, before any approval."""
+        specs = self.planned()
+        for name in ("03-keys.md", "02-vault.md"):
+            (specs / "features" / name).write_text("# Private\n")
+        self.entries({"name": "vault", "visibility": "private", "features": ["features/03-keys.md", "features/02-vault.md"]})
+        self.entries()
+        self.unnamed("docs/specs/features/02-vault.md", "docs/specs/features/03-keys.md")
+        return specs
+
+    def entries(self, *more):
+        (self.dir / "docs" / "specs" / "repositories.json").write_text(json.dumps(
+            {"repositories": [{"name": "api", "features": ["features/a.md"]}, *more]}))
+        self.commit()
+
+    def test_feature_files_that_no_entry_names_are_refused_until_they_are_deleted(self):
+        specs = self.drafted()
+        (specs / "features" / "02-vault.md").unlink()
+        self.commit()
+        self.unnamed("docs/specs/features/03-keys.md")
+        (specs / "features" / "03-keys.md").unlink()
+        self.commit()
+        self.approves()
+
+    def test_feature_files_that_a_retired_entry_names_are_accepted(self):
+        self.drafted()
+        self.entries({"name": "vault", "visibility": "private", "retired": True,
+                      "features": ["features/02-vault.md", "./features/03-keys.md"]})
+        self.approves()
+
+    def test_a_feature_file_with_a_name_that_no_layout_can_hold_is_refused(self):
+        specs = self.planned()
+        (specs / "features" / "deep").mkdir()
+        (specs / "features" / "deep" / "a\nb\\c.md").write_text("x\n")
+        (specs / "features" / "link.md").symlink_to("a.md")         # no copy holds a link
+        self.commit()
+        self.unnamed("docs/specs/features/deep/a b\\c.md")
+
+    def test_each_approved_commit_gets_a_ref(self):
+        specs = self.planned()
+        self.approves()
+        first = self.head()
+        self.assertEqual(self.approved_refs(), self.refs_of(first))
+        self.ok("idea", "amend", "--slug", "inventory", "--text", "Change nothing.")
+        self.approves()
+        self.assertEqual(self.approved_refs(), self.refs_of(first))
+        # An older version wrote no refs, and its list can have a commit that the folder does not have.
+        self.git("update-ref", "-d", f"refs/issue-flow/approved/{first}", cwd=self.dir)
+        self.stage(approvedCommits=["0" * 40, "main", first])
+        self.ok("idea", "amend", "--slug", "inventory", "--text", "Change it.")
+        (specs / "features" / "a.md").write_text("# A 2\n")
+        self.commit()
+        self.approves()
+        self.assertEqual(self.entry()["approvedCommits"], ["0" * 40, "main", first, self.head()])
+        self.assertEqual(self.approved_refs(), self.refs_of(first, self.head()))
+        self.ok("idea", "remove", "--slug", "inventory")
+        self.assertEqual(self.approved_refs(), self.refs_of(first, self.head()))
+
+    def test_the_ref_moves_no_branch_and_runs_no_hook(self):
+        self.planned()
+        head, mark = self.head(), self.tmp / "ran"
+        self.git("branch", "other", "HEAD~1", cwd=self.dir)
+        before = self.git("rev-parse", "other", cwd=self.dir)
+        self.git("symbolic-ref", f"refs/issue-flow/approved/{head}", "refs/heads/other", cwd=self.dir)
+        hook = self.dir / ".git" / "hooks" / "reference-transaction"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f"#!/bin/sh\ntouch {mark}\n")
+        hook.chmod(0o755)
+        self.approves()
+        self.assertFalse(mark.exists())
+        self.assertEqual(self.git("rev-parse", "other", cwd=self.dir), before)
+        self.assertEqual(self.approved_refs(), self.refs_of(head))
+
+    def test_a_ref_that_cannot_be_written_stops_the_approval_before_the_post(self):
+        self.planned()
+        git = self.tmp / "git-without-update-ref"
+        git.write_text('#!/bin/sh\ncase " $* " in *" update-ref "*) echo "fatal: broken" >&2; exit 128;; esac\n'
+                       'exec git "$@"\n')
+        git.chmod(0o755)
+        room, registry = list(self.rooms.rooms[self.room]["events"]), self.registry.read_bytes()
+        self.assertEqual(self.fails("idea", "approve", "--slug", "inventory", env={"ISSUE_FLOW_GIT_BIN": str(git)}),
+                         f"projects.py: {git} -C {self.dir} failed: fatal: broken\n")
+        self.assertEqual((self.rooms.rooms[self.room]["events"], self.registry.read_bytes()), (room, registry))
+        (self.dir / ".git" / "refs" / "issue-flow").write_text("")          # the same with the real git
+        self.fails("idea", "approve", "--slug", "inventory", text=f"git -C {self.dir} failed: ")
+        self.assertEqual((self.rooms.rooms[self.room]["events"], self.registry.read_bytes()), (room, registry))
+        (self.dir / ".git" / "refs" / "issue-flow").unlink()
         self.approves()
 
     # -- the commit that the operator read (contract 12.58) --
