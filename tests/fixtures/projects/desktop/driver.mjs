@@ -1582,7 +1582,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     // the Projects tab asks nothing more when it is shown again
     n = h.calls.length
     await click('Projects'); t.toProjectsAgain = h.calls.length - n
-    // started on another tab: no state read of an idea until the Ideas tab shows
+    // The rows share the pending reads of Needs you.
     startTab = 'projects'
     const h2 = await loaded(); await reply(h2, '/ideas', { ideas: list })
     t.readsWhileHidden = h2.calls.filter(c => /^\/ideas\/[a-z]/.test(c.path)).length
@@ -4131,11 +4131,10 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const will = { ...card, parked: 'WILL', title: 'WILL: Decide' }
     const here = { ...local(1), openCards: [{ ...will, id: 't_2' }, card, { ...card, id: 't_3', parked: 'AIBOX', title: 'AIBOX: Build' }] }
     const i = idea('road', 'acme', { name: 'Road' })
-    const h = await open([], { [LIST]: { projects: [here, remote] }, '/ideas': { ideas: [i] },
+    const h = await open(['/ideas/road'], { [LIST]: { projects: [here, remote] }, '/ideas': { ideas: [i] },
       [BOARD]: { ...answerOf(BOARD, 1, {}), cards: [{ ...will, title: 'WILL: Check' }] } })
-    assert.equal(needs(), 'Needs you (2) Decide widgets on this machine Answer Check gadgets on lab Answer')
+    assert.equal(needs(), 'Needs you (2) Decide widgets on this machine Answer Check gadgets on lab Answer Asking the idea Road')
     assert.ok(hasButton('OPS: Choose') && hasButton('AIBOX: Build'))
-    await click('Ideas')
     await reply(h, '/ideas/road', { idea: i, process: { action: 'answer', openQuestions: 1 } })
     assert.equal(needs(), 'Needs you (3) Decide widgets on this machine Answer Check gadgets on lab Answer Road: 1 question Idea Answer')
     assert.deepEqual(findButtons(b => textOf(b) === 'Answer').map(b => b.props['aria-label']), ['Answer: Decide', 'Answer: Check', 'Answer: Road'])
@@ -4152,6 +4151,24 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.equal(needs(), 'Needs you (2) Check gadgets on lab Answer Road: 2 questions Idea Answer')
   }
   {
+    const h = await open(['/ideas'])
+    await fail(h, '/ideas', new Error('offline'))
+    assert.equal(needs(), 'Needs you (0) The ideas could not be read. A question there can be missing here. Retry')
+    await click('Retry')
+    const ideas = ['a', 'b', 'c', 'd'].map(name => idea(name, 'acme', { name }))
+    const paths = ideas.map(i => '/ideas/' + i.slug)
+    const reads = () => h.calls.filter(c => paths.includes(c.path)).map(c => c.path)
+    await reply(h, '/ideas', { ideas })
+    assert.deepEqual(reads(), paths.slice(0, 3))
+    await fail(h, paths[0], new Error('offline')); await serve(h)
+    assert.deepEqual(reads(), paths)
+    assert.equal(needs(), 'Needs you (0) The idea a did not answer. A question there can be missing here. Retry')
+    await click('Retry'); await serve(h)
+    assert.equal(needs(), 'Needs you (0) Nothing needs you.')
+    await click('Refresh'); await serve(h, 1, [], { '/ideas': { ideas } })
+    assert.deepEqual(reads(), [...paths, paths[0], ...paths])
+  }
+  {
     const h = await open([BOARD]); assert.equal(needs(), 'Needs you (0) Asking lab')
     await fail(h, BOARD, new Error('offline'))
     assert.equal(needs(), 'Needs you (0) lab did not answer. A question there can be missing here. Retry')
@@ -4161,7 +4178,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await open([], { [LIST]: { projects: [{ ...local(1), cards: null, openCards: null }] } })
     assert.equal(needs(), 'Needs you (0) this machine did not answer. A question there can be missing here. Retry')
     await open([], { '/ideas': { ideas: [idea('road', 'acme')] } })
-    assert.equal(needs(), 'Needs you (0)')
+    assert.equal(needs(), 'Needs you (0) Nothing needs you.')
   }
 
   // Running counts both machines but shows only the first five cards.

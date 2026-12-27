@@ -1375,6 +1375,8 @@ function IdeaForm({ api, clients, settings, onStarted, onCancel }) {
 
 // The state of one idea (GET /ideas/{slug}: slow). One read when the row or the view shows, and again for each Refresh (`stamp`
 // of the list's Refresh, or `load` of a view); `active`: the Ideas tab shows. Nothing polls.
+const questionCount = data => data?.process?.action === 'answer' ? Number(data.process.openQuestions) : 0
+
 function useIdeaState(idea, api, active, stamp) {
   const { call } = api
   const [info, setInfo] = useState({ state: 'loading', data: null, warning: '', error: '' })
@@ -1384,16 +1386,19 @@ function useIdeaState(idea, api, active, stamp) {
   function load() {
     const mine = ++asked.current
     setInfo(old => ({ ...old, state: 'loading', error: '' }))
-    call('GET', '/ideas/' + encodeURIComponent(idea.slug), undefined, LOOKUP_MS).then(
+    const request = api.pendingIdeas.get(idea.slug) || call('GET', '/ideas/' + encodeURIComponent(idea.slug), undefined, LOOKUP_MS)
+    request.then(
       data => {
         if (!alive.current || mine !== asked.current) return
         // The idea left the stage in which it can be approved: the next plan is shown anew (contract 12.58).
         if (data && data.idea && data.process && data.process.stage !== 'plan') shownPlans.delete(planKey(data.idea))
-        api.ideaQuestions.set(idea.slug, data?.process?.action === 'answer' ? Number(data.process.openQuestions) : 0)
+        api.ideaQuestions.set(idea.slug, questionCount(data))
         setInfo({ state: 'done', data, warning: (data && data.warning) || '', error: '' })
       },
       err => {
-        if (alive.current && mine === asked.current) setInfo(old => ({ ...old, state: 'failed', error: messageOf(err, LOOKUP_MS) }))
+        if (!alive.current || mine !== asked.current) return
+        api.ideaQuestions.set(idea.slug, null)
+        setInfo(old => ({ ...old, state: 'failed', error: messageOf(err, LOOKUP_MS) }))
       }
     )
   }
@@ -3517,7 +3522,7 @@ function footOf(version) {
 }
 
 // The rows own the reads. The summary follows their answers even when another tab shows.
-function WorkSummary({ api, list, machines, ideas, ideasError, oldBackend, answerCard, answerIdea }) {
+function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, oldBackend, answerCard, answerIdea }) {
   const [, draw] = useState(null)
   const projects = list.answer
   useEffect(() => {
@@ -3563,14 +3568,17 @@ function WorkSummary({ api, list, machines, ideas, ideasError, oldBackend, answe
       question(key, title, title, where, () => answerCard(key))
     }
   }
+  const notices = []
+  if (ideasError) notices.push(div(S.row, span(S.problem, 'The ideas could not be read. A question there can be missing here.'), sbtn('Retry', retryIdeas)))
   for (const idea of ideas || []) {
     const n = api.ideaQuestions.get(idea.slug), title = idea.name || idea.slug
+    if (n === undefined) notices.push(span(S.quiet, 'Asking the idea ' + title))
+    if (n === null) notices.push(div(S.row, span(S.problem, 'The idea ' + title + ' did not answer. A question there can be missing here.'), sbtn('Retry', () => api.askIdea(idea.slug))))
     if (n > 0) question('idea:' + idea.slug, title, title + ': ' + plural(n, 'question', 'questions'), 'Idea', () => answerIdea(idea.slug))
   }
-  const empty = !questions.length && !waiting.size && !failed.size && !missing.size && !ideasError && !list.error &&
-    ideas?.every(idea => api.ideaQuestions.get(idea.slug) !== undefined)
+  const empty = ideas && !questions.length && !waiting.size && !failed.size && !missing.size && !notices.length && !list.error
   const needs = h('div', { id: 'ifp-needs', style: S.box },
-    span(S.title, 'Needs you (' + questions.length + ')'), ...questions,
+    span(S.title, 'Needs you (' + questions.length + ')'), ...questions, ...notices,
     empty ? span(S.quiet, 'Nothing needs you.') : null,
     ...[...waiting].map(name => h('span', { key: 'ask:' + name, style: S.quiet }, 'Asking ' + name)),
     ...[...failed].map(([name, sources]) => h('div', { key: 'fail:' + name, style: S.row },
@@ -3621,14 +3629,17 @@ function ProjectsPage({ api }) {
   const alive = useRef(true)
 
   // The ideas of the registry (no room state: each row asks for its own). Reloaded by Refresh, after an add and after a remove.
-  const loadIdeas = useCallback(() => {
+  const loadIdeas = useCallback((summary = false) => {
     const mine = ++ideasGeneration.current
     const current = () => alive.current && mine === ideasGeneration.current
     setIdeasLoading(true)
     call('GET', '/ideas', undefined, QUICK_MS).then(
       data => {
         if (!current()) return
-        setIdeas(Array.isArray(data && data.ideas) ? data.ideas : [])
+        const entries = Array.isArray(data && data.ideas) ? data.ideas : []
+        // The visible Ideas list already asks for every row.
+        if (summary && !api.ideaListVisible) entries.forEach(i => api.askIdea(i.slug))
+        setIdeas(entries)
         setIdeasError('')
         setIdeasLoading(false)
       },
@@ -3638,16 +3649,16 @@ function ProjectsPage({ api }) {
         setIdeasLoading(false)
       }
     )
-  }, [call])
+  }, [call, api])
 
   // The parts of the page that a tab change reads nothing of.
-  const loadRest = useCallback(() => {
+  const loadRest = useCallback((summary = false) => {
     const mine = ++generation.current
     const current = () => alive.current && mine === generation.current
     // Each failure is shown beside its own part.
     readSource(clientList, true)
     readSource(settingsSource, true)
-    loadIdeas()
+    loadIdeas(summary)
     // Once for each load, never in a loop. An older backend answers 404: then the page shows nothing (contract 12.68).
     call('GET', '/version', undefined, QUICK_MS).then(
       data => { if (current()) setVersion(data) },
@@ -3665,7 +3676,7 @@ function ProjectsPage({ api }) {
   useEffect(() => {
     alive.current = true
     visitAll(false)
-    loadRest()
+    loadRest(true)
     return () => { alive.current = false }
   }, [loadRest])
   useVisits(tab === 'projects', refreshes, visitAll)
@@ -3682,6 +3693,28 @@ function ProjectsPage({ api }) {
   }, machines.answer)
   const drafts = useDrafts(moves.isAnother)
   api.ideaQuestions = useBySlug()
+  const queue = useRef({ pending: new Map(), waiting: [], running: 0 }).current
+  api.pendingIdeas = queue.pending
+  api.askIdea = slug => {
+    if (queue.pending.has(slug)) return
+    api.ideaQuestions.drop(slug)
+    const request = new Promise((resolve, reject) => {
+      queue.waiting.push(() => {
+        queue.running++
+        call('GET', '/ideas/' + encodeURIComponent(slug), undefined, LOOKUP_MS).then(resolve, reject)
+      })
+    })
+    queue.pending.set(slug, request)
+    function finish(count) {
+      queue.pending.delete(slug)
+      queue.running--
+      if (!alive.current) return
+      api.ideaQuestions.set(slug, count)
+      queue.waiting.shift()?.()
+    }
+    request.then(data => finish(questionCount(data)), () => finish(null))
+    if (queue.running < 3) queue.waiting.shift()()
+  }
   const [target, aim] = useState(null)
   drafts.target = target
   drafts.aim = aim
@@ -3732,6 +3765,7 @@ function ProjectsPage({ api }) {
     if (lostIdea) openIdea('')
   }, [lostIdea])
   const ideasActive = tab === 'ideas'
+  api.ideaListVisible = ideasActive && !openSlug
   // One tab stop, and the arrow keys with `Home` and `End` change the tab (contract 12.101).
   const tablist = useRef(null)
   const tabNode = key => tablist.current && tablist.current.querySelector('[id="ifp-tab-' + key + '"]')
@@ -3751,7 +3785,7 @@ function ProjectsPage({ api }) {
 
   return div(
     S.root,
-    h(WorkSummary, { api, list, machines, ideas, ideasError, oldBackend: moves.oldBackend, answerCard, answerIdea }),
+    h(WorkSummary, { api, list, machines, ideas, ideasError, retryIdeas: () => loadIdeas(true), oldBackend: moves.oldBackend, answerCard, answerIdea }),
     h(
       'div',
       { ref: tablist, role: 'tablist', 'aria-label': 'Projects', style: S.tabs },
@@ -3808,7 +3842,7 @@ function ProjectsPage({ api }) {
         span(S.title, 'Projects'),
         div(
           S.row,
-          sbtn('Refresh', () => { moves.notices.clear(); setRefreshes(n => n + 1); loadRest() }, loading),
+          sbtn('Refresh', () => { moves.notices.clear(); setRefreshes(n => n + 1); loadRest(true) }, loading),
           h(SourceState, { source: list }),
           h(SourceState, { source: machines, label: 'Machines', failed: 'The list of machines could not be read.' }),
           h(SourceState, { source: channels, label: 'Channel names' }),

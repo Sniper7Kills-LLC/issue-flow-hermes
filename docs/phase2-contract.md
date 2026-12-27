@@ -12996,6 +12996,12 @@ After an answer the line goes away without a reload.
 - No answer yet: `Asking <machine>`.
 - Failed read: `<machine> did not answer. A question there can be missing here.` with `Retry`.
 - No saved owner: `This machine cannot read <machine>. A question there can be missing here.`
+- No idea state yet: `Asking the idea <name>`.
+- Failed idea state: `The idea <name> did not answer. A question there can be missing here.` with `Retry`.
+- Failed list: `The ideas could not be read. A question there can be missing here.` with `Retry`.
+
+On page open and on `Refresh` of `Projects`, the page reads `GET /ideas/<slug>` once for each idea from `GET /ideas`.
+At most three of these reads run at once. The `Ideas` tab keeps its own reads. Their answers also update `Needs you`.
 
 `Running (<n>)` lists the title, `<project> on <machine>` and age of up to five cards in `running`, then `<n> more` for the rest.
 An empty list says `No card runs.` Here and below, `<machine>` is `this machine` or the name of the other machine.

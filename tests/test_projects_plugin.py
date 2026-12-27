@@ -2929,12 +2929,12 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual((t["toProjects"], t["toClients"], t["toProjectsAgain"]), (3, 0, 0),
                          "Projects reads the last move of its three projects, and nothing again within 30 seconds (contract 12.99)")
         self.assertEqual(t["toIdeas"], [["GET", "/ideas/one"], ["GET", "/ideas/two"]], "except the state reads of the Ideas tab, when it shows")
-        self.assertEqual(t["readsWhileHidden"], 0, "no state read while the Ideas tab is not shown")
+        self.assertEqual(t["readsWhileHidden"], 2, "Needs you asks for both ideas on Projects")
         self.assertEqual(t["readsAfterShown"], ["/ideas/one", "/ideas/two"])
         k = self.sc["ideaTabKept"]
         self.assertEqual(k["opened"], ["Two system"])
         self.assertEqual(k["backOnProjects"], ["Projects"], "the tab is kept when the page is left and shown again")
-        self.assertEqual(k["readsOnProjects"], 0)
+        self.assertEqual(k["readsOnProjects"], 2, "Needs you reads both ideas again on page open")
         self.assertEqual(k["viewKept"], {"heading": ["Two system"], "back": True, "tab": ["Ideas"]}, "and the open idea")
         self.assertTrue(k["whileLoading"], "the idea waits for the list")
         self.assertEqual(k["viewAfterRemount"], {"heading": ["Two system"], "tab": ["Ideas"]})
