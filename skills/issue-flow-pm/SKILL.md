@@ -1085,7 +1085,7 @@ reproduce that claim before anything else of this card. Then act on the `outcome
      - This merge is the fix of a red base: merge without a wait. Each waiting member then merges the new base. Its checks run at its new head (step 1c).
      - In each other case, first wait for the verdict of the criteria check of that member. Then merge.
 
-     Under `propose-only`, do this look before you request the review. In each other case, merge with the command below. After the merge, read the text of the other member again. When the text is no longer true, send that member back to its worker.
+     Under `propose-only`, do this look before you request the review. Merge with the command below. After the merge, read the text of the other member again. When the text is no longer true, send that member back to its worker.
 
      ```bash
      python3 ${HERMES_SKILL_DIR}/scripts/cards.py merge --issue <member> --card <id> --pr <pr> \
@@ -1443,7 +1443,7 @@ On the watch's verdict:
   to the user with the job id/link. Never record it as a success; leave
   `status:deploying` in place.
 - **`no-deployment-observed`** → nothing ever built this SHA. First run the status command once. When it shows a newer deployment, follow the row `superseded` of [deploy.md](references/deploy.md#pm-reaction-stage-d). Otherwise, re-run C2 step 5's
-  merged-head token check — a suppressed head starts no deploy: push the clean
+  merged-head token check. A suppressed head starts no deploy: push the clean
   recovery commit and watch the new SHA. A clean head with no deployment is a wiring
   problem (webhook, platform config) — surface it. Never a pass.
 - **`watch-error`** → the status command itself failed (usually a refused command or an
