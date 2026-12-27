@@ -560,7 +560,9 @@ is an accelerator, never a dependency.
      - A reviewer requested changes: a member goes back to its worker (Stage C1). A batch PR gets a fix worker. After the fix, request the review again.
      - When the PR still waits, carry it in the digest. Do nothing else with it. Do not request the review again in each session.
    - Recently merged batch PRs whose deployment hasn't been confirmed → resume Stage D.
-   - Tracking issues labeled **`status:deploy-failed`** → a deployment failed and its fix never landed. Check for the hotfix issue: open and unworked → schedule it; merged and deployed green → clear the label and comment. *Deploy failed* step 4 has the steps.
+   - Tracking issues labeled **`status:deploy-failed`** → a deployment failed and its fix never landed. Check for the hotfix issue:
+     - An open hotfix issue that nobody works on → schedule it.
+     - The hotfix is merged and its deploy is green → do *Deploy failed* step 4.
      - No hotfix issue, and a comment `needs human input:` → open no hotfix issue. Name the deploy in the digest.
      - No hotfix issue and no such comment → do *Deploy failed* steps 2 and 3 now.
      - Search the closed issues, too: a standalone issue closes at its merge.
@@ -742,11 +744,10 @@ every single verdict buys nothing and costs a full-context pass each time.
      unattended run, never ask: *Unattended run* point 4 says who decides.
    - **Answered** → first read `accepted` of the issue. When it is `false`, post no comment
      ([collaboration.md](references/collaboration.md#an-answer-for-an-issue-that-is-not-accepted)).
-     Otherwise, record the answer as an issue comment, apply it (relabel
-     `status:ready`, adjust scope/priority, or close as declined), remove
-     `status:needs-feedback`. `forge.py` can refuse `status:ready` here, too: do then what
-     step 3 says. **Deferred** → leave the label; don't re-ask this session
-     unless it materially changes.
+     - Otherwise, record the answer as an issue comment. Then apply the answer. It can set
+       `status:ready`, change the scope or the priority, or close the issue as declined.
+     - Then remove `status:needs-feedback`. `forge.py` can refuse `status:ready` here, too: do then what step 3 says.
+   - **Deferred** → leave the label; don't re-ask this session unless it materially changes.
 5. If nothing is workable, post a final digest (Stage E reporting) with the open questions and stop the loop.
 
 ### The filing gate (binds every issue *you* create)
@@ -1243,7 +1244,7 @@ File a `type:spec-update` issue when the **documented behaviour** anywhere under
 
    Non-zero → amend the message down to the bare subject and re-check. This failure is silent by construction: no run is created, so a PM that reads the check list once sees an *absent* check and can mistake it for a pending one. Poll to a terminal verdict (Stage `ci-watch` in [../../references/forge.md](../../references/forge.md)) and never read its `no-run-registered` as green — merging a batch on an absent check merges it with zero CI.
 
-   **The trigger holds only until the next push.** Anything that lands on the integration branch after this commit becomes the new head, and the usual next thing is a late member's sub-merge, whose squash body carries `[skip ci]` in from the member's own commits (Stage C1) — nobody typed it, and the run silently stops registering again. While the batch has an open member (C1 step 4b), push no new trigger. **In a repository with CI, a complete batch needs a trigger: push one. After each later push, push one again.**
+   **The trigger holds only until the next push.** Anything that lands on the integration branch after this commit becomes the new head, and the usual next thing is a late member's sub-merge, whose squash body carries `[skip ci]` in from the member's own commits (Stage C1) — nobody typed it, and the run silently stops registering again. While the batch has an open member (C1 step 4b), push no new trigger. **In a repository with CI, a complete batch needs a trigger: push one. After each later push, run the quick tests again. When they are green, push a new trigger.**
 
    Gate the merge on a terminal verdict for the SHA that is head *now*, not for an earlier head. Anchor the watch to `git rev-parse HEAD` after the final push (the `head_sha` anchor in [../../references/forge.md](../../references/forge.md) does this) so a green run for an earlier commit can never stand in for the one you are merging.
 

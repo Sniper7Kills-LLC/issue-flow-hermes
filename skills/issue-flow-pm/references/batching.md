@@ -315,7 +315,8 @@ Batch complete = every member `status:batched` or terminally parked.
    A later push replaces the head that the trigger started. The sub-merge of a late member also
    brings the token in again (sub-merge step 3), so no run starts. While the batch has an open
    member (SKILL.md Stage C1 step 4b), push no new trigger. **In a repository with CI, a
-   complete batch needs a trigger: push one. After each later push, push one again.**
+   complete batch needs a trigger: push one. After each later push, run the quick tests again.
+   When they are green, push a new trigger.**
 3. **Batch review**, for each batch with the work of more than one member. One subagent
    reviews the whole batch diff for cross-member integration problems:
 

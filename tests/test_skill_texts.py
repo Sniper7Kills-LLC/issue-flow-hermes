@@ -1189,13 +1189,13 @@ class PmRunRulesTest(TextCase):
                                   "   **On `no-run-registered`"), [
             "While the batch has an open member (C1 step 4b), push no new trigger.",
             "**In a repository with CI, a complete batch needs a trigger: push one. After each later "
-            "push, push one again.**",
+            "push, run the quick tests again. When they are green, push a new trigger.**",
         ])
         self.assert_rules(self.reference("batching.md",
                                          "## Batch gate checklist (PM, per batch — Stage C2)"), [
             "While the batch has an open member (SKILL.md Stage C1 step 4b), push no new trigger.",
             "**In a repository with CI, a complete batch needs a trigger: push one. After each later "
-            "push, push one again.**",
+            "push, run the quick tests again. When they are green, push a new trigger.**",
         ])
         for name in ("SKILL.md", "references/batching.md"):
             with self.subTest(file=name):
@@ -1749,6 +1749,22 @@ class PmRunRules2Test(TextCase):
         ])
         self.assert_gone(self.skill, ["Comment the cause, the failing step, and the log excerpt.",
                                       "never opened → open it now"])
+
+    def test_the_recovery_of_a_failed_deploy_has_one_action_in_each_point(self):
+        self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
+            "a deployment failed and its fix never landed. Check for the hotfix issue: "
+            "- An open hotfix issue that nobody works on → schedule it. "
+            "- The hotfix is merged and its deploy is green → do *Deploy failed* step 4. "
+            "- No hotfix issue, and a comment `needs human input:`"])
+        self.assert_gone(self.skill, ["open and unworked → schedule it",
+                                      "merged and deployed green → clear the label and comment"])
+
+    def test_an_answer_has_one_action_in_each_sentence(self):
+        self.assert_rules(between(self.skill, "## Stage A —", "## "), [
+            "- Otherwise, record the answer as an issue comment. Then apply the answer. It can set "
+            "`status:ready`, change the scope or the priority, or close the issue as declined.",
+            "- Then remove `status:needs-feedback`."])
+        self.assert_gone(self.skill, ["record the answer as an issue comment, apply it"])
 
     def test_leftover_3_the_worker_card_ends_with_its_merge(self):
         self.assert_rules(self.gate, [
