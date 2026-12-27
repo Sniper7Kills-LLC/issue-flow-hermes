@@ -2051,7 +2051,7 @@ class DesktopHalf(unittest.TestCase):
             seen.add((method, path))
         self.assertEqual(seen, {("GET", "/projects"), ("POST", "/projects"), ("PATCH", "/projects/{}"),
                                 ("DELETE", "/projects/{}"), ("GET", "/projects/{}/usage"),
-                                ("POST", "/projects/{}/transfer"),
+                                ("POST", "/projects/{}/transfer"), ("GET", "/projects/{}/transfer"),
                                 ("GET", "/projects/{}/remote"), ("GET", "/projects/{}/parked/{}"),
                                 ("POST", "/projects/{}/parked/{}/answer"),
                                 ("GET", "/clients/full"), ("POST", "/clients"), ("PATCH", "/clients/{}"),

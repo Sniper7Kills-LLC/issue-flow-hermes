@@ -1970,7 +1970,83 @@ function MovePreview({ answer }) {
     div(S.quiet, 'The new machine gets a new board. A file such as .env is not copied.'))
 }
 
-function MovePanel({ project, api, machines, onChanged }) {
+function MoveReport({ status, run, close }) {
+  const { slug, step, state, message, result } = status
+  const from = machineName(status.from), to = machineName(status.to)
+  if (state === 'done') return div(moveStyle,
+    div(S.title, `${slug} runs on ${to} now.`),
+    ...result.warnings.map((text, i) => h('div', { key: i }, text)),
+    result.gateway.source ? div(null, `Restart the gateway of ${from}.`) : null,
+    result.gateway.target ? div(null, `Restart the gateway of ${to}.`) : null,
+    sbtn('Close', close))
+  const reasons = {
+    inspect: 'This run changed nothing.',
+    push: `The project still runs on ${from}. Some branches can be on GitHub already.`,
+    take: `The project still runs on ${from}. ${to} can have a part of it.`,
+    release: 'Both machines count as owner now. Continue soon, so that only one PM works.'
+  }
+  const current = Object.keys(reasons).indexOf(step)
+  const labels = ['Check both machines', 'Push the branches', 'Set up on the new machine', 'Hand over']
+  return div(moveStyle,
+    h('div', { role: 'status' }, ...labels.map((label, i) => h('div', { key: label, style: i === current ? S.title : S.quiet },
+      label + ': ' + (i < current ? 'done' : i === current ? state : 'waiting')))),
+    message ? div(S.text, message) : null,
+    state === 'running' ? div(S.quiet, 'This can take minutes. You can close this page; the move goes on.') : div(S.group,
+      div(null, reasons[step]),
+      div(S.quiet, 'There is no way back from here. To undo a finished move, move the project again.'),
+      div(S.row, btn('Continue', () => run(status)), sbtn('Close', close))))
+}
+
+// The owner can change while the POST is open. Keep the answer above both kinds of row.
+function useMoves(api, load, alive) {
+  const [states, setStates] = useState({})
+  const latest = useRef(new Map())
+  function save(slug, status) {
+    latest.current.set(slug, status)
+    setStates(old => ({ ...old, [slug]: status }))
+  }
+  function finish(slug, result) {
+    save(slug, { slug, state: 'done', from: result.from, to: result.to, result })
+    load()
+  }
+  async function read(slug, current, failure) {
+    const before = latest.current.get(slug)
+    const valid = () => current() && alive.current && latest.current.get(slug) === before
+    try {
+      const status = await api.call('GET', '/projects/' + encodeURIComponent(slug) + '/transfer', undefined, LIST_MS)
+      if (!valid()) return
+      // Until the POST writes its first step, the file can still describe the previous run.
+      if (before?.sending && status.state !== 'running') save(slug, { ...before })
+      else if (status.state === 'done' && before?.state === 'running' && !failure) finish(slug, status.result)
+      else if (status.state === 'failed' || status.state === 'stopped' || status.state === 'running') {
+        save(slug, { ...status, sending: before?.sending, hidden: before?.hidden && status.at === before.at && status.state === before.state })
+      } else if (failure) save(slug, failure)
+      else if (before?.state !== 'done') save(slug, { state: 'none' })
+    } catch (e) {
+      if (valid()) save(slug, failure || { ...before, message: messageOf(e, LIST_MS) })
+    }
+  }
+  async function run(plan) {
+    const { slug, from, to } = plan
+    if (latest.current.get(slug)?.state === 'running') return
+    const sending = {}
+    save(slug, { slug, from, to, state: 'running', step: 'inspect', sending })
+    const current = () => alive.current && latest.current.get(slug)?.sending === sending
+    const body = to === 'local' ? { from } : { to }
+    try {
+      const result = await api.call('POST', '/projects/' + encodeURIComponent(slug) + '/transfer', { ...body, dryRun: false }, 5420000)
+      if (current()) finish(slug, result)
+    } catch (e) {
+      if (!current()) return
+      const last = { ...latest.current.get(slug), sending: null }
+      save(slug, last)
+      read(slug, () => true, { ...last, state: 'failed', message: messageOf(e, 5420000) })
+    }
+  }
+  return { states, save, read, run }
+}
+
+function MovePanel({ project, api, machines, moves, active }) {
   const { slug, owner } = project
   const remote = owner && owner !== 'local'
   const [picked, pick] = useState('')
@@ -1978,7 +2054,22 @@ function MovePanel({ project, api, machines, onChanged }) {
   const [answer, setAnswer] = useState(null)
   const [error, setError] = useState('')
   const pending = useRef(false)
-  if (remote && !machines.some(m => m.id === owner)) {
+  const status = moves.states[slug]
+  const reachable = !remote || machines.some(m => m.id === owner)
+  const visible = active && reachable && machines.length > 0
+  useEffect(() => {
+    if (!visible || status?.state === 'running') return
+    let current = true
+    moves.read(slug, () => current)
+    return () => { current = false }
+  }, [visible, slug])
+  useEffect(() => {
+    if (!visible || status?.state !== 'running') return
+    let current = true
+    const cancel = api.delay(() => moves.read(slug, () => current), 3000)
+    return () => { current = false; cancel() }
+  }, [visible, slug, status])
+  if (!reachable) {
     return div(S.quiet, `This machine cannot reach ${owner}, so the move must start there.`)
   }
   if (!machines.length) return null
@@ -1997,16 +2088,10 @@ function MovePanel({ project, api, machines, onChanged }) {
       setAnswer, e => setError(messageOf(e, 2020000))
     ).then(() => { pending.current = false; setPhase('preview') })
   }
-  function run(plan) {
-    if (pending.current) return
-    pending.current = true
-    reset('running')
-    const body = plan.to === 'local' ? { from: plan.from } : { to: plan.to }
-    api.call('POST', '/projects/' + encodeURIComponent(slug) + '/transfer', { ...body, dryRun: false }, 5420000).then(
-      () => { pending.current = false; reset('closed'); onChanged() },
-      e => { pending.current = false; setError(messageOf(e, 5420000)); setPhase('preview') })
+  if (status && status.state && status.state !== 'none') {
+    if (!status.hidden) return h(MoveReport, { status, run: moves.run, close: () => moves.save(slug, { ...status, hidden: true }) })
+    if (status.state !== 'done') return sbtn('The move stopped. Show it', () => moves.save(slug, { ...status, hidden: false }))
   }
-  if (phase === 'running') return div(moveStyle, 'This can take minutes. You can close this page; the move goes on.')
   if (phase === 'closed') return sbtn(remote ? 'Bring to this machine' : 'Move to another machine', () => reset('choose'))
   const checking = phase === 'checking'
   return div(moveStyle,
@@ -2016,13 +2101,14 @@ function MovePanel({ project, api, machines, onChanged }) {
     answer ? h(MovePreview, { answer }) : null,
     phase === 'question' ? div(null,
       div(S.title, `Move ${slug} to ${machineName(answer.to)}? The PM there takes over.`),
-      div(S.row, btn('Confirm', () => run(answer)), sbtn('Cancel', () => setPhase('preview')))) :
+      div(S.row, btn('Confirm', () => { reset('closed'); moves.run(answer) }), sbtn('Cancel', () => setPhase('preview')))) :
       div(S.row, answer ? btn('Move the project', () => setPhase('question')) : null,
         sbtn(checking ? 'Checking' : phase === 'preview' ? 'Check again' : 'Show what will happen', preview, checking),
         sbtn('Close', () => reset('closed'), checking)))
 }
 
-function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, onChanged, machines }) {
+function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, onChanged, machines, moves, active }) {
+  const moving = moves.states[project.slug]?.state === 'running'
   const { call } = api
   const p = project
   const forge = p.forge || {}
@@ -2125,24 +2211,24 @@ function ProjectRow({ project, cardsState, channelNames, api, pmProfile, fresh, 
       h(
         'td',
         { style: S.td },
-        actions,
+        moving ? null : actions,
         busy === 'usage' ? span(S.quiet, 'Loading usage. This can take up to a minute.') : null,
         note ? span(S.quiet, note) : null,
         h(ErrorBox, { text: error })
       )
     ),
-    machines.length ? h('tr', { key: p.slug + ':move' }, h('td', { style: S.td, colSpan: 6 }, h(MovePanel, { project, api, machines, onChanged }))) : null,
-    nextStepKind(p) === 'configured'
+    machines.length ? h('tr', { key: p.slug + ':move' }, h('td', { style: S.td, colSpan: 6 }, h(MovePanel, { project, api, machines, moves, active }))) : null,
+    moving || nextStepKind(p) === 'configured'
       ? null
       : h('tr', { key: p.slug + ':next' }, h('td', { style: S.td, colSpan: 6 }, h(NextStep, { project: p, pmProfile, channelNames, api, fresh, session }))),
-    specOpen
+    !moving && specOpen
       ? h('tr', { key: p.slug + ':spec' }, h('td', { style: S.td, colSpan: 6 }, h(SpecView, { project: p, api, pmProfile, session, onReloadSession: () => {
         if (wantsPm) loadPm()
         // The state of the plan comes with the list, and it decides on "Approve the spec" (contract 12.52).
         if (p.state && p.state.planning) onChanged()
       }, onClose: () => setSpecOpen(false) })))
       : null,
-    usage
+    !moving && usage
       ? h('tr', { key: p.slug + ':usage' }, h('td', { style: S.td, colSpan: 6 }, h(UsagePanel, { slug: p.slug, report: usage, onClose: () => setUsage(null) })))
       : null
   ]
@@ -2208,7 +2294,8 @@ function ParkedCard({ card, slug, api, onSend, onSent }) {
     h(ErrorBox, { text: error }))
 }
 
-function RemotePanel({ project, api, active, stamp, machines, onChanged }) {
+function RemotePanel({ project, api, active, stamp, machines, moves }) {
+  const moving = moves.states[project.slug]?.state === 'running'
   const [specOpen, setSpecOpen] = useState(false)
   const { slug, owner, state, forge } = project
   const [report, setReport] = useState(null)
@@ -2248,10 +2335,11 @@ function RemotePanel({ project, api, active, stamp, machines, onChanged }) {
 
   return div({ ...S.box, overflowWrap: 'anywhere', minWidth: 0 },
     div(S.row, span(S.title, slug), span(S.chip, 'Runs on ' + owner),
-      state && state.spec ? sbtn('Spec', () => setSpecOpen(true), specOpen) : null),
+      !moving && state && state.spec ? sbtn('Spec', () => setSpecOpen(true), specOpen) : null),
     div(S.row, forge && forge.owner ? forge.type + ' ' + forge.owner + '/' + forge.repo : null,
       span(S.mono, project.path), span(S.mono, project.board), span(S.mono, project.discordChannel)),
-    machines ? h(MovePanel, { project, api, machines, onChanged }) : null,
+    machines ? h(MovePanel, { project, api, machines, moves, active }) : null,
+    moving ? null : div(S.group,
     sent ? h('div', { role: 'status' }, 'Answer sent to ' + owner + '.') : null,
     parked.length ? span(S.title, 'Waiting for you') : null,
     ...parked.map(card => h(ParkedCard, { key: card.id, card, slug, api, onSend: () => setSent(false), onSent })),
@@ -2267,21 +2355,21 @@ function RemotePanel({ project, api, active, stamp, machines, onChanged }) {
         ? h('a', { href: digest.url, target: '_blank', rel: 'noopener noreferrer', style: { color: 'var(--ui-accent)' } }, 'Open issue') : null),
       div(S.text, digest.text)) : null,
     !loading && report && report.digestError ? h(ErrorBox, { text: 'PM digest: ' + report.digestError }) : null,
-    specOpen ? h(SpecView, { project, api, onClose: () => setSpecOpen(false) }) : null)
+    specOpen ? h(SpecView, { project, api, onClose: () => setSpecOpen(false) }) : null))
 }
 
-function ClientTable({ client, projects, cardsState, channelNames, api, pmProfile, freshSlug, onChanged, active, stamp, machines }) {
+function ClientTable({ client, projects, cardsState, channelNames, api, pmProfile, freshSlug, onChanged, active, stamp, machines, moves }) {
   const local = projects.filter(p => !p.owner || p.owner === 'local')
   const remote = projects.filter(p => p.owner && p.owner !== 'local')
   return div(
     S.box,
     span(S.title, client + ' (' + projects.length + ')'),
-    ...remote.map(project => h(RemotePanel, { key: project.slug + ':' + project.owner, project, api, active, stamp, machines, onChanged })),
+    ...remote.map(project => h(RemotePanel, { key: project.slug + ':' + project.owner, project, api, active, stamp, machines, moves })),
     local.length ? div({ overflowX: 'auto' }, h(
       'table',
       { style: S.table },
       h('thead', null, h('tr', null, ...['Project', 'Repository', 'Board', 'Cards by status', 'Discord channel', ''].map((n, i) => h('th', { key: i, style: S.th }, n)))),
-      h('tbody', null, ...local.map(p => h(ProjectRow, { key: p.slug, project: p, cardsState, channelNames, api, pmProfile, fresh: p.slug === freshSlug, onChanged, machines: machines || [] })))
+      h('tbody', null, ...local.map(p => h(ProjectRow, { key: p.slug, project: p, cardsState, channelNames, api, pmProfile, fresh: p.slug === freshSlug, onChanged, moves, active, machines: machines || [] })))
     )) : null
   )
 }
@@ -2680,6 +2768,7 @@ function ProjectsPage({ api }) {
   }, [load])
 
   const [machines, setMachines] = useState(null)
+  const moves = useMoves(api, load, alive)
   useEffect(() => {
     if (tab !== 'projects' || !registryStamp) return
     let current = true
@@ -2799,7 +2888,7 @@ function ProjectsPage({ api }) {
           : 'No project yet. Use Add project: choose a client, name the project, and say where its code comes from.')
         : null,
       ...names.map(client => h(ClientTable, { key: client, client, projects: groups[client], cardsState, channelNames: channelInfo.names, api, pmProfile,
-        active: tab === 'projects', stamp: registryStamp, machines, freshSlug: added && added.fresh ? added.slug : '', onChanged: load })),
+        active: tab === 'projects', stamp: registryStamp, machines, moves, freshSlug: added && added.fresh ? added.slug : '', onChanged: load })),
       footOf(version) ? span(S.quiet, footOf(version)) : null
     ),
     panel(
@@ -2936,7 +3025,7 @@ export default {
         return () => {}
       }
     }
-    const api = { call, copy, openChat, openPm, canOpenChat, listen, win }
+    const api = { call, copy, openChat, openPm, canOpenChat, listen, win, delay: (fn, ms) => ctx.setTimeout(fn, ms) }
     ctx.registerMany([
       { id: 'page', area: ROUTES_AREA, data: { path: PAGE_PATH }, render: () => h(ProjectsPage, { api }) },
       { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PAGE_PATH, label: 'Projects', codicon: 'project' } }

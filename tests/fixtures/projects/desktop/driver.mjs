@@ -112,6 +112,7 @@ const options = id => byId(id).kids.map(o => ({ value: o.props.value, label: tex
 
 // ---- the stub ctx ----------------------------------------------------------------------------
 function makeCtx(mode = 'pending', opts = {}) {
+  const polls = new Set()
   const touched = new Set()
   const registered = []
   const settingsPages = []
@@ -131,13 +132,16 @@ function makeCtx(mode = 'pending', opts = {}) {
       return call.promise
     },
     os: { writeClipboard: async text => { clipboard.push(text); return opts.clipboardFails ? false : true } },
-    setTimeout: (fn, ms) => { const t = setTimeout(fn, 0); return () => clearTimeout(t) }
+    setTimeout: (fn, ms) => {
+      if (ms === 3000) { polls.add(fn); return () => polls.delete(fn) }
+      const t = setTimeout(fn, 0); return () => clearTimeout(t)
+    }
   }
   if (!opts.noSettingsApi) real.registerSettingsPage = page => { settingsPages.push(page); return () => {} }
   const ctx = new Proxy(real, {
     get(t, k) { if (typeof k === 'string') { touched.add(k); globalThis.__ctxTouched.add(k) } return k in t ? t[k] : undefined }
   })
-  return { ctx, touched, registered, settingsPages, calls, clipboard, listeners }
+  return { ctx, touched, registered, settingsPages, calls, clipboard, listeners, polls }
 }
 
 const [pluginPath] = process.argv.slice(2)
@@ -2467,9 +2471,11 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const { default: assert } = await import('node:assert/strict')
   const path = '/projects/widgets/transfer'
   const machines = [{ id: 'box', label: 'Box' }, { id: 'lab', label: 'Lab' }]
-  const row = async (owner = 'local', saved = machines) => {
+  const none = { slug: 'widgets', state: 'none' }
+  const row = async (owner = 'local', saved = machines, status = none) => {
     const h = await loaded([w('widgets', 'acme', { owner })])
     await reply(h, '/machines', { machines: saved })
+    if (saved.length && (owner === 'local' || saved.some(m => m.id === owner))) await reply(h, path, status)
     return h
   }
   const lines = () => findAll('div', n => n.kids.length === 1 && typeof n.kids[0] === 'string').map(textOf)
@@ -2524,6 +2530,68 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   await twice('Confirm')
   const send = ['POST', path, { to: 'lab', dryRun: false }]
   assert.deepEqual(posts(h), [preview, preview, preview, send])
+  const running = { slug: 'widgets', from: 'local', to: 'lab', state: 'running', step: 'push', message: null, result: null }
+  const poll = async (host, status) => {
+    assert.equal(host.polls.size, 1)
+    const [fn] = host.polls
+    host.polls.delete(fn); fn(); await settle()
+    const get = host.calls.find(c => !c.done && c.path === path && c.options.method === 'GET')
+    assert.ok(get); get.resolve(status); await settle()
+  }
+  const steps = () => {
+    ;['Check both machines: done', 'Push the branches: running', 'Set up on the new machine: waiting', 'Hand over: waiting',
+      'This can take minutes. You can close this page; the move goes on.'].forEach(line)
+    assert.ok(!hasButton('Remove') && !hasButton('Edit channel') && !hasButton(move))
+  }
+  await poll(h, running); steps()
+  await click('Clients'); assert.equal(h.polls.size, 0)
+  const loadedMove = await row('local', machines, running)
+  steps()
+  const stopped = { ...running, step: 'release', state: 'stopped', message: 'the move stopped in this step; run it again to continue' }
+  await poll(loadedMove, stopped)
+  assert.equal(loadedMove.polls.size, 0)
+  line('Hand over: stopped'); line(stopped.message)
+  line('Both machines count as owner now. Continue soon, so that only one PM works.')
+  line('There is no way back from here. To undo a finished move, move the project again.')
+  await click('Close'); assert.equal(loadedMove.polls.size, 0)
+  await click('The move stopped. Show it'); line(stopped.message)
+  const failed = { ...running, state: 'failed', message: 'A step failed. Here is the full reason.' }
+  for (const [step, text] of [['inspect', 'This run changed nothing.'],
+    ['push', 'The project still runs on this machine. Some branches can be on GitHub already.'],
+    ['take', 'The project still runs on this machine. lab can have a part of it.']]) {
+    const previous = posts(loadedMove)
+    await twice('Continue')
+    assert.deepEqual(posts(loadedMove), [...previous, send])
+    await fail(loadedMove, path, new Error('409: ' + JSON.stringify({ detail: failed.message })))
+    await reply(loadedMove, path, { ...failed, step })
+    line(text); line(failed.message); assert.equal(loadedMove.polls.size, 0)
+  }
+  const result = { ...empty, dryRun: false, warnings: [warning], gateway: { source: {}, target: {} } }
+  const success = async (host, from, to, owner) => {
+    assert.equal(host.polls.size, 0)
+    await reply(host, '/projects?cards=false', { projects: [w('widgets', 'acme', { owner })] })
+    assert.ok(findAll('span').map(textOf).includes('Runs on ' + to))
+    const messages = [`widgets runs on ${to} now.`, warning, `Restart the gateway of ${from}.`, `Restart the gateway of ${to}.`]
+    assert.deepEqual(lines().filter(t => messages.includes(t)), messages)
+  }
+  await click('Continue'); await reply(loadedMove, path, result)
+  await success(loadedMove, 'this machine', 'lab', 'lab')
+  const back = await row('lab')
+  await click(bring); await click(show)
+  const reverse = { from: 'lab', to: 'local' }
+  await reply(back, path, { ...empty, ...reverse }); await click(ask)
+  line('Move widgets to this machine? The PM there takes over.')
+  await twice('Confirm')
+  assert.deepEqual(posts(back), [true, false].map(dryRun => ['POST', path, { from: 'lab', dryRun }]))
+  await reply(back, path, { ...result, ...reverse })
+  await success(back, 'lab', 'this machine', 'local')
+  const reopened = await row('local', machines, running)
+  await poll(reopened, { ...running, state: 'done', step: 'release', result })
+  await success(reopened, 'this machine', 'lab', 'lab')
+  const closing = await row('local', machines, running)
+  assert.equal(closing.polls.size, 1)
+  root = null; render()
+  assert.equal(closing.polls.size, 0)
 }
 
 out.hostTouched = [...globalThis.__hostTouched].sort()
