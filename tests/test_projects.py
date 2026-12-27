@@ -73,6 +73,8 @@ class Base(unittest.TestCase):
                         ISSUE_FLOW_GH_BIN=str(FIX / "gh"), FAKE_HERMES_STATE=str(self.state),
                         FAKE_HERMES_LOG=str(self.log), FAKE_GH_LOG=str(self.gh_log))
         for key in ("HERMES_HOME", "ISSUE_FLOW_GIT_BIN", "FAKE_GH_FAIL", "FAKE_GH_SOURCE", "DISCORD_BOT_TOKEN",
+                    # In a card these are set, and the last one names the boards of this machine (contract 12.98).
+                    "HERMES_KANBAN_DB", "HERMES_KANBAN_TASK", "HERMES_KANBAN_HOME", "HERMES_MANAGED_DIR",
                     "DISCORD_FREE_RESPONSE_CHANNELS", "DISCORD_FREE_RESPONSE_AUTO_THREAD",
                     "ISSUE_FLOW_DISCORD_API", "FAKE_GH_EXISTS", "FAKE_GH_FAIL_ON", "FAKE_GH_ORGS", "FAKE_GH_LOGIN"):
             self.env.pop(key, None)
@@ -1547,6 +1549,318 @@ class RemoteFailures(RemoteBase):
         answer = json.loads(out.getvalue())
         self.assertEqual((answer["ok"], answer["error"], answer["counts"], answer["cards"]),
                          (False, "no answer within 1 seconds", None, []))
+
+
+BOARD_COLUMNS = {"id": "TEXT PRIMARY KEY", "title": "TEXT", "body": "TEXT", "assignee": "TEXT", "status": "TEXT",
+                 "priority": "INTEGER", "created_at": "INTEGER", "started_at": "INTEGER"}
+
+
+def make_board_file(path, cards, columns=tuple(BOARD_COLUMNS), table="tasks"):
+    """A `kanban.db` in the write-ahead mode of Hermes, with the columns that a read of the board needs."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(path)
+    db.execute("PRAGMA journal_mode=wal")
+    db.execute(f"CREATE TABLE {table} ({', '.join(f'{name} {BOARD_COLUMNS[name]}' for name in columns)})")
+    insert_cards(db, cards, columns, table)
+    db.close()
+
+
+def insert_cards(db, cards, columns=tuple(BOARD_COLUMNS), table="tasks"):
+    for one in cards:
+        db.execute(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
+                   [one.get(name, 0 if name == "priority" else None) for name in columns])
+    db.commit()
+
+
+# One card in each status of Hermes, in the order of the command: `priority` from high to low, then `created_at`.
+BOARD = [card(7, "blocked", 70, "WILL: approve the spend", priority=2),
+         card(1, "triage", 10), card(2, "todo", 20), card(3, "scheduled", 30), card(4, "ready", 40),
+         card(5, "running", 50, started_at=55), card(6, "review", 60, assignee=None),
+         card(10, "blocked", 70), card(8, "done", 80), card(9, "archived", 90, priority=9)]
+BOARD_COUNTS = {"blocked": 2, "triage": 1, "todo": 1, "scheduled": 1, "ready": 1, "running": 1, "review": 1,
+                "done": 1}
+BOARD_SHOWN = [shown(5, "running", 50, started=55), shown(6, "review", 60, assignee=None),
+               shown(7, "blocked", 70, "WILL: approve the spend", "WILL"), shown(10, "blocked", 70)]
+FROM_COMMAND = ({"ready": 1}, [])
+
+
+class BoardFileHere(Base):
+    """The read of a board file (contract 12.98) on this machine. `BoardFileThere` runs the same tests through
+    SSH, so it says where the board is, what the command knows and how the board is read."""
+
+    def setUp(self):
+        super().setUp()
+        self.add("mine", "acme")
+        self.log.unlink()
+        self.board, self.board_home = "if-mine", self.home
+        self.module = load_module()
+
+    def command_has(self, cards):
+        self.fake_state(cards={self.board: list(cards)})
+
+    def command_calls(self):
+        return self.calls()
+
+    def use_board(self):
+        self.fake_state(boards={self.board: {"slug": self.board, "archived": False}})
+        self.log.unlink(missing_ok=True)
+
+    def read(self):
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            return self.module.shown_cards(self.home, self.board)
+
+    def board_folder(self):
+        return self.board_home / "kanban" / "boards" / self.board
+
+    def board_file(self, cards=BOARD, meta={"archived": False}, **how):
+        make_board_file(self.board_folder() / "kanban.db", cards, **how)
+        if meta is not None:
+            (self.board_folder() / "board.json").write_text(json.dumps(meta))
+        return self.board_folder() / "kanban.db"
+
+    def assert_the_command_answers(self):
+        self.command_has([card(1, "ready", 10)])
+        self.assertEqual(self.read(), FROM_COMMAND)
+        self.assertEqual(self.command_calls(), [["kanban", "--board", self.board, "list", "--json"]])
+
+    def test_the_file_and_the_command_give_the_same_object_for_each_status(self):
+        self.command_has(BOARD)
+        from_command = self.read()
+        self.assertEqual(len(self.command_calls()), 1)
+        self.board_file(list(reversed(BOARD)))          # the order of the rows in the file is not the answer
+        self.assertEqual(self.read(), from_command)
+        self.assertEqual(from_command, (BOARD_COUNTS, BOARD_SHOWN))
+        self.assertEqual(len(self.command_calls()), 1)  # the second read started no `hermes`
+
+    def test_a_time_in_text_reads_as_the_command_reads_it(self):
+        self.board_file([card(1, "running", "1970-01-01T00:01:00+00:00", started_at="65")])
+        self.assertEqual(self.read(), ({"running": 1}, [shown(1, "running", 60, started=65)]))
+
+    def test_no_file(self):
+        self.assert_the_command_answers()
+
+    def test_a_board_folder_without_a_database_file(self):
+        self.board_folder().mkdir(parents=True)
+        (self.board_folder() / "board.json").write_text("{}")
+        self.assert_the_command_answers()
+        self.assertFalse((self.board_folder() / "kanban.db").exists())
+
+    def test_a_locked_file(self):
+        path = self.board_file()
+        lock = sqlite3.connect(path, isolation_level=None)
+        self.addCleanup(lock.close)
+        lock.execute("PRAGMA locking_mode=EXCLUSIVE")
+        lock.execute("BEGIN EXCLUSIVE")
+        lock.execute("UPDATE tasks SET priority = priority")
+        started = time.monotonic()
+        self.assert_the_command_answers()
+        self.assertLess(time.monotonic() - started, 15)
+
+    def test_a_file_that_is_not_a_database(self):
+        self.board_file().write_bytes(b"not a database, " * 100)
+        self.assert_the_command_answers()
+
+    def test_a_file_without_the_table(self):
+        self.board_file(table="cards_of_a_new_version")
+        self.assert_the_command_answers()
+
+    def test_a_table_without_one_of_the_columns(self):
+        for number, column in enumerate(("id", "title", "assignee", "status", "priority", "created_at",
+                                         "started_at")):
+            with self.subTest(column=column):
+                self.board = f"if-less-{number}"
+                self.board_file(columns=tuple(name for name in BOARD_COLUMNS if name != column))
+                self.use_board()
+                self.assert_the_command_answers()
+
+    def test_an_archived_board(self):
+        self.board_file(meta={"archived": True})
+        self.assert_the_command_answers()
+
+    def test_a_board_without_board_json(self):
+        self.board_file(meta=None)
+        self.assert_the_command_answers()
+
+    def test_a_board_json_that_cannot_be_read(self):
+        self.board_file()
+        (self.board_folder() / "board.json").write_text("{")
+        self.assert_the_command_answers()
+
+    def test_hermes_kanban_db_that_is_set(self):
+        self.env["HERMES_KANBAN_DB"] = str(self.board_file())
+        self.assert_the_command_answers()
+
+    def test_hermes_kanban_task_that_is_set(self):
+        self.board_file()
+        self.env["HERMES_KANBAN_TASK"] = "t_ab12"
+        self.assert_the_command_answers()
+
+    def test_the_env_file_of_the_hermes_home_that_names_the_boards(self):
+        self.board_file()
+        self.board_home.mkdir(parents=True, exist_ok=True)
+        for number, line in enumerate(("HERMES_KANBAN_HOME=/elsewhere", "export HERMES_KANBAN_DB=/elsewhere.db")):
+            with self.subTest(line=line):
+                (self.board_home / ".env").write_text(f"OTHER=1\n{line}\n")
+                self.use_board()
+                self.assert_the_command_answers()
+
+    def test_the_env_file_of_the_active_profile_that_names_the_boards(self):
+        self.board_file()
+        profile = self.board_home / "profiles" / "if-pm"
+        profile.mkdir(parents=True, exist_ok=True)
+        (self.board_home / "active_profile").write_text("If-PM\n")
+        for line in ("HERMES_KANBAN_HOME=/elsewhere", "HERMES_KANBAN_DB=/elsewhere.db"):
+            with self.subTest(line=line):
+                (profile / ".env").write_text(f"{line}\n")
+                self.use_board()
+                self.assert_the_command_answers()
+
+    def test_an_active_profile_without_these_names_changes_nothing(self):
+        self.board_file()
+        profile = self.board_home / "profiles" / "if-pm"
+        profile.mkdir(parents=True, exist_ok=True)
+        (profile / ".env").write_text("OTHER=1\n")
+        for name in ("if-pm", "default", ""):
+            with self.subTest(name=name):
+                (self.board_home / "active_profile").write_text(f"{name}\n")
+                self.assertEqual(self.read(), (BOARD_COUNTS, BOARD_SHOWN))
+                self.assertEqual(self.command_calls(), [])
+
+    def test_the_managed_env_file_and_the_op_env_file_that_name_the_boards(self):
+        self.board_file()
+        managed = self.tmp / "managed"
+        managed.mkdir()
+        self.env["HERMES_MANAGED_DIR"] = str(managed)
+        for path in (managed / ".env", self.board_home / ".op.env"):
+            with self.subTest(path=path.name):
+                path.write_text("HERMES_KANBAN_DB=/elsewhere.db\n")
+                self.use_board()
+                self.assert_the_command_answers()
+                path.unlink()
+
+    def test_an_env_file_that_starts_with_a_byte_order_mark(self):
+        self.board_file()
+        (self.board_home / ".env").write_text("HERMES_KANBAN_HOME=/elsewhere\n", encoding="utf-8-sig")
+        self.assert_the_command_answers()
+
+    def test_an_env_file_with_a_quoted_key(self):
+        self.board_file()
+        (self.board_home / ".env").write_text("'HERMES_KANBAN_HOME'=/elsewhere\n")
+        self.assert_the_command_answers()
+
+    def test_an_env_file_in_utf_16(self):
+        self.board_file()
+        for encoding in ("utf-16", "utf-16-le", "utf-16-be"):
+            with self.subTest(encoding=encoding):
+                (self.board_home / ".env").write_text("HERMES_KANBAN_DB=/elsewhere.db\n", encoding=encoding)
+                self.use_board()
+                self.assert_the_command_answers()
+
+    def test_an_env_file_with_a_name_in_a_comment(self):
+        self.board_file()
+        (self.board_home / ".env").write_text("# HERMES_KANBAN_TASK=t_ab12\nOTHER=1\n")
+        self.assert_the_command_answers()
+
+    def test_an_env_file_without_these_names_changes_nothing(self):
+        self.board_file()
+        (self.board_home / ".env").write_text("# HERMES_KANBAN\nOTHER=1\n")
+        self.assertEqual(self.read(), (BOARD_COUNTS, BOARD_SHOWN))
+        self.assertEqual(self.command_calls(), [])
+
+    def test_hermes_kanban_home_names_the_boards(self):
+        self.board_home = self.tmp / "kanban-home"
+        self.env["HERMES_KANBAN_HOME"] = str(self.board_home)
+        self.board_file()
+        self.assertEqual(self.read(), (BOARD_COUNTS, BOARD_SHOWN))
+        self.assertEqual(self.command_calls(), [])
+
+    def test_the_default_board_needs_no_board_json(self):
+        self.board = "default"
+        self.use_board()
+        make_board_file(self.board_home / "kanban.db", BOARD)
+        self.assertEqual(self.read(), (BOARD_COUNTS, BOARD_SHOWN))
+        self.assertEqual(self.command_calls(), [])
+
+    def test_nothing_is_written_to_the_board_file(self):
+        path = self.board_file()
+        before = (path.read_bytes(), path.stat().st_mtime_ns)
+        self.assertEqual(self.read(), (BOARD_COUNTS, BOARD_SHOWN))
+        self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), before)
+        self.assertEqual(self.command_calls(), [])
+
+    def test_a_card_that_is_only_in_the_write_ahead_log_is_counted(self):
+        path = self.board_file([])
+        writer = sqlite3.connect(path)
+        self.addCleanup(writer.close)
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        insert_cards(writer, [card(1, "running", 10, "only in the log")])
+        before = path.read_bytes()
+        self.assertNotIn(b"only in the log", before)
+        self.assertEqual(self.read(), ({"running": 1}, [shown(1, "running", 10, "only in the log")]))
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.command_calls(), [])
+
+
+class BoardDisplayHere(Base):
+    """Which commands of this machine read the board file (contract 12.98)."""
+
+    def setUp(self):
+        super().setUp()
+        self.add("mine", "acme")
+        self.log.unlink()
+        folder = self.home / "kanban" / "boards" / "if-mine"
+        make_board_file(folder / "kanban.db", BOARD)
+        (folder / "board.json").write_text("{}")
+        self.module = load_module()
+
+    def test_list_cards_and_show_start_no_hermes_process(self):
+        listed = self.ok("list", "--parked")["projects"][0]
+        self.assertEqual((listed["cards"], listed["parkedCards"]), (BOARD_COUNTS, [BOARD_SHOWN[2]]))
+        self.assertEqual(self.ok("list", "--cards")["projects"][0]["cards"], BOARD_COUNTS)
+        self.assertEqual(self.ok("show", "--slug", "mine")["project"]["cards"], BOARD_COUNTS)
+        self.assertEqual(self.calls(), [])
+
+    def test_running_cards_and_open_cards_run_the_command(self):
+        self.fake_state(cards={"if-mine": [card(1, "running", 10)]})
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            self.assertEqual(self.module.running_cards(self.home, "if-mine"), ["t_1"])
+            self.assertEqual(self.module.open_cards(self.home, "if-mine"), [{"id": "t_1", "status": "running"}])
+        self.assertEqual(self.calls(), [["kanban", "--board", "if-mine", "list", "--json"]] * 2)
+
+    def test_the_kanban_home_is_the_root_of_the_hermes_home(self):
+        native = self.user / ".hermes"
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            for home, root in ((self.home, self.home), (self.home / "profiles" / "if-pm", self.home),
+                               (native, native), (native / "profiles" / "if-pm", native), ("", native)):
+                with self.subTest(home=str(home)):
+                    self.assertEqual(self.module.kanban_root(home), root)
+
+
+class BoardFileThere(BoardFileHere, RemoteBase):
+    def setUp(self):
+        RemoteBase.setUp(self)          # the other machine, not the project of `BoardFileHere`
+        self.board, self.board_home = "if-widgets", self.tmp / "remote-home"
+
+    def command_has(self, cards):
+        self.remote_board(list(cards), self.board)
+
+    def command_calls(self):
+        log = self.remote_log
+        return [json.loads(line)["argv"] for line in log.read_text().splitlines()] if log.exists() else []
+
+    def use_board(self):
+        self.set_entry(board=self.board)
+        self.remote_log.unlink(missing_ok=True)
+
+    def read(self):
+        out = self.status()
+        self.assertEqual((out["ok"], out["error"]), (True, None))
+        return out["counts"], out["cards"]
+
+    def test_the_read_is_in_the_one_ssh_call(self):
+        self.board_file()
+        self.read()
+        self.assertEqual(len(self.ssh_calls()), 1)
 
 
 class OwnedElsewhereCards(RemoteBase):

@@ -304,7 +304,7 @@
         setHasMachine(Array.isArray(data.machines) && data.machines.length > 0);
       }, function () { setHasMachine(false); });
       setLoading(true);
-      // First the registry alone (fast), then again with the card counts (one `hermes` call per board).
+      // First the registry alone (fast), then again with the card counts (the script reads each board, contract 12.98).
       request("/projects?cards=false").then(function (quick) {
         setProjects(quick.projects);
         setError("");
