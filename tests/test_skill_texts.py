@@ -2498,6 +2498,10 @@ class RepairRoundTest(TextCase):
             "`cards.py rework` then exits 3, changes nothing and names this step. You cannot allow a "
             "further round.",
         ])
+        self.assert_rules(read("issue-flow-pm/references/operator-answers.md"), [
+            "After the last round, `cards.py rework` refuses each further one, and no PM can allow "
+            "it.",
+        ])
 
     def test_point_4_a_change_of_texts_only_needs_one_check(self):
         self.assert_rules(self.step, [

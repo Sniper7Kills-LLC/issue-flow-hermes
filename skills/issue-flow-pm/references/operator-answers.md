@@ -135,6 +135,9 @@ More rounds than SKILL.md Stage C1 step 1c allows need the permission of the ope
 holds only for the issues that the answer covers. Write it as a comment on each of them. The checks do
 not change. Each check must be green on the same commit.
 
+After the last round, `cards.py rework` refuses each further one, and no PM can allow it. The run starts
+the round that the operator allowed as SKILL.md Stage C1 step 1c says.
+
 Do not start the round from this chat. A live run reads the comment in its next sweep and starts the
 round. When no run is live, the next one starts it after your hand-over (point 4 above).
 

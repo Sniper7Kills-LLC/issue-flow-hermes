@@ -13440,7 +13440,7 @@ merges any more", and in `operator-machines.md` after it.
 | The table at the start | It only leads to a section | The same |
 | An order to the PM run | The chat writes on the status issue only an order of the operator. A correction of the chat is none: it quotes an approval, or it asks first | The section does not apply. The hand-over takes its place |
 | When that session is not live | The section does not apply. Merges and gates belong to the run | The chat merges, does the steps after a merge of `SKILL.md`, and hands over |
-| More rounds of repair | The chat writes the permission on each issue. The run starts the round | The chat writes the permission and hands over. The next run starts the round |
+| More rounds of repair | The chat writes the permission on each issue. The run starts the round (12.110) | The chat writes the permission and hands over. The next run starts the round |
 | A review by a model that the operator names | The chat creates no card and no checkout. It gives the review as an order, and the run makes the card and the issues | The chat searches and creates in one command, and it makes the issues or names who does |
 | A technical solution that the operator proposes | The chat measures, answers, and writes the issue after a search | The same |
 | A status question | The chat reads. For another order of work, it quotes the approval as an order, or it asks first | The chat reads. The approval goes into the hand-over |
@@ -13634,7 +13634,8 @@ knows a repair round on a new card. This change does not edit the settings of th
 `textPaths`.
 
 **Older sections that this one changes:** 5 and 8.1 (the commands), 12.19 (the PM rule on two checks), 12.26 (`--check2`), 12.29
-(the rounds after a failed check), 12.87 and 12.97 (the same rounds, and the count of the returns).
+(the rounds after a failed check), 12.87 and 12.97 (the same rounds, and the count of the returns), 12.103 (the return after a new
+acceptance) and 12.107 ("More rounds of repair").
 
 **Tests.** In `tests/test_cards.py`:
 
