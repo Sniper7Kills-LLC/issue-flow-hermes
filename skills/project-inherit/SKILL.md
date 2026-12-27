@@ -116,7 +116,10 @@ Then, before reading code, collect every existing statement of intent:
 - Existing `CLAUDE.md` / `AGENTS.md` / `.claude/` — these are prior operator decisions;
   the scaffold merges around them.
 - Git archaeology, cheaply: default branch, tags/releases, the last ~50 commit
-  subjects, open PRs and issues if a forge remote exists. This tells you what the team
+  subjects, open PRs and issues if a forge remote exists. Take their numbers from
+  `forge.issue.list`, and read each one only with
+  `python3 ${HERMES_SKILL_DIR}/../issue-flow-pm/scripts/trusted_text.py <n> --repo <owner>/<repo> --forge <github|gitea>`
+  ([forge.md](../../references/forge.md#trusted-text)). This tells you what the team
   ships and what vocabulary they use.
 
 Inventory what you found in one short table (source → what it claims to cover → date if

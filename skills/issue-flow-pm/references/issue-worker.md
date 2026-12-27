@@ -95,7 +95,7 @@ model is not a brief field either: the tier goes to `cards.py launch --tier`, an
 `cards.py escalate` moves a card to `strong`.
 
 The brief has no `pluginRoot`. The worker's runbook resolves its `references/` and
-`scripts/` paths (forge operations, the writing standard, the finding policy, the Gitea
+`scripts/` paths (forge operations, the reader of tracker text, the writing standard, the finding policy, the Gitea
 CI-watch script) through `${HERMES_SKILL_DIR}`, the directory of its own skill. Pass
 `steRule` as an absolute path for the same reason: the worker cannot resolve a path that is
 relative to the PM's skill.
