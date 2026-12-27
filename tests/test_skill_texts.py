@@ -1893,7 +1893,8 @@ class PmRunRules2Test(TextCase):
             "No check failed, so this is no repair round. `cards.py checkpoint` sets no label, so run "
             "`forge.py status-set <n> status:in-review` directly after it."])
         self.assert_rules(read("issue-flow-pm/references/headless-card.md"), [
-            "For a rework after a new acceptance, set `status:in-review`."])
+            "For a rework after a new acceptance, and for a round that the operator allowed, set "
+            "`status:in-review`."])
 
     def test_a_proof_that_nobody_can_run_leads_to_no_escalation(self):
         self.assert_rules(self.check, [
@@ -2416,6 +2417,8 @@ class PmInACardTest(TextCase):
              "`modelStrong`. For a design worker, the same"),
             ("Repair round 3", "`repair round 3 of 3: <model>`, then the findings",
              "the strong model of the other provider, with its `provider`"),
+            ("Round that the operator allowed",
+             "`checkpoint <k>: <the comment with the findings>, replacement spawned`", "the same"),
             ("Merge conflict", "the findings", "the same"),
             ("Checkpoint", "`checkpoint <k>: <what remains>, replacement spawned`", "the same"),
             ("Tier step", "`worker moved to the standard tier: <reason>`", "`modelStandard`"),
@@ -2508,7 +2511,51 @@ class RepairRoundTest(TextCase):
             "A member that changes only texts needs one check, on the provider that did not write the "
             "change.",
             "A script, a hook, a plugin, an installer or a configuration file is never a text.",
+            "A text is a file that ends in `.md` or `.rst`, or a path in `textPaths` "
+            "([session-config.md](references/session-config.md)). A `.txt` file is none, because a "
+            "tool can read it.",
             "The command reads the changed files itself.",
+        ])
+        self.assertNotIn("a tool reads a changed `.txt` file", flat(self.step))
+
+    def test_a_further_check_is_the_same_check(self):
+        # With one check on the other provider, `cards.py check` alone would be another check.
+        self.assert_rules(self.step, [
+            "run the same check command once more, with `--second` when that card had it.",
+            "The re-check after a repair round runs the same checks again, on the new head. For a "
+            "change of texts only, that is the one check (below). After round 3, it is always both "
+            "checks.",
+        ])
+        self.assertNotIn("is again both checks", flat(self.step))
+
+    def test_after_the_last_round_no_text_sets_blocked(self):
+        escalation = between(read("issue-flow-pm/SKILL.md"), "  **Escalation to the strong tier.**",
+                             "### C2")
+        self.assert_rules(escalation, [
+            "**After the last round, set `status:needs-feedback` and ask the operator, as step 1c "
+            "says.** This holds for each case below.",
+            "When the trigger fires on such a card and a repair round is left, treat it as a failed "
+            "strong attempt:",
+            "- `issue <n> was already escalated`: `forge.issue.status.set <n> status:blocked`,",
+            "- `#<n> has had <k> of <max> repair rounds`: `forge.issue.status.set <n> "
+            "status:needs-feedback`, and ask the operator (step 1c). Do not set `status:blocked`.",
+            "Set `status:blocked` when a repair round is left, and `status:needs-feedback` when "
+            "none is left.",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/issue-worker.md"), [
+            "After the last round, both commands exit 3, and in each case the issue gets "
+            "`status:needs-feedback` and not `status:blocked`."])
+
+    def test_a_round_that_the_operator_allowed_has_a_way_with_and_without_the_command(self):
+        self.assert_rules(self.step, [
+            "Then start the round with `cards.py checkpoint`, whose `--remaining` names the comment "
+            "with the findings, and set `status:in-review` directly after it. For a `blocked` card, "
+            "use `cards.py answer` with `--status status:in-review`.",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/headless-card.md"), [
+            "The one exception is a further round that the operator allowed. Quote that permission "
+            "on the issue first. Then make the card with the row \"Round that the operator "
+            "allowed\". Post no comment `repair round` for it.",
         ])
 
     def test_point_5_the_form_of_a_sentence_starts_no_round(self):
@@ -2520,7 +2567,9 @@ class RepairRoundTest(TextCase):
     def test_the_settings_and_the_worker_know_the_new_words(self):
         self.assert_rules(read("issue-flow-pm/references/session-config.md"), [
             "`cards.py merge` reads this key from the base branch, so a member cannot add a path for "
-            "itself."])
+            "itself.",
+            "Each path must be below a folder `test` or `tests`. Another path stops `cards.py "
+            "merge` with one check."])
         self.assert_rules(read("issue-flow-worker/SKILL.md"), [
             "**Repair round on a new card.** Your brief has the lines `repairRound:` and `findings:`."])
         self.assert_rules(read("issue-flow-pm/references/headless-card.md"), [
@@ -2545,7 +2594,8 @@ class FailedCheckTest(TextCase):
             "brief.**",
             "A decision is never a verdict: after a change of a criterion, the check that did not "
             "say `met` runs again, also on the same commit.",
-            "When the new text demands more than the old one, run both checks again. When it "
+            "When the new text demands more than the old one, run the same checks again, also one "
+            "that said `met`. When it "
             "demands less, a verdict that met the stricter text stays.",
             "**In three cases only, make a criterion narrower after a verdict.** No worker can "
             "build it as written. It would break something. Or it is wider than the rule of the "

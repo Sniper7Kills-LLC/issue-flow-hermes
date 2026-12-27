@@ -186,7 +186,7 @@ missing steps. On failure the stderr line names the step that failed.
 | `check-verdict --issue N --card ID` | 1. `show --json`. Status not `done`: exit 2, no change. 2. Take `metadata` of the last run. 3. Remove `.worktrees/check_<N>` with `git worktree remove -f -f` when it exists. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "verdict": <metadata>, "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) or the `summary` is not the neutral one (12.53) |
 | `rework --issue N --card ID --findings-file F [--conflict] [--remote origin]` | The next repair round of the issue, or with `--conflict` a return that is no round. Card status must be `review` or `blocked`, else exit 2. Refuse findings over 2048 characters. Section 12.110 has the steps, the models and the count. No label change. | `{"card", "issue", "requeued": true}`, and for a round the further keys of 12.110 |
 | `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. 2. `k` = 1 + the number of issue comments that start with `checkpoint `. 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"` (12.27). No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
-| `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M]` | It counts as one repair round, after the last round it exits 3, and it refuses a card on another provider (12.110). 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: exactly one such comment, equal to this call's `escalated: <TEXT>`, and no card comment that starts with `escalation: `, or this call's card comment as the newest one (12.27); then continue. 2. Card status must be `review` or `blocked`, else exit 2. Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. 4. Issue comment `escalated: <TEXT>`. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
+| `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M]` | It counts as one repair round, after the last round it exits 3, and it refuses a card on another provider (12.110). 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: exactly one such comment, which names this card, and the card did not run since then (12.110); then continue. 2. Card status must be `review` or `blocked`, else exit 2. Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. 4. Issue comment `escalated: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
 | `wait --card ID [--card ID ...] [--timeout S] [--interval S] [--seen TEXT]` | Read only. See 12.25 and 12.41. | `{"reason", "cards", "parked", "seen", "waited"}` |
 | `requeue --card ID` | Free a `ready` card that the guard `active_pr` holds. Status not `ready`: exit 2. See 12.41. | `{"card", "requeued": true}` |
 | `merge --issue N --card ID --pr P --check ID [--check2 ID] --title T [--remote origin]` | Merge one member with green checks on its head commit, then `finish` it, which removes the scratch directory of the card (12.43). See 12.26. | `{"card", "issue", "pr", "headSha", "mergeSha", "base", "criteria", ...}` and the keys of `finish` |
@@ -237,7 +237,7 @@ Facts verified against the real CLI on 2026-12-01 (Hermes v0.23.5):
 
 | Command | Steps, in order | stdout JSON |
 |---|---|---|
-| `step-up --issue N --card ID --reason TEXT [--findings-file F]` | For a `light` worker that is `blocked` for a technical reason. It counts as one repair round, and after the last round it exits 3 (12.110). 1. `modelLight` and `modelStandard` must be set, else exit 1. 2. Card status must be `review` or `blocked`, else exit 2. Refuse a `blocked` card that nothing can be assigned to (12.27). 3. The card's `model_override` must equal `modelLight`, else exit 2. 4. Issue comment `worker moved to the standard tier: <TEXT>`, once. 5. `set-model ID <modelStandard>`. 6. Card comment `tier step: <TEXT>` and the findings when given (2048 limit; the message names the room for the file, 12.27). 7. `reopen-review` or `unblock` (with a PR URL in a comment, `assign` first, 12.27), reason `tier step`. No label change. This is not the escalation and writes no `escalated: ` comment. | `{"card", "issue", "model", "requeued": true}` |
+| `step-up --issue N --card ID --reason TEXT [--findings-file F]` | For a `light` worker that is `blocked` for a technical reason. It counts as one repair round, and after the last round it exits 3 (12.110). 1. `modelLight` and `modelStandard` must be set, else exit 1. 2. Card status must be `review` or `blocked`, else exit 2. Refuse a `blocked` card that nothing can be assigned to (12.27). 3. The card's `model_override` must equal `modelLight`, else exit 2. In a rerun after a failure part-way (12.110), it can be `modelStandard`. 4. Issue comment `worker moved to the standard tier: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <modelStandard>`. 6. Card comment `tier step: <TEXT>` and the findings when given (2048 limit; the message names the room for the file, 12.27). 7. `reopen-review` or `unblock` (with a PR URL in a comment, `assign` first, 12.27), reason `tier step`. No label change. This is not the escalation and writes no `escalated: ` comment. | `{"card", "issue", "model", "requeued": true}` |
 | `answer --issue N --card ID --text-file F [--status status:in-progress\|status:in-review]` | For a card the worker blocked with `needs-feedback` or `blocked`. 1. Refuse a text with a full PR URL (12.27). 2. Card status must be `blocked`, else exit 2. Refuse a card that nothing can be assigned to (12.27). 3. Refuse text over 2048 characters. 4. Card comment: the text. 5. `unblock ID --reason answered`; with a PR URL in a comment, `assign` first (12.27). 6. With `--status`: `status-set N <status>`. | `{"card", "issue", "requeued": true, "status"}` |
 | `block-reason --card ID` | Read only. Card status must be `blocked`, else exit 2. Prints the block reason; when it parses as a JSON object, also as `verdict`. | `{"card", "reason", "verdict": <object or null>}` |
 | `launch ... --fix` | A fix worker on the integration branch (PM skill Stage C2 step 3). Same as `launch`, with: `--issue` is the tracking issue; branch `fix/<N>-<S>`; worktree task `fix_<N>_<S>`; idempotency key `if-fix:<N>:<S>`; title default `fix #<N> <S>`; no `status-set`; issue comment `fix worker launched: <card id>`, once. | as `launch` |
@@ -3034,7 +3034,7 @@ with the reason `active_pr`. After `assign <id> none` and `assign <id> <profile>
 card under `spawned`.
 
 A rerun after a failed step completes the requeue. A card without an assignee gets the profile
-of its last run. A rerun of `escalate` continues when its own card comment is the newest one.
+of its last run. A rerun of `escalate` continues when the card did not run since its issue comment (12.110).
 
 **A card that nothing can be assigned to.** A blocked card can have no assignee and no run
 that names a profile. `unblock` would leave it in `ready`, and nothing would start it.
@@ -3239,7 +3239,7 @@ form changes, and the demand stays. Another demand is a product question.
    decision is never a verdict. After a change of a criterion, the check that did not say `met`
    runs again, also on the same commit. The PM archives its card first, because `cards.py check`
    returns the old card of the same commit until then. When the new text demands more than the
-   old one, both checks run again.
+   old one, the same checks run again, also one that said `met` (12.110).
 
    When it demands less, a verdict that met the stricter text stays (12.87).
 2. In three cases only, the PM makes a criterion narrower after a verdict:
@@ -3273,6 +3273,7 @@ the third return of a member, section 12.97 can have one more step before the ne
 |---|---|
 | Failed check, a repair round is left | The next repair round (12.110) |
 | Failed check, no repair round is left | `status:needs-feedback`, and the question to the operator (12.110) |
+| `blocked` for a technical reason, no repair round is left | `status:needs-feedback`, and the question to the operator (12.110). This row wins over the rows below |
 | `blocked` for a technical reason, card on `light` | `cards.py step-up` |
 | `blocked` for a technical reason, card on `standard` | `cards.py escalate` |
 | `blocked` for a technical reason, card on `strong` or on another provider, or after the escalation | `status:blocked` |
@@ -11348,7 +11349,7 @@ Stage A0 step 3b and Stage E, "Stop", needed no change for the five subjects.
 | `issue-worker.md`, row `ready-to-merge` | "any `unmet` or `unclear` criterion → back to the worker" | The same, for a criterion that is exact and that the checker could run |
 | S, Stage C1 step 1c | "A criterion is made narrower after a verdict only when it cannot be built as written, or when it would break something." | Three cases. The third is a criterion that is wider than the rule of the issue that it tests |
 | S, Stage C1 step 1c | "Never narrow a criterion that states a behavior that the code just does not have." | "When the rule demands a behavior that the code just does not have, never narrow the criterion." |
-| S, Stage C1 step 1c | "When the new text demands more than the old one, run both checks again." | The same, and: "When it demands less, a verdict that met the stricter text stays." |
+| S, Stage C1 step 1c | "When the new text demands more than the old one, run both checks again." | The same, and: "When it demands less, a verdict that met the stricter text stays." Section 12.110 later replaced "both checks" with "the same checks" |
 | S, Stage C1 step 1c, "A red base", and point 6 of the list in 12.29 | "the fix of the base merges first. Then the members merge the new base before their checks." | The fix merges first. It does not wait for a member that calls what the fix changes. Each waiting member then merges the new base. Its checks run at its new head. A member that is in its checks does the same |
 | S, Stage C1 step 4 | "a "hold this" posted a minute ago outranks your gate — then merge the member with one command" | The look at the other members stands before the merge |
 | S, Stage C2 step 1 | "So the trigger is not a one-time step at the top of C2: **re-run it after every later push to the integration branch**" | "While the batch has an open member (C1 step 4b), push no new trigger. **In a repository with CI, a complete batch needs a trigger: push one. After each later push, push one again.**" The sentence on the SHA of the gate is shorter. Section 12.97 puts the quick tests before each later trigger, here and in `batching.md` |
@@ -13602,16 +13603,29 @@ repair round <k> of <max>: <model>
 
 card: <card id>
 branch: <branch>
+runs: <number of runs that the card had until then>
 ```
 
 - The script counts the comments that start with `repair round <number> of <number>: `, `escalated: `, `escalated to Opus: ` or
   `worker moved to the standard tier: `. Each is one round. Only the comments of people with write access count (12.103).
 - A card without a model shows as `the model of the profile`.
+- `escalate` and `step-up` write the same three lines below their first line.
 - The issue of a fix worker is the tracking issue, which has the rounds of other workers, too. So for a branch `fix/...`, only
-  the comments with the line `branch: <its branch>` count. `escalate` and `step-up` write that line for a fix worker, too.
-- The lines `card:` and `branch:` let a rerun tell its own round from the next one. After a failure part-way, the same command
-  goes on with the same round. It posts no second comment and makes no second card. A round is open until its card has the
-  comment of its new start. So after a failure, the PM runs the same command again, and no other one.
+  the comments with the line `branch: <its branch>` count.
+
+**A round counts once, whatever step failed.** After a failure part-way, the same command goes on with the same round. It posts
+no second comment and makes no second card. This holds for `rework`, `escalate` and `step-up`:
+
+- The newest comment that counts is open when it names this card and the card has no new run: `runs:` is still its number of
+  runs. Then the card did not start, and the command goes on with that round. In each other case, the next round begins.
+- For `escalate`, that comment is the one escalation of the issue. The comment of another card is never open, also not with the
+  same reason. So an older tier step with the same reason counts.
+- No comment on the card decides. Hermes writes the comment `UNBLOCK: <reason>` before it unblocks the card
+  (`hermes_cli/kanban.py`, `_commented`). So the comment is there also after an `unblock` that failed.
+- A card that is `ready` or `running` has started. `rework` and `step-up` then exit 2, and so does `escalate`.
+- When another command starts the card after a failure, the round still counts. But the card then runs without the model of the
+  round. So the PM runs the same command again, and no other one.
+- An `escalated:` or `worker moved to the standard tier:` comment of an older version has no `runs:` line. It is never open.
 
 **Output** of a round: `{"card", "issue", "requeued": true, "round", "of", "model", "provider"}`. Round 3 adds
 `"previousCard"`, `"branch"`, `"pr"` and `"worktree"`, and `card` is the new card. The reason of the new start is
@@ -13636,7 +13650,9 @@ branch: <branch>
 5. Make the worktree again on the branch, or use the one that is still there. Then bring it to the head of the remote branch.
 6. Create the card for `if-worker` with the model and the provider of the round, and with the title and the time limit of the
    old card. The key is `if-issue:<N>:round3`, or `if-fix:<N>:<slug>:round3`.
-7. Post `worker launched: <card id>`, or `fix worker launched: <card id>`. No label changes.
+7. Post `worker launched: <card id>`, or `fix worker launched: <card id>`. No label changes. When only this step failed, the same
+   command posts the comment and ends with exit 0, also when the new card ran already. When the comment is there and the new
+   card has ended its run, the command exits 3, because round 3 is over.
 
 **`rework --conflict`** is for a return only for a merge conflict. It posts no comment on the issue, does not count and changes
 no model. It works after the last round, too. The reason of the new start is `merge conflict`. The output is
@@ -13644,24 +13660,32 @@ no model. It works after the last round, too. The reason of the new start is `me
 
 **After the last round** the command exits 3 and changes nothing. The PM sets `status:needs-feedback` and asks the operator. The
 PM cannot allow a further round. When the operator allows one, the PM quotes the permission on the issue. Then it starts the
-round with `cards.py checkpoint`, or with `cards.py answer` for a `blocked` card.
+round with `cards.py checkpoint` and sets `status:in-review`. For a `blocked` card, it uses `cards.py answer --status
+status:in-review`. In a session of a card, it makes a new card with the comment `checkpoint <k>: ...` (`headless-card.md`).
 
 **`escalate` and `step-up`** stay for a worker that returns `blocked` for a technical reason. Each counts as one round, and each
 exits 3 after the last round. `escalate` refuses a card on another provider, because it sets a model of the main provider.
 
+Exit 3 of `escalate` has two messages. `issue <n> was already escalated` leads to `status:blocked`. The message on the rounds
+leads to `status:needs-feedback`. When both are true, the command gives the message on the rounds. So after the last round, the
+next step is always the question to the operator.
+
 **One check for a change of texts only.** `cards.py merge` without `--check2`, with `secondCheck` in the configuration, reads the
 changed files between the base branch and the head. It accepts one green check when all of this holds:
 
-- **Each changed file is a text.** Its name ends in `.md`, `.txt` or `.rst`, or `textPaths` has its exact path.
+- **Each changed file is a text.** Its name ends in `.md` or `.rst`, or `textPaths` has its exact path. A `.txt` file is none,
+  because a tool can read it (`requirements.txt`, `CMakeLists.txt`).
 - `textPaths` is a list in `.issue-flow.hermes.json`. The script reads it from the base branch, so a member cannot add a path for
-  itself.
+  itself. Each path has a folder with the name `test` or `tests` above the file. Another entry stops each merge with one check,
+  also when the member does not change that file.
 - A path with a part that starts with `.issue-flow` is never a text. A link, a submodule and an executable file are none either.
   A file that gets a new name counts as a deleted and a new file. So a script that becomes a `.md` file is no text.
 - **The check ran on another provider than the worker.** Its title is `check #<N> @<sha>` or `check2 #<N> @<sha>`. For a worker of
   the main provider, it is the card of `cards.py check --second`. The PM gives its id as `--check`.
 - **The member had no round 3.** After it, both providers wrote the change.
 
-The script cannot see that a tool reads a `.txt` file, such as a list of packages. The skill tells the PM to run both checks then.
+A further check of such a member is the same one check, also after a repair round. So SKILL.md says "the same check command" and
+"the same checks", and not "both checks". Only after round 3 it is both.
 
 **The form of a sentence** is no acceptance criterion and starts no repair round. A text that gives a wrong or contradictory next
 step still blocks. This is a rule of the skill, and no script checks it.
@@ -13692,6 +13716,7 @@ cards.py: merge: the check t_a ran on the main provider, and so did the worker; 
 cards.py: merge: the check t_b ran on openai-codex, and so did the worker; use the check of the other provider
 cards.py: merge: both providers wrote this member, so it needs the second check
 cards.py: merge: textPaths in .issue-flow.hermes.json is not a list of paths
+cards.py: merge: textPaths has install.sh, and only a file below a folder test or tests can be there
 cards.py: merge: check card t_b is not "check #12 @1a2b3c4" or "check2 #12 @1a2b3c4"
 ```
 
@@ -13700,18 +13725,20 @@ card cannot run `cards.py rework`, so `headless-card.md` gives it the same comme
 knows a repair round on a new card. This change does not edit the settings of this repository. The PM asks the operator for
 `textPaths`.
 
-**Older sections that this one changes:** 5 and 8.1 (the commands), 12.19 (the PM rule on two checks), 12.26 (`--check2`), 12.29
-(the rounds after a failed check), 12.87 and 12.97 (the same rounds, and the count of the returns), 12.103 (the return after a new
-acceptance) and 12.107 ("More rounds of repair").
+**Older sections that this one changes:** 5 and 8.1 (the commands, and when a rerun goes on), 12.19 (the PM rule on two checks),
+12.26 (`--check2`), 12.27 (the rerun of `escalate`), 12.29 (the rounds after a failed check), 12.87 and 12.97 (the same rounds,
+and the count of the returns), 12.103 (the return after a new acceptance) and 12.107 ("More rounds of repair").
 
-**Tests.** In `tests/test_cards.py`:
+**Tests.** In `tests/test_cards.py`, where the false `hermes` writes the comment of an `unblock` also when that call fails:
 
 - `ReworkTest`: `--conflict`.
 - `RoundTest`: the models of the three rounds for a worker on `light`, on `standard`, on `strong` and on the other provider. The
   refusal of a fourth round, and of a third one without another provider. What counts, and a rerun after each failed step.
-- `OtherProviderRoundTest`: round 3 keeps the branch and the pull request. Its refusals write nothing. A rerun makes one card.
-- `RoundOfOtherCommandsTest`: `escalate` and `step-up`.
+- `OtherProviderRoundTest`: round 3 keeps the branch and the pull request. Its refusals write nothing. A rerun makes one card, and
+  a late one posts the missing comment.
+- `RoundOfOtherCommandsTest`: `escalate` and `step-up`, a rerun after each failed step, and an older comment with the same reason.
 - `OneCheckTest`: one green check for texts only, and each refusal.
 
-In `tests/test_skill_texts.py`: `RepairRoundTest` has one test for each of the five points, and `FailedCheckTest` has the new
+In `tests/test_skill_texts.py`: `RepairRoundTest` has one test for each of the five points, one for the same checks, one for the
+label after the last round and one for a round that the operator allowed. `FailedCheckTest` has the new
 steps. Not run live at the time of writing: a round 3, and a merge with one check.

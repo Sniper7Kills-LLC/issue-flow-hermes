@@ -3443,7 +3443,7 @@ class FollowUpTextTest(unittest.TestCase):
         self.assert_in(
             self.text("SKILL.md"),
             "was merged at <sha>, not at the checked commit <sha>",
-            "Start both checks on the merged commit",
+            "Start the same checks on the merged commit",
             "a fix pull request on the integration branch")
 
     def test_the_worktree_reference_names_requeue_after_reclaim(self):

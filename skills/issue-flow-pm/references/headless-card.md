@@ -137,6 +137,7 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    | Repair round 1 | `repair round 1 of <max>: <model>`, then the findings | the same |
    | Repair round 2 | `repair round 2 of <max>: <model>`, then the findings | `modelStrong`. For a design worker, the same |
    | Repair round 3 | `repair round 3 of 3: <model>`, then the findings | the strong model of the other provider, with its `provider` |
+   | Round that the operator allowed | `checkpoint <k>: <the comment with the findings>, replacement spawned` | the same |
    | Merge conflict | the findings | the same |
    | Checkpoint | `checkpoint <k>: <what remains>, replacement spawned` | the same |
    | Tier step | `worker moved to the standard tier: <reason>` | `modelStandard` |
@@ -147,10 +148,14 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
 
    No command counts the repair rounds in a card, so count them yourself. Each comment of a
    repair round, of a tier step and of an escalation is one round. The text of the table is its
-   first line. `<max>` is 3, or 2 when the configuration names no other provider. When `<max>`
-   rounds are used, make no card: set `status:needs-feedback` and ask the operator. For a fix
+   first line. `<max>` is 3, or 2 when the configuration names no other provider. For a fix
    worker, put the line `branch: <its branch>` into the comment, and count only the comments
    with that line.
+
+   When `<max>` rounds are used, make no card: set `status:needs-feedback` and ask the operator.
+   This holds for a repair round, a tier step and an escalation. The one exception is a further
+   round that the operator allowed. Quote that permission on the issue first. Then make the card
+   with the row "Round that the operator allowed". Post no comment `repair round` for it.
 3. **Write the new brief.** Take the brief of the old card, with the same `base` and `crossCheck`. Add
    the id of the old card, the pull request as `#<pr>`, and the findings, the answer or what remains.
    For an escalation, put the findings into the field `escalation:`. Add this sentence:
@@ -160,7 +165,8 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
 5. **Create the card as for a launch, with a new key:** `if-issue:<n>:<k>`. `<k>` is 1 more than the
    number of comments `worker launched:` on the issue.
 6. **Write the trace.** Post `worker launched: <new card id>` on the issue. For an answer, also set the
-   status label that the worker had. For a rework after a new acceptance, set `status:in-review`. Then add a comment to the old card with `kanban_comment`:
+   status label that the worker had. For a rework after a new acceptance, and for a round that the
+   operator allowed, set `status:in-review`. Then add a comment to the old card with `kanban_comment`:
    `replaced by <new card id>; do not run this card again`.
 
 For a fix worker, the key is `if-fix:<n>:<slug>:<k>`, and the comment is
