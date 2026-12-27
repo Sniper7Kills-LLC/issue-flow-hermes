@@ -848,6 +848,27 @@ class Errors(PluginBase):
                                "fetchedAt": out["fetchedAt"], "counts": None, "cards": [], "digest": None,
                                "digestError": None})
 
+    def test_the_routes_for_the_board_and_the_digest_alone(self):
+        """Contract 12.99. Without `digest=false` the call of the older route does not change."""
+        calls = []
+        with mock.patch.object(self.api, "projects_cli", side_effect=lambda args, timeout: calls.append((args, timeout)) or {}):
+            self.api.get_remote("widgets")
+            self.api.get_remote("widgets", digest=False)
+            self.api.get_digest("widgets")
+            if self.api.router is not None:
+                for path in ("remote", "remote?digest=true", "remote?digest=false", "digest"):
+                    self.assertEqual(self.api.dispatch("GET", "/projects/widgets/" + path), (200, {}))
+        whole = (["remote-status", "--slug", "widgets"], self.api.QUICK_TIMEOUT)
+        board = ([*whole[0], "--no-digest"], self.api.QUICK_TIMEOUT)
+        digest = (["digest", "--slug", "widgets"], self.api.QUICK_TIMEOUT)
+        self.assertEqual(calls, [whole, board, digest] + ([whole, whole, board, digest] if self.api.router is not None else []))
+        self.assertEqual(self.error(self.api.get_digest, "Bad Slug").status, 400)
+        self.assertEqual(self.error(self.api.get_digest, "ghost").status, 404)
+        for line, status in (("projects.py: no digest: the forge is gitea", 409), ("projects.py: no digest: the forge is not known", 409),
+                             ("projects.py: no digest: gh failed: gh: Not Found (HTTP 404) already exists", 502),
+                             ("projects.py: no digest: gh did not answer within 25 seconds", 502)):
+            self.assertEqual(self.api.status_for(line), status, line)
+
     def test_invalid_input_is_refused_before_any_process_starts(self):
         spy = mock.patch.object(self.api.subprocess, "run", side_effect=AssertionError("a process was started"))
         with spy:
@@ -1028,6 +1049,7 @@ class RouterLayer(PluginBase):
                  ("GET", "/ideas/{slug}/spec"), ("GET", "/ideas/{slug}/spec/page"),
                  ("POST", "/ideas/{slug}/spec/comments"), ("DELETE", "/ideas/{slug}/spec/comments/{comment_id}")}
         remote = {("GET", "/projects/{slug}/remote"), ("GET", "/machines")}        # contracts 12.21 and 12.35
+        remote.add(("GET", "/projects/{slug}/digest"))              # contract 12.99
         remote |= {("GET", "/projects/{slug}/parked/{card}"),       # contract 12.22
                    ("POST", "/projects/{slug}/parked/{card}/answer")}
         version = {("GET", "/version")}                             # contract 12.68

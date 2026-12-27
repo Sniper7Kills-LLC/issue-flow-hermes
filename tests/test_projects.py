@@ -1512,6 +1512,54 @@ class RemoteDigest(RemoteBase):
             self.assertFalse(self.gh_log.exists())
 
 
+class DigestAlone(RemoteBase):
+    """Contract 12.99: the board without its digest, and the digest without the board."""
+
+    DIGEST = {"text": "new", "url": "https://github.com/acme/widgets/issues/2", "updatedAt": "2026-12-02T00:00:00Z"}
+
+    def setUp(self):
+        super().setUp()
+        self.env["FAKE_GH_ISSUES"] = json.dumps({"acme/widgets": [
+            dict(self.DIGEST, body=f"{BEGIN}\nnew\n{END}"),
+            {"url": "u", "updatedAt": "2026-12-01T00:00:00Z", "body": f"{BEGIN}\nold\n{END}"}]})
+        self.gh_log.unlink(missing_ok=True)
+
+    def test_no_digest_starts_no_gh(self):
+        out = self.ok("remote-status", "--slug", "widgets", "--no-digest")
+        self.assertEqual(out, self.expected(out["fetchedAt"]))
+        self.assertFalse(self.gh_log.exists())
+        self.assertEqual(len(self.ssh_calls()), 1)
+
+    def test_no_digest_starts_no_gh_when_the_machine_does_not_answer(self):
+        self.env.update(FAKE_SSH_MODE="fail", FAKE_SSH_STDERR="Connection refused")
+        out = self.ok("remote-status", "--slug", "widgets", "--no-digest")
+        self.assertEqual(out, self.expected(out["fetchedAt"], ok=False, error="Connection refused", counts=None))
+        self.assertFalse(self.gh_log.exists())
+
+    def test_without_the_option_the_output_is_as_before(self):
+        out = self.status()
+        self.assertEqual(out, self.expected(out["fetchedAt"], digest=self.DIGEST))
+        self.assertEqual(len(self.gh_log.read_text().splitlines()), 1)
+
+    def test_digest_prints_the_same_object_and_opens_no_connection(self):
+        for owner in ("thebeast", "local"):
+            self.set_entry(owner=owner)
+            self.assertEqual(self.ok("digest", "--slug", "widgets"), {"slug": "widgets", "digest": self.DIGEST})
+        self.assertEqual(self.ssh_calls(), [])
+
+    def test_digest_is_null_without_such_an_issue(self):
+        self.env["FAKE_GH_ISSUES"] = json.dumps({"acme/widgets": []})
+        self.assertEqual(self.ok("digest", "--slug", "widgets"), {"slug": "widgets", "digest": None})
+
+    def test_digest_fails_with_the_reason(self):
+        self.env["FAKE_GH_FAIL"] = "1"
+        r = self.cli("digest", "--slug", "widgets")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", "projects.py: no digest: gh failed: gh: boom\n"))
+        self.set_entry(forge={"type": "gitea", "owner": "acme", "repo": "widgets"})
+        r = self.cli("digest", "--slug", "widgets")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", "projects.py: no digest: the forge is gitea\n"))
+
+
 class RemoteFailures(RemoteBase):
     def failed(self):
         self.env["FAKE_GH_ISSUES"] = json.dumps({"acme/widgets": [
