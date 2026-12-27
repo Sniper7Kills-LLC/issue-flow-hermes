@@ -5440,7 +5440,10 @@ class FreeListEdit(unittest.TestCase):
 class RealHermesConfig(unittest.TestCase):
     """The channel prompt written by projects.py, read by the REAL Hermes YAML reader
     (`hermes config get` on a temporary HERMES_HOME). Only `config set` (to build the starting file)
-    and `config get` are run; nothing under the real ~/.hermes is touched."""
+    and `config get` are run; nothing under the real ~/.hermes is touched.
+
+    The class switches off the installs of Hermes (contract 12.108). Without the switch, Hermes
+    installs in the background into a new home, and the home cannot be deleted."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="projects-real-hermes-")).resolve()
@@ -5448,7 +5451,9 @@ class RealHermesConfig(unittest.TestCase):
         self.profile = self.tmp          # the home: the default profile owns the shared bot
         self.config = self.profile / "config.yaml"
         self.hermes = shutil.which("hermes")
-        self.patch = mock.patch.dict(os.environ, {"ISSUE_FLOW_HERMES_BIN": self.hermes})
+        # The installed Hermes reads this switch in pm/install.py, in lazy_installs_allowed().
+        self.patch = mock.patch.dict(os.environ, {"ISSUE_FLOW_HERMES_BIN": self.hermes,
+                                                  "HERMES_DISABLE_LAZY_INSTALLS": "1"})
         self.patch.start()
         self.addCleanup(self.patch.stop)
         self.m = load_module()
@@ -5466,6 +5471,15 @@ class RealHermesConfig(unittest.TestCase):
              "forge": {"type": "github", "owner": "acme", "repo": "widgets"}}
         e.update(kw)
         return e
+
+    def test_hermes_installs_nothing_in_the_home(self):
+        # First, so that no call of this test starts an install when the switch is gone.
+        self.assertEqual(os.environ.get("HERMES_DISABLE_LAZY_INSTALLS"), "1")
+        self.assertEqual(self.hermes_run("set", "discord.require_mention", "false").returncode, 0)
+        self.assertEqual(self.jget("discord.require_mention"), False)
+        self.assertNotIn("_default_plugins_installed", self.config.read_text())
+        self.assertFalse((self.tmp / "plugins").exists())
+        self.assertEqual(list(self.tmp.glob("cache/default-plugins.*")), [])
 
     def test_the_cli_cannot_store_the_prompt_which_is_why_the_file_is_edited(self):
         text = self.m.prompt_text(self.entry())
@@ -5493,7 +5507,8 @@ class RealHermesConfig(unittest.TestCase):
         self.hermes_run("set", "discord.require_mention", "false")
         self.hermes_run("set", "discord.channel_prompts.222", "second")
         self.hermes_run("set", "discord.channel_prompts.333", "multi\nline text")
-        self.config.write_text("# my notes\n" + self.config.read_text() + "# trailer\n")
+        start = "# my notes\n" + self.config.read_text() + "# trailer\n"
+        self.config.write_text(start)
         before = {k: self.get(k) for k in ("discord.require_mention", "discord.channel_prompts.222",
                                            "discord.channel_prompts.333")}
         self.assertEqual(before["discord.channel_prompts.333"], "multi\nline text")
@@ -5505,9 +5520,8 @@ class RealHermesConfig(unittest.TestCase):
         m.prompt_remove(self.tmp, CHANNEL)
         after = {k: self.get(k) for k in before}
         self.assertEqual(after, before)
-        content = self.config.read_text()
-        self.assertTrue(content.startswith("# my notes\n"))
-        self.assertTrue(content.endswith("# trailer\n"))
+        # The whole text that projects.py had to keep. Hermes can add its own keys after it.
+        self.assertEqual(self.config.read_text()[:len(start)], start)
 
     def test_a_prompt_with_quotes_colons_and_unicode_round_trips(self):
         m = self.m
