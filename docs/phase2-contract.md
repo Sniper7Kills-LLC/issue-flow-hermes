@@ -13040,6 +13040,10 @@ Each project has these parts in order, without empty parts:
 
 `What will happen` opens the whole preview. It starts open and closes for the question. A refusal stays open in full.
 After a failure or stop, the sentence of 12.96 and `Continue` come before the steps. `Message` opens the whole command message.
+While the move runs, a failed status read shows its detail at once, outside `Message`.
+`Repository`, `Folder`, `Board` and `Discord channel` stay visible. The answer fields stay hidden.
+`Needs you` still counts each question. It shows `A move of this project runs.` instead of `Answer` until the move ends.
+The driver checks the refusal in row 4 and the project details and question on a return to `Projects` during a move.
 
 **Tests.** `OwnedElsewhereCards` compares the whole list for both owners. `BoardDisplayHere` checks the file read without a process.
 `LeftBehind` checks 51 files and 50 names. `DryRun` checks the count in both directions. The driver adds two worktrees with and without a count.

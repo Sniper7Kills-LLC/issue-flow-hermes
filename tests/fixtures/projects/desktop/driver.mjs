@@ -2987,6 +2987,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.ok(!hasButton('Edit channel') && !hasButton('Remove'))
     lost.move = offline(); await poll(h, lost); rows.push('4')
     is([at('push', 'running'), MINUTES, LOST], [], '4')
+    lost.move = refusal('Status refused.'); await poll(h, lost)
+    assert.ok(lines().includes('Status refused.'))
+    assert.equal(findAll('summary', n => textOf(n) === 'Message').length, 0)
     assert.ok(!hasButton('Edit channel') && !hasButton('Remove'))
   }
   for (const state of states) for (const [way, push] of [[out_, PUSH(HERE)], [in_, PUSH_IN]]) {
@@ -4336,9 +4339,20 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   {
     // While a move runs, each return asks the machines for the owners. The three seconds of 12.92 read the move.
     const running = { [MOVES[0]]: { slug: 'widgets', from: 'local', to: 'lab', state: 'running', step: 'push', message: null, result: null } }
-    const h = await open([], running)
+    const here = { ...local(1), openCards: [{ ...card, parked: 'WILL', title: 'WILL: Decide' }] }
+    const h = await open([], { ...running, [LIST]: { projects: [here, remote] } })
+    const details = ['Repository', 'Folder', 'Board', 'Discord channel']
+    const hidden = findAll('div', n => n.props.style?.display === 'none').map(textOf).join(' ')
+    const widgets = textOf(findAll('div', n => n.props['data-ifp-row'] === 'widgets')[0])
+    assert.deepEqual([needs(), details.filter(label => hidden.includes(label) || !widgets.includes(label))],
+      ['Needs you (1) Decide widgets on this machine A move of this project runs.', []])
     await click('Clients'); time += 1000; const from = h.calls.length; await click('Projects')
     assert.deepEqual(since(h, from), [OWNS])
+    const [poll] = h.polls
+    h.polls.delete(poll); poll(); await settle()
+    await serve(h, 2, [], { [LIST]: { projects: [here, remote] },
+      [MOVES[0]]: { ...running[MOVES[0]], state: 'failed', at: said(), message: 'Stopped.' } })
+    assert.equal(needs(), 'Needs you (1) Decide widgets on this machine Answer')
   }
 
   // ---- what the operator typed ----

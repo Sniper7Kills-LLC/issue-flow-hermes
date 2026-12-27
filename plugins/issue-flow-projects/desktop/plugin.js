@@ -2400,7 +2400,8 @@ function MoveReport({ report, move, repeat, close }) {
       div(S.row, btn('Continue', repeat), sbtn('Close', close))),
     h('div', { role: 'status' }, ...steps.map(([name, label], i) => h('div', { key: name, style: i === current ? S.title : S.quiet },
       label + ': ' + (i < current ? 'done' : i === current ? state : 'waiting')))),
-    message ? h('details', null, h('summary', null, 'Message'), div(S.text, message)) : null,
+    !message ? null : report.kind === 'running' ? div(S.text, message)
+      : h('details', null, h('summary', null, 'Message'), div(S.text, message)),
     report.kind === 'running' && lost ? h('div', { role: 'status' }, 'The connection was lost. The move can still run.') : null,
     report.kind === 'running' ? (starting ? null : div(S.quiet, 'This can take minutes. You can close this page; the move goes on.'))
       : report.denied ? div(S.row, sbtn('Close', close)) : null)
@@ -3165,6 +3166,11 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
   const detail = (label, value, title) => value ? div(S.row, span(S.quiet, label),
     h('span', { title, style: { ...S.mono, wordBreak: 'normal' } }, value)) : null
   const channel = !remote && channelNames?.[discordChannel]
+  const metadata = div({ ...S.row, columnGap: '20px' },
+    detail('Repository', forge?.owner && forge.type + ' ' + forge.owner + '/' + forge.repo),
+    detail('Folder', project.path), detail('Board', project.board),
+    detail('Discord channel', channel ? '#' + channel : discordChannel, discordChannel || undefined),
+    remote && (board.run || !board.error) ? detail('Read at', report?.fetchedAt) : null)
   // Keep the forms mounted during a move so that the operator keeps each draft.
   const content = h('div', { key: 'content', style: moving ? { display: 'none' } : { ...S.panel, gap: '8px' } },
       sent ? h('div', { role: 'status' }, 'Answer sent to ' + machine + '.') : null,
@@ -3175,11 +3181,7 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
       ...(report ? report.cards.filter(card => !card.parked) : []).map(card =>
         h('div', { key: card.id, style: S.line }, span(S.title, card.title), span(S.quiet, card.status + ' · ' + cardAge(card)))),
       next,
-      div({ ...S.row, columnGap: '20px' },
-        detail('Repository', forge?.owner && forge.type + ' ' + forge.owner + '/' + forge.repo),
-        detail('Folder', project.path), detail('Board', project.board),
-        detail('Discord channel', channel ? '#' + channel : discordChannel, discordChannel || undefined),
-        remote && (board.run || !board.error) ? detail('Read at', report?.fetchedAt) : null),
+      moving ? null : metadata,
       remote ? h('details', { key: 'digest', open: digestOpen, onToggle: e => toggleDigest(e.currentTarget.open) },
         h('summary', { style: { ...S.title, cursor: 'pointer' } }, 'PM digest'),
         digestOpen && note ? div(S.row, span(S.quiet, note.updatedAt), /^https?:\/\//i.test(note.url)
@@ -3194,7 +3196,7 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
     div(S.row, span(S.title, slug), span(S.chip, 'Runs on ' + machine),
       remote && !report ? null : h(CardCounts, { cards: remote ? report.counts : project.cards, loading })),
     h(ProjectBody, { project, api, moves, view, content }),
-    moving ? null : manage)
+    moving ? metadata : manage)
 }
 
 function Project(props) {
@@ -3572,7 +3574,8 @@ function ProjectSources({ api, list, machines, channels }) {
     failed.length ? sbtn('Retry', () => failed.forEach(source => readSource(source))) : null)
 }
 
-function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, oldBackend, answerCard, answerIdea }) {
+function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, moves, answerCard, answerIdea }) {
+  const { oldBackend } = moves
   const projects = list.answer
   useRemoteSources(api, projects, false)
   const questions = [], running = [], waiting = new Set(), failed = new Map(), missing = new Set()
@@ -3585,7 +3588,8 @@ function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, oldBa
   }
   function question(key, title, label, where, onClick) {
     questions.push(h('div', { key, style: S.row }, span(S.title, label), span(S.quiet, where),
-      h('button', { type: 'button', style: S.plain, 'aria-label': 'Answer: ' + title, onClick }, 'Answer')))
+      onClick ? h('button', { type: 'button', style: S.plain, 'aria-label': 'Answer: ' + title, onClick }, 'Answer')
+        : span(S.quiet, 'A move of this project runs.')))
   }
   if (!oldBackend) check('this machine', list)
   for (const project of projects || []) {
@@ -3608,7 +3612,8 @@ function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, oldBa
       if (card.parked !== 'WILL' || card.status !== 'blocked') continue
       const title = card.title.replace(/^WILL:\s*/, '')
       const key = placeOf(project) + '\n' + card.id
-      question(key, title, title, where, () => answerCard(key))
+      const moving = moves.viewOf(project).report?.kind === 'running'
+      question(key, title, title, where, moving ? null : () => answerCard(key))
     }
   }
   const notices = []
@@ -3828,7 +3833,7 @@ function ProjectsPage({ api }) {
 
   return div(
     S.root,
-    h(WorkSummary, { api, list, machines, ideas, ideasError, retryIdeas: () => loadIdeas(true), oldBackend: moves.oldBackend, answerCard, answerIdea }),
+    h(WorkSummary, { api, list, machines, ideas, ideasError, retryIdeas: () => loadIdeas(true), moves, answerCard, answerIdea }),
     h(
       'div',
       { ref: tablist, role: 'tablist', 'aria-label': 'Projects', style: S.tabs },
