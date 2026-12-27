@@ -1110,8 +1110,8 @@ class PmRunRulesTest(TextCase):
             "Epics still exist as trackers, and an epic still closes when its last child does. The "
             "one exception is an epic with a criterion that only a real machine can show. Stage C2 "
             "does not run here, so Stage C1 has the step for the epic. After the merge of the last "
-            "child, do what SKILL.md Stage C2 step 6 says about the epic. Do it at once, also when "
-            "Stage D runs for the child.",
+            "child, do what SKILL.md Stage C2 step 6 says about the epic. Do it at once. A Stage D "
+            "of the child does not change that.",
         ])
         self.assert_rules(between(self.skill, "  **Standalone/hotfix (`ci: run`)",
                                   "  **Anything that goes back to the worker**"), [
@@ -1182,14 +1182,14 @@ class PmRunRulesTest(TextCase):
         self.assert_rules(between(self.gate, "   **The trigger holds only until the next push.**",
                                   "   **On `no-run-registered`"), [
             "While the batch has an open member (C1 step 4b), push no new trigger.",
-            "**When the batch is complete, push one in a repository with CI, and again after each "
-            "later push.**",
+            "**In a repository with CI, a complete batch needs a trigger: push one. After each later "
+            "push, push one again.**",
         ])
         self.assert_rules(self.reference("batching.md",
                                          "## Batch gate checklist (PM, per batch — Stage C2)"), [
             "While the batch has an open member (SKILL.md Stage C1 step 4b), push no new trigger.",
-            "**When the batch is complete, push one in a repository with CI, and again after each "
-            "later push.**",
+            "**In a repository with CI, a complete batch needs a trigger: push one. After each later "
+            "push, push one again.**",
         ])
         for name in ("SKILL.md", "references/batching.md"):
             with self.subTest(file=name):
@@ -1310,7 +1310,7 @@ class PmRunRulesTest(TextCase):
             "- A person merged the PR: do the steps after the merge (Stage A0 step 3). "
             "- A reviewer requested changes: a member goes back to its worker (Stage C1). A batch PR "
             "gets a fix worker. After the fix, request the review again. "
-            "- The PR still waits: carry it in the digest and leave it.",
+            "- When the PR still waits, carry it in the digest. Do nothing else with it.",
         ])
         self.assert_rules(between(self.skill, "3. **Reconcile what changed", "3b. "), [
             "When someone else closed your PR, accept it. When a person merged it, do the steps after "
@@ -1327,8 +1327,8 @@ class PmRunRulesTest(TextCase):
             ("labels.md", "Under `propose-only`, the wait ends when a person merges the PR."),
             ("session-config.md", "Under `propose-only`, a person merges the PR."),
             ("session-config.md", "When approval is required, the PM first requests the review with "
-                                  "`forge.pr.reviewer.add`. When no reviewer can be set, a comment "
-                                  "names the reviewers. Then the PM sets `status:awaiting-review`. "
+                                  "`forge.pr.reviewer.add`. When the forge takes no reviewer, name "
+                                  "the reviewers in a comment. Then the PM sets `status:awaiting-review`. "
                                   "For a batch PR, the label goes on the tracking issue. For each "
                                   "other PR, it goes on the issue of that PR."),
             ("collaboration.md", "- **Someone merged your PR** → do the steps after the merge "

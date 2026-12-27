@@ -206,10 +206,11 @@ explicitly.
 Rules:
 
 - **Promotion to live is never autonomous**, whatever this is set to.
-- When approval is required, the PM first requests the review with `forge.pr.reviewer.add`. When no
-  reviewer can be set, a comment names the reviewers. Then the PM sets `status:awaiting-review`. For
-  a batch PR, the label goes on the tracking issue. For each other PR, it goes on the issue of that
-  PR. The PM notifies once and **moves on to other work**: it never blocks.
+- When approval is required, the PM first requests the review with `forge.pr.reviewer.add`. When the
+  forge takes no reviewer, name the reviewers in a comment. Then the PM sets
+  `status:awaiting-review`. For a batch PR, the label goes on the tracking issue. For each other
+  PR, it goes on the issue of that PR. The PM notifies once and **moves on to other work**: it
+  never blocks.
 - The next point is for a PR that needs an approval. Under `propose-only`, a person merges the PR.
 - The PM merges only on an actual **approving review** on the forge from a human other than
   itself, plus green checks and no unresolved threads. A thumbs-up reaction or a
@@ -239,7 +240,8 @@ Rules:
   Epics still exist as trackers, and an epic still closes when its last child does. The one
   exception is an epic with a criterion that only a real machine can show. Stage C2 does not
   run here, so Stage C1 has the step for the epic. After the merge of the last child, do what
-  SKILL.md Stage C2 step 6 says about the epic. Do it at once, also when Stage D runs for the child.
+  SKILL.md Stage C2 step 6 says about the epic. Do it at once. A Stage D of the child
+  does not change that.
 
   Say plainly at startup that this multiplies CI usage by the number of issues — and that
   every one of those PRs takes the **batch-PR column** of `prAuthority`, so under the default
