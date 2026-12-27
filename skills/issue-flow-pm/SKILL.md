@@ -648,10 +648,12 @@ read what they did since `LAST_SWEEP`. Full playbook —
    When the worker of the issue runs, change the issue text first. Then add a comment to its card: read the issue text again before the last commit ([collaboration.md](references/collaboration.md#corrections-reach-work-in-flight)).
 
    PR reviews and requested changes → authoritative over self-review, route to a worker,
-   then re-request review. Three kinds of answer need more care, and each has its section:
+   then re-request review. These messages of the operator need more care, and each has its section:
    - [an answer that is older than the state](references/operator-answers.md#an-answer-that-is-older-than-the-state);
    - [a short answer with no question in this chat](references/operator-answers.md#a-short-answer-with-no-question-in-this-chat);
-   - [a decision that changes the plan](references/operator-answers.md#a-decision-that-changes-the-plan).
+   - [a decision that changes the plan](references/operator-answers.md#a-decision-that-changes-the-plan);
+   - [a review by a model that the operator names](references/operator-answers.md#a-review-by-a-model-that-the-operator-names), [a technical solution that the operator proposes](references/operator-answers.md#a-technical-solution-that-the-operator-proposes), [a status question](references/operator-answers.md#a-status-question), and [nothing merges any more](references/operator-answers.md#nothing-merges-any-more);
+   - [the state of an install](references/operator-machines.md#the-state-of-an-install), [a live test with the operator](references/operator-machines.md#a-live-test-with-the-operator), and [an upstream to watch or port](references/operator-machines.md#watch-and-port-an-upstream).
 3. **Reconcile what changed underneath you.** In-flight issue closed or reassigned by a
    human → stop the worker (its card: `hermes kanban --board <slug> reclaim <card>` when it
    is running, then `hermes kanban --board <slug> archive <card>`), comment what was done,
@@ -1234,7 +1236,7 @@ When the batch has one member, leave the audit out. When the members share no co
 
 File a `type:spec-update` issue when the **documented behaviour** anywhere under `docs/specs/` diverged from what the batch ships. That can be a `features/*.md`, or the Terms, data model or cross-cutting concerns of `spec.md`, which every worker and `spec-to-issues` read the same way. A wrong text in `docs/specs/program/` is no `type:spec-update` issue of this repository.
 
-**Record any decision with lasting technical rationale as an ADR** in `docs/adr/`, also on a project with no spec. Examples are a gate dispute, an approach chosen against a considered alternative, and a worker finding flagged `adr-worthy`. A `Carried forward` comment dies with the batch, and an ADR does not. A routine choice, a decision that is already in the spec, and a choice without a serious alternative earn none. Commit all of this to the integration branch, with `[skip ci]` in the message. Push it before step 1.
+**Record any decision with lasting technical rationale as an ADR** in `docs/adr/`, also on a project with no spec. Examples are a gate dispute, an approach chosen against a considered alternative, and a worker finding flagged `adr-worthy`. A `Carried forward` comment dies with the batch, and an ADR does not. A routine choice, a decision that is already in the spec, and a choice without a serious alternative earn none. One record for each batch is a sign of churn and not the goal. Commit all of this to the integration branch, with `[skip ci]` in the message. Push it before step 1.
 
 **The quick tests run first, on the merged tree.** Before a full suite or CI starts, run the tests that take seconds. The merged tree is the integration head with dev merged into it. A red quick test goes to a fix worker (step 3), and no suite starts. Do this again on each new head. [batching.md](references/batching.md#the-quick-tests-come-first) has the steps, also for a project without quick tests.
 
@@ -1757,4 +1759,5 @@ business.
 - **Epics with no sub-issues are decomposed, not implemented.** Generate the sub-issues first; park anything ambiguous as `status:needs-feedback`.
 - **A merge isn't done until the deploy is confirmed** when a deploy target exists. A failed deploy keeps `status:deploy-failed`. It spins up a hotfix issue (standalone, CI on) or a comment that asks for human input. It is never ignored.
 - Every state change leaves a tracker trace (label + comment), and every milestone leaves a digest (terminal + status issue + push notification).
+- **No agent writes a lesson into an installed skill.** The next update takes such a text out of the live skill, and only a copy stays. When a lesson belongs into a skill, make an issue in the repository of issue-flow. When you cannot make one, name the lesson in your result.
 - **Run state lives on the forge and on the Kanban cards, never in Hermes memory.** Several PM sessions share the `if-pm` profile and its memory. Every status label change is `forge.py status-set`, and every card change that `cards.py` covers goes through `cards.py` — never through `gh`, `tea` or `hermes kanban` calls composed by hand.

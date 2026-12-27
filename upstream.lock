@@ -1045,6 +1045,12 @@ upstream_sha256 = ""
 notes = "Port-only file."
 
 [[file]]
+path = "skills/issue-flow-pm/references/operator-machines.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
 path = "skills/issue-flow-pm/references/headless-card.md"
 mode = "new"
 upstream_sha256 = ""
