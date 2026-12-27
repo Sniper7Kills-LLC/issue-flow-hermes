@@ -12227,6 +12227,10 @@ No test asks a real forge.
 
 Reserved for issue #221. Not built yet.
 
+### 12.105 A mention of the role of the bot starts a thread, too
+
+Reserved for issue #224. Not built yet.
+
 ### 12.92 The Projects page moves a project to another machine and names the machine of each project
 
 Reserved for issue #202. Not built yet.
