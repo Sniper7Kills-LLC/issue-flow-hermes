@@ -12020,7 +12020,7 @@ calls `local_cards`). `parked show` and `parked answer` read their card with the
 - The board `default`: `<kanban home>/kanban.db`. Each other board: `<kanban home>/kanban/boards/<board>/kanban.db`.
 - The kanban home is `HERMES_KANBAN_HOME`, else the root of the Hermes home. A Hermes home at or below `~/.hermes` has the root `~/.hermes`. Another
   home `<root>/profiles/<name>` has the root `<root>`. Each other home is its own root. On the other machine the Hermes home is its `HERMES_HOME`,
-  else `~/.hermes`.
+  else `~/.hermes`. `HERMES_DATA_DIR_SUFFIX`, when it is set, ends the name `~/.hermes`.
 
 **The read.**
 
@@ -12028,12 +12028,15 @@ calls `local_cards`). `parked show` and `parked answer` read their card with the
   write-ahead log is counted.
 - It reads the columns `id`, `title`, `assignee`, `status`, `created_at` and `started_at` of the table `tasks`. It leaves out the archived cards. The
   order is that of the command: `priority` from high to low, then `created_at`.
-- The command makes a card ready when its parents are done. The read does not. Hermes does it itself within a minute, so the page can show `todo`
-  for that time.
+- The command makes a card ready when its parents are done. The read does not. The dispatcher of Hermes does it within a minute, so the page can
+  show `todo` for that time. While no dispatcher runs, the page shows `todo` longer. The same is true for each other change of status that the
+  command makes before it lists.
 
 **The way back.** The command `hermes kanban --board <board> list --json` runs as before, and its answer is shown, in each of these cases:
 
 - `HERMES_KANBAN_DB` or `HERMES_KANBAN_TASK` is set, because Hermes then chooses the board another way.
+- The `.env` file of the Hermes home has a line that sets `HERMES_KANBAN_HOME`, `HERMES_KANBAN_DB` or `HERMES_KANBAN_TASK`, because `hermes`
+  loads this file.
 - The name of the board is not a valid name of Hermes.
 - The board is not `default`, and `board.json` is not there, cannot be read, or says `archived`.
 - The database file is not there, cannot be read, is locked for longer than the time limit, or does not have the table and the columns.
@@ -12068,7 +12071,8 @@ env -i HOME="$HOME" PATH="$PATH" python3 scripts/projects.py --hermes-home "$HOM
 - `tests/test_projects.py` `BoardFileCases` runs on this machine (`BoardFileHere`) and through the fake SSH (`BoardFileThere`):
   - The file and the command give the same object for a board with a card in each status, an archived card included.
   - The command answers for: no file, no database file, a locked file, a file that is no database, a file without the table, a table without each of
-    the columns, an archived board, no `board.json`, a `board.json` that cannot be read, `HERMES_KANBAN_DB` and `HERMES_KANBAN_TASK`.
+    the columns, an archived board, no `board.json`, a `board.json` that cannot be read, `HERMES_KANBAN_DB`, `HERMES_KANBAN_TASK` and a `.env` that
+    names the boards.
   - `HERMES_KANBAN_HOME`, the board `default` and a time in text.
   - Nothing is written to the board file. A card that is only in the write-ahead log is counted.
 - `BoardFileHere`: `list --cards`, `list --parked` and `show` start no `hermes` process. `running_cards` and `open_cards` run the command. The kanban

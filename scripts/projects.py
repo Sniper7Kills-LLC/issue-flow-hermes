@@ -554,8 +554,8 @@ def card_epoch(value):
 def board_file_rows(home, board):
     """The cards of a board from its file, or None when `hermes kanban list` must answer.
 
-    The rows have six keys of the objects of `list --json` and its order. It only reads. It does not make a
-    card ready, as the command does.
+    Each row has six of the keys of `list --json`, and the rows have the order of the command. The read
+    writes nothing. The command makes a card ready when its parents are done. This read does not.
     """
     # With one of these, Hermes chooses the board another way.
     if os.environ.get("HERMES_KANBAN_DB", "").strip() or os.environ.get("HERMES_KANBAN_TASK", "").strip():
@@ -564,6 +564,11 @@ def board_file_rows(home, board):
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", slug):
         return None
     try:
+        # `hermes` also loads the `.env` of its home, which can name other boards.
+        env_file = (Path(home).expanduser() if str(home).strip() else kanban_root("")) / ".env"
+        if env_file.exists() and re.search(r"(?m)^\s*(export\s+)?HERMES_KANBAN_(HOME|DB|TASK)\s*=",
+                                           env_file.read_text(encoding="utf-8", errors="replace")):
+            return None
         root = kanban_root(home)
         if slug == "default":
             path = root / "kanban.db"
@@ -633,7 +638,7 @@ def remote_cards(machine, board):
 
 
 def board_view(rows):
-    """(counts by status, the shown cards) from the objects of `hermes kanban list --json`."""
+    """(counts by status, the shown cards) from the objects of `hermes kanban list --json` or of `board_file_rows`."""
     counts, cards = {}, []
     for row in rows:
         status, title = str(row.get("status")), row.get("title")

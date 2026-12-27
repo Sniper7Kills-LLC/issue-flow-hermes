@@ -1674,6 +1674,21 @@ class BoardFileCases:
         self.env["HERMES_KANBAN_TASK"] = "t_ab12"
         self.assert_the_command_answers()
 
+    def test_the_env_file_of_the_hermes_home_that_names_the_boards(self):
+        self.board_file()
+        self.board_home.mkdir(parents=True, exist_ok=True)
+        for number, line in enumerate(("HERMES_KANBAN_HOME=/elsewhere", "export HERMES_KANBAN_DB=/elsewhere.db")):
+            with self.subTest(line=line):
+                (self.board_home / ".env").write_text(f"OTHER=1\n{line}\n")
+                self.use_board()
+                self.assert_the_command_answers()
+
+    def test_an_env_file_without_these_names_changes_nothing(self):
+        self.board_file()
+        (self.board_home / ".env").write_text("# HERMES_KANBAN_HOME=/elsewhere\nOTHER=1\n")
+        self.assertEqual(self.read(), (BOARD_COUNTS, BOARD_SHOWN))
+        self.assertEqual(self.command_calls(), [])
+
     def test_hermes_kanban_home_names_the_boards(self):
         self.board_home = self.tmp / "kanban-home"
         self.env["HERMES_KANBAN_HOME"] = str(self.board_home)
