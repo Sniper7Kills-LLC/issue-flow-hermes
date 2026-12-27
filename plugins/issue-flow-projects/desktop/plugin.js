@@ -1970,11 +1970,12 @@ const plainStyle = { maxWidth: moveStyle.maxWidth, overflowWrap: 'anywhere' }
 // What a row says and offers about its machines: the table of contract 12.96, and the only place that decides it.
 //   owner      the owner in the row
 //   move       the last move as the page knows it (useMoves), or undefined
+//   hidden     the operator closed the report of that move
 //   released   the other machine of a move that this page saw end in release, until that machine denies the owner
 //   answers    machine -> whether it counts as owner. A silent machine is not in the map
 //   machines   the saved machines, or null when the page has no list
 // `report` is the panel. Each of `says` is a sentence; `on` and `here` name the machine of its two controls.
-function moveView({ slug, owner, move, released, answers, machines }) {
+function moveView({ slug, owner, move, hidden, released, answers, machines }) {
   const view = { report: null, reopen: false, usual: '', says: [] }
   const local = owner === 'local'
   const saved = id => (machines || []).some(m => m.id === id)
@@ -1983,7 +1984,7 @@ function moveView({ slug, owner, move, released, answers, machines }) {
     say(`This machine cannot reach ${owner}, so the move must start there.`)
     return view
   }
-  const { state, step, from, to, hidden } = move || {}
+  const { state, step, from, to } = move || {}
   if (state === 'running') {
     view.report = { kind: 'running' }
     return view
@@ -2075,7 +2076,7 @@ function MovePreview({ answer }) {
 }
 
 function MoveReport({ report, move, run, close }) {
-  const { slug, step, state, message, result, at, lost } = move
+  const { slug, step, state, message, result, at, cut, lost, starting } = move
   const from = machineName(move.from), to = machineName(move.to)
   const restart = name => div(null, `Restart the gateway of ${name}.`)
   if (report.kind === 'lost') return div(moveStyle,
@@ -2085,11 +2086,12 @@ function MoveReport({ report, move, run, close }) {
     const gateway = result.gateway || {}
     return div(moveStyle,
       div(S.title, `${slug} runs on ${to} now.`),
-      at ? div(S.quiet, `Finished at ${at}.`) : null,
+      at && !cut ? div(S.quiet, `Finished at ${at}.`) : null,
       ...(result.warnings || []).map((text, i) => h('div', { key: i }, text)),
       gateway.source ? restart(from) : null,
       gateway.target ? restart(to) : null,
-      div(S.row, sbtn('Close', close)))
+      // Without `at` the page could not remember that the report is closed.
+      at ? div(S.row, sbtn('Close', close)) : null)
   }
   const steps = [['inspect', 'Check both machines'], ['push', 'Push the branches'], ['take', 'Set up on the new machine'], ['release', 'Hand over']]
   const current = steps.findIndex(([name]) => name === step)
@@ -2098,7 +2100,7 @@ function MoveReport({ report, move, run, close }) {
       label + ': ' + (i < current ? 'done' : i === current ? state : 'waiting')))),
     message ? div(S.text, message) : null,
     report.kind === 'running' && lost ? h('div', { role: 'status' }, 'The connection was lost. The move can still run.') : null,
-    report.kind === 'running' ? div(S.quiet, 'This can take minutes. You can close this page; the move goes on.') : div(S.group,
+    report.kind === 'running' ? (starting ? null : div(S.quiet, 'This can take minutes. You can close this page; the move goes on.')) : div(S.group,
       report.text ? div(null, report.text) : null,
       div(S.quiet, 'There is no way back from here. To undo a finished move, move the project again.'),
       div(S.row, btn('Continue', () => run(move)), sbtn('Close', close))))
@@ -2121,6 +2123,19 @@ function stepOf(refusal, last) {
 const START_READS = 3 // so many answers in a row with the state from before a lost request mean that the move did not start
 // Two states of the file are the same run when this is equal. `at` alone has only seconds.
 const fileKey = file => [file.state, file.step, file.startedAt, file.at, file.message].join('|')
+// The page asks for the state every three seconds: a move that runs, and a success whose time is not known yet.
+const isOpen = move => !!move && (move.state === 'running' || (move.state === 'done' && !move.at))
+
+// One value for each project. `get` also gives a request that began earlier the newest value.
+// Each lookup by slug is a Map: a plain object already has a member `constructor`, and that is a valid slug.
+function useBySlug() {
+  const [, draw] = useState(null)
+  const values = useRef(new Map())
+  return {
+    get: slug => values.current.get(slug),
+    set: (slug, value) => { values.current.set(slug, value); draw({}) }
+  }
+}
 
 // The moves and the owners of the page. The owner of a row can change during a request, so this is kept above the rows.
 // registry: { owner(slug), name(slug, owner), again() }: read and change the owner that the page shows, and read the registry again.
@@ -2129,16 +2144,16 @@ const fileKey = file => [file.state, file.step, file.startedAt, file.at, file.me
 //   key       the state of the file that this move stands on
 //   since     the time (`clock`) when the page first saw the end of the move. An older answer on the owners does not count
 //   posting   the request of this page that still waits for its answer
-//   unsure    that request was lost, so the move can have started or not; `misses` counts the answers without a change
+//   misses    that request was lost, so the move can have started or not. This counts the answers without a change
 //   lost      the last request had no answer
-//   fresh     a success that came as the answer to the request. The file adds its time
-//   answered  a refusal that came as the answer to the request. The page has not read the file since
-//   hidden    the operator closed the report
-// Each lookup by slug is a Map: a plain object already has a member `constructor`, and that is a valid slug.
+//   cut       the last write of the file failed after a success, so `at` is not the time of the end
+// An end without `at` is the answer to a request, and the page has not found it in the file.
 function useMoves(api, load, alive, registry) {
-  const [states, setStates] = useState(new Map())
-  const latest = useRef(new Map())
+  const states = useBySlug()
+  const starts = useBySlug() // a move whose request waits for the read before it
+  const closed = useBySlug() // the operator closed the report that the row has now
   const clock = useRef(0)
+  const newest = useRef(new Map()) // slug -> the time of the newest event of its state. The answer to an older read does not count
   const [released, setReleased] = useState(new Map())
   const [notes, setNotes] = useState(new Map())
   const [machines, setMachines] = useState(null)
@@ -2146,21 +2161,16 @@ function useMoves(api, load, alive, registry) {
   const [answers, setAnswers] = useState([])
   const asks = useRef(new Map())
 
-  function save(slug, move) {
-    latest.current.set(slug, move)
-    setStates(old => new Map(old).set(slug, move))
-  }
+  const stamp = slug => { newest.current.set(slug, ++clock.current) }
   const forget = gone => setReleased(old => new Map([...old].filter(([slug, other]) => !gone(slug, other))))
-  function noteOwners(slug, move) {
-    if (move.state === 'done') forget(s => s === slug)
-    else if (hasEnded(move) && move.step === 'release') setReleased(old => new Map(old).set(slug, otherMachine(move)))
-  }
   // The owner that the end of a move proves: take is done before release starts, and release writes the last owner.
   const provenOwner = move => move.state === 'done' || (move.step === 'release' && move.to === 'local') ? move.to : null
-  // `live`: this page saw the move run.
+  // The page sees this end for the first time. `live`: it saw the move run.
   function end(slug, move, live) {
-    save(slug, { ...move, since: ++clock.current })
-    noteOwners(slug, move)
+    states.set(slug, { ...move, since: ++clock.current })
+    closed.set(slug, !!move.at && api.closedMoves.has(slug, move.at))
+    if (move.state === 'done') forget(s => s === slug)
+    else if (move.step === 'release') setReleased(old => new Map(old).set(slug, otherMachine(move)))
     ask(otherMachine(move), true)
     // The older answers of the other machines do not count for this row either.
     for (const { id } of list.current || []) if (id !== otherMachine(move)) ask(id, true)
@@ -2175,115 +2185,109 @@ function useMoves(api, load, alive, registry) {
     if (doubt) registry.again()
   }
 
-  async function read(slug, current, own) {
-    const before = latest.current.get(slug)
-    const valid = () => current() && alive.current && latest.current.get(slug) === before
-    let file
+  // Read the state file. The result is the file, or null when the read failed.
+  async function read(slug) {
+    const asked = ++clock.current
+    let file = null, refusal = null
     try {
       file = await api.call('GET', '/projects/' + encodeURIComponent(slug) + '/transfer', undefined, LIST_MS)
     } catch (e) {
-      if (!valid()) return
-      const refusal = refusalOf(e)
-      if (before?.state === 'running') save(slug, { ...before, lost: refusal === null, message: refusal })
-      else if (!before) save(slug, { state: 'unknown' })
-      return
+      refusal = refusalOf(e)
     }
-    if (!valid()) return
-    const key = fileKey(file), since = before?.since
+    if (!alive.current || asked < (newest.current.get(slug) || 0)) return file
+    if (file) {
+      newest.current.set(slug, asked)
+      accept(slug, file)
+      return file
+    }
+    const before = states.get(slug)
+    if (!before) states.set(slug, { state: 'unknown' })
+    else if (before.state === 'running') states.set(slug, { ...before, lost: refusal === null, message: refusal })
+    else if (isOpen(before)) states.set(slug, { ...before }) // a new object starts the next wait
+    return null
+  }
+
+  function accept(slug, file) {
+    const before = states.get(slug), since = before?.since
+    const key = fileKey(file), same = key === before?.key
+    const live = before?.state === 'running'
     if (file.state === 'running') {
-      save(slug, { ...file, key, since, posting: before?.posting })
+      states.set(slug, { ...file, key, since, posting: live ? before.posting : undefined })
       return
     }
-    // Until this page has the answer to its request, the file can still describe an older run. The end of the run that the
-    // page saw at work is no older run, also when the answer never comes.
-    const seen = !!before?.startedAt && file.startedAt === before.startedAt
-    if (before?.posting && !seen) {
-      save(slug, { ...before, lost: false, message: null })
-      return
+    if (before?.state === 'done' && !before.at) {
+      // The request had a success. The file says `stopped` when its last write failed.
+      const cut = file.state === 'stopped' && file.step === 'release' && file.from === before.from && file.to === before.to
+      if (cut || same) {
+        states.set(slug, cut ? { ...before, key, at: file.at, cut } : { ...before })
+        return
+      }
     }
-    if (before?.unsure && (key === before.key || file.state === 'none')) {
-      const misses = before.misses + 1
-      save(slug, misses < START_READS ? { ...before, misses, lost: false, message: null }
-        : { ...before, unsure: false, lost: false, state: 'failed', step: 'inspect', message: 'The move did not start.' })
-      return
-    }
-    if (before && key === before.key) {
-      if (before.answered) save(slug, { ...before, answered: false })
-      return
-    }
-    // The answer to the request was a success. The file adds the time, or it is `stopped` because its last write failed.
-    const same = file.from === before?.from && file.to === before?.to && file.step === 'release' && file.state !== 'failed'
-    if (before?.fresh && same) {
-      const done = file.state === 'done'
-      save(slug, { ...before, key, fresh: !done, at: done ? file.at : undefined })
-      if (done && before.hidden) api.closedMoves.set(slug, file.at)
-      return
-    }
-    // A request that was refused before its first step wrote no file. Without a known state from before it, only the
-    // text says whose file this is.
-    if (own && before.key === undefined && !(hasEnded(file) && before.message.includes(file.message))) {
-      save(slug, { ...before, key, answered: false })
+    if (same) {
+      if (live) {
+        // The file is from before the request of this page. After a lost request, it alone says whether the move started.
+        const misses = before.misses === undefined ? undefined : before.misses + 1
+        states.set(slug, misses === START_READS
+          ? { ...before, misses: undefined, lost: false, state: 'failed', step: 'inspect', message: 'The move did not start.' }
+          : { ...before, misses, lost: false, message: null })
+      } else if (before.at) closed.set(slug, api.closedMoves.has(slug, before.at)) // another window can have closed it
       return
     }
     if (file.state === 'none') {
-      save(slug, { ...file, key, since })
+      states.set(slug, { ...file, key, since })
       return
     }
-    const live = own || before?.state === 'running'
-    const closed = !live && !!file.at && api.closedMoves.get(slug) === file.at
-    // The page has this end already from the answer to its request, and the operator can have closed it since.
-    const known = hasEnded(file) && (own || (!!before?.answered && before.message.includes(file.message)))
-    const hidden = closed || (known && !!before.hidden)
-    if (hidden && file.at) api.closedMoves.set(slug, file.at)
-    if (own && known) {
-      save(slug, { ...file, key, hidden, since })
-      noteOwners(slug, file)
-      if (provenOwner(file)) registry.name(slug, provenOwner(file))
-    } else if (closed && before?.key === undefined) { // closed before this page was loaded, so older than each answer
-      save(slug, { ...file, key, hidden, since })
-      noteOwners(slug, file)
-    } else end(slug, { ...file, key, hidden }, live)
+    // The operator closed the answer to the request. This is its file, so the report stays closed.
+    if (hasEnded(before) && !before.at && closed.get(slug) && file.message && before.message.includes(file.message)) {
+      api.closedMoves.set(slug, file.at, true)
+    }
+    // After `stopped` the answer can still come and say that only the last write of the file failed.
+    end(slug, { ...file, key, posting: live && file.state === 'stopped' ? before.posting : undefined }, live)
   }
 
+  // Start a move. The result is the text that says why nothing was sent, or ''.
   async function run({ slug, from, to }) {
-    const previous = latest.current.get(slug)
-    if (previous?.state === 'running') return
+    if (starts.get(slug) || states.get(slug)?.state === 'running') return ''
+    starts.set(slug, { slug, from, to, state: 'running', step: 'inspect', starting: true, since: states.get(slug)?.since })
+    const file = await read(slug)
+    starts.set(slug, null)
+    if (!file) return 'The state of the last move is not known, so nothing was sent.'
+    if (file.state !== 'running' && states.get(slug)?.state !== 'running') send(slug, from, to)
+    return ''
+  }
+
+  async function send(slug, from, to) {
+    const before = states.get(slug)
     const posting = {}
     setNotes(old => new Map([...old].filter(([s]) => s !== slug)))
-    // No `at` here: it is the time of a file, and this run has none yet.
-    save(slug, { slug, from, to, state: 'running', step: 'inspect', key: previous?.key, since: previous?.since, posting })
-    const mine = () => alive.current && latest.current.get(slug)?.posting === posting
+    closed.set(slug, false)
+    states.set(slug, { slug, from, to, state: 'running', step: 'inspect', key: before?.key, since: before?.since, posting })
+    const mine = () => alive.current && states.get(slug)?.posting === posting
     const body = to === 'local' ? { from } : { to }
-    // Read the state from before the request when the page does not know it. After a lost request, it says whether the move started.
-    if (previous?.key === undefined || previous.answered || previous.fresh) {
-      const file = await api.call('GET', '/projects/' + encodeURIComponent(slug) + '/transfer', undefined, LIST_MS).catch(() => null)
-      const now = latest.current.get(slug)
-      if (file && now.posting === posting) save(slug, { ...now, key: fileKey(file) })
-    }
     try {
       const result = await api.call('POST', '/projects/' + encodeURIComponent(slug) + '/transfer', { ...body, dryRun: false }, 5420000)
       if (!mine()) return
-      end(slug, { slug, from, to, state: 'done', result, key: latest.current.get(slug).key, fresh: true }, true)
-      read(slug, () => true) // the answer has no time, but the file has
+      stamp(slug)
+      end(slug, { slug, from, to, state: 'done', result, key: states.get(slug).key }, true)
     } catch (e) {
-      if (!mine()) return
-      const now = { ...latest.current.get(slug), posting: null }
+      const now = states.get(slug)
+      if (!mine() || now.state !== 'running') return
+      stamp(slug)
       const refusal = refusalOf(e)
       if (refusal === null) {
-        save(slug, { ...now, lost: true, unsure: true, misses: 0 })
+        states.set(slug, { ...now, posting: undefined, lost: true, misses: 0 })
         return
       }
-      end(slug, { ...now, from, to, state: 'failed', step: stepOf(refusal, now.step), message: refusal, lost: false, at: undefined, answered: true }, true)
-      read(slug, () => true, true)
+      end(slug, { slug, from, to, state: 'failed', step: stepOf(refusal, now.step), message: refusal, key: now.key }, true)
     }
+    read(slug) // the answer has no time, but the file has
   }
 
+  // `Close` and `Show it` change only this. A read that runs still counts.
   function hide(slug, hidden) {
-    const move = latest.current.get(slug)
-    save(slug, { ...move, hidden })
-    if (move.at) api.closedMoves.set(slug, hidden ? move.at : null)
-    // An end from the answer to the request has no time yet. The change above also dropped the read that runs.
-    else if (move.fresh || move.answered) read(slug, () => true, !!move.answered)
+    closed.set(slug, hidden)
+    const { at } = states.get(slug)
+    if (at) api.closedMoves.set(slug, at, hidden)
   }
 
   // Ask a machine which projects it owns. `again`: after the end of a move. Such requests to one machine wait for each other,
@@ -2309,7 +2313,7 @@ function useMoves(api, load, alive, registry) {
     // The list came during the request, and the machine is not saved any more.
     if (list.current && !list.current.some(m => m.id === id)) return answer
     setAnswers(old => [...old.filter(a => a.machine !== id), answer])
-    if (answer.ok) forget((slug, other) => other === id && !answer.owned.has(slug) && asked > (latest.current.get(slug)?.since || 0))
+    if (answer.ok) forget((slug, other) => other === id && !answer.owned.has(slug) && asked > (states.get(slug)?.since || 0))
     if (request.more) ask(id, true)
     return answer
   }
@@ -2337,30 +2341,21 @@ function useMoves(api, load, alive, registry) {
 
   // The registry names another owner, for example after `set --owner`: this machine does not count as owner any more.
   const checkOwners = projects => forget(slug => projects.some(p => p.slug === slug && p.owner && p.owner !== 'local'))
+  const moveOf = slug => starts.get(slug) || states.get(slug)
   function viewOf({ slug, owner }) {
-    const move = states.get(slug)
+    const move = moveOf(slug)
     const counted = answers.filter(a => a.ok && a.asked > (move?.since || 0)).map(a => [a.machine, a.owned.has(slug)])
-    return moveView({ slug, owner: owner || 'local', move, released: released.get(slug), answers: new Map(counted), machines })
+    return moveView({ slug, owner: owner || 'local', move, hidden: closed.get(slug), released: released.get(slug), answers: new Map(counted), machines })
   }
-  return { states, notes, machines, answers, read, run, hide, askAll, nameOwner, checkOwners, viewOf }
+  return { states, notes, machines, answers, read, run, hide, askAll, nameOwner, checkOwners, moveOf, viewOf }
 }
 
-// Read the last move of a row when the tab appears and on Refresh, and every three seconds while it runs.
+// Read the last move of a row when the tab appears and on Refresh, and every three seconds while it is open.
 function useLastMove(slug, moves, api, active, stamp) {
   const move = moves.states.get(slug)
-  const running = move?.state === 'running'
-  useEffect(() => {
-    if (!active || running) return
-    let current = true
-    moves.read(slug, () => current)
-    return () => { current = false }
-  }, [active, slug, stamp])
-  useEffect(() => {
-    if (!active || !running) return
-    let current = true
-    const cancel = api.delay(() => moves.read(slug, () => current), 3000)
-    return () => { current = false; cancel() }
-  }, [active, slug, move])
+  const open = isOpen(move)
+  useEffect(() => { if (active && !open) moves.read(slug) }, [active, slug, stamp])
+  useEffect(() => active && open ? api.delay(() => moves.read(slug), 3000) : undefined, [active, slug, move])
 }
 
 const showsMove = (view, notes) => !!(view.report || view.reopen || view.usual || view.says.length || (notes && notes.length))
@@ -2371,13 +2366,13 @@ function MoveBlock({ project, api, moves, view, stamp, style }) {
   const [notice, setNotice] = useState('')
   const kind = view.report ? view.report.kind : ''
   const running = kind === 'running'
-  const move = moves.states.get(slug)
+  const move = moves.moveOf(slug)
   // A new report takes the place of an open preview or question. Another window can have made it.
   useEffect(() => { if (kind) setOpen(null) }, [kind, move?.since])
   useEffect(() => { setNotice('') }, [stamp, move?.since])
   const start = (kind, machine) => { setNotice(''); setOpen({ kind, machine }) }
   const stop = text => { setOpen(null); setNotice(text || '') }
-  const run = plan => { stop(); moves.run(plan) }
+  const run = async plan => { stop(); setNotice(await moves.run(plan)) }
   const shown = !open || running ? null
     : open.kind === 'name' ? (view.says.some(s => s.on === open.machine) ? open : null)
       : open.kind === 'move' ? (view.usual ? open : null) : open
@@ -3409,8 +3404,9 @@ export default {
         return () => {}
       }
     }
-    // The `at` of the report that the operator closed, for each project. The storage keeps it over a reload. `here` keeps it
-    // until this page is closed, also when the storage fails. Pairs, because an object has members like `constructor` already.
+    // The `at` of the report that the operator closed, for each project. The storage keeps it over a reload, and all windows
+    // share it. `here` is only for a storage that did not take a change: it keeps that one until this page is closed.
+    // Pairs, because an object has members like `constructor` already.
     const here = new Map()
     const stored = () => {
       try {
@@ -3421,17 +3417,21 @@ export default {
       }
     }
     const closedMoves = {
-      get: slug => here.has(slug) ? here.get(slug) : stored().get(slug),
-      set: (slug, at) => {
-        here.set(slug, at)
+      has: (slug, at) => {
+        const own = here.get(slug)
+        return own && own.at === at ? own.closed : stored().get(slug) === at
+      },
+      set: (slug, at, closed) => {
         const all = stored() // another window can have added its own
-        if (at) all.set(slug, at)
-        else all.delete(slug)
+        if (closed) all.set(slug, at)
+        else if (all.get(slug) === at) all.delete(slug)
         try {
           ctx.storage.set('closedMoves', [...all])
         } catch (error) {
-          /* `here` has it */
+          /* the next lines see that it was not kept */
         }
+        if ((stored().get(slug) === at) === closed) here.delete(slug)
+        else here.set(slug, { at, closed })
       }
     }
     const api = { call, copy, openChat, openPm, canOpenChat, listen, win, closedMoves, delay: (fn, ms) => ctx.setTimeout(fn, ms) }

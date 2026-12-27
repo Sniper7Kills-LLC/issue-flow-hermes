@@ -2552,6 +2552,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   }
   await twice('Confirm')
   const send = ['POST', path, { to: 'lab', dryRun: false }]
+  assert.deepEqual(posts(h), Array(5).fill(preview)) // the page reads the last move first
+  await reply(h, path, none)
   assert.deepEqual(posts(h), [...Array(5).fill(preview), send])
   const running = { slug: 'widgets', from: 'local', to: 'lab', state: 'running', step: 'push', message: null, result: null }
   const poll = async (host, status) => {
@@ -2587,7 +2589,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   assert.ok(!lines().includes(both))
   steps()
   const stopped = { ...running, step: 'release', state: 'stopped', message: 'the move stopped in this step; run it again to continue' }
-  await poll(loadedMove, written(stopped))
+  let last = written(stopped)
+  await poll(loadedMove, last)
   await reload(loadedMove, 'local', owned)
   assert.equal(loadedMove.polls.size, 0)
   line('Hand over: stopped'); line(stopped.message)
@@ -2604,9 +2607,11 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     ['take', 'The project still runs on this machine. lab can have a part of it.']]) {
     const previous = posts(loadedMove)
     await twice('Continue')
+    await reply(loadedMove, path, last)
     assert.deepEqual(posts(loadedMove), [...previous, send])
     await refuse(loadedMove, failed.message)
-    await reply(loadedMove, path, written({ ...failed, step }))
+    last = written({ ...failed, step })
+    await reply(loadedMove, path, last)
     await reload(loadedMove, 'local', step === 'inspect' ? owned : { ...owned, projects: [] })
     assert.equal(lines().filter(t => t === both).length, step === 'inspect' ? 1 : 0)
     line(text); line(failed.message); assert.equal(loadedMove.polls.size, 0)
@@ -2619,19 +2624,24 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const messages = [`widgets runs on ${to} now.`, warning, `Restart the gateway of ${from}.`, `Restart the gateway of ${to}.`]
     assert.deepEqual(lines().filter(t => messages.includes(t)), messages)
   }
-  await click('Continue'); await reply(loadedMove, path, result)
+  // The answer to the read before the move, the answer to the move, and the file after it.
+  const finish = async (host, file, value) => {
+    await reply(host, path, file); await reply(host, path, value)
+    const { from, to } = value
+    await reply(host, path, written({ ...running, from, to, state: 'done', step: 'release', result: value }))
+  }
+  await click('Continue'); await finish(loadedMove, last, result)
   await success(loadedMove, 'this machine', 'lab', 'lab')
   const back = await row('lab')
   await click(bring); await click(show)
   const reverse = { from: 'lab', to: 'local' }
   await reply(back, path, { ...empty, ...reverse }); await click(ask)
   line('Move widgets to this machine? The PM there takes over.')
-  await twice('Confirm')
+  await twice('Confirm'); await finish(back, none, { ...result, ...reverse })
   assert.deepEqual(posts(back), [true, false].map(dryRun => ['POST', path, { from: 'lab', dryRun }]))
-  await reply(back, path, { ...result, ...reverse })
   await success(back, 'lab', 'this machine', 'local')
   const reopened = await row('local', machines, running)
-  await poll(reopened, { ...running, state: 'done', step: 'release', result })
+  await poll(reopened, written({ ...running, state: 'done', step: 'release', result }))
   await success(reopened, 'this machine', 'lab', 'lab')
   const closing = await row('local', machines, running)
   assert.equal(closing.polls.size, 1)
@@ -2686,13 +2696,13 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const old = written({ ...failed, step: 'release' })
   const behind = await row('local', machines, old)
   line(failed.message)
-  await click('Continue'); await refuse(behind, busy); await reply(behind, path, old)
+  await click('Continue'); await reply(behind, path, old); await refuse(behind, busy); await reply(behind, path, old)
   refused(busy)
   await reload(behind, 'local', owned)
   refused(busy); line(both)
   await click('Clients'); await click('Projects'); await reply(behind, path, old)
   refused(busy)
-  await click('Continue'); await refuse(behind, unsaved)
+  await click('Continue'); await reply(behind, path, old); await refuse(behind, unsaved)
   refused(unsaved)
   await answer(behind, path, old)
   refused(unsaved)
@@ -2700,26 +2710,26 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   await click('Close'); await click('Clients'); await click('Projects'); await reply(behind, path, old)
   assert.ok(!lines().includes(unsaved) && !hasButton('Continue'))
   await click('The move stopped. Show it'); refused(unsaved)
-  await click('Continue'); await refuse(behind, failed.message)
+  await click('Continue'); await reply(behind, path, old); await refuse(behind, failed.message)
   await reply(behind, path, written({ ...failed, step: 'push' }))
   line('Push the branches: failed'); line(failed.message)
   assert.ok(!lines().includes(unsaved))
   for (const file of [none, written({ ...running, state: 'done', step: 'release', result })]) {
     const first = await row('local', machines, file)
     await click(move); await click(show); await reply(first, path, empty)
-    await click(ask); await click('Confirm'); await refuse(first, unsaved); await reply(first, path, file)
+    await click(ask); await click('Confirm'); await reply(first, path, file); await refuse(first, unsaved); await reply(first, path, file)
     refused(unsaved)
     await click('Clients'); await click('Projects'); await reply(first, path, file)
     refused(unsaved)
   }
-  const alternate = await row('local', machines, failed)
+  const choice = written(failed)
+  const alternate = await row('local', machines, choice)
   await click('Close')
   assert.ok(hasButton('The move stopped. Show it') && hasButton(move) && !lines().includes(release))
   await click(move); await type('ifp-move-widgets', 'box'); await click(show)
   await reply(alternate, path, { ...empty, to: 'box' })
-  await click(ask); await click('Confirm')
+  await click(ask); await click('Confirm'); await finish(alternate, choice, { ...result, to: 'box' })
   assert.deepEqual(posts(alternate), [true, false].map(dryRun => ['POST', path, { to: 'box', dryRun }]))
-  await reply(alternate, path, { ...result, to: 'box' })
   await success(alternate, 'this machine', 'box', 'box')
   assert.ok(!hasButton('The move stopped. Show it'))
   await row('lab', machines, { ...failed, ...reverse })
@@ -2739,6 +2749,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
         if (owner === 'local') await type('ifp-move-' + slug, 'lab')
         await click(show); await reply(named, where, plan)
         await click(ask); await click('Confirm')
+        line('Check both machines: running')
+        await reply(named, where, { slug, state: 'none' })
         line('Check both machines: running')
         await reply(named, where, { ...result, slug, from: owner, to: other, warnings })
         await reply(named, '/projects?cards=false', { projects: [w(slug, slug, { owner: other })] })
@@ -2911,7 +2923,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     rows.push('6a')
     const world = worldOf('local', file(way, 'release', 'stopped'), { lab: silent })
     const h = await open(world)
-    await click(CONTINUE)
+    await click(CONTINUE); await serve(h, world)
     world.move = file(way, step, 'failed'); await settlePost(h, refusal('projects.py: The whole reason.')); await serve(h, world)
     is([at(step, 'failed'), BACK, text, TR], [CONTINUE, CLOSE], '6a')
     await click(CLOSE); is([TR], [SHOW, MOVE], '6a closed')
@@ -2963,7 +2975,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     is([at('release', 'stopped'), BACK, TR], [CONTINUE, CLOSE], 'old answer')
     const waiting = h.calls.filter(c => c.path === '/machines/lab/projects' && !c.done)
     assert.ok(waiting.length >= 1)
-    await click(CONTINUE)
+    await click(CONTINUE); await serve(h, world)
     world.move = file(way, 'inspect', 'failed'); await settlePost(h, refusal('projects.py: The whole reason.')); await serve(h, world)
     // The answer to the request from before the second end does not count either.
     waiting.at(-1).resolve({ machine: 'lab', ok: true, projects: [], error: null }); await settle()
@@ -2979,7 +2991,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const h = await open(world)
     world.owns.lab = HOLD; world.move = file(way, 'release', 'stopped'); await poll(h, world)
     is([at('release', 'stopped'), BACK, TR], [CONTINUE, CLOSE], 'answer from before the stop')
-    await click(CONTINUE)
+    await click(CONTINUE); await serve(h, world)
     world.move = file(way, 'inspect', 'failed'); await settlePost(h, refusal('projects.py: The whole reason.')); await serve(h, world)
     is([at('inspect', 'failed'), BACK, INSPECT, TR], [CONTINUE, CLOSE])
     world.owns.lab = next; await serve(h, world)
@@ -3003,6 +3015,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.equal(lines().filter(t => t === TN('lab')).length, 1); assert.equal(lines().filter(t => t === TR).length, 1)
     // `two` still knows that both machines counted as owner: `Continue` fails in `inspect`, and lab is silent.
     button(CONTINUE, 1).props.onClick(); render(); await settle()
+    await reply(h, '/projects/two/transfer', failed)
     await settlePost(h, refusal('projects.py: The whole reason.'))
     assert.equal(lines().filter(t => t === TR).length, 1); assert.ok(lines().includes(INSPECT))
     lab().at(-1).resolve(says(true)); await settle()
@@ -3010,17 +3023,17 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
 
   // ---- point 1: a lost connection is no failed step ----
   const preview = { ...result('local', 'lab'), dryRun: true }
-  const start = async (world, first, label = 'Confirm') => {
-    const h = await open(world)
+  const start = async (world, first, opts = {}) => {
+    const h = await open(world, opts)
     await click(first); if (hasButton('Show what will happen')) await click('Show what will happen')
     await settlePost(h, first === MOVE ? preview : { ...preview, ...in_ })
-    await click('Move the project'); await click(label)
+    await click('Move the project'); await click('Confirm'); await serve(h, world)
     return h
   }
   {
     const world = worldOf('local', file(in_, 'inspect', 'failed'), { lab: false })
     const h = await open(world); await click(CLOSE); await click(MOVE); await click('Show what will happen')
-    await settlePost(h, preview); await click('Move the project'); await click('Confirm')
+    await settlePost(h, preview); await click('Move the project'); await click('Confirm'); await serve(h, world)
     world.move = file(out_, 'push', 'running'); await poll(h, world)
     await settlePost(h, offline())
     is([at('push', 'running'), MINUTES, LOST], [], 'lost POST')
@@ -3035,7 +3048,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   for (const before of [none, file(out_, 'push', 'failed'), file(out_, 'release', 'stopped')]) {
     const world = worldOf('local', before, { lab: false })
     const h = before === none ? await start(world, MOVE) : await open(world)
-    if (before !== none) await click(CONTINUE)
+    if (before !== none) { await click(CONTINUE); await serve(h, world) }
     // An answer of the plugin RPC after a restart of the gateway: the status is 410, and nobody knows what the move did.
     await settlePost(h, new Error('410: ' + JSON.stringify({ detail: 'the answer of this request is gone' })))
     is([at('inspect', 'running'), MINUTES, LOST], [])
@@ -3045,7 +3058,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await poll(h, world)
     is([at('inspect', 'failed'), BACK, INSPECT], [CONTINUE, CLOSE])
     assert.ok(lines().includes('The move did not start.')); assert.equal(h.polls.size, 0)
-    await click(CONTINUE); assert.deepEqual(posts(h).at(-1), [path, { to: 'lab', dryRun: false }])
+    await click(CONTINUE); await serve(h, world); assert.deepEqual(posts(h).at(-1), [path, { to: 'lab', dryRun: false }])
   }
   {
     const world = worldOf('lab', file(in_, 'push', 'running'), { lab: true })
@@ -3082,13 +3095,12 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     }
   }
   {
-    // A move that ends while the page is open: the time comes with the next status, and `Close` before it is remembered, too.
+    // A move that ends while the page is open: the time comes with the next status, and `Close` comes with it.
     const store = new Map(), world = worldOf('local', none, { lab: false })
-    const h = await open(world, { store })
-    await click(MOVE); await click('Show what will happen'); await settlePost(h, preview); await click('Move the project'); await click('Confirm')
+    const h = await start(world, MOVE, { store })
     world.move = HOLD; world.owner = 'lab'; world.owns.lab = true; await settlePost(h, result('local', 'lab')); await serve(h, world)
-    is(['widgets runs on lab now.', GATE(HERE), GATE('lab')], [CLOSE])
-    await click(CLOSE); is([], [BRING]); world.move = doneOut; await serve(h, world); is([], [BRING])
+    is(['widgets runs on lab now.', GATE(HERE), GATE('lab')], [])
+    world.move = doneOut; await serve(h, world); await click(CLOSE); is([], [BRING])
     assert.deepEqual(JSON.parse(store.get('closedMoves')), [['widgets', doneOut.at]])
   }
 
@@ -3096,8 +3108,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     // A refusal wrote no file. To close it or to show it again changes nothing for the older result of the file.
     const store = new Map([['closedMoves', JSON.stringify([['widgets', doneIn.at]])]])
     const world = worldOf('local', doneIn, { lab: false })
-    const h = await open(world, { store })
-    await click(MOVE); await click('Show what will happen'); await settlePost(h, preview); await click('Move the project'); await click('Confirm')
+    const h = await start(world, MOVE, { store })
     await settlePost(h, refusal("projects.py: no saved SSH machine 'lab' on this host")); await serve(h, world)
     is([at('inspect', 'failed'), BACK, INSPECT], [CONTINUE, CLOSE])
     await click(CLOSE); await click(SHOW)
@@ -3109,12 +3120,147 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const world = worldOf('lab', none, { lab: true })
     const h = await start(world, BRING)
     world.move = offline(); world.owner = 'local'; world.owns.lab = false; await settlePost(h, result('lab', 'local')); await serve(h, world)
-    is(['widgets runs on this machine now.', GATE('lab'), GATE(HERE)], [CLOSE])
+    is(['widgets runs on this machine now.', GATE('lab'), GATE(HERE)], [])
     // The last write of the state file failed, so the file says `stopped`. The page had the answer of the move and knows better.
-    if (late) { world.move = file(in_, 'release', 'stopped'); await refresh(h, world) }
-    is(['widgets runs on this machine now.', GATE('lab'), GATE(HERE)], [CLOSE])
-    world.move = file(out_, 'push', 'failed'); await refresh(h, world)
+    if (late) { world.move = file(in_, 'release', 'stopped'); await poll(h, world) }
+    is(['widgets runs on this machine now.', GATE('lab'), GATE(HERE)], late ? [CLOSE] : [])
+    world.move = file(out_, 'push', 'failed'); if (late) await refresh(h, world); else await poll(h, world)
     is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE])
+  }
+
+  // ---- the four rules for the order of events ----
+  const UNSENT = 'The state of the last move is not known, so nothing was sent.'
+  const sent = h => posts(h).filter(p => p[1].dryRun === false).map(p => p[1])
+  const confirmMove = async (h, world) => {
+    await click(MOVE); await click('Show what will happen'); await settlePost(h, preview); await click('Move the project')
+    await twice('Confirm'); await serve(h, world)
+  }
+  const orders = {
+    'another window failed with another target, and the POST is lost': async () => {
+      const world = worldOf('local', none, { lab: false, box: false })
+      const h = await open(world)
+      world.move = file({ from: 'local', to: 'box' }, 'push', 'failed')
+      await confirmMove(h, world); await settlePost(h, offline())
+      for (let n = 0; n < 3; n++) await poll(h, world)
+      is([at('inspect', 'failed'), BACK, INSPECT], [CONTINUE, CLOSE]); assert.ok(lines().includes('The move did not start.'))
+      await click(CONTINUE); await serve(h, world)
+      assert.deepEqual(sent(h), Array(2).fill({ to: 'lab', dryRun: false }))
+    },
+    'the read before `Confirm` fails': async () => {
+      const world = worldOf('local', none, { lab: false })
+      const h = await open(world)
+      world.move = offline(); await confirmMove(h, world)
+      assert.deepEqual(sent(h), []); is([UNSENT], [MOVE]); assert.equal(h.polls.size, 0)
+      world.move = none; await refresh(h, world); is([], [MOVE])
+      await confirmMove(h, world); assert.deepEqual(sent(h), [{ to: 'lab', dryRun: false }])
+    },
+    'the read before `Continue` fails': async () => {
+      const world = worldOf('local', file(out_, 'push', 'failed'), { lab: false })
+      const h = await open(world), last = world.move
+      world.move = offline(); await twice(CONTINUE); await serve(h, world)
+      assert.deepEqual(sent(h), []); is([at('push', 'failed'), BACK, PUSH(HERE), UNSENT], [CONTINUE, CLOSE])
+      world.move = last; await click(CONTINUE); await serve(h, world)
+      assert.deepEqual(sent(h), [{ to: 'lab', dryRun: false }]); is([at('inspect', 'running'), MINUTES], [])
+    },
+    'the read before a move finds a move that runs': async () => {
+      const world = worldOf('local', none, { lab: false })
+      const h = await open(world)
+      world.move = file({ from: 'local', to: 'box' }, 'push', 'running'); await confirmMove(h, world)
+      assert.deepEqual(sent(h), []); is([at('push', 'running'), MINUTES], [])
+      world.move = file({ from: 'local', to: 'box' }, 'push', 'failed'); await poll(h, world)
+      is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE])
+    },
+    'one request after a double click, and no promise before it is sent': async () => {
+      const world = worldOf('local', none, { lab: false })
+      const h = await open(world)
+      world.move = HOLD; await confirmMove(h, world)
+      assert.deepEqual(sent(h), []); is([at('inspect', 'running')], [])
+      root = null; render() // the operator leaves the page
+      world.move = none; await serve(h, world); assert.deepEqual(sent(h), [{ to: 'lab', dryRun: false }])
+    },
+    '`Close` while a read runs': async () => {
+      const world = worldOf('local', file(out_, 'push', 'failed'), { lab: false })
+      const h = await open(world)
+      world.move = HOLD; await refresh(h, world); await click(CLOSE); is([], [SHOW, MOVE])
+      world.owns.lab = HOLD; world.move = file(out_, 'release', 'failed'); await serve(h, world)
+      is([at('release', 'failed'), BACK, TR], [CONTINUE, CLOSE])
+      const last = world.move
+      world.move = HOLD; await refresh(h, world); await click(CLOSE)
+      world.move = last; await serve(h, world); is([TR], [SHOW], 'the same report stays closed')
+    },
+    'another window closed an end that this page has not seen': async () => {
+      for (const first of [HOLD, offline(), none]) {
+        const store = new Map(), world = worldOf('local', first, { lab: false, box: false })
+        const h = await open(world, { store })
+        world.move = file(out_, 'release', 'stopped'); world.owns.lab = HOLD
+        store.set('closedMoves', JSON.stringify([['widgets', world.move.at]]))
+        await refresh(h, world); is([TR], [SHOW], 'the older answer does not count')
+        world.owns.lab = false; await serve(h, world); is([], [SHOW, MOVE])
+      }
+    },
+    'another window closes the report that this page shows, and opens it': async () => {
+      const store = new Map(), world = worldOf('lab', doneOut, { lab: true })
+      const h = await open(world, { store }); assert.ok(hasButton(CLOSE))
+      store.set('closedMoves', JSON.stringify([['widgets', doneOut.at]])); await refresh(h, world); is([], [BRING])
+      store.set('closedMoves', '[]'); await refresh(h, world); assert.ok(hasButton(CLOSE))
+    },
+    'a success has `Close` when its time is known': async () => {
+      const store = new Map(), world = worldOf('local', none, { lab: false })
+      const h = await start(world, MOVE, { store })
+      const success = ['widgets runs on lab now.', GATE(HERE), GATE('lab')]
+      world.move = offline(); world.owner = 'lab'; world.owns.lab = true
+      await settlePost(h, result('local', 'lab')); await serve(h, world); is(success, [])
+      await poll(h, world); is(success, [])
+      world.move = none; await poll(h, world); is(success, [])
+      world.move = doneOut; await poll(h, world)
+      is([...success, `Finished at ${doneOut.at}.`], [CLOSE]); assert.equal(h.polls.size, 0)
+      await click(CLOSE); is([], [BRING]); await open(world, { store }); is([], [BRING])
+    },
+    'the last write of a success failed': async () => {
+      const store = new Map(), world = worldOf('local', none, { lab: false })
+      const h = await start(world, MOVE, { store })
+      const success = ['widgets runs on lab now.', GATE(HERE), GATE('lab')]
+      // The page reads the file after the end of the process and before the answer.
+      world.move = file(out_, 'release', 'stopped'); world.owns.lab = HOLD; await poll(h, world)
+      is([at('release', 'stopped'), BACK, TR], [CONTINUE, CLOSE])
+      world.owner = 'lab'; await settlePost(h, result('local', 'lab')); await serve(h, world)
+      is(success, [CLOSE]); assert.equal(h.polls.size, 0)
+      await click(CLOSE); is([], [BRING]); await open(world, { store }); is([], [BRING])
+    },
+    'an older read answers last': async () => {
+      const world = worldOf('local', none, { lab: false })
+      const h = await open(world)
+      const reads = () => h.calls.filter(c => c.path === path && c.options.method === 'GET' && !c.done)
+      world.move = HOLD
+      for (let n = 0; n < 2; n++) { await click('Clients'); await click('Projects'); await serve(h, world) }
+      const [first, second] = reads()
+      second.resolve(file(out_, 'push', 'failed')); await settle(); first.resolve(none); await settle()
+      is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE])
+      // The file from before the end of the move comes after the answer to the move.
+      world.move = none
+      const moved = await start(world, MOVE)
+      world.move = HOLD; await poll(moved, world)
+      const late = moved.calls.find(c => c.path === path && c.options.method === 'GET' && !c.done)
+      world.owner = 'lab'; world.owns.lab = true; await settlePost(moved, result('local', 'lab')); await serve(moved, world)
+      late.resolve(file(out_, 'release', 'running')); await settle()
+      is(['widgets runs on lab now.', GATE(HERE), GATE('lab')], [])
+    },
+    'a closed report, and then a move that does not start': async () => {
+      const world = worldOf('local', file(out_, 'push', 'failed'), { lab: false })
+      const h = await open(world); await click(CLOSE); await confirmMove(h, world); await settlePost(h, offline())
+      for (let n = 0; n < 3; n++) await poll(h, world)
+      is([at('inspect', 'failed'), BACK, INSPECT], [CONTINUE, CLOSE])
+    },
+    'a storage that keeps no change': async () => {
+      const kept = pairs => Object.assign(new Map([['closedMoves', JSON.stringify(pairs)]]), { set: () => {} })
+      const world = worldOf('local', file(out_, 'push', 'failed'), { lab: false })
+      const h = await open(world, { store: kept([['widgets', world.move.at]]) }); is([], [SHOW, MOVE])
+      await click(SHOW); await refresh(h, world); is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE])
+      await click(CLOSE); await refresh(h, world); is([], [SHOW, MOVE])
+    }
+  }
+  for (const [name, run] of Object.entries(orders)) {
+    try { await run() } catch (error) { error.message = name + ': ' + error.message; throw error }
   }
 
   // ---- orders of events between a request, a read, a click and another window ----
@@ -3122,8 +3268,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     // `Close` before the page has read the file of a refused move: the report stays closed, also after `Refresh` and a reload.
     for (const readFails of [false, true]) {
       const store = new Map(), world = worldOf('local', none, { lab: false })
-      const h = await open(world, { store })
-      await click(MOVE); await click('Show what will happen'); await settlePost(h, preview); await click('Move the project'); await click('Confirm')
+      const h = await start(world, MOVE, { store })
       world.move = HOLD; await settlePost(h, refusal('projects.py: step push failed on the source machine: The whole reason.; run the same command again to continue'))
       if (readFails) { world.move = offline(); await serve(h, world) }
       await click(CLOSE); is([], [SHOW, MOVE])
@@ -3176,7 +3321,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     // The registry cannot be read after a failure. A third machine that counts as owner is still named.
     const world = worldOf('local', none, { lab: false, box: true })
     const h = await open(world); is([T2('box')], [MOVE, RUN_ON('box'), RUN_HERE])
-    await click(MOVE); await click('Show what will happen'); await settlePost(h, preview); await click('Move the project'); await click('Confirm')
+    await click(MOVE); await click('Show what will happen'); await settlePost(h, preview); await click('Move the project'); await click('Confirm'); await serve(h, world)
     world.move = file(out_, 'push', 'failed'); await settlePost(h, refusal('projects.py: step push failed on the source machine: x'))
     await fail(h, '/projects?cards=false', offline()); await serve(h, world)
     is([at('push', 'failed'), BACK, PUSH(HERE), T2('box')], [CONTINUE, CLOSE, RUN_ON('box'), RUN_HERE])
@@ -3228,7 +3373,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       'On this machine, the notify target changes from no value to discord:1.']) assert.ok(lines().includes(text), text)
     await click('Move the project')
     assert.ok(lines().includes('Take widgets from lab? Only this machine then counts as owner.'))
-    await click('Cancel'); await click('Move the project'); await twice('Confirm')
+    await click('Cancel'); await click('Move the project'); await twice('Confirm'); await serve(h, world)
     assert.deepEqual(posts(h), [true, true, false].map(dryRun => [path, { from: 'lab', dryRun }]))
     world.move = file(in_, 'release', 'done'); world.owns.lab = false
     await settlePost(h, result('lab', 'local')); await serve(h, world)
@@ -3254,7 +3399,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     if (state === 'stopped') await poll(h, world); else await serve(h, world)
     assert.ok(findAll('span').map(textOf).includes('Runs on this machine'))
     is([at(step, state), BACK, TR], [CONTINUE, CLOSE])
-    await twice(CONTINUE)
+    await twice(CONTINUE); await serve(h, world)
     assert.deepEqual(posts(h).map(p => p[1]), [{ from: 'lab', dryRun: true }, { from: 'lab', dryRun: false }, { from: 'lab', dryRun: false }])
     world.move = file(in_, 'inspect', 'failed'); await settlePost(h, refusal('projects.py: The whole reason.')); await serve(h, world)
     is([at('inspect', 'failed'), BACK, INSPECT, T2('lab')], [CONTINUE, CLOSE, ...both])
@@ -3265,7 +3410,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const world = worldOf('local', file(way, 'release', 'stopped'), { lab: true })
     const h = await open(world)
     const again = async (step, owned, says) => {
-      await click(CONTINUE)
+      await click(CONTINUE); await serve(h, world)
       world.move = file(way, step, 'failed'); world.owns.lab = owned
       await settlePost(h, refusal('projects.py: The whole reason.')); await serve(h, world)
       is([at(step, 'failed'), BACK, ...says], [CONTINUE, CLOSE, ...(says.includes(T2('lab')) ? both : [])])
@@ -3354,7 +3499,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const h = await start(world, first)
     const [from, to, way] = first === MOVE ? [HERE, 'lab', out_] : ['lab', HERE, in_]
     await settlePost(h, result(way.from, way.to))
-    is([`widgets runs on ${to} now.`, GATE(from), GATE(to)], [CLOSE])
+    is([`widgets runs on ${to} now.`, GATE(from), GATE(to)], [])
     assert.ok(findAll('span').map(textOf).includes('Runs on ' + to))
   }
 
@@ -3375,7 +3520,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     for (const [step, state, text] of [['push', 'failed', PUSH(HERE)], ['release', 'stopped', TR]]) {
       const world = worldOf('local', file(out_, step, state), {}, { machines: list })
       const h = await open(world); is([at(step, state), BACK, text], [CONTINUE, CLOSE])
-      await click(CONTINUE); assert.deepEqual(posts(h), [[path, { to: 'lab', dryRun: false }]])
+      await click(CONTINUE); await serve(h, world); assert.deepEqual(posts(h), [[path, { to: 'lab', dryRun: false }]])
       const line = "projects.py: no saved SSH machine 'lab' on this host"
       await settlePost(h, new Error('503: ' + JSON.stringify({ detail: line }))); await serve(h, world)
       assert.ok(lines().includes(line)); is([at('inspect', 'failed'), BACK, INSPECT, ...(step === 'release' ? [TR] : [])], [CONTINUE, CLOSE])
