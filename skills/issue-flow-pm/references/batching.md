@@ -335,8 +335,8 @@ Batch complete = every member `status:batched` or terminally parked.
 A member check sees one member. The audit looks for the faults between the parts, after all checks
 of the members are green. When the batch is complete, it runs once, before the batch PR is open.
 
-1. Make a checkout at the head of the integration branch:
-   `git fetch <remote>`, then
+1. Fetch the remote with `git fetch <remote>`. Then make a checkout at the head of the integration
+   branch:
    `git worktree add --detach .worktrees/audit <remote>/<integration-branch>`.
 2. Write the brief of the `issue-flow-auditor` runbook to a file:
    - `repo`: the path of that checkout.

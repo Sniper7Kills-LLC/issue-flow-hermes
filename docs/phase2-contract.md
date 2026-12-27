@@ -3254,7 +3254,7 @@ form changes, and the demand stays. Another demand is a product question.
      for it?
 
 So a failed check leads to these steps, in this order. Before each step, the PM asks whether a new check of the same
-commit is enough (12.87). When it is enough, the PM runs that check and takes none of the steps:
+commit is enough (12.87). When it is enough, the PM runs that check. Then it takes none of the steps:
 
 | State | Next step |
 |---|---|
@@ -5301,7 +5301,7 @@ This section extends 12.28 (a run without an operator) and 12.36 (projects of on
   without credentials (Phase 0 step 6 finds it).
 - Stage A0 step 1: in each sweep the PM reads the new comments of its own `flow:status` issue.
   A limit or a decision there holds from then on. It is no run instruction: `prAuthority` and
-  the gates stay as they are. 12.87: it reads each one in full, and an order to a PM run has a
+  the gates stay as they are. 12.87: it reads each one in full. An order to a PM run has a
   fixed first line.
 - Stage A0 step 3: `hermes kanban block` does not stop a run. The PM uses `reclaim`, and
   queues the card again only when its process is gone.
@@ -11176,14 +11176,14 @@ files are in `skills/issue-flow-pm/references/`.
 | 32 | A card that asks for a review names who makes the issues from its answer. By default, that is the run that made the card | S, "Unattended run" point 4 and "Promotion to live" point 3. `operator-answers.md`, "Create a card only when none fits", point 8 |
 | 33 | The issue text changes first. Then a comment tells the running card to read the issue text again before the last commit | S, Stage A0 step 2. `collaboration.md`, "Corrections reach work in flight", points 1 and 2. The order "tracker first, then the card" was there already |
 | 34 | After each change of an issue, the PM reads all its criteria again. A criterion has the condition of the rule that it tests | S, Stage B step 3. `criteria.md`, "After a change of the issue" |
-| 38 | The PM reads each new comment of its status issue in full, and leaves none out by its first words. An order to a PM run has the first line `to the PM run:` | S, Stage A0 step 1. `collaboration.md`, "3 — Comment monitoring (Stage A0)" and "Same-login sessions". `operator-answers.md`, "A chat session beside an unattended run", point 2 |
+| 38 | The PM reads each new comment of its status issue in full. It leaves none out by its first words. An order to a PM run has the first line `to the PM run:` | S, Stage A0 step 1. `collaboration.md`, "3 — Comment monitoring (Stage A0)" and "Same-login sessions". `operator-answers.md`, "A chat session beside an unattended run", point 2 |
 | 39 | When the members call each other or share code, one audit of the parts together comes before the batch gate | S, Stage C2, before the stack and step 1. `batching.md`, "The audit of the parts" and "Batch gate checklist (PM, per batch — Stage C2)". For a PM in a card (12.89): `headless-card.md`, "Make an auditor card or a scribe card". For the promotion, 12.60 and 12.62 had an audit already |
 | 40 | An epic with a criterion that only a real machine can show stays open, with `status:blocked` and a comment that lists the open steps | S, Stage C2 step 6 and Stage A step 2. `batching.md`, "Batch gate checklist (PM, per batch — Stage C2)", point 8 |
 | 41 | Before a merge, the PM looks at each member that waits for its checks or is in them. When one describes or calls what comes in, the merge comes after the verdict of its criteria check. Then the PM reads whether its text is still true | S, Stage C1 step 4. `batching.md`, "Sub-merge gate checklist (PM, per member — Stage C1)", point 2 |
-| 42 | The PM runs what a checker could not run, at the same commit. The brief names the file with the whole output and says who ran it. The verdict says so, too | S, Stage C1 step 1c, "What a failed check leads to". `criteria.md`, "After a verdict" |
+| 42 | The PM runs what a checker could not run, at the same commit. The brief names the file with the whole output. It also says who ran it. The verdict says so, too | S, Stage C1 step 1c, "What a failed check leads to". `criteria.md`, "After a verdict" |
 | 43 | Before the first gate and after each change of the list, the PM compares a list of tests of the project with the test runner | S, Phase 0 step 7. `worktrees.md`, "Suite runs" |
 | 44 | The brief of the audit names the state of a system in real use: old data, changes by hand, a second run, a killed run | S, Stage C2, the paragraph of row 39. `batching.md`, "The audit of the parts", point 2 |
-| 45 | A verdict shows that a criterion was not exact, and the behavior is right. The PM corrects the text, writes the decision on the issue and checks the same commit again. A verdict that met the stricter text stays | S, Stage C1 step 1c, "What a failed check leads to". `criteria.md`, "After a verdict". The new check of the same commit was there already. For a PM in a card, 12.89 has it, too: `headless-card.md`, "Check a worker" |
+| 45 | A verdict shows that a criterion was not exact, and the behavior is right. The PM corrects the text. It writes the decision on the issue. Then it checks the same commit again. A verdict that met the stricter text stays | S, Stage C1 step 1c, "What a failed check leads to". `criteria.md`, "After a verdict". The new check of the same commit was there already. For a PM in a card, 12.89 has it, too: `headless-card.md`, "Check a worker" |
 | 46 | Before the first launch, the PM reserves the numbers, headings and migration names that members share | S, Stage B step 4. `batching.md`, "Reserve what the members share before the first launch" |
 
 The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is about a script.
@@ -11203,7 +11203,7 @@ The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is
 - 12.62 sorts the findings of the audit of a promotion. The audit of the parts sorts its findings in the same way, but
   before the batch pull request is open. A promotion still has its own audit.
 - 12.89 replaces the commands of `cards.py` in a card. So a PM in a card makes the auditor card of row 39 with
-  `kanban_create`, and it adds the comment of row 33 with `kanban_comment`.
+  `kanban_create`. It adds the comment of row 33 with `kanban_comment`.
 - In a card, the operator does the merge of row 41. The PM gives the merge command only after the look at the other
   members, because that look is a part of the gate.
 
@@ -11229,7 +11229,7 @@ The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is
 | S, Stage C1 step 1b, and `issue-worker.md`, row `ready-to-merge` | "Any criterion `met: false`, missing, or evidenced only by "implemented" goes **back to the worker**" and "a criterion the worker argues is wrong or unbuildable is a product question" | The same, with one exception to both: a criterion that is wider than the rule of the issue that it tests |
 | S, Stage C1 step 1c, the two checks | "A criterion that is `unmet` or `unclear` in either verdict goes back to the worker in the rework round." | The same, and: "When a new check of the same commit is enough (*What a failed check leads to*), it does not go back." |
 | S, Stage C1 step 1c, the two checks | "The rework note states both, and the worker answers the stricter one with evidence." | "Unless a new check of the same commit is enough (*What a failed check leads to*), the rework note states both. The worker then answers the stricter one with evidence." |
-| S, Stage C1 step 1c, the re-check, and `issue-worker.md`, row `ready-to-merge` | "a **second rework round**, when *What a failed check leads to* below allows it", and "otherwise" the escalation | Three cases, one by one. A new check of the same commit is enough: the PM runs it and does not escalate. It is not enough, and the rules allow a second rework round: that round starts. It is not enough, and the rules allow no second round: the PM escalates |
+| S, Stage C1 step 1c, the re-check, and `issue-worker.md`, row `ready-to-merge` | "a **second rework round**, when *What a failed check leads to* below allows it", and "otherwise" the escalation | Three cases, one by one. A new check of the same commit is enough: the PM runs it. Then it does not escalate. It is not enough, and the rules allow a second rework round: that round starts. It is not enough, and the rules allow no second round: the PM escalates |
 | S, "Escalation to the strong tier", the strong verdict, and `issue-worker.md`, row *escalation* | "A failure of the strong attempt goes to `status:blocked` by the count above." | The same, but the PM first runs a new check of the same commit when that is enough |
 | `issue-worker.md`, row `ready-to-merge`, the standalone gate | "the same rework rounds, then escalation" | "the same cases after a failed check" |
 | `headless-card.md`, "Make an auditor card or a scribe card" | "The checkout and the brief are the ones of SKILL.md, *Promotion to live*, or of the `project-review` skill." | The same, and the ones of "The audit of the parts" |
@@ -11238,7 +11238,7 @@ The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is
 | S, "Escalation to the strong tier", trigger 1, and `issue-worker.md`, row *escalation* | A failed re-check with no rework round left | The same, but not when a new check of the same commit is enough |
 | S, "Hard rules", the rule on acceptance criteria | "unmet, missing or unevidenced sends the issue back, disputed makes it a product question." | The same, and: "Stage C1 steps 1b and 1c have the exceptions." |
 | S, "Hard rules", the rule on tiers, and its copy in `docs/pm-port-aliases.json` | "A failed criteria check gets one rework round, and a second one only for one small named gap" | "When a new check of the same commit is not enough, a failed criteria check gets one rework round. A second one comes only for one small named gap" |
-| S, Stage A step 3 | "`forge.issue.status.set <n> status:ready`" for each blocked issue whose blocker is resolved | The same, but the PM closes an epic of row 40, and never sets it to `status:ready` |
+| S, Stage A step 3 | "`forge.issue.status.set <n> status:ready`" for each blocked issue whose blocker is resolved | The same, and a paragraph on an epic of row 40. The PM never sets it to `status:ready`. When each step has its result, the PM closes it |
 | `operator-answers.md`, "A chat session beside an unattended run", point 2 | "Leave worker launches, gates, merges and the status issue to the unattended session." | The same, with one exception: a comment on the status issue that passes an order of the operator on |
 | S, Stage C1 step 1c | "send the member back to the worker for its **first rework round**" | First the PM looks whether a new check of the same commit is enough |
 | `issue-worker.md`, row `ready-to-merge` | "any `unmet` or `unclear` criterion → back to the worker" | The same, for a criterion that is exact and that the checker could run |
@@ -11249,7 +11249,7 @@ The findings 35, 36 and 37 need no rule. Two of them say what worked, and one is
 | S, Stage C2 step 6 | "the epic closes when its last child does" and "Close the tracking issue, and each member that you close by hand, with" the command, "with the comment that links the batch PR in the file" | Both have the exception of row 40. The command and its file are in three short sentences |
 | S, Stage A step 2 | "The epic closes when its children do." | "The epic closes when its children do, except as Stage C2 step 6 says." |
 | `batching.md`, batch gate checklist, point 8 | "an epic closes when its last child closes" | The exception of row 40 follows |
-| S, Stage A0 step 1, and `collaboration.md`, section 3 | "Skip only the comments that you or your scripts wrote." | "Skip only the comments that you or your scripts wrote, and none on the status issue." |
+| S, Stage A0 step 1, and `collaboration.md`, section 3 | "Skip only the comments that you or your scripts wrote." | The same, and: "On the status issue, skip none." |
 | `collaboration.md`, "Same-login sessions" | "The rules above still hold." | The one exception is a comment that passes an order of the operator on |
 | S, Phase 0 step 7 | "Two questions, in order." | "Three questions, in order." |
 
@@ -11470,8 +11470,8 @@ work to a session that does not exist.
 - **The browser cards, the auditor card and the scribe card.** Only a verifier card and an explorer card stay parked.
   Only one browser card may run, and Hermes refuses the list that shows it. The operator gets the exact command and the
   brief. An auditor card and a scribe card drive no browser, and `cards.py review-card` reads the list only for an
-  explorer card. So the PM card makes both with `kanban_create`. The file has their parameters. 12.87 adds the auditor
-  card for the audit of the parts of a batch.
+  explorer card. So the PM card makes both with `kanban_create`. The file has their parameters.
+- **The audit of the parts of a batch.** 12.87 adds an auditor card for it. The PM card makes this card, too.
 - **When a scribe card is made.** The PM card makes it when the results of the explorer cards are there. After a later
   exploration or for a re-run, it makes a new one, with the next round in the title and in the key. The tree and the
   branch are the ones of `cards.py review-card`, and the card gets the tree as `dir`.

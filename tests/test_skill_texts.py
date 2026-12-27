@@ -871,14 +871,18 @@ class PmRunRulesTest(TextCase):
 
     def test_38_each_new_comment_of_the_status_issue_is_read_in_full(self):
         self.assert_rules(between(self.skill, "## Stage A0", "## Stage A "), [
-            "Skip only the comments that you or your scripts wrote, and none on the status issue.",
+            "Skip only the comments that you or your scripts wrote. You know them by their first "
+            "line, such as `## Plan`, `worker launched:`, `checkpoint <k>:` or `escalated:`. On "
+            "the status issue, skip none.",
             "Read each one in full. Leave none out by its first words.",
             "An order of the operator to a PM run starts with the fixed first line `to the PM "
             "run:`. A session that passes such an order on writes this line first.",
         ])
         text = read("issue-flow-pm/references/collaboration.md")
         self.assert_rules(between(text, "## 3 ", "## 4 "), [
-            "Skip only the comments that you or your scripts wrote, and none on the status issue.",
+            "Skip only the comments that you or your scripts wrote. You know them by their first "
+            "line, such as `## Plan`, `worker launched:`, `checkpoint <k>:` or `escalated:`. On "
+            "the status issue, skip none.",
             "Read each new comment of your own status issue in full.",
             "An order without the line counts, too.",
             "The line gives no right: the last row of the table below holds for an order, too.",
@@ -956,9 +960,10 @@ class PmRunRulesTest(TextCase):
             "check leads to*), the rework note states both. The worker then answers the stricter "
             "one with evidence.",
             "look again at *What a failed check leads to*. When a new check of the same commit is "
-            "enough, run that check, and do not escalate. When it is not enough and the rules "
+            "enough, run that check. Then do not escalate. When it is not enough and the rules "
             "allow a **second rework round**, start that round. When it is not enough and the "
-            "rules allow no second round, escalate the issue to the strong tier.",
+            "rules allow no second round, escalate the issue to the strong tier (see \"Escalation "
+            "to the strong tier\" below).",
             "The third case of the next point is yours.",
             "In the third case the code already follows the rule, so it is no product question. "
             "Write the condition of the rule into the criterion",
@@ -1030,7 +1035,7 @@ class PmRunRulesTest(TextCase):
         self.assert_rules(between(self.gate, "6. **Close member issues.**", "7. "), [
             "The epic closes when its last child does, except an epic that stays open (below).",
             "**An epic with a criterion that only a real machine can show stays open.** Give it "
-            "`status:blocked` and a comment that lists the open steps.",
+            "`status:blocked`. List the open steps in a comment.",
             "When Stage D uses the epic, set this label after Stage D has verified the deploy. "
             "Never set it in place of `status:deploy-failed`.",
             "When each step has its result on the issue, close the epic.",
@@ -1067,8 +1072,8 @@ class PmRunRulesTest(TextCase):
         self.assert_rules(between(self.skill, "  1c. **Independent criteria check.**",
                                   "  2. **Conflict vs the integration branch**"), [
             "**The checker could not run something.** Run it yourself at the same commit. Write "
-            "the whole output to a file. The next check brief names the file and says that you "
-            "ran it. The verdict says so, too",
+            "the whole output to a file. The next check brief names the file. It also says that "
+            "you ran it. The verdict says so, too",
         ])
         self.assert_rules(self.reference("criteria.md", "## After a verdict"), [
             "When the policy refuses the command to you, too, do not go around it. The criterion "
