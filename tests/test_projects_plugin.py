@@ -1836,7 +1836,7 @@ class Bundle(unittest.TestCase):
         self.assertTrue(paths)
         self.assertIn('var API = "/api/plugins/issue-flow-projects";', self.js)
         for path in paths:
-            self.assertTrue(path.startswith("/projects") or path == "/version", path)
+            self.assertTrue(path.startswith("/projects") or path in ("/version", "/machines"), path)
 
     @unittest.skipUnless(shutil.which("node"), "node is not on PATH: the syntax check is skipped")
     def test_node_check(self):
