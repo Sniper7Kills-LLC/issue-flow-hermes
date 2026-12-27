@@ -7401,7 +7401,8 @@ issue-flow <sha7> is installed. No restart is needed.
 
 "Changed" means the `.py` files of both plugins (section 12.71), compared with what was there before the run. A first
 install counts as changed, and so does an `unfinished.restart` that was true. An oversight plugin that was not installed
-before does not count (section 12.71). The plugin `issue-flow-channels` counts when it is enabled (section 12.85). Without a commit, the text has `without a
+before does not count (section 12.71). The plugin `issue-flow-channels` counts when it is enabled (section 12.85). Without a
+commit, the text has `without a
 commit` in place of `<sha7>`. A dry run has the last line `[dry-run] write <target>/issue-flow/applied.json`.
 
 #### Options that do not go together
@@ -8442,7 +8443,8 @@ ACTION NEEDED: Hermes still updates the plugin issue-flow. Remove it: hermes -p 
 
 #### The restart
 
-The `.py` files of both plugins are compared, and since section 12.85 those of `issue-flow-channels` when it is enabled. An oversight plugin that was not installed before does not count, because no process runs it. The
+The `.py` files of both plugins are compared, and since section 12.85 those of `issue-flow-channels` when it is enabled. An oversight
+plugin that was not installed before does not count, because no process runs it. The
 two texts:
 
 ```
