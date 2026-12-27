@@ -37,6 +37,8 @@ def event(card, kind, payload=None):
 
 if state.get("failOn") == " ".join([cmd, *rest]):
     del state["failOn"]
+    if cmd == "unblock":  # The real CLI writes this comment before it unblocks the card.
+        comment(state["cards"][rest[0]], "UNBLOCK: " + opt("--reason"))
     save()
     print("fake hermes: the board is locked", file=sys.stderr)
     sys.exit(1)
