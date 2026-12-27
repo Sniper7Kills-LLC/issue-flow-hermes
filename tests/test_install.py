@@ -49,7 +49,9 @@ GATEWAY_ROLES = ("if-pm",) + PLANNING + (INTERVIEWER, ARCHITECT2, CHALLENGER)   
 NO_SKILL = PLANNING + (INTERVIEWER, ARCHITECT2, CHALLENGER)                     # roles with a SOUL.md and no skill
 PM = "if-pm"                                                        # contract 12.6: the planning guard
 CHANNELS = "issue-flow-channels"                                    # contract 12.85: the plugin of the PM profile
-UNGUARDED = tuple(r for r in ALL_ROLES if r not in GUARDED and r not in (PM, INTERVIEWER))
+READERS = (PM, "if-worker")                                          # contract 12.104: the tracker-read guard
+READ_GUARD = "tracker-read-guard.py"
+UNGUARDED = tuple(r for r in ALL_ROLES if r not in GUARDED + READERS + (INTERVIEWER,))
 READONLY_MATCHER = "terminal|write_file|patch|execute_code|skill_manage"
 PLANNING_MATCHER = "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob"
 CARD_ROLES = tuple(r for r in ALL_ROLES if r not in ("if-pm", ARCHITECT2, CHALLENGER))   # get ISSUE_FLOW_MODEL_STANDARD on creation
@@ -162,6 +164,11 @@ class InstallBase(unittest.TestCase):
         """Toolset name -> state, as the fake keeps it for a profile (defaults when never written)."""
         f = self.profile(role) / "fake-tools"
         return dict(l.split() for l in f.read_text().splitlines()) if f.exists() else {}
+
+    def read_entry(self, role):
+        """The entry of the tracker-read guard (contract 12.104)."""
+        return {"matcher": "terminal", "command": "python3 %s" % (self.profile(role) / "hooks" / READ_GUARD),
+                "timeout": 10, "fail_closed": False}
 
     def installed(self, role, skill=None):
         return self.profile(role) / "skills" / (skill or ROLES[role])
@@ -754,7 +761,7 @@ class FreshInstall(InstallBase):
             self.assertFalse((self.profile(role) / "hooks").exists(), role)
         # the PM: the planning guard and its engine (contract 12.6)
         self.assertEqual(sorted(p.name for p in (self.profile(PM) / "hooks").iterdir()),
-                         ["planning-guard.py", "readonly-guard.py"])
+                         ["planning-guard.py", "readonly-guard.py", READ_GUARD])
         # the planning roles: SOUL.md and the guard, and no skill
         for role in PLANNING:
             self.assertEqual((self.profile(role) / "SOUL.md").read_bytes(),
@@ -765,7 +772,7 @@ class FreshInstall(InstallBase):
         self.make_profiles()
         self.assertEqual(self.run_install().returncode, 0)
         sets = [c for c in self.calls() if " config set " in c]
-        self.assertEqual(len(sets), len(GUARDED) + 2, self.calls())   # + the PM's planning guard, the interviewer's interview guard
+        self.assertEqual(len(sets), len(GUARDED) + 4, self.calls())   # + the two guards of the PM, the one of the worker and the one of the interviewer
         for role in GUARDED:
             mine = [c for c in sets if c.startswith("HERMES_HOME=%s " % self.profile(role))]
             self.assertEqual(len(mine), 1, (role, sets))
@@ -786,7 +793,7 @@ class FreshInstall(InstallBase):
         self.assertEqual(cfg.read_text(), "hooks:\n  pre_tool_call:\n    - command: other.sh\n")
         # the other guarded roles, which had no hooks of their own, are registered through the CLI
         sets = [c for c in self.calls() if " config set " in c and not c.startswith("HERMES_HOME=%s " % self.profile(PM))]
-        self.assertEqual(len(sets), len(GUARDED), sets)   # GUARDED - if-checker + the interviewer
+        self.assertEqual(len(sets), len(GUARDED) + 1, sets)   # GUARDED - if-checker + the interviewer + the worker
         for role in GUARDED:
             self.assertEqual(any("HERMES_HOME=%s " % self.profile(role) in c for c in sets), role != "if-checker")
         self.assertIn("ACTION NEEDED", r.stdout)
@@ -1506,7 +1513,7 @@ class NewRoles(InstallBase):
         self.assertEqual(have, sorted(["if-checker", "if-verifier", "if-auditor", "if-explorer", *PLANNING, ARCHITECT2, CHALLENGER]))
         sets = [c for c in self.calls() if " config set " in c and "readonly-guard.py" in c]
         self.assertEqual(sorted(Path(c.split()[0].split("=", 1)[1]).name for c in sets), have)
-        for role in ("if-scribe", "if-worker"):
+        for role in ("if-scribe",):
             self.assertFalse((self.profile(role) / "config.yaml").exists(), role)
 
     def test_uninstall_removes_all_eight_guards_and_every_skill(self):
@@ -1889,9 +1896,9 @@ class PlanningGuardInstall(InstallBase):
             f = self.hooks() / name
             self.assertEqual(f.read_bytes(), (self.repo / "hooks" / name).read_bytes(), name)
             self.assertEqual(oct(f.stat().st_mode & 0o777), "0o755", name)
-        self.assertEqual(self.pm_list(), [self.entry()])
+        self.assertEqual(self.pm_list(), [self.entry(), self.read_entry(PM)])
         sets = [c for c in self.pm_calls() if " config set " in c]
-        self.assertEqual(len(sets), 1, self.pm_calls())
+        self.assertEqual(len(sets), 2, self.pm_calls())    # and the tracker-read guard (contract 12.104)
         self.assertIn("hooks.pre_tool_call", sets[0])
         self.assertIn("guard=planning:installed,registered", self.summary(r))
         # no other profile gets the planning guard
@@ -1907,7 +1914,7 @@ class PlanningGuardInstall(InstallBase):
         (self.profile(PM) / "config.yaml").write_text("model: m\nhooks:\n  pre_tool_call: %s\n" % json.dumps([other]))
         r = self.run_install()
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        self.assertEqual(self.pm_list(), [other, self.entry()])
+        self.assertEqual(self.pm_list(), [other, self.entry(), self.read_entry(PM)])
         self.assertIn("model: m", (self.profile(PM) / "config.yaml").read_text())
         self.assertIn("guard=planning:installed,registered", self.summary(r))
 
@@ -1920,7 +1927,7 @@ class PlanningGuardInstall(InstallBase):
         self.assertEqual(snapshot(self.home), before)
         self.assertEqual([c for c in self.other_calls()[len(calls):] if " config " in c], [])
         self.assertIn("guard=planning:unchanged,registered", self.summary(r))
-        self.assertEqual(self.pm_list(), [self.entry()])
+        self.assertEqual(self.pm_list(), [self.entry(), self.read_entry(PM)])
 
     def test_a_changed_file_or_mode_is_replaced_and_the_entry_is_not_written_again(self):
         self.make_profiles()
@@ -1973,7 +1980,7 @@ class PlanningGuardInstall(InstallBase):
         other = {"command": "/usr/local/bin/audit.sh"}
         (self.profile(PM) / "config.yaml").write_text("hooks:\n  pre_tool_call: %s\n" % json.dumps([other]))
         self.run_install()
-        self.assertEqual(self.pm_list(), [other, self.entry()])
+        self.assertEqual(self.pm_list(), [other, self.entry(), self.read_entry(PM)])
         r = self.run_install("--uninstall")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.pm_list(), [other])
@@ -2053,7 +2060,7 @@ class PlanningGuardInstall(InstallBase):
         self.assertEqual(run("r", str(folder / "docs/specs/spec.md")), 0)
         self.assertEqual(run("r", str(folder / "src/app.js")), 2)
         self.assertEqual(run("c", str(folder / "src/app.js")), 0)
-        self.assertEqual(sorted(p.name for p in self.hooks().iterdir()), ["planning-guard.py", "readonly-guard.py"])
+        self.assertEqual(sorted(p.name for p in self.hooks().iterdir()), ["planning-guard.py", "readonly-guard.py", READ_GUARD])
 
 
 class InterviewerAndArchitect2(InstallBase):
@@ -2682,8 +2689,9 @@ class OneRunBase(InstallBase):
         and the plugin for the Discord channels is enabled. Then no step is left to do."""
         for role in roles or GATEWAY_ROLES:
             (self.profile(role) / "shell-hooks-allowlist.json").write_text(json.dumps({"approvals": [
-                {"event": "pre_tool_call", "command": self.guard_entry(role)["command"],
-                 "approved_at": "2026-12-26T14:00:00Z", "script_mtime_at_approval": None}]}))
+                {"event": "pre_tool_call", "command": entry["command"],
+                 "approved_at": "2026-12-26T14:00:00Z", "script_mtime_at_approval": None}
+                for entry in [self.guard_entry(role)] + [self.read_entry(role)] * (role in READERS)]}))
         if not roles:
             self.set_plugins(enabled=[CHANNELS])
 
@@ -2702,6 +2710,10 @@ class OneRunBase(InstallBase):
         path.write_text(text)
         path.chmod(0o755)
         return path
+
+    def read_sums(self):
+        """What applied.json has for the tracker-read guard. Its key has the profile and `+read`."""
+        return {role + "+read": entry_sum(self.read_entry(role)) for role in READERS}
 
     def source_souls(self):
         return {role: sha256(self.repo / "profiles" / role / "SOUL.md") for role in ALL_ROLES}
@@ -2740,6 +2752,7 @@ class OneRunBase(InstallBase):
     def finished(self, commit, **keys):
         """The whole applied.json of a finished run without its time, when nobody edited anything."""
         guards = {role: entry_sum(self.guard_entry(role)) for role in GUARDED + (PM, INTERVIEWER)}
+        guards.update(self.read_sums())
         return dict({"version": 1, "commit": commit, "souls": self.source_souls(), "guards": guards,
                      "skills": ROLE_SKILLS, "skillSums": self.source_sums(keys.get("skills"))}, **keys)
 
@@ -3521,12 +3534,17 @@ class RecordBase(OneRunBase):
         self.sha = self.commit()
 
     def hooks(self, role):
-        """hooks.pre_tool_call of the profile."""
+        """hooks.pre_tool_call of the profile, without the entry of the tracker-read guard. It must be there once."""
         lines = (self.profile(role) / "config.yaml").read_text().splitlines()
         (line,) = [l for l in lines if l.startswith("  pre_tool_call: ")]
-        return json.loads(line[len("  pre_tool_call: "):])
+        hooks = json.loads(line[len("  pre_tool_call: "):])
+        rest = [entry for entry in hooks if entry != self.read_entry(role)]
+        self.assertEqual(len(hooks) - len(rest), role in READERS, hooks)
+        return rest
 
-    def set_hooks(self, role, hooks):
+    def set_hooks(self, role, hooks, read=True):
+        """Write the list. The entry of the tracker-read guard comes last, where it belongs."""
+        hooks = hooks + [self.read_entry(role)] * (read and role in READERS)
         (self.profile(role) / "config.yaml").write_text("model: m\nhooks:\n  pre_tool_call: %s\n" % json.dumps(hooks))
         if role == PM:
             self.set_plugins(enabled=[CHANNELS])
@@ -3615,7 +3633,7 @@ class GuardEntries(RecordBase):
         return dict(entry, matcher=tool + "|" + entry["matcher"])
 
     def sums(self, tool="web_new"):
-        return {role: entry_sum(self.new_entry(role, tool)) for role in GUARDED + (PM, INTERVIEWER)}
+        return dict({role: entry_sum(self.new_entry(role, tool)) for role in GUARDED + (PM, INTERVIEWER)}, **self.read_sums())
 
     def test_an_equal_entry_is_not_written(self):
         for option in ("--update", "--all"):
@@ -3687,9 +3705,11 @@ class GuardEntries(RecordBase):
     def test_a_failed_run_does_not_make_its_own_entry_an_edited_one(self):
         old = self.record()["guards"]
         self.new_matcher()
+        # The entry of the tracker-read guard is equal, so this run does not write it.
+        written = {role: value for role, value in self.sums().items() if role not in self.read_sums()}
         self.stopped_halfway()
         self.assertEqual(self.record(), dict(self.finished(None, guards=old), unfinished={
-            "restart": False, "souls": {}, "guards": self.sums(), "skills": ROLE_SKILLS, "skillSums": {}}))
+            "restart": False, "souls": {}, "guards": written, "skills": ROLE_SKILLS, "skillSums": {}}))
         self.stopped_halfway()
         self.assertEqual(self.record()["guards"], self.sums())
         self.git("checkout", "-q", self.first)
@@ -3717,7 +3737,8 @@ class GuardEntries(RecordBase):
         self.new_matcher("one")
         self.stopped_halfway()
         self.assertEqual(self.run_install("--update", env={"FAKE_GET_FAIL": "1"}).returncode, 1)
-        self.assertEqual(self.record()["unfinished"]["guards"], self.sums("one"))
+        written = {role: value for role, value in self.sums("one").items() if role not in self.read_sums()}
+        self.assertEqual(self.record()["unfinished"]["guards"], written)
         self.source(("\nGUARD_MATCHER='one|", "\nGUARD_MATCHER='two|"), ("\nPLANNING_MATCHER='one|", "\nPLANNING_MATCHER='two|"))
         self.assertEqual(self.open_lines(self.ok("--update")), [])
         self.assertEqual(self.record()["guards"], self.sums("two"))
@@ -4027,7 +4048,7 @@ class OperatorHooks(RecordBase):
         self.assertEqual(self.writes(), [])
         self.assertIn(self.by_hand(role), out)
         self.assertNotIn(self.TOKEN, out)
-        self.assertIn(" guard=%s:unchanged,NOT-registered " % self.MODES[role],
+        self.assertIn(" guard=%s:unchanged,NOT-registered%s " % (self.MODES[role], "+read:unchanged,registered" * (role == PM)),
                       [l for l in out.splitlines() if l.startswith("SUMMARY %s:" % role)][0])
         self.assertEqual(self.open_lines(out), [self.open_line(role)] if option else [])
         if "--dry-run" not in option and option:
@@ -4035,7 +4056,7 @@ class OperatorHooks(RecordBase):
         self.assertEqual(self.record(), record)
 
     def test_the_fake_hermes_fills_in_and_masks_as_the_real_one(self):
-        self.set_hooks(PM, [self.VARIABLE, self.KEY, {"command": "x --token=abc", "token": "short", "token_count": 3}])
+        self.set_hooks(PM, [self.VARIABLE, self.KEY, {"command": "x --token=abc", "token": "short", "token_count": 3}], read=False)
         r = subprocess.run([str(FAKE), "config", "get", "--json", "hooks.pre_tool_call"], capture_output=True,
                            text=True, env=dict(self.env, HERMES_HOME=str(self.profile(PM)), HOME="/home/op"))
         self.assertEqual(json.loads(r.stdout), [
@@ -4068,8 +4089,8 @@ class OperatorHooks(RecordBase):
                         self.set_hooks(role, [hook])
                         out = self.ok(*option)
                         self.assertEqual(self.hooks(role), [hook, self.guard_entry(role)])
-                        self.assertIn("%s: %s registered (hooks.pre_tool_call has 2 entries)"
-                                      % (role, self.LABELS[role]), out.splitlines())
+                        self.assertIn("%s: %s registered (hooks.pre_tool_call has %d entries)"
+                                      % (role, self.LABELS[role], 2 + (role == PM)), out.splitlines())
                         self.assertEqual(self.open_lines(out), [])
 
     def test_an_empty_list_gets_the_guard_beside_a_variable(self):
@@ -4095,7 +4116,7 @@ class OperatorHooks(RecordBase):
                 with self.subTest(role=role, option=option):
                     self.ok("--all")
                     own = self.guard_entry(role)
-                    self.set_hooks(role, [self.VARIABLE, self.KEY, self.PLAIN])
+                    self.set_hooks(role, [self.VARIABLE, self.KEY, self.PLAIN], read=False)
                     want = self.config(role)
                     self.set_hooks(role, [own, self.VARIABLE, dict(own, timeout=60), self.KEY, self.PLAIN])
                     self.log.unlink(missing_ok=True)
@@ -4103,7 +4124,7 @@ class OperatorHooks(RecordBase):
                     self.assertEqual(self.config(role), want)
                     self.assertEqual([c for c in self.writes() if c.startswith("HERMES_HOME=%s " % self.profile(role))],
                                      ["HERMES_HOME=%s config unset hooks.pre_tool_call.%d" % (self.profile(role), n)
-                                      for n in (2, 0)])
+                                      for n in (2, 0) + (3,) * (role == PM)])     # the third one is the tracker-read guard
                     self.assertEqual([c for c in self.calls() if " config set " in c], [])
                     self.assertIn("%s: planning guard entry removed from hooks.pre_tool_call" % role, out.splitlines())
                     self.assertNotIn(self.TOKEN, out)
@@ -4116,16 +4137,16 @@ class OperatorHooks(RecordBase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("if-pm: ACTION NEEDED: remove the planning-guard entry from hooks.pre_tool_call in %s/config.yaml, "
                       % self.profile(PM), r.stdout)
-        self.assertIn(" guard=planning:kept,config-entry-remains ", r.stdout)
+        self.assertIn(" guard=planning:kept,config-entry-remains+read:kept,config-entry-remains ", r.stdout)
         self.assertEqual(self.config(PM), before)
         self.assertTrue((self.profile(PM) / "hooks" / "planning-guard.py").is_file())
 
     def test_uninstall_writes_nothing_for_a_name_in_a_comment(self):
         path = self.profile(PM) / "config.yaml"
-        self.set_hooks(PM, [self.VARIABLE])
+        self.set_hooks(PM, [self.VARIABLE], read=False)
         path.write_text("# planning-guard.py\n" + path.read_text())
         before = self.config(PM)
-        self.assertIn(" guard=planning:removed,not-registered ", self.ok("--uninstall"))
+        self.assertIn(" guard=planning:removed,not-registered+read:removed,not-registered ", self.ok("--uninstall"))
         self.assertEqual(self.config(PM), before)
 
 
@@ -4355,7 +4376,7 @@ class SkillOfTheOperator(OperatorSkillBase):
             self.OPEN,
             "OPEN: the guard of if-checker is not registered, because its config.yaml has other pre_tool_call hooks",
             GuardThatIsNotApproved.line("if-qa"),
-            *[ChangedGuardEntry.line(role) for role in ChangedGuardEntry.GUARDS if role != "if-checker"],
+            *[line for line in ChangedGuardEntry.lines() if line != ChangedGuardEntry.line("if-checker")],
             "OPEN: the profile if-old belongs to no role any more and stays"])
 
     def test_a_run_that_stops_after_the_unfinished_record_leaves_it_to_the_older_version(self):
@@ -4431,7 +4452,7 @@ class UninstallAndASkillOfTheOperator(OperatorSkillBase):
         self.assertEqual(out.count(self.STAYS), 1)
         self.assertEqual([l for l in out if "new-skill" in l], [self.STAYS])
         self.assertEqual(self.summary(out), "SUMMARY if-pm: profile=present skill=removed+kept skills=%s removed=7/7 "
-                         "guard=planning:removed,unregistered soul=left-alone tools=left-alone" % ",".join(PM_SKILLS))
+                         "guard=planning:removed,unregistered+read:removed,unregistered soul=left-alone tools=left-alone" % ",".join(PM_SKILLS))
         self.assertEqual(self.skills_left(), ["if-pm/skills/new-skill"])
         self.assertEqual(snapshot(self.mine), self.before)
         self.assertEqual(list(self.home.rglob(".issue-flow-install.*")), [])
@@ -4514,7 +4535,7 @@ class UninstallAndASkillOfTheOperator(OperatorSkillBase):
                 out = self.ok(*args).splitlines()
                 self.assertIn("if-worker: skill issue-flow-worker is not from issue-flow and stays", out)
                 self.assertEqual(self.summary(out, "if-worker"), "SUMMARY if-worker: profile=present skill=kept skills=- "
-                                 "removed=0/0 guard=- soul=left-alone tools=left-alone")
+                                 "removed=0/0 guard=read:absent,not-registered soul=left-alone tools=left-alone")
                 self.assertEqual(snapshot(mine), before)
                 self.assertEqual(self.record(), dict(self.OFF, skills={}))
         self.ok("--all")
@@ -4543,7 +4564,11 @@ class UninstallAndASkillOfTheOperator(OperatorSkillBase):
                 out += ["%s: remove planning guard file %s" % (role, home / "hooks" / name)
                         for name in ("planning-guard.py", "readonly-guard.py")]
                 guard = "%s:removed,unregistered" % ("planning" if role == PM else "interview")
-            elif role in GUARDED:
+            if role in READERS:
+                out += ["%s: tracker-read guard entry removed from hooks.pre_tool_call" % role,
+                        "%s: remove tracker-read guard file %s" % (role, home / "hooks" / READ_GUARD)]
+                guard = (guard + "+" if role == PM else "") + "read:removed,unregistered"
+            if role in GUARDED:
                 out += ["%s: remove guard %s" % (role, home / "hooks" / "readonly-guard.py"),
                         "%s: ACTION NEEDED: remove the readonly-guard entry from hooks.pre_tool_call in %s/config.yaml. "
                         "With fail_closed: true and the script gone, every terminal call of this profile is blocked." % (role, home)]
@@ -4664,11 +4689,13 @@ class GuardThatIsNotApproved(RecordBase):
     """Contract 12.75. Hermes skips the hook of a gateway that nobody approved."""
 
     TOKEN = "tok-0123456789-secret"
+    READ = "OPEN: the tracker-read guard of if-pm is registered and not approved, so a gateway skips it; " \
+           "approve it as in step 1 of the install by hand"
 
     @staticmethod
-    def line(role):
-        return ("OPEN: the guard of %s is registered and not approved, so a gateway skips it; "
-                "approve it as in step 1 of the install by hand" % role)
+    def line(role, guard="guard"):
+        return ("OPEN: the %s of %s is registered and not approved, so a gateway skips it; "
+                "approve it as in step 1 of the install by hand" % (guard, role))
 
     def allowlist(self, role=PM):
         return self.profile(role) / "shell-hooks-allowlist.json"
@@ -4682,9 +4709,10 @@ class GuardThatIsNotApproved(RecordBase):
         for role in GATEWAY_ROLES:
             self.allowlist(role).unlink()
         want = [self.line(role) for role in ALL_ROLES if role in GATEWAY_ROLES]
-        self.assertEqual(len(want), 8)
+        want.insert(1, self.READ)
+        self.assertEqual(len(want), 9)
         out = self.ok("--update").splitlines()
-        self.assertEqual(out[-9:], want + [self.installed_line()])
+        self.assertEqual(out[-10:], want + [self.installed_line()])
         self.assertEqual(self.open_lines("\n".join(out)), want)
         for args in (("--all",), ("--update", "--dry-run"), ("--all", "--dry-run")):
             self.assertEqual(self.open_lines(self.ok(*args)), want, args)
@@ -4702,15 +4730,18 @@ class GuardThatIsNotApproved(RecordBase):
     def test_only_the_event_and_the_whole_command_in_the_allowlist_count(self):
         command = self.guard_entry(PM)["command"]
         good = {"event": "pre_tool_call", "command": command}
-        for text, approved in (
-                (json.dumps({"approvals": [None, {"event": "x"}, good]}), True),
-                ("\ufeff" + json.dumps({"approvals": [good]}), True),
-                (json.dumps({"approvals": [dict(good, event="post_tool_call")]}), False),
-                (json.dumps({"approvals": [dict(good, command=command + " --more")]}), False),
-                (json.dumps({"approvals": command}), False), (json.dumps([good]), False), ("{", False), ("", False)):
+        read = {"event": "pre_tool_call", "command": self.read_entry(PM)["command"]}
+        mine, both = [self.line(PM)], [self.line(PM), self.READ]
+        for text, want in (
+                (json.dumps({"approvals": [None, {"event": "x"}, good, read]}), []),
+                ("\ufeff" + json.dumps({"approvals": [good, read]}), []),
+                (json.dumps({"approvals": [good]}), [self.READ]),
+                (json.dumps({"approvals": [dict(good, event="post_tool_call"), read]}), mine),
+                (json.dumps({"approvals": [dict(good, command=command + " --more"), read]}), mine),
+                (json.dumps({"approvals": command}), both), (json.dumps([good]), both), ("{", both), ("", both)):
             with self.subTest(text):
                 self.allowlist().write_text(text, encoding="utf-8")
-                self.assertEqual(self.open_lines(self.ok("--update")), [] if approved else [self.line(PM)])
+                self.assertEqual(self.open_lines(self.ok("--update")), want)
 
     def test_the_setting_that_accepts_each_hook_counts(self):
         self.allowlist().unlink()
@@ -4721,7 +4752,7 @@ class GuardThatIsNotApproved(RecordBase):
             with self.subTest(text):
                 self.set_accept(text)
                 out = self.ok("--update")
-                self.assertEqual(self.open_lines(out), [] if accepted else [self.line(PM)])
+                self.assertEqual(self.open_lines(out), [] if accepted else [self.line(PM), self.READ])
                 self.assertNotIn(self.TOKEN, out)
                 self.assertNotIn("hooks_auto_accept", out)
 
@@ -4732,7 +4763,8 @@ class GuardThatIsNotApproved(RecordBase):
         out = self.ok("--update")
         self.assertEqual(self.open_lines(out), [stays, self.line(PM)])
         self.assertNotIn(self.TOKEN, out)
-        self.allowlist().write_text(json.dumps({"approvals": [{"event": "pre_tool_call", "command": edited["command"]}]}))
+        self.allowlist().write_text(json.dumps({"approvals": [{"event": "pre_tool_call", "command": command}
+                                                              for command in (edited["command"], self.read_entry(PM)["command"])]}))
         self.assertEqual(self.open_lines(self.ok("--update")), [stays])
 
     def test_a_guard_that_is_not_registered_has_only_its_own_line(self):
@@ -4809,19 +4841,28 @@ class ChangedGuardEntry(RecordBase):
     GUARDS = tuple(role for role in ALL_ROLES if role in GUARDED + (PM, INTERVIEWER))
 
     @staticmethod
-    def line(role):
-        return ("OPEN: the guard entry of %s has a new timeout or fail_closed; "
-                "a running gateway uses it after its next restart" % role)
+    def line(role, guard="guard"):
+        return ("OPEN: the %s entry of %s has a new timeout or fail_closed; "
+                "a running gateway uses it after its next restart" % (guard, role))
+
+    @classmethod
+    def lines(cls):
+        """The lines for each guard. The tracker-read guard is the second one of if-pm and the one of if-worker."""
+        read = [cls.line(role, "tracker-read guard") for role in READERS]
+        rest = [cls.line(role) for role in cls.GUARDS]
+        return rest[:1] + read + rest[1:]
 
     def test_a_new_version_with_another_timeout_or_fail_closed(self):
-        want = [self.line(role) for role in self.GUARDS]
-        self.assertEqual(len(want), 12)
-        for old, new in (('"timeout": 10,', '"timeout": 20,'), ('"fail_closed": True}', '"fail_closed": False}')):
+        some = [self.line(role) for role in self.GUARDS]
+        self.assertEqual((len(some), len(self.lines())), (12, 14))
+        for old, new, want in (('"timeout": 10,', '"timeout": 20,', self.lines()),
+                               # The tracker-read guard has no fail_closed.
+                               (';; *) echo true ;; esac; } # key', ';; *) echo false ;; esac; } # key', some)):
             with self.subTest(new):
                 self.source((old, new))
                 self.assertEqual(self.open_lines(self.ok("--update", "--dry-run")), want)
                 out = self.ok("--update").splitlines()
-                self.assertEqual(out[-13:], want + [self.installed_line()])
+                self.assertEqual(out[-len(want) - 1:], want + [self.installed_line()])
                 self.assertEqual(self.open_lines(self.ok("--update")), [])
 
     def test_a_changed_matcher_alone_has_no_line(self):
@@ -4841,6 +4882,260 @@ class ChangedGuardEntry(RecordBase):
         self.source(('"timeout": 10,', '"timeout": 20,'))
         r = self.run_install("--update", env={"FAKE_SET_DROPS": "1"})
         self.assertEqual((r.returncode, self.open_lines(r.stdout)), (1, []))
+
+
+class TrackerReadGuardBase(RecordBase):
+    """What the classes for the tracker-read guard share (contract 12.104)."""
+
+    RUNS = ((), ("--all",), ("--update",))
+    PLAIN = {"matcher": "terminal", "command": "/usr/local/bin/audit.sh --token abc", "timeout": 5}
+    VARIABLE = {"matcher": "terminal", "command": "${HOME}/bin/audit.sh", "timeout": 5}
+
+    def file(self, role):
+        return self.profile(role) / "hooks" / READ_GUARD
+
+    def config(self, role):
+        return self.profile(role) / "config.yaml"
+
+    def full(self, role):
+        """The whole list hooks.pre_tool_call of the profile."""
+        (line,) = [l for l in self.config(role).read_text().splitlines() if l.startswith("  pre_tool_call: ")]
+        return json.loads(line[len("  pre_tool_call: "):])
+
+    def own(self, role):
+        """The entries of issue-flow in a profile."""
+        return [self.guard_entry(PM)] * (role == PM) + [self.read_entry(role)]
+
+    def write(self, role, hooks):
+        self.config(role).write_text("model: m\nhooks:\n  pre_tool_call: %s\n" % json.dumps(hooks))
+        if role == PM:
+            self.set_plugins(enabled=[CHANNELS])
+
+    def without(self, role):
+        """The profile as a version before this guard left it."""
+        self.file(role).unlink(missing_ok=True)
+        self.write(role, self.own(role)[:-1])
+        guards = {key: value for key, value in self.record()["guards"].items() if key != role + "+read"}
+        self.change_record(guards=guards)
+
+    def by_hand(self, role):
+        return """\
+%s: config.yaml already has other pre_tool_call hooks; not replacing them.
+%s: ACTION NEEDED: add the tracker-read guard to hooks.pre_tool_call in %s, keeping the other entries:
+    hooks:
+      pre_tool_call:
+        - matcher: "terminal"
+          command: "%s"
+          timeout: 10
+          fail_closed: false
+""" % (role, role, self.config(role), self.read_entry(role)["command"])
+
+    def summary(self, out, role):
+        (line,) = [l for l in out.splitlines() if l.startswith("SUMMARY %s:" % role)]
+        return line
+
+    def words(self, role, planning, read):
+        return " guard=%s " % ("planning:%s+read:%s" % (planning, read) if role == PM else "read:" + read)
+
+
+class TrackerReadGuardInstall(TrackerReadGuardBase):
+    """Contract 12.104. The guard on direct reads of tracker text, in if-pm and in if-worker."""
+
+    def test_a_first_install_has_the_file_and_one_entry_in_both_profiles(self):
+        for args in (("--all", "--create-profiles"), ("--create-profiles",)):
+            with self.subTest(args=args):
+                shutil.rmtree(self.home)
+                self.home.mkdir()
+                out = self.ok(*args)
+                for role in READERS:
+                    self.assertEqual(self.file(role).read_bytes(), (ROOT / "hooks" / READ_GUARD).read_bytes())
+                    self.assertEqual(oct(self.file(role).stat().st_mode & 0o777), "0o755")
+                    self.assertEqual(self.full(role), self.own(role))
+                    self.assertIn("%s: installed tracker-read guard file -> %s" % (role, self.file(role)), out.splitlines())
+                    self.assertIn("%s: tracker-read guard registered (hooks.pre_tool_call has %d entries)"
+                                  % (role, len(self.own(role))), out.splitlines())
+                    self.assertIn(self.words(role, "installed,registered", "installed,registered"), self.summary(out, role))
+                for role in ALL_ROLES:
+                    self.assertEqual(self.file(role).exists(), role in READERS, role)
+
+    def test_a_second_run_changes_nothing(self):
+        before = content(self.home)
+        for args in self.RUNS:
+            with self.subTest(args=args):
+                self.log.unlink(missing_ok=True)
+                out = self.ok(*args)
+                after = content(self.home)
+                for rel in ("issue-flow/applied.json",):
+                    after[rel] = before[rel]       # it has the time of the run
+                self.assertEqual(after, before)
+                self.assertEqual([c for c in self.calls() if " config set " in c or " config unset " in c], [])
+                for role in READERS:
+                    self.assertIn("%s: tracker-read guard already registered in config.yaml" % role, out.splitlines())
+                    self.assertIn(self.words(role, "unchanged,registered", "unchanged,registered"), self.summary(out, role))
+        self.assertEqual(self.record(), self.finished(self.sha))
+
+    def test_a_home_of_an_older_version_gets_the_guard(self):
+        for args in self.RUNS:
+            for role in READERS:
+                with self.subTest(args=args, role=role):
+                    self.without(role)
+                    if args:
+                        self.assertIn("[dry-run] %s: register tracker-read guard: read hooks.pre_tool_call, add {matcher: "
+                                      "terminal, command: %s, timeout: 10, fail_closed: false}, keep the other entries, "
+                                      % (role, self.read_entry(role)["command"]), self.ok(*args, "--dry-run"))
+                        self.assertFalse(self.file(role).exists())
+                    self.assertEqual(self.open_lines(self.ok(*args)), [])
+                    self.assertEqual(self.full(role), self.own(role))
+                    self.assertTrue(self.file(role).is_file())
+                    self.assertEqual(self.record()["guards"], self.finished(self.sha)["guards"])
+
+
+class TrackerReadGuardOtherHooks(TrackerReadGuardBase):
+    """Contract 12.104. The hooks of the operator stay as they are."""
+
+    def test_other_hooks_are_the_same_bytes_after_an_install_and_an_uninstall(self):
+        for args in self.RUNS:
+            for role in READERS:
+                with self.subTest(args=args, role=role):
+                    self.write(role, [self.PLAIN])
+                    before = self.config(role).read_bytes()
+                    self.ok(*args)
+                    self.assertEqual(self.full(role), [self.PLAIN] + self.own(role))
+                    self.ok("--uninstall")
+                    self.assertEqual(self.config(role).read_bytes(), before)
+                    self.ok("--all")
+
+    def test_a_list_that_hermes_changes_is_not_written(self):
+        for args in self.RUNS:
+            for role in READERS:
+                with self.subTest(args=args, role=role):
+                    self.write(role, [self.VARIABLE] + self.own(role)[:-1])
+                    before = self.config(role).read_bytes()
+                    out = self.ok(*args)
+                    self.assertEqual(self.config(role).read_bytes(), before)
+                    self.assertIn(self.by_hand(role), out)
+                    self.assertIn(self.words(role, "unchanged,registered", "unchanged,NOT-registered"), self.summary(out, role))
+                    self.assertEqual(self.open_lines(out), [
+                        "OPEN: the tracker-read guard of %s is not registered, because its config.yaml has other "
+                        "pre_tool_call hooks" % role] if args else [])
+                    self.write(role, [self.VARIABLE] + self.own(role))     # the step by hand
+                    self.assertEqual(self.open_lines(self.ok(*args)), [])
+                    # The uninstall takes out the entries of issue-flow only.
+                    self.ok("--uninstall")
+                    self.write(role, [self.VARIABLE])
+                    want = self.config(role).read_bytes()
+                    self.write(role, [self.read_entry(role), self.VARIABLE])
+                    self.ok("--uninstall")
+                    self.assertEqual(self.config(role).read_bytes(), want)
+                    self.write(role, self.own(role))
+                    self.ok("--all")
+
+    def test_a_variable_outside_the_hooks_does_not_stop_it_beside_the_planning_guard(self):
+        # The one entry in the list is from issue-flow, so there is no hook of the operator that a write can damage.
+        self.without(PM)
+        path = self.config(PM)
+        path.write_text("base: ${HOME}\n" + path.read_text())
+        self.assertEqual(self.open_lines(self.ok("--update")), [])
+        self.assertEqual(self.full(PM), self.own(PM))
+        self.assertIn("base: ${HOME}\n", path.read_text())
+
+
+class TrackerReadGuardUninstall(TrackerReadGuardBase):
+    """Contract 12.104. --uninstall takes the entry out before the file."""
+
+    def test_uninstall_removes_the_entry_and_the_file(self):
+        for args in (("--uninstall",), ("--all", "--uninstall")):
+            with self.subTest(args=args):
+                before = snapshot(self.home)
+                dry = self.ok(*args, "--dry-run")
+                self.assertEqual(snapshot(self.home), before)
+                out = self.ok(*args)
+                for role in READERS:
+                    self.assertIn("[dry-run] %s: remove the tracker-read guard entry from hooks.pre_tool_call "
+                                  "(the other entries stay)" % role, dry.splitlines())
+                    self.assertIn("%s: tracker-read guard entry removed from hooks.pre_tool_call" % role, out.splitlines())
+                    self.assertIn("%s: remove tracker-read guard file %s" % (role, self.file(role)), out.splitlines())
+                    self.assertIn(self.words(role, "removed,unregistered", "removed,unregistered"), self.summary(out, role))
+                    self.assertEqual((self.full(role), list(self.file(role).parent.iterdir())), ([], []))
+                    self.assertIn(self.words(role, "absent,not-registered", "absent,not-registered"),
+                                  self.summary(self.ok("--uninstall"), role))
+                self.ok("--all")
+
+    def test_uninstall_keeps_the_file_while_the_entry_is_there(self):
+        # python3 ends with exit 2 without its script, and Hermes takes that for a refusal.
+        r = self.run_install("--uninstall", env={"FAKE_CONFIG_FAIL": "1"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for role in READERS:
+            self.assertIn("%s: ACTION NEEDED: remove the tracker-read-guard entry from hooks.pre_tool_call in %s, then run "
+                          "--uninstall again. The guard file is kept until then: an entry whose script is gone blocks "
+                          "every terminal call of this profile." % (role, self.config(role)), r.stdout.splitlines())
+            self.assertIn(self.words(role, "kept,config-entry-remains", "kept,config-entry-remains"), self.summary(r.stdout, role))
+            self.assertTrue(self.file(role).is_file())
+
+
+class TrackerReadGuardRecord(TrackerReadGuardBase):
+    """Contract 12.104. The second guard of a profile has its own key in applied.json."""
+
+    def test_an_edited_entry_stays_with_update_and_goes_with_all(self):
+        for role in READERS:
+            with self.subTest(role=role):
+                edited = dict(self.read_entry(role), timeout=60)
+                self.write(role, self.own(role)[:-1] + [edited])
+                out = self.ok("--update")
+                self.assertEqual(self.open_lines(out), [
+                    "OPEN: the tracker-read guard entry of %s in config.yaml was edited and stays" % role])
+                self.assertIn("%s: tracker-read guard entry in config.yaml was edited and stays" % role, out.splitlines())
+                self.assertEqual(self.full(role)[-1], edited)
+                self.assertEqual(self.record(), self.finished(self.sha))
+                self.assertEqual(self.open_lines(self.ok("--all")), [ChangedGuardEntry.line(role, "tracker-read guard")])
+                self.assertEqual(self.full(role), self.own(role))
+
+    def test_a_failed_run_does_not_make_its_own_entry_an_edited_one(self):
+        old = self.record()["guards"]
+        self.source(('"timeout": 10,', '"timeout": 20,'))
+        self.stopped_halfway()
+        want = {role + "+read": entry_sum(dict(self.read_entry(role), timeout=20)) for role in READERS}
+        got = self.record()
+        self.assertEqual((got["guards"], {key: got["unfinished"]["guards"][key] for key in want}), (old, want))
+        self.source(('"timeout": 20,', '"timeout": 30,'))
+        self.ok("--update")
+        for role in READERS:
+            self.assertEqual(self.full(role)[-1], dict(self.read_entry(role), timeout=30))
+
+    def test_a_profile_without_a_role_keeps_its_checksum(self):
+        self.profile("if-old").mkdir()
+        guards = dict(self.record()["guards"], **{"if-old+read": "b" * 64, "if-old+other": "c" * 64, "x+read": "d" * 64})
+        self.change_record(guards=guards)
+        self.assertEqual(self.open_lines(self.ok("--update")), ["OPEN: the profile if-old belongs to no role any more and stays"])
+        self.assertEqual(self.record()["guards"], dict(self.finished(self.sha)["guards"], **{"if-old+read": "b" * 64}))
+
+    def test_a_missing_source_stops_the_run(self):
+        (self.repo / "hooks" / READ_GUARD).unlink()
+        before = content(self.home)
+        for args in (("--all",), ()):
+            r = self.run_install(*args)
+            self.assertEqual((r.returncode, r.stdout, r.stderr),
+                             (1, "", "install.sh: missing %s\n" % (self.repo / "hooks" / READ_GUARD)))
+        self.assertEqual(content(self.home), before)
+
+    def test_the_installed_guard_names_the_script_of_its_profile(self):
+        project = self.tmp / "project"
+        project.mkdir()
+        (project / ".issue-flow.json").write_text("{}")
+        for role in READERS:
+            payload = {"tool_name": "terminal", "tool_input": {"command": "gh issue view 5"}, "session_id": "",
+                       "cwd": str(project)}
+            r = subprocess.run(shlex.split(self.read_entry(role)["command"]), input=json.dumps(payload),
+                               capture_output=True, text=True)
+            script = self.installed(role) / "scripts" / "trusted_text.py"
+            self.assertEqual((r.returncode, r.stderr), (2, ""))
+            self.assertIn("\n    python3 %s 5 --forge github\n" % script, json.loads(r.stdout)["message"])
+            self.assertTrue(script.is_file())
+
+    def test_the_closing_notes_say_who_approves_it(self):
+        self.assertIn("     The tracker-read guard checks each terminal command of if-pm and if-worker in a project of "
+                      "issue-flow. The step\n     for if-pm approves it too. if-worker needs no step, because Hermes "
+                      "approves the hooks of a card itself.\n", self.ok())
 
 
 class ChangedSkillBase(RecordBase):
