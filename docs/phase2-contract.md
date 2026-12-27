@@ -10091,6 +10091,8 @@ The PM of <project> answers here when you name the bot.
 
 | Sentence | Seen |
 |---|---|
+| Topic: "the PM of this project answers here." | 12.76 question 1: run, `settings 1` (`thread`, `plain`), `settings 2` (`each`) and `settings 3` (`named`). In `each` and `named` the answer is in a thread below the channel |
+| Topic: "Name the bot to start a thread." | `thread`: question 2, run, `plugin 2`. `named`: question 1, run, `settings 3` |
 | "answers each message here. You do not need to name the bot." | 12.76 question 1: run, `settings 1` (`thread`, `plain`) and `settings 2` (`each`) |
 | "answers here when you name the bot." | Question 1: run, `settings 3`. The answer is in a thread below the channel |
 | "A side topic: name the bot. …" | Questions 2 and 3: run, `plugin 2` |
@@ -10101,6 +10103,7 @@ The PM of <project> answers here when you name the bot.
 | "`/new` … does not know the old one." | Question 10: run, `project 2` |
 | "A pause or a restart ends nothing." | Question 10: the restart run (`project 4`), the pause read |
 | "The unattended run … " | Not a fact of Hermes. It is how issue-flow works (design for #148 in 12.76) |
+| "The work is here: …" | Not a fact of Hermes, so 12.76 has no run of it. The address comes from the entry and the settings of the repository, as the list below the texts says. `GuideTexts` tests it |
 
 No sentence of the issue is changed. The texts are for the defaults of the settings that the command does not read:
 
