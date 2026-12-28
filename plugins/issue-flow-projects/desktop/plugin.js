@@ -150,8 +150,13 @@ function isOldBackend(error) {
   return status === 404 && !(detail || '').startsWith('projects.py: ')
 }
 
+// An error whose text the page has written for the operator. `messageOf` changes nothing in it: a name in the text can hold a word
+// of its filters, for example the client `aborted` (contract 12.124).
+class PageError extends Error {}
+
 // The text for an error of `call`. A request that ran out of time is an abort.
 function messageOf(error, ms) {
+  if (error instanceof PageError) return error.message
   const raw = String((error && error.message) || error || 'unknown error')
   const { status, body, detail } = answerIn(raw)
   let text = detail === null ? body : detail
@@ -213,8 +218,37 @@ const visitSource = (source, forced) => { if (forced || !isFresh(source)) readSo
 // What the page keeps for one host and profile while the app is open (contract 12.116): the drafts, what a row says after a
 // request, and the open project. `draws`: the parts of the page that show a box now. A request that ends after its page was
 // left writes into the same box, so the next page shows it.
+// `sent`: slug -> a move of `useMoves` whose request still waits for its answer (contract 12.124).
 const newBox = () => ({ values: new Map(), draws: new Set() })
-const newKept = place => ({ place, drafts: newBox(), notes: newBox(), answered: newBox(), project: null })
+const newKept = place => ({ place, drafts: newBox(), notes: newBox(), answered: newBox(), unsent: newBox(), sent: new Map(), project: null })
+
+const placeName = (connection, profile) => JSON.stringify([connection || '', profile || ''])
+
+// The host and profile that the app names now, or null. It names one also before its connection is open. The app gives the
+// values at each moment (`get`), so this works while no part of the page is drawn (contract 12.119).
+function appPlace() {
+  const read = name => host?.state?.[name]?.get()
+  const connection = read('connectionId'), socket = read('gateway')
+  return connection || socket === undefined || socket === 'open' ? placeName(connection, read('gatewayProfile')) : null
+}
+
+const NO_CHANGE = ', so nothing changed here.'
+const ANOTHER_PLACE = 'The window is connected to another host or profile now' + NO_CHANGE
+const ANOTHER_PROJECT = 'This is another project now' + NO_CHANGE
+const PAGE_CLOSED = 'The page was closed before the move started, so nothing changed here.'
+// The first request of a form was a write, so `nothing changed here` is not true when the second one is refused (contract 12.124).
+// `why`: ANOTHER_PLACE or ANOTHER_PROJECT. `done`: what the first request did.
+const partDone = (why, done) => why.slice(0, -NO_CHANGE.length) + '. ' + done
+// Send the second request, or say why not. `call` can refuse it, too, before it goes out again over HTTP (contract 12.119).
+async function sendSecond(why, done, request) {
+  const refused = text => Object.assign(new PageError(partDone(text, done)), { done })
+  if (why) throw refused(why)
+  try {
+    return await request()
+  } catch (error) {
+    throw error instanceof PageError && error.message === ANOTHER_PLACE ? refused(ANOTHER_PLACE) : error
+  }
+}
 
 function newSources() {
   const all = new Map()
@@ -247,6 +281,10 @@ function newSources() {
     },
     // The answers belong to one host and profile. Another one starts with none.
     place: () => place,
+    // The one check before a write that follows another request (contract 12.119): why it must not go out, or ''. `at`: the host
+    // and profile of the first request. It asks the app, because only a drawn page calls `enter`. When the app names no host, the
+    // connection is lost. That is a pause, so the last known place counts.
+    refusal: at => ((appPlace() ?? place) === at ? '' : ANOTHER_PLACE),
     enter: next => {
       if (next !== place) all.clear()
       place = next
@@ -1087,16 +1125,17 @@ function NextStep({ project, pmProfile, channelNames, api, fresh, session }) {
 
 // ---- add form --------------------------------------------------------------------------------
 
-function AddForm({ api, clients, settings, onAdded, onCancel }) {
+// Its fields are a draft of the host and profile (contract 12.119).
+const NEW_PROJECT = {
+  client: '', newClient: '', newName: '', slug: '', source: 'repo', owner: '', repoName: '', repoTouched: false,
+  visibility: '', clone: '', folder: '', folderTouched: false, discord: 'none', channel: '', channelName: '', channelTouched: false
+}
+function AddForm({ api, drafts, clients, settings, onCancel }) {
   const { call } = api
-  const [form, setForm] = useState({
-    client: '', newClient: '', newName: '', slug: '', source: 'repo', owner: '', repoName: '', repoTouched: false,
-    visibility: '', clone: '', folder: '', folderTouched: false, discord: 'none', channel: '', channelName: '', channelTouched: false
-  })
+  const { text: form = NEW_PROJECT, sending: busy, error } = drafts.get(NEW_PROJECT_FORM) || {}
+  const setForm = change => drafts.keep(NEW_PROJECT_FORM, { text: change(form) })
   const [owners, setOwners] = useState({ state: 'idle', data: null, error: '' })
   const [channels, setChannels] = useState({ state: 'idle', data: null, error: '' })
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   const [tried, setTried] = useState(false)
   const set = key => value => setForm(old => ({ ...old, [key]: value }))
 
@@ -1147,10 +1186,10 @@ function AddForm({ api, clients, settings, onAdded, onCancel }) {
   const typed = { client: clientSlug, slug: form.slug, repoName, owner, clone: form.clone, folder, channel: form.channel, channelName }
   const shown = key => (tried || (typed[key] || '') !== '') && problems[key]
 
-  function submit() {
+  async function submit() {
     setTried(true)
-    if (Object.keys(problems).length) {
-      setError('')
+    if (busy || Object.keys(problems).length) {
+      if (error) drafts.keep(NEW_PROJECT_FORM, { error: '' })
       return
     }
     const body = { client: clientSlug, slug: form.slug }
@@ -1167,24 +1206,24 @@ function AddForm({ api, clients, settings, onAdded, onCancel }) {
       body.discordCreate = true
       body.discordName = channelName.trim()
     }
-    setBusy(true)
-    setError('')
-    const first = form.client === NEW_CLIENT ? call('POST', '/clients', { slug: clientSlug, ...(form.newName.trim() ? { name: form.newName.trim() } : {}) }, QUICK_MS) : Promise.resolve(null)
-    first
-      .then(() => call('POST', '/projects', body, SLOW_MS))
-      .then(
-        result => {
-          setBusy(false)
-          onAdded(result, form.source === 'repo')
-        },
-        err => {
-          setBusy(false)
-          setError(messageOf(err, SLOW_MS))
-        }
-      )
+    let result
+    const done = await drafts.send(NEW_PROJECT_FORM, SLOW_MS, async take => {
+      const add = () => call('POST', '/projects', body, SLOW_MS)
+      if (form.client === NEW_CLIENT) {
+        await call('POST', '/clients', { slug: clientSlug, ...(form.newName.trim() ? { name: form.newName.trim() } : {}) }, QUICK_MS)
+        // The client exists now, so the next click must not make it again (contract 12.124).
+        take({ ...form, client: clientSlug, newClient: '', newName: '' })
+        result = await sendSecond(drafts.refusal(NEW_PROJECT_FORM), `The client ${clientSlug} was created, and the project was not.`, add)
+      } else result = await add()
+    })
+    // The add can take minutes, and this page can be closed now. The page that shows decides what to do.
+    if (done && drafts.isHere()) api.projectAdded(result, form.source === 'repo')
+    if (done === false && form.client === NEW_CLIENT) api.sources.changed('clients') // the client can be there already
   }
 
   const clientOptions = [{ value: '', label: 'Choose…' }, ...(clients || []).map(c => ({ value: c.slug, label: c.name && c.name !== c.slug ? c.name + ' (' + c.slug + ')' : c.slug })), { value: NEW_CLIENT, label: 'New client…' }]
+  // The list of clients can be older than a client that this form has just made.
+  if (!clientOptions.some(o => o.value === form.client)) clientOptions.splice(-1, 0, { value: form.client, label: form.client })
   const channelOptions = [{ value: '', label: channels.state === 'loading' ? 'Loading channels…' : 'Choose a channel…' }]
   if (channels.data) {
     const cats = {}
@@ -1254,7 +1293,7 @@ function AddForm({ api, clients, settings, onAdded, onCancel }) {
         : null
     ),
     h(ErrorBox, { text: error }),
-    busy ? span(S.quiet, 'Working. Creating the repository, cloning and creating the board can take a minute.') : null,
+    busy ? span(S.quiet, 'Sending… Creating the repository, cloning and creating the board can take a minute.') : null,
     div(S.row, btn('Add project', submit, busy), sbtn('Cancel', onCancel, busy))
   )
 }
@@ -1799,11 +1838,12 @@ function IdeasList({ ideas, error, loading, clients, settings, formOpen, notice,
 // ---- one project -----------------------------------------------------------------------------
 
 // `draft`: the open form in `useDrafts`. Its `text` is the id that the operator typed or chose, or undefined before that.
+// Its `made` is the channel that this form has created or found, and not linked yet (contract 12.124).
 // `onSend(request)` sends it, and gives true when the request ended well.
 function ChannelEditor({ project, api, draft, onKeep, onSend, refusal, onCancel, focus }) {
   const { call } = api
   const [channels, setChannels] = useState({ state: 'loading', data: null, error: '' })
-  const { text, sending: busy, error } = draft
+  const { text, sending: busy, error, made } = draft
   const typed = text ?? '', pick = text ?? project.discordChannel ?? ''
   // Contract 12.101. The first control of this form is the list of channels, which comes with the answer. Until then the form
   // itself has the focus, so no key reaches `Unbind the channel` by chance. `focus`: the operator has just opened the form.
@@ -1834,11 +1874,14 @@ function ChannelEditor({ project, api, draft, onKeep, onSend, refusal, onCancel,
     onSend(() => bind(value || null)).then(done => { if (done) names() })
   }
   function createNew() {
-    onSend(async () => {
-      const made = await call('POST', '/discord/channels', { name: project.slug, client: project.client }, LOOKUP_MS)
-      const why = refusal() // the slug can go to another project during the first request, or the window to another host
-      if (why) throw new Error(why)
-      return bind(made.channel.id)
+    onSend(async take => {
+      if (made) return bind(made.id) // a second request could make a second channel
+      const { channel, created } = await call('POST', '/discord/channels', { name: project.slug, client: project.client }, LOOKUP_MS)
+      take(channel.id, { made: channel })
+      // The server gives back a channel of this name that it finds, and then it makes none. That one can be linked already.
+      const done = `The channel ${channel.name} was ` + (created?.channel === false ? 'there already, and this form linked nothing.' : 'created, and it is not linked yet.')
+      // The slug can go to another project during the first request, or the window to another host.
+      return sendSecond(refusal(), done, () => bind(channel.id))
     }).then(names) // also after a failure: the channel can be there already
   }
   const options = [{ value: '', label: 'Choose a channel…' }]
@@ -1850,6 +1893,8 @@ function ChannelEditor({ project, api, draft, onKeep, onSend, refusal, onCancel,
       options.push({ value: c.id, disabled: !!taken, label: '#' + c.name + (c.category && cats[c.category] ? ' (' + cats[c.category] + ')' : '') + (taken ? ' — taken by ' + c.boundTo : '') })
     })
   }
+  // The list can be older than the new channel.
+  if (made && !options.some(o => o.value === made.id)) options.push({ value: made.id, disabled: false, label: '#' + made.name })
   const listed = options.some(o => o.value === pick) // a kept text can be no channel of the list
   return h(
     'div',
@@ -2261,7 +2306,6 @@ const machineName = id => id === 'local' ? 'this machine' : id
 const otherMachine = move => move.to === 'local' ? move.from : move.to
 const hasEnded = move => !!move && (move.state === 'failed' || move.state === 'stopped')
 const TWO_OWNERS = 'Both machines count as owner now. Continue soon, so that only one PM works.'
-const ANOTHER_PROJECT = 'This is another project now, so nothing changed here.'
 const moveStyle = { ...S.box, minWidth: 0, maxWidth: 'min(65ch, 75vw)', overflowWrap: 'anywhere' }
 const plainStyle = { maxWidth: moveStyle.maxWidth, overflowWrap: 'anywhere' }
 
@@ -2522,11 +2566,17 @@ function useBySlug(box) {
 // An end without `at` is the answer to a request, and the page has not found it in the file. The file always wins:
 // each other end that it has takes the place of that answer.
 // `machines` is the answer of the source `machines`, or undefined. A kept answer of 12.99 never decides about an owner here.
-function useMoves(api, load, alive, registry, machines) {
+// `kept` is the store of the host and profile of this page. A move that an older page sent, and that has no answer yet, starts in
+// `states` (contract 12.124): the state file can be from before it, and then only this page knows of the move.
+function useMoves(api, load, alive, registry, machines, kept) {
   const states = useBySlug()
   const starts = useBySlug() // a move whose request waits for the read before it
   const closed = useBySlug() // the operator closed the report that the row has now
   const notices = useBySlug() // why a click changed nothing, until the next click, the next end of a move or `Refresh`
+  // { slug, key, text, seen }: ANOTHER_PLACE or PAGE_CLOSED. A later page shows it. `seen`: the `key` of the last move that the
+  // row had at the click, or undefined when the page did not know it.
+  const unsent = useBySlug(kept.unsent)
+  useState(() => kept.sent.forEach((move, slug) => states.set(slug, { ...move, since: undefined }))) // `since` is of the clock of that page
   const clock = useRef(0)
   const newest = useRef(new Map()) // slug -> the time of the newest event of its state. The answer to an older read does not count
   const readAt = useRef(new Map()) // slug -> when (`now`) the state file came last
@@ -2540,6 +2590,31 @@ function useMoves(api, load, alive, registry, machines) {
   const [oldBackend, setOldBackend] = useState(false) // the last answer to a request on the moves was a 404 of an older backend
   // A lost connection says nothing about the backend.
   const heard = error => { if (alive.current && (!error || refusalOf(error) !== null || isOldBackend(error))) setOldBackend(!!error && isOldBackend(error)) }
+  // Why a write must not follow the read before it, or ''. A new page shows only what it reads itself, so a write of a closed one
+  // would start a move that no row shows (contract 12.124).
+  const mustStop = () => api.sources.refusal(kept.place) || (alive.current ? '' : PAGE_CLOSED)
+
+  // What a click says in the row, or '' for nothing. `project`: the key of the row at the click.
+  function say(slug, project, text) {
+    const later = text === ANOTHER_PLACE || text === PAGE_CLOSED
+    notices.set(slug, later ? '' : text)
+    if (!later) unsent.drop(slug)
+    // The click of an older page can end after a newer page has sent a move.
+    else if (!kept.sent.has(slug)) unsent.set(slug, { slug, key: project, text, seen: states.get(slug)?.key })
+  }
+  function noticeOf({ slug, key }) {
+    const later = unsent.get(slug)
+    return notices.get(slug) || (later && isSameProject(later, { slug, key }) && !hasNewer(later) ? later.text : '')
+  }
+  // A newer state of the last move says more than the sentence of a click that sent nothing.
+  function hasNewer({ slug, seen }) {
+    const known = states.get(slug)?.key
+    return seen !== undefined && known !== undefined && known !== seen
+  }
+  // A later page can fail to read the last move, and then it cannot compare. So the sentence leaves the store here. This is an
+  // effect, because the click of an older page can store its sentence after this page has read the newer state.
+  useEffect(() => { for (const later of unsent.all()) if (hasNewer(later)) unsent.drop(later.slug) })
+  const clearNotices = () => { notices.clear(); unsent.clear() }
 
   const stamp = slug => { newest.current.set(slug, ++clock.current) }
   const forget = gone => setReleased(old => new Map([...old].filter(([slug, other]) => !gone(slug, other))))
@@ -2556,6 +2631,7 @@ function useMoves(api, load, alive, registry, machines) {
     // The older answers of the other machines do not count for this row either.
     for (const { id } of list.current || []) if (id !== otherMachine(move)) ask(id, true)
     if (live) {
+      unsent.drop(slug) // a new page finds each older end for the first time, and that is no new end
       if (provenOwner(move)) registry.name(slug, provenOwner(move))
       load()
       api.sources.changed('board:' + slug + '\n')
@@ -2602,7 +2678,11 @@ function useMoves(api, load, alive, registry, machines) {
     const before = states.get(slug), since = before?.since
     const key = fileKey(file), same = key === before?.key
     const live = before?.state === 'running'
+    // The page of the click knew no move, so the first state after it is the one to compare with.
+    const later = unsent.get(slug)
+    if (later && later.seen === undefined) later.seen = key
     if (file.state === 'running') {
+      unsent.drop(slug)
       states.set(slug, { ...file, key, since, posting: live ? before.posting : undefined })
       return
     }
@@ -2610,7 +2690,9 @@ function useMoves(api, load, alive, registry, machines) {
       if (before.state === 'done' && !before.at) states.set(slug, { ...before }) // a new object starts the next wait
       else if (live) {
         // The file is from before the request of this page. After a lost request, it alone says whether the move started.
-        const misses = before.misses === undefined ? undefined : before.misses + 1
+        // The request of an older page counts as lost when it has ended, because its answer went to that page.
+        const waits = before.misses === undefined && !before.posting?.ended
+        const misses = waits ? undefined : (before.misses || 0) + 1
         states.set(slug, misses === START_READS
           ? { ...before, misses: undefined, lost: false, state: 'failed', step: 'inspect', message: 'The move did not start.' }
           : { ...before, misses, lost: false, message: null })
@@ -2645,6 +2727,8 @@ function useMoves(api, load, alive, registry, machines) {
     starts.set(slug, { slug, from, to, state: 'running', step: 'inspect', starting: true, since: states.get(slug)?.since })
     const file = await read(slug)
     starts.set(slug, null)
+    const away = mustStop()
+    if (away) return away
     if (isAnother(slug, project)) return ANOTHER_PROJECT
     if (file === undefined) return 'Nothing was sent.' // the top of the tab says why
     if (!file) return 'The state of the last move is not known, so nothing was sent.'
@@ -2666,11 +2750,18 @@ function useMoves(api, load, alive, registry, machines) {
     const posting = {}
     setNotes(old => new Map([...old].filter(([s]) => s !== slug)))
     closed.set(slug, false)
-    states.set(slug, { slug, from, to, state: 'running', step: 'inspect', key: before?.key, run: ofRun, since: before?.since, posting, project })
+    const move = { slug, from, to, state: 'running', step: 'inspect', key: before?.key, run: ofRun, since: before?.since, posting, project }
+    states.set(slug, move)
+    kept.sent.set(slug, move)
+    unsent.drop(slug) // the click of an older page can have said it during the read
     const mine = () => alive.current && states.get(slug)?.posting === posting
     const body = { ...(to === 'local' ? { from } : { to }), dryRun: false, ...(ofRun ? { continue: true, run: ofRun } : {}) }
+    const ended = () => {
+      posting.ended = true
+      if (kept.sent.get(slug) === move) kept.sent.delete(slug)
+    }
     try {
-      const result = await api.call('POST', '/projects/' + encodeURIComponent(slug) + '/transfer', body, 5420000)
+      const result = await api.call('POST', '/projects/' + encodeURIComponent(slug) + '/transfer', body, 5420000).finally(ended)
       if (!mine()) return
       const now = states.get(slug)
       stamp(slug)
@@ -2752,19 +2843,22 @@ function useMoves(api, load, alive, registry, machines) {
   // Name another owner. The text says why nothing changed, or is '' after a change.
   // `project`: the key of the row at the click on `It runs on <M>`.
   async function nameOwner(slug, owner, project) {
-    let answer = await ask(owner)
-    // A move can end during the request. Then this answer does not count.
-    while (answer.ok && answer.asked <= (states.get(slug)?.since || 0)) answer = await ask(owner)
+    let answer
+    do {
+      answer = await ask(owner)
+      const away = mustStop()
+      if (away) return away
+      // A move can end during the request. Then this answer does not count.
+    } while (answer.ok && answer.asked <= (states.get(slug)?.since || 0))
     if (isAnother(slug, project)) return ANOTHER_PROJECT
     const owns = ownerIn(answer, slug, project)
     if (answer.unasked) return 'Nothing changed here.'
     if (owns === null) return `${owner} did not answer, so nothing changed here.`
     if (!owns) return `${owner} does not count as owner now, so nothing changed here.`
+    // The next page can have read the list before this write ended. A write that failed can have worked.
     const result = await api.call('POST', '/projects/' + encodeURIComponent(slug) + '/owner', { owner }, 620000)
-    if (!alive.current) {
-      api.sources.changed('list')
-      return ''
-    }
+      .finally(() => { if (!alive.current) api.sources.changed('list') })
+    if (!alive.current) return ''
     setNotes(old => new Map(old).set(slug, [...(result.warnings || []), ...(result.gateway ? ['Restart the gateway of this machine.'] : [])]))
     api.wanted = slug // the row of the new owner takes the place of this one, and gets the focus (contract 12.101)
     registry.name(slug, owner)
@@ -2781,11 +2875,13 @@ function useMoves(api, load, alive, registry, machines) {
     const known = !!move && move.state !== 'unknown'
     const counted = answers.filter(a => known && a.asked > (move.since || 0)).map(a => [a.machine, ownerIn(a, slug, key)]).filter(([, owns]) => owns !== null)
     return moveView({ slug, owner: owner || 'local', move, hidden: closed.get(slug), released: released.get(slug),
-      answers: new Map(counted), machines: list.current, notice: notices.get(slug) || notes.get(slug)?.length })
+      answers: new Map(counted), machines: list.current, notice: noticeOf({ slug, key }) || notes.get(slug)?.length })
   }
   // The row appears, or its tab does, or `forced`: the operator clicked `Refresh`. The rule is that of `askAll`.
   const visit = (slug, forced) => { if (forced || !(reading.current.has(slug) || isRecent(readAt.current.get(slug)))) read(slug) }
-  return { states, notes, notices, machines: list.current, answers, oldBackend, isAnother, read, visit, run, hide, askAll, nameOwner, checkOwners, moveOf, viewOf }
+  // `useLastMove` leaves a move that runs to its timer. A move of an older page is read at once, too.
+  useEffect(() => { for (const slug of kept.sent.keys()) read(slug) }, [])
+  return { states, notes, say, noticeOf, clearNotices, machines: list.current, answers, oldBackend, isAnother, read, visit, run, hide, askAll, nameOwner, checkOwners, moveOf, viewOf }
 }
 
 // Read the last move of a row when the row appears, on a return to the tab and on Refresh, and every three seconds while it is open.
@@ -2800,15 +2896,15 @@ function ProjectBody({ project, api, moves, view, content }) {
   const { slug, owner } = project
   const [open, setOpen] = useState(null) // { kind: 'move' | 'take' | 'name', machine, project }: `project` is the key of the row at the click
   // Kept above the rows: the owner of the row can change before the text is there.
-  const notice = moves.notices.get(slug), setNotice = text => moves.notices.set(slug, text)
+  const notice = moves.noticeOf(project), setNotice = (text, key = project.key) => moves.say(slug, key, text)
   const kind = view.report ? view.report.kind : ''
   const running = kind === 'running'
   const move = moves.moveOf(slug)
   // A new report takes the place of an open preview or question. Another window can have made it.
   useEffect(() => { if (kind) setOpen(null) }, [kind, move?.since])
   const start = (kind, machine) => { setNotice(''); setOpen({ kind, machine, project: project.key }) }
-  const stop = text => { setOpen(null); setNotice(text || '') }
-  const run = async (plan, key, again) => { stop(); setNotice(await moves.run(plan, key, again)) }
+  const stop = text => { setOpen(null); setNotice(text || '', open?.project) }
+  const run = async (plan, key, again) => { stop(); setNotice(await moves.run(plan, key, again), key) }
   // The report of a refusal can stay when the slug goes to another project. It belongs to the project of its request.
   const repeat = () => run(move, 'project' in move ? move.project : project.key, true)
   const shown = !open || running ? null
@@ -3055,6 +3151,7 @@ const ideaForm = (idea, kind) => ({ of: ideaOf(idea), idea: idea.slug, card: { i
 const clientForm = slug => ({ of: 'client\n' + slug, card: { id: 'edit' } })
 const NEW_IDEA_FORM = { of: 'new idea', card: { id: 'new' } }
 const NEW_CLIENT_FORM = { of: 'new client', card: { id: 'new' } }
+const NEW_PROJECT_FORM = { of: 'new project', card: { id: 'new' } }
 const draftKey = ({ of, slug, project, addedAt, owner, card }) =>
   JSON.stringify(of === undefined ? [slug, project || '', addedAt || '', owner, card.id] : [of, card.id])
 // The `key` is null while the clone is missing (contract 12.106). A text must never come into the form of another project, so the
@@ -3069,7 +3166,6 @@ function isOf(draft, project) {
 const isSameProject = (a, b) => a.slug === b.slug && (!a.key || !b.key || a.key === b.key)
 
 const ANOTHER_IDEA = 'This is another idea now, so nothing changed here.'
-const ANOTHER_PLACE = 'The window is connected to another host or profile now, so nothing changed here.'
 const asText = value => (value === undefined || typeof value === 'string' ? value : JSON.stringify(value))
 
 // The drafts: each open form with its `text`, `sending`, the `error` of its last request, and more fields of the form. A form with
@@ -3099,11 +3195,13 @@ function useDrafts(api, kept, list) {
     if (list?.answer) for (const draft of values.all()) store(draft)
   }, [list?.answer])
   const drop = form => { const draft = get(form); if (draft) values.drop(draftKey(draft)) }
-  // False while the window shows another host or profile than the one of these drafts. A request then goes to the wrong one.
+  // True while the sources and the page are those of these drafts, for what follows a request that ended. It says nothing about
+  // the host that a request goes to now: `refusal` does.
   const isHere = () => !kept || api.sources.place() === kept.place
   // Why this form must not send, or ''.
   function refusal(form) {
-    if (!isHere()) return ANOTHER_PLACE
+    const away = kept && api.sources.refusal(kept.place)
+    if (away) return away
     if (form.idea !== undefined) return api.ideaIds.get(form.idea) === form.of ? '' : ANOTHER_IDEA
     if (form.of !== undefined || !list) return ''
     const row = rowOf(form.slug)
@@ -3112,17 +3210,23 @@ function useDrafts(api, kept, list) {
   // The only place that sends a form. The result is true, false after a failure, or null when nothing was sent. A request that
   // gives false has sent nothing.
   // The operator can type during the request. So the text goes away only when it is still the one of the request.
+  // `request` gets `take(text, more)`: what the first of two requests has made is the text of the form from then on.
+  // `done` in the draft: what the first request did, while the second one was refused. The next send takes it away.
   async function send(form, ms, request) {
-    const draft = get(form), text = asText(draft?.text)
+    const draft = get(form)
+    let text = asText(draft?.text)
     if (draft?.sending || refusal(form)) return null
-    keep(form, { sending: true, error: '' })
+    keep(form, { sending: true, error: '', done: '' })
     try {
-      if (await request() === false) {
+      if (await request((next, more) => {
+        text = asText(next)
+        keep(form, { ...more, text: next })
+      }) === false) {
         keep(form, { sending: false })
         return null
       }
     } catch (err) {
-      keep(form, { sending: false, error: messageOf(err, ms) })
+      keep(form, { sending: false, error: messageOf(err, ms), done: err?.done || '' })
       return false
     }
     const now = asText(get(form)?.text)
@@ -3155,11 +3259,14 @@ function goneDrafts(drafts, project, board) {
 function GoneCard({ draft, owner, another, close }) {
   const id = 'ifp-answer-' + draft.slug + '-' + draft.card.id
   const form = FORMS.get(draft.card.id)
+  // With `made`, the form has a channel, so `nothing changed here` is not true. Without `done`, the second request went out, and
+  // only its error says how it ended (contract 12.124).
+  const taken = draft.made ? partDone(ANOTHER_PROJECT, draft.done || draft.error || '').trim() : ANOTHER_PROJECT
   return div(S.comment,
     span(S.title, draft.card.title),
     div(null, !form ? 'This card is not open any more.'
       : owner ? 'This project runs on ' + owner + '. ' + form.there
-        : another ? ANOTHER_PROJECT : 'This project is not in the registry any more.'),
+        : another ? taken : 'This project is not in the registry any more.'),
     draft.text ? h('label', { htmlFor: id }, form ? form.label : 'Your answer') : null,
     draft.text ? h('textarea', { id, style: { ...S.input, minHeight: '72px', minWidth: 0 }, readOnly: true, value: draft.text }) : null,
     div(S.row, sbtn('Close', close)))
@@ -3417,7 +3524,7 @@ function ClientRow({ client, settings, categories, api, drafts, onChanged }) {
     const done = await drafts.send(form, QUICK_MS, async () => {
       const data = await call('GET', '/clients/full', undefined, QUICK_MS)
       const why = drafts.refusal(form)
-      if (why) throw new Error(why)
+      if (why) throw new PageError(why)
       const list = (data && data.clients) || []
       const found = list.find(x => x.slug === c.slug)
       const current = found && clientValues(found)
@@ -3996,7 +4103,7 @@ function ProjectsPage({ api }) {
     key: slug => shownRows.current.get(slug)?.key,
     name: (slug, owner) => api.sources.edit('list', old => old.map(p => p.slug === slug ? { ...p, owner } : p)),
     again: () => { if (list.run) doubted.current = true; else load() }
-  }, machines.answer)
+  }, machines.answer, kept)
   // `list` and not `shownRows`: a request can ask after its page is gone, and only the source has the newest list then.
   const drafts = useDrafts(api, kept, list)
   const ideaQuestions = api.ideaQuestions = useBySlug()
@@ -4111,6 +4218,19 @@ function ProjectsPage({ api }) {
     ideaQuestions.drop(slug) // a new idea can get the slug
     loadIdeas()
   }
+  // `POST /projects` ended well. The project opens only in a page that still shows the form, and never over another project
+  // (contract 12.116 and 12.119). The operator can have opened that one meanwhile, and only `kept` knows it here.
+  api.projectAdded = (result, fresh) => {
+    const { slug } = result.project
+    if (alive.current) {
+      const gateway = result.gateway && result.gateway.command
+      setAdding(false)
+      setAdded({ slug, fresh, gateway: gateway || '', warnings: result.warnings || [] })
+      if (adding && !kept.project) showProject(slug)
+      else load()
+    } else api.sources.changed('list') // the next page reads it
+    api.sources.changed('channels') // the form can make a channel
+  }
   const [target, aim] = useState(null)
   drafts.target = target
   drafts.aim = aim
@@ -4187,7 +4307,7 @@ function ProjectsPage({ api }) {
   const panel = (key, ...kids) => h('div', { key, id: 'ifp-panel-' + key, role: 'tabpanel', 'aria-labelledby': 'ifp-tab-' + key, style: tab === key ? S.panel : { ...S.panel, display: 'none' } }, ...kids)
 
   const refreshProjects = sbtn('Refresh', () => {
-    moves.notices.clear()
+    moves.clearNotices()
     setRefreshes(n => n + 1)
     loadRest(true)
   }, loading)
@@ -4267,17 +4387,7 @@ function ProjectsPage({ api }) {
         : null,
       adding
         ? h('div', { key: 'add', style: current ? { display: 'none' } : null }, h(AddForm, {
-            api, clients: clients || [], settings,
-            onAdded: (result, fresh) => {
-              setAdding(false)
-              const gateway = result && result.gateway && result.gateway.command
-              setAdded({ slug: result.project.slug, fresh, gateway: gateway || '', warnings: (result && result.warnings) || [] })
-              // The add can take minutes, and the operator can be in another project now (contract 12.116). Only `kept` knows it here.
-              if (kept.project) load()
-              else showProject(result.project.slug)
-              api.sources.changed('channels') // the form can make a channel
-            },
-            onCancel: () => setAdding(false)
+            api, drafts, clients: clients || [], settings, onCancel: () => { drafts.close(NEW_PROJECT_FORM); setAdding(false) }
           }))
         : null,
       projects !== null && !names.length
@@ -4310,7 +4420,7 @@ function usePlace(api) {
   const connection = useHostState('connectionId'), profile = useHostState('gatewayProfile'), socket = useHostState('gateway')
   const last = useRef(api.sources.place())
   // Without an open connection the app can name no host. That is a pause, and not another host.
-  if (socket === undefined || socket === 'open' || last.current === null) last.current = JSON.stringify([connection || '', profile || ''])
+  if (socket === undefined || socket === 'open' || last.current === null) last.current = placeName(connection, profile)
   api.sources.enter(last.current)
   return last.current
 }
@@ -4351,12 +4461,16 @@ export default {
     const viaRpc = async (method, path, body, timeoutMs) => {
       const deadline = now() + (timeoutMs || 30 * 1000)
       const first = { method, path }
+      const from = appPlace()
       if (body !== undefined) first.body = body
       let answer
       try {
         answer = await host.request(RPC_CALL, first, RPC_MS)
       } catch (error) {
         if (!noSuchMethod(error)) throw error
+        // The write goes out a second time, and the window can show another host since the first time (contract 12.119).
+        const away = method !== 'GET' && from !== null && api.sources.refusal(from)
+        if (away) throw new PageError(away)
         rpc = false // an older backend, or one that is switched off: nothing ran, so the HTTP route is asked
         return viaRest(method, path, body, timeoutMs)
       }

@@ -1767,8 +1767,8 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.11.0")
-        self.assertIn('\nversion: "0.11.0"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.13.0")
+        self.assertIn('\nversion: "0.13.0"\n', (PLUGIN / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
         m = self.manifest
@@ -2209,7 +2209,7 @@ class DesktopHalf(unittest.TestCase):
         r = subprocess.run([NODE, str(tmp / "driver.mjs"), str(tmp / "plugin.mjs"), json.dumps(VERSION_ANSWERS)],
                            capture_output=True, text=True,
                            cwd=str(tmp), timeout=120)
-        self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+        self.assertEqual(r.returncode, 0, r.stderr[-9000:])  # the driver names each case that fails
         self.out = json.loads(r.stdout)
         self.sc = self.out["scenarios"]
         self.check_contract()
@@ -2268,10 +2268,11 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^\| `` (.+?) `` \|", section), self.sc["identity"])
 
     def check_page_state(self):
-        """Contract 12.116: the driver asserted each case. This says that the contract names each one, and no other."""
+        """Contract 12.116, 12.119 and 12.124: the driver asserted each case. This says that the contract names each one, and no other."""
         contract = (ROOT / "docs" / "phase2-contract.md").read_text(encoding="utf-8")
-        section = contract.split("\n### 12.116 ", 1)[1].split("\n### ", 1)[0]
-        self.assertEqual(re.findall(r"(?m)^\| `` (.+?) `` \|", section), self.sc["pageState"])
+        for number, scenario in (("12.116", "pageState"), ("12.119", "otherHost"), ("12.124", "moveShows")):
+            section = contract.split(f"\n### {number} ", 1)[1].split("\n### ", 1)[0]
+            self.assertEqual(re.findall(r"(?m)^\| `` (.+?) `` \|", section), self.sc[scenario], number)
 
     def check_version(self):
         """Contract 12.68: the notices stand between the head of the panel and the list, the line at its foot."""

@@ -251,6 +251,8 @@ step 3). What changed is then the answer.
 3. Record the answer as your own comment, `applying: …`.
 4. Apply the answer to the issue.
 5. When a `blocked` card waits because of a failed criterion, use the first two cases of step 6.
+   They hold for a card in `triage`, too, with one difference: post the comment of the repair round yourself, and
+   then use `cards.py answer` with the findings in place of `cards.py rework` (SKILL.md C1 step 1c, "Repair rounds").
    For each other answer to a `blocked` card, use `cards.py answer` with the label the worker had
    (SKILL.md C1, `needs-feedback`). Do not set `status:ready`.
 6. When the card of the issue is in **`review`**, take the first case that fits. In each case, set
@@ -259,7 +261,7 @@ step 3). What changed is then the answer.
      failed criterion and the answer to that card with `cards.py rework`. It counts the repair round.
      When no round is left, only the operator can allow one more (SKILL.md C1 step 1c).
      With that permission, use `cards.py checkpoint` from `review` or `cards.py answer` with
-     `--status status:in-review` from `blocked`.
+     `--status status:in-review` from `blocked` or `triage`.
    - **The card waits because of a failed criterion, and the answer changes the criterion:** start no
      worker yet. The check runs again on the same commit (SKILL.md C1 step 1c, *What a failed check
      leads to*).

@@ -169,6 +169,10 @@ same card again:
 Every run is a fresh process with an empty context. That is what a `checkpoint` asks for,
 and the comment thread carries what a rework needs.
 
+**For a failed criterion on a card in `triage`, post the comment of the repair round yourself, and then use
+`cards.py answer` with the findings.** `cards.py rework` cannot take this card. SKILL.md Stage C1 step 1c, "Repair
+rounds", has the steps.
+
 A card that is `done` or `archived` cannot run again. When an issue has no open card (a
 card archived by hand, or an earlier session's card that ended), archive a `done` card
 first (`hermes kanban --board <slug> archive <card>`): `cards.py launch` refuses while the
@@ -293,7 +297,13 @@ merge commit is on no remote, so remove that tree with `git worktree remove -f -
 - `.worktrees/` must be ignored by git. `worktree.py` adds it to the local exclude file when
   no rule covers it; a committed `.gitignore` line is better for every operator.
 - `kanban.review_dispatch: false` (host-wide). Without it, Hermes starts its own reviewer on
-  every card in `review`, and `review` no longer means "waiting for the PM gate".
+  every card in `review`, and `review` no longer means "waiting for the PM gate". The operator
+  sets it, with `hermes -p default config set kanban.review_dispatch false`. The PM stops and
+  tells the operator (SKILL.md Phase 0 step 1) and never writes the setting.
+- `kanban.auto_decompose: false` on the profile whose gateway runs the dispatcher. Without it,
+  Hermes takes a card out of `triage` by itself, writes a new text for it and can split it into
+  other cards. The operator sets it, with `hermes -p default config set kanban.auto_decompose false`.
+  The PM parks the card of Phase 0 step 1 (SKILL.md) and never writes the setting.
 - `kanban.max_in_progress` (host-wide) caps running cards across every board on the host.
   It is a backstop; the PM enforces `concurrency` per repository itself.
 - The Claude Code settings `worktree.baseRef`, `worktree.symlinkDirectories`,
