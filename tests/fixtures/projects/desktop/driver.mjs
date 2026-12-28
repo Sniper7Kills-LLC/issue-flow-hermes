@@ -3594,7 +3594,6 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       const h = await open(world)
       world.move = HOLD; await confirmMove(h, world)
       assert.deepEqual(sent(h), []); is([at('inspect', 'running')], [])
-      root = null; render() // the operator leaves the page
       world.move = none; await serve(h, world); assert.deepEqual(sent(h), [{ to: 'lab', dryRun: false }])
     },
     'Close while a read runs': async () => {
@@ -5165,9 +5164,11 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
 
     // The slug goes to another project between the two requests of a new channel.
     const n = await editing(); await click('Create channel "widgets"'); await refreshList(); await serve(n, 2, [NAMES], swapped)
-    n.calls.find(x => !x.done && x.options.method === 'POST').resolve({ channel: { id: B } }); await settle(); await serve(n, 2, [], swapped)
+    n.calls.find(x => !x.done && x.options.method === 'POST').resolve({ channel: { id: B, name: 'widgets' }, created: { category: false, channel: true } }); await settle(); await serve(n, 2, [], swapped)
     assert.deepEqual(writes(n), [['POST', NAMES, { name: 'widgets', client: 'acme' }]])
-    assert.deepEqual(alones('Channel of widgets'), [`Channel of widgets ${ANOTHER} Close`])
+    // The form has the new channel as its choice, and the card says that it exists (12.124).
+    assert.deepEqual(alones('Channel of widgets'), ['Channel of widgets This is another project now. The channel widgets was created, and it is not linked yet. Channel id Close'])
+    assert.equal(val('ifp-answer-widgets-channel'), B)
 
     // An answer and a comment belong to one project in the same way.
     const a = await answering('Text A'); await swap(a)
@@ -5455,7 +5456,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       const h = await open(); await openProject('widgets'); await click('Edit channel'); await serve(h)
       await click('Create channel "widgets"'); const [call] = posts(h, NAMES); leave()
       time += 31000; await back(h, [], alone([{ ...local(1), key: 'another' }, remote]))
-      await end(call, { channel: { id: '700000000000000007' } }); await serve(h, 1, [], alone([{ ...local(1), key: 'another' }, remote]))
+      await end(call, { channel: { id: '700000000000000007' }, created: { category: false, channel: true } }); await serve(h, 1, [], alone([{ ...local(1), key: 'another' }, remote]))
       assert.deepEqual(h.calls.filter(c => c.options.method === 'PATCH'), [])
     }
 
@@ -5717,15 +5718,16 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     }
     cases['the window shows another host between two requests of one form'] = async () => {
       const { connectionId } = sdk.host.state, SAYS = 'The window is connected to another host or profile now, so nothing changed here.'
+      const MADE = 'The window is connected to another host or profile now. The channel widgets was created, and it is not linked yet.' // 12.124
       const h = await open(); await openProject('widgets'); await click('Edit channel'); await serve(h); await click('Create channel "widgets"')
       const [made] = posts(h, NAMES); await click('Back to projects'); await click('Clients'); await click('Edit', 0); await type('ifp-c-name-acme', 'Acme Inc')
       const from = h.calls.length; await click('Save client'); const [read] = h.calls.slice(from)
       connectionId.set('server'); render(); await settle()
-      await end(made, { channel: { id: '700000000000000007' } }); await end(read, { clients: CLIENTS }); await serve(h)
+      await end(made, { channel: { id: '700000000000000007', name: 'widgets' }, created: { category: false, channel: true } }); await end(read, { clients: CLIENTS }); await serve(h)
       assert.deepEqual(h.calls.filter(c => c.options.method === 'PATCH'), [], 'the other host gets no write')
       connectionId.set('local'); render(); await settle(); await serve(h)
       assert.equal(val('ifp-c-name-acme'), 'Acme Inc'); assert.deepEqual(alerts(), [SAYS])
-      await click('Projects'); await openProject('widgets'); assert.deepEqual(alerts(), [SAYS])
+      await click('Projects'); await openProject('widgets'); assert.deepEqual(alerts(), [MADE])
     }
 
     // 9. An add that ends.
@@ -5747,6 +5749,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const { connectionId, gatewayProfile, gateway } = sdk.host.state
     const PLACE = 'The window is connected to another host or profile now, so nothing changed here.'
     const PLACES = [[connectionId, 'server', 'local'], [gatewayProfile, 'boss', 'default']]
+    const CLOSED = 'The page was closed before the move started, so nothing changed here.' // 12.124
+    const CLIENT_MADE = 'The window is connected to another host or profile now. The client new was created, and the project was not.'
+    const CHANNEL_MADE = 'The window is connected to another host or profile now. The channel widgets was created, and it is not linked yet.'
     const writes = h => h.calls.filter(c => c.options.method !== 'GET').map(c => [c.options.method, c.path, c.options.body])
     const PREVIEW = { slug: 'gadgets', from: 'lab', to: 'local', dryRun: true, pushed: [], warnings: [], left: { dirty: [], detached: [], cards: [] } }
     const FAILED = { slug: 'gadgets', from: 'lab', to: 'local', state: 'failed', step: 'push', run: 'r1', startedAt: said(), at: said(), message: 'No space.', result: null }
@@ -5772,14 +5777,15 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       return { h, call, sent, value: answerOf(read, 1, other) }
     }
     // What the row says after the return. The write has not started, so no move runs and no preview is open.
-    const returned = (kind, note = kind) => {
+    const returned = (kind, note = kind, says = PLACE) => {
       const { slug, offers } = READ_FIRST[kind]
-      assert.equal(isOpen(), slug, note); assert.deepEqual(notices().filter(text => text === PLACE), [PLACE], note)
+      assert.equal(isOpen(), slug, note); assert.deepEqual(notices().filter(text => [PLACE, CLOSED].includes(text)), [says], note)
       assert.deepEqual([hasButton(offers), hasButton('Confirm'), pageText().includes('What will happen'), pageText().includes('Check both machines: running')], [true, false, false, false], note)
     }
     const others = {}
-    for (const [kind, name] of [['confirm', '`Confirm` of a move'], ['continue', '`Continue` of a move'], ['owner', '`Confirm` of `It runs on <M>`']]) {
-      const { other, sent: write, offers } = READ_FIRST[kind]
+    const KINDS = [['confirm', '`Confirm` of a move'], ['continue', '`Continue` of a move'], ['owner', '`Confirm` of `It runs on <M>`']]
+    for (const [kind, name] of KINDS) {
+      const { other, offers } = READ_FIRST[kind]
       others['the window shows another host or profile during the read of ' + name] = async () => {
         for (const [atom, there, here] of PLACES) {
           for (const works of [true, false]) {
@@ -5802,7 +5808,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
           atom.set(here); await back(h, [], other); returned(kind, there)
         }
         const { h, call, sent, value } = await clicked(kind)
-        leave(); await end(call, value); assert.deepEqual(writes(h).slice(sent), [write], 'the same host gets the write')
+        leave(); await end(call, value); assert.equal(writes(h).length, sent, 'the same host gets no write either')
+        await back(h, [], other); returned(kind, 'the same host', CLOSED)
       }
     }
     others['the sentence of a move that was not sent goes away with `Refresh`, and belongs to one project'] = async () => {
@@ -5834,8 +5841,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     others['the page and the settings are closed, and the host changes between the two requests of a new channel'] = async () => {
       const h = await open(); await openProject('widgets'); await click('Edit channel'); await serve(h); await click('Create channel "widgets"')
       const [made] = posts(h, NAMES); leave(); connectionId.set('server')
-      await end(made, { channel: { id: '700000000000000007' } }); assert.deepEqual(writes(h).map(c => c[0]), ['POST'])
-      connectionId.set('local'); await back(h); assert.equal(isOpen(), 'widgets'); assert.deepEqual(alerts(), [PLACE])
+      await end(made, { channel: { id: '700000000000000007', name: 'widgets' }, created: { category: false, channel: true } }); assert.deepEqual(writes(h).map(c => c[0]), ['POST'])
+      connectionId.set('local'); await back(h); assert.equal(isOpen(), 'widgets'); assert.deepEqual(alerts(), [CHANNEL_MADE])
     }
     others['the connection is lost between the two requests of `Save client`'] = async () => {
       // The app names no host. That is a pause, and not another host (12.99).
@@ -5922,14 +5929,264 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
         await end(posts(h, '/clients')[0], { client: { slug: 'new' } }); await serve(h)
         assert.deepEqual(writes(h), [['POST', '/clients', { slug: 'new' }]])
         connectionId.set('local'); if (closed) await back(h); else { render(); await settle(); await serve(h) }
-        await click('Add project'); assert.deepEqual([val('ifp-new-client'), val('ifp-slug'), alerts()], ['new', 'fresh', [PLACE]])
+        await click('Add project'); assert.deepEqual([val('ifp-client'), has('ifp-new-client'), val('ifp-slug'), alerts()], ['new', false, 'fresh', [CLIENT_MADE]])
       }
     }
 
-    for (const [section, scenario, all] of [['12.116', 'pageState', cases], ['12.119', 'otherHost', others]]) {
+    // ---- contract 12.124: a move that starts always shows, and a refused form says what was done. The contract names each case ----
+    const starts = {}
+    const go = async (atom, value) => { atom.set(value); render(); await settle() }
+    for (const [kind, name] of KINDS) {
+      const { other, read, offers } = READ_FIRST[kind]
+      starts['the window shows another host or profile and then the first one again, during the read of ' + name] = async () => {
+        for (const [atom, there, here] of PLACES) {
+          for (const works of [true, false]) {
+            const { h, call, sent, value } = await clicked(kind), note = there + ', ' + works
+            await go(atom, there); await serve(h, 1, [read], other)
+            await go(atom, here); await serve(h, 1, [read], other); assert.ok(!call.done, note)
+            await end(call, works ? value : LOST); await serve(h, 1, [], other)
+            assert.equal(writes(h).length, sent, note); returned(kind, note, CLOSED)
+            await click(offers); assert.ok(!pageText().includes(CLOSED), note + ': until the next click')
+          }
+        }
+      }
+      starts['the page is closed and opened again during the read of ' + name] = async () => {
+        const { h, call, sent, value } = await clicked(kind)
+        leave(); await back(h, [read], other); assert.ok(!call.done && !pageText().includes(CLOSED))
+        await end(call, value); await serve(h, 1, [], other)
+        assert.equal(writes(h).length, sent); returned(kind, kind, CLOSED)
+        await click('Refresh'); await serve(h, 1, [], other); assert.ok(!pageText().includes(CLOSED), 'until `Refresh`')
+      }
+    }
+
+    // A move that went out, and then the page is closed. The state file can still be from before the move.
+    const MOVE = MOVES[1], moving = state => ({ [MOVE]: { ...FAILED, run: 'r2', message: null, ...state } })
+    const RUNS = moving({ state: 'running', step: 'take', at: null }), DONE = { ...moving({ state: 'done', step: 'release', result: { warnings: [], gateway: {} } }), ...alone([local(1), { ...remote, owner: 'local' }]) }
+    const poll = async (h, other) => { assert.equal(h.polls.size, 1); const [fn] = h.polls; h.polls.delete(fn); fn(); await settle(); await serve(h, 1, [], other) }
+    const step = name => pageText().includes(name + ': running')
+    const sentMove = async kind => {
+      const { h, call, value } = await clicked(kind); await end(call, value)
+      const post = posts(h, MOVE).at(-1); assert.ok(!post.done && !post.options.body.dryRun)
+      return { h, post, count: writes(h).length }
+    }
+    for (const [kind, name] of KINDS.slice(0, 2)) {
+      const { other, offers } = READ_FIRST[kind]
+      starts['the page is closed after ' + name + ' sent its request'] = async () => {
+        const { h, post, count } = await sentMove(kind); leave()
+        const from = reads(h, MOVE).length; await back(h, [], other)
+        assert.ok(reads(h, MOVE).length > from, 'the next page reads the state at once')
+        for (let i = 0; i < 5; i++) { assert.deepEqual([step('Check both machines'), hasButton(offers)], [true, false], 'an old state of the file, read ' + i); await poll(h, other) }
+        await poll(h, RUNS); assert.ok(step('Set up on the new machine'))
+        await end(post, {}); await poll(h, DONE); assert.ok(pageText().includes('gadgets runs on this machine now.'))
+        assert.equal(writes(h).length, count)
+      }
+    }
+    starts['the page is closed after a move sent its request, and the move does not start'] = async () => {
+      const { h, post } = await sentMove('confirm'); leave(); await back(h); await end(post, LOST)
+      for (let i = 0; i < 3; i++) { assert.ok(step('Check both machines')); await poll(h) }
+      assert.ok(pageText().includes('The move did not start.') && hasButton('Continue')); assert.equal(h.polls.size, 0)
+      // The next page knows only the file.
+      leave(); await back(h); assert.ok(hasButton('Bring to this machine') && !step('Check both machines'))
+    }
+    starts['the page is closed after `Confirm` of `It runs on <M>` sent its request'] = async () => {
+      for (const works of [true, false]) {
+        const { h, call, value } = await clicked('owner'); await end(call, value); leave(); await back(h, [], BOTH)
+        const lists = reads(h, LIST).length, named = { ...BOTH, ...alone([{ ...local(1), owner: 'lab' }]) }
+        await end(posts(h, '/projects/widgets/owner')[0], works ? { warnings: [] } : LOST); await serve(h, 1, [], named)
+        assert.equal(reads(h, LIST).length, lists + 1); assert.ok(pageText().includes('Runs on lab'))
+      }
+    }
+    starts['the read of a closed page ends after the next page sent the move'] = async () => {
+      const { h, call, value } = await clicked('continue'); leave(); await back(h, [], { ...READ_FIRST.continue.other })
+      // `back` answers each read, so the first page has said its sentence. The click takes it away.
+      assert.ok(call.done); returned('continue', 'before', CLOSED)
+      const again = await clicked('continue'); leave(); await back(again.h, [MOVE], READ_FIRST.continue.other)
+      const [, second] = again.h.calls.filter(c => !c.done && c.path === MOVE); await end(second, value)
+      await click('Continue'); const third = again.h.calls.filter(c => !c.done && c.path === MOVE).at(-1)
+      await end(third, value); assert.equal(writes(again.h).length, again.sent + 1)
+      await end(again.call, value); assert.equal(writes(again.h).length, again.sent + 1, 'one move')
+      assert.ok(step('Check both machines') && !pageText().includes(CLOSED))
+    }
+
+    // The two forms whose first request is a write.
+    const ADDED = ['POST', '/projects', { client: 'new', slug: 'fresh', path: '/src/fresh' }]
+    const newClient = async () => { const h = await open(); await typeAdd(); await type('ifp-client', '__new__'); await type('ifp-new-client', 'new'); await type('ifp-new-name', 'New one'); await click('Add project'); return h }
+    starts['a second click on `Add project` after the client was created'] = async () => {
+      for (const why of ['host', 'closed', 'error']) {
+        const h = await newClient(), first = ['POST', '/clients', { slug: 'new', name: 'New one' }]
+        if (why === 'closed') leave()
+        if (why !== 'error') { connectionId.set('server'); if (why === 'host') { render(); await settle() } }
+        await end(posts(h, '/clients')[0], { client: { slug: 'new' } })
+        if (why === 'error') { await end(posts(h, '/projects')[0], LOST); await serve(h) } else {
+          await serve(h); connectionId.set('local')
+          if (why === 'closed') await back(h); else { render(); await settle(); await serve(h) }
+          await click('Add project')
+        }
+        assert.deepEqual(alerts(), [why === 'error' ? 'It took too long.' : CLIENT_MADE], why)
+        assert.deepEqual([val('ifp-client'), has('ifp-new-client'), options('ifp-client').filter(o => o.value === 'new').length], ['new', false, 1], why)
+        await click('Add project'); assert.deepEqual(writes(h), [first, ...(why === 'error' ? [ADDED] : []), ADDED], why)
+        await end(posts(h, '/projects').at(-1), { project: w('fresh', 'new'), warnings: [] }); await serve(h, 1, [], withFresh)
+        if (isOpen()) await click('Back to projects')
+        await click('Add project'); assert.deepEqual([addForm(), alerts()], [NO_ADD, []], why + ': the form is empty after it')
+      }
+    }
+    // `created`: what the server says about the channel. An older server can leave it out.
+    const channelAgain = async (created, says) => {
+      const ID = '700000000000000007', LINK = ['PATCH', '/projects/widgets', { discordChannel: ID }]
+      const make = ['POST', NAMES, { name: 'widgets', client: 'acme' }]
+      for (const label of ['Use this channel', 'Create channel "widgets"']) {
+        for (const why of ['host', 'closed', 'error']) {
+          const note = label + ', ' + why, h = await open(); await openProject('widgets'); await click('Edit channel'); await serve(h); await click('Create channel "widgets"')
+          const [made] = posts(h, NAMES)
+          if (why === 'closed') leave()
+          if (why !== 'error') { connectionId.set('server'); if (why === 'host') { render(); await settle() } }
+          await end(made, { channel: { id: ID, name: 'widgets', category: null }, ...(created ? { created } : {}) })
+          if (why === 'error') { await end(posts(h, '/projects/widgets')[0], LOST); await serve(h) } else {
+            await serve(h); connectionId.set('local')
+            if (why === 'closed') await back(h); else { render(); await settle(); await serve(h) }
+          }
+          assert.deepEqual(alerts(), [why === 'error' ? 'It took too long.' : says], note)
+          assert.deepEqual([val('ifp-channel-key-widgets'), options('ifp-channel-key-widgets').at(-1)], [ID, { value: ID, label: '#widgets', disabled: false }], note)
+          await click(label); assert.deepEqual(writes(h), [make, ...(why === 'error' ? [LINK] : []), LINK], note)
+          await end(posts(h, '/projects/widgets').at(-1), { project: local(1) }); await serve(h)
+          assert.ok(!has('ifp-channel-key-widgets'), note + ': the form is closed after it')
+        }
+      }
+    }
+    starts['a second click in the form of a channel after the channel was created'] = async () => {
+      await channelAgain({ category: false, channel: true }, CHANNEL_MADE)
+      await channelAgain(null, CHANNEL_MADE)
+    }
+    starts['a second click in the form of a channel after the server found an older channel'] = async () => {
+      const FOUND = 'The window is connected to another host or profile now. The channel widgets was there already, and this form linked nothing.'
+      // The category is another question: the server can make it for a client and still find the channel.
+      for (const category of [false, true]) await channelAgain({ category, channel: false }, FOUND)
+    }
+    // What the page says after the first request, by the answer of the server.
+    const NEW_HOST = 'The window is connected to another host or profile now. ', NEW_PROJECT = 'This is another project now. '
+    const doneWith = name => [[{ category: false, channel: true }, `The channel ${name} was created, and it is not linked yet.`],
+      [{ category: false, channel: false }, `The channel ${name} was there already, and this form linked nothing.`]]
+    const channelOf = (name, created) => ({ channel: { id: '700000000000000007', name, category: null }, created })
+    const makeChannel = async () => { const h = await open(); await openProject('widgets'); await click('Edit channel'); await serve(h); await click('Create channel "widgets"'); return h }
+    starts['a client `aborted` or a channel `build-aborted` in the sentence of a refused form'] = async () => {
+      for (const [atom, there, here] of PLACES) {
+        const h = await open(); await typeAdd(); await type('ifp-client', '__new__'); await type('ifp-new-client', 'aborted'); await click('Add project')
+        await go(atom, there); await end(posts(h, '/clients')[0], { client: { slug: 'aborted' } }); await serve(h)
+        await go(atom, here); await serve(h); await click('Add project')
+        assert.deepEqual(alerts(), [NEW_HOST + 'The client aborted was created, and the project was not.'], there)
+        for (const [created, done] of doneWith('build-aborted')) {
+          const c = await makeChannel(); await go(atom, there); await end(posts(c, NAMES)[0], channelOf('build-aborted', created)); await serve(c)
+          await go(atom, here); await serve(c); assert.deepEqual(alerts(), [NEW_HOST + done], there)
+        }
+      }
+      // The filter stays for an error of the network.
+      const h = await makeChannel(); await end(posts(h, NAMES)[0], new Error('The operation was aborted'))
+      assert.deepEqual(alerts(), ['No answer within 620 seconds. The request may still be running on the host: reload the page in a while.'])
+    }
+    starts['another project gets the slug before the second request of a new channel'] = async () => {
+      const swapped = alone([{ ...local(1), key: 'another' }, remote]), ID = '700000000000000007', LINK = ['PATCH', '/projects/widgets', { discordChannel: ID }]
+      const outside = () => findAll('div', n => n.kids.length > 1 && textOf(n.kids[0]) === 'Channel of widgets').map(n => flat(textOf(n)))
+      const swap = async h => { await click('Back to projects'); await click('Refresh'); await serve(h, 1, [], swapped) }
+      for (const name of ['widgets', 'build-aborted']) {
+        for (const [created, done] of doneWith(name)) {
+          for (const when of ['during the first request', 'after the host was refused', 'after the second request failed']) {
+            const h = await makeChannel(), [made] = posts(h, NAMES), note = [name, created.channel, when].join(', ')
+            if (when === 'during the first request') await swap(h)
+            if (when === 'after the host was refused') await go(connectionId, 'server')
+            await end(made, channelOf(name, created))
+            if (when === 'after the host was refused') { await serve(h); await go(connectionId, 'local'); await serve(h); assert.deepEqual(alerts(), [NEW_HOST + done], note) }
+            if (when === 'after the second request failed') { await end(posts(h, '/projects/widgets')[0], LOST); await serve(h) }
+            if (when !== 'during the first request') await swap(h)
+            const says = NEW_PROJECT + (when === 'after the second request failed' ? 'It took too long.' : done)
+            assert.deepEqual(outside(), [`Channel of widgets ${says} Channel id Close`], note)
+            assert.equal(val('ifp-answer-widgets-channel'), ID, note)
+            assert.deepEqual(writes(h).slice(1), when === 'after the second request failed' ? [LINK] : [], note)
+          }
+        }
+      }
+    }
+    // The backend loses its RPC methods between the two requests, so the page would send the second one again over HTTP (12.119).
+    starts['the host changes before the second request of a form goes out again over HTTP'] = async () => {
+      const log = globalThis.__host, body = value => ({ done: true, status: 200, body: value })
+      const answer = async () => {
+        for (let round = 0; round < 20; round++) {
+          const reads = log.requests.filter(r => !r.done && r.params.method === 'GET'); if (!reads.length) return
+          reads.forEach(r => r.resolve(body(answerOf(r.params.path, 1, {})))); await settle()
+        }
+        throw new Error('the page asks without an end')
+      }
+      const sent = () => log.requests.filter(r => !r.done && r.params.method !== 'GET')
+      const forms = [['/projects', { client: { slug: 'new' } }, 'The client new was created, and the project was not.',
+        async () => { await typeAdd(); await type('ifp-client', '__new__'); await type('ifp-new-client', 'new'); await click('Add project') }],
+      ...doneWith('widgets').map(([created, done]) => ['/projects/widgets', channelOf('widgets', created), done,
+        async () => { await openProject('widgets'); await click('Edit channel'); await answer(); await click('Create channel "widgets"') }])]
+      for (const [path, first, done, start] of forms) {
+        log.rpc = true; log.requests = []
+        try {
+          startTab = 'projects'; const h = makeCtx(); mountRoot(h); await answer(); await start()
+          sent()[0].resolve(body(first)); await settle()
+          const [second] = sent(); assert.equal(second.params.path, path)
+          connectionId.set('server'); second.reject(Object.assign(new Error('unknown method'), { code: -32601 })); await settle(); await answer(); await go(connectionId, 'local')
+          await answer(); if (path === '/projects') await click('Add project')
+          assert.deepEqual([alerts(), h.calls.length], [[NEW_HOST + done], 0])
+        } finally { log.rpc = false; log.requests = []; connectionId.set('local') }
+      }
+    }
+
+    starts['a newer report of a move takes the kept sentence away'] = async () => {
+      const reports = { done: [DONE, 'gadgets runs on this machine now.'], running: [RUNS, 'Set up on the new machine: running'],
+        failed: [moving({ message: 'Another reason.' }), 'Another reason.'] }
+      for (const kind of ['confirm', 'continue']) {
+        for (const [state, [after, text]] of Object.entries(reports)) {
+          for (const says of [PLACE, CLOSED]) {
+            const { other } = READ_FIRST[kind], note = [kind, state, says].join(', ')
+            // The sentence comes first, and then another window moves the project.
+            const { h, call, value } = await clicked(kind); leave()
+            if (says === PLACE) connectionId.set('server')
+            await end(call, value); connectionId.set('local')
+            await back(h, [], other); returned(kind, note, says)
+            leave(); await back(h, [], after)
+            assert.deepEqual([pageText().includes(text), pageText().includes(says)], [true, false], note)
+          }
+          // The report comes first, and then the read of the closed page ends.
+          const { h, call, value } = await clicked(kind); leave(); await back(h, [MOVE], after)
+          await end(h.calls.filter(c => !c.done && c.path === MOVE).at(-1), after[MOVE]); await serve(h, 1, [MOVE], after)
+          await end(call, value)
+          assert.deepEqual([pageText().includes(text), pageText().includes(CLOSED)], [true, false], kind + ', ' + state + ', the report first')
+        }
+      }
+      // The page of the click did not know the last move. The first state after it is an older one.
+      const h = await open([MOVE]); await fail(h, MOVE, LOST); await openProject('gadgets'); await READ_FIRST.confirm.start(h)
+      const call = pending(h, MOVE); leave(); await end(call, LOST)
+      const older = READ_FIRST.continue.other; await back(h, [], older); returned('continue', 'an older report', CLOSED)
+      leave(); await back(h, [], RUNS); assert.ok(!pageText().includes(CLOSED))
+    }
+    starts['the kept sentence does not come back when a later page cannot read the last move'] = async () => {
+      // A page that is opened again, and its read of the last move fails.
+      const blind = async (h, other) => { leave(); await back(h, [MOVE], other); await fail(h, MOVE, LOST); assert.ok(pageText().includes('The state of the last move is not known.')) }
+      for (const kind of ['confirm', 'continue']) {
+        const { other } = READ_FIRST[kind]
+        for (const [state, after] of Object.entries({ done: DONE, running: RUNS, failed: moving({ message: 'Another reason.' }) })) {
+          for (const says of [PLACE, CLOSED]) {
+            const { h, call, value } = await clicked(kind), note = [kind, state, says].join(', '); leave()
+            if (says === PLACE) connectionId.set('server')
+            await end(call, value); connectionId.set('local')
+            await blind(h, other); assert.ok(pageText().includes(says), note + ': no newer report yet')
+            leave(); await back(h, [], after); assert.ok(!pageText().includes(says), note)
+            await blind(h, after); assert.ok(!pageText().includes(says), note + ': after the report')
+          }
+          // The report comes first, and then the read of the closed page ends.
+          const { h, call, value } = await clicked(kind), note = [kind, state, 'the report first'].join(', '); leave(); await back(h, [MOVE], after)
+          await end(h.calls.filter(c => !c.done && c.path === MOVE).at(-1), after[MOVE]); await serve(h, 1, [MOVE], after)
+          await end(call, value); await blind(h, after); assert.ok(!pageText().includes(CLOSED), note)
+        }
+      }
+    }
+
+    for (const [section, scenario, all] of [['12.116', 'pageState', cases], ['12.119', 'otherHost', others], ['12.124', 'moveShows', starts]]) {
       const failures = []
       for (const [name, run] of Object.entries(all)) {
-        try { await run() } catch (error) { failures.push(name + ': ' + String(error.message).slice(0, 300) + (/driver\.mjs:5\d+:\d+/.exec(error.stack) || [''])[0]) }
+        try { await run() } catch (error) { failures.push(name + ': ' + String(error.message).slice(0, 300) + (/driver\.mjs:[56]\d+:\d+/.exec(error.stack) || [''])[0]) }
         connectionId.set('local'); gatewayProfile.set('default'); gateway.set('open')
       }
       assert.ok(!failures.length, failures.length + ' cases of ' + section + ' fail\n' + failures.join('\n'))
