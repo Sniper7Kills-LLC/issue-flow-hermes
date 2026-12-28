@@ -5,7 +5,8 @@
 #               project-inherit, project-review, repo-mirror  + SOUL.md + the planning guard
 #               (hooks/planning-guard.py and its engine hooks/readonly-guard.py, contract 12.6)
 #               + plugins/issue-flow-channels/ for the Discord channels, which stays off (contract 12.85)
-#   if-worker   skill issue-flow-worker    + SOUL.md
+#               + the tracker-read guard (hooks/tracker-read-guard.py, contract 12.104)
+#   if-worker   skill issue-flow-worker    + SOUL.md + the tracker-read guard
 #   if-checker  skill issue-flow-checker   + SOUL.md + the read-only guard (hooks/readonly-guard.py)
 #   if-verifier skill issue-flow-verifier  + SOUL.md + the read-only guard
 #   if-auditor  skill issue-flow-auditor   + SOUL.md + the read-only guard
@@ -117,6 +118,8 @@ SHARED_REFS=(forge.md ste.md external-apis.md finding-policy.md)
 GUARD_NAME=readonly-guard.py
 GUARD_MATCHER='terminal|write_file|patch|execute_code|skill_manage'
 PM_ROLE=if-pm                     # the lead of a planning room: gets the planning guard
+READ_GUARD_NAME=tracker-read-guard.py   # refuses a direct read of tracker text (contract 12.104)
+READ_ROLES=(if-pm if-worker)      # they get it. if-pm has two guards, so the key of this one is <profile>+read
 PLANNING_GUARD_NAME=planning-guard.py
 PLANNING_MATCHER='terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob'
 INTERVIEW_ROLE=if-interviewer     # the interview before a planning room: gets the planning guard in interview mode
@@ -216,7 +219,11 @@ skills_for() { # profile -> its skill names, space separated
 }
 card_role() { local r; for r in "${CARD_ROLES[@]}"; do [ "$r" = "$1" ] && return 0; done; return 1; }
 guarded() { local r; for r in "${GUARDED_ROLES[@]}"; do [ "$r" = "$1" ] && return 0; done; return 1; }
-has_guard() { guarded "$1" || [ "$1" = "$PM_ROLE" ] || [ "$1" = "$INTERVIEW_ROLE" ]; }   # one of the three guards
+reads_tracker() { local r; for r in "${READ_ROLES[@]}"; do [ "$r" = "$1" ] && return 0; done; return 1; }
+guards_of() { # profile -> the key of each of its guards: <profile> for one of the first three, <profile>+read
+  if guarded "$1" || [ "$1" = "$PM_ROLE" ] || [ "$1" = "$INTERVIEW_ROLE" ]; then echo "$1"; fi
+  if reads_tracker "$1"; then echo "$1+read"; fi
+}
 is_role() { local r; for r in "${ROLES[@]}"; do [ "$r" = "$1" ] && return 0; done; return 1; }
 description_for() {
   case "$1" in
@@ -236,7 +243,7 @@ description_for() {
     if-challenger) echo "issue-flow challenger: argues against what a planning room is about to record, the operator's answers included; read-only." ;;
   esac
 }
-profile_dir() { echo "$HERMES_ROOT/profiles/$1"; }
+profile_dir() { echo "$HERMES_ROOT/profiles/${1%+read}"; }   # profile, or the key of a guard
 
 # ---- source files must exist -------------------------------------------------------------
 check_sources() {
@@ -251,10 +258,12 @@ check_sources() {
     [ -f "$REPO/references/$f" ] || die "missing $REPO/references/$f"
   done
   [ -f "$REPO/skills/issue-flow-pm/scripts/gitea-ci-watch.sh" ] || die "missing gitea-ci-watch.sh"
+  [ -f "$REPO/skills/issue-flow-pm/scripts/trusted_text.py" ] || die "missing trusted_text.py"
   # project-inherit runs this one from the project-planner skill beside it (contract 12.37).
   [ -f "$REPO/skills/project-planner/scripts/plan-state.py" ] || die "missing plan-state.py"
   [ -f "$REPO/hooks/$GUARD_NAME" ] || die "missing $REPO/hooks/$GUARD_NAME"
   [ -f "$REPO/hooks/$PLANNING_GUARD_NAME" ] || die "missing $REPO/hooks/$PLANNING_GUARD_NAME"
+  [ -f "$REPO/hooks/$READ_GUARD_NAME" ] || die "missing $REPO/hooks/$READ_GUARD_NAME"
   for f in plugin.yaml __init__.py; do
     [ -f "$REPO/plugins/$CHANNELS_NAME/$f" ] || die "missing $REPO/plugins/$CHANNELS_NAME/$f"
   done
@@ -700,7 +709,7 @@ build_all() {
   build_plugin "$OVERSIGHT_NAME"
   build_plugin "$CHANNELS_NAME"
   mkdir -p "$BUILD/source/hooks" "$BUILD/source/scripts"
-  cp "$REPO/hooks/$GUARD_NAME" "$REPO/hooks/$PLANNING_GUARD_NAME" "$BUILD/source/hooks/"
+  cp "$REPO/hooks/$GUARD_NAME" "$REPO/hooks/$PLANNING_GUARD_NAME" "$REPO/hooks/$READ_GUARD_NAME" "$BUILD/source/hooks/"
   cp "$REPO/scripts/projects.py" "$REPO/scripts/room_client.py" "$BUILD/source/scripts/"
   SRC="$BUILD/source"
 }
@@ -738,13 +747,16 @@ PY
     mkdir -p "$dest/scripts"
     cp "$REPO/skills/issue-flow-pm/scripts/gitea-ci-watch.sh" "$dest/scripts/gitea-ci-watch.sh"
     chmod +x "$dest/scripts/gitea-ci-watch.sh"
+    # The one way to read tracker text (contract 12.103).
+    cp "$REPO/skills/issue-flow-pm/scripts/trusted_text.py" "$dest/scripts/trusted_text.py"
   fi
 }
 
 # ---- per-profile steps; each sets a status word used by the summary ---------------------
 declare -A S_SKILL S_SKILLS S_SOUL S_GUARD S_TOOLS S_MODEL
 declare -A SOULS OLD_SOULS UNFINISHED_SOULS   # checksum of SOUL.md by profile: for applied.json, and from it
-declare -A GUARDS OLD_GUARDS UNFINISHED_GUARDS  # the same for the guard entry in config.yaml (contract 12.71)
+# The guard entries in config.yaml (contract 12.71), each by its key of guards_of. The key stands in applied.json, too.
+declare -A GUARDS OLD_GUARDS UNFINISHED_GUARDS
 declare -A GUARD_STATE NEW_GUARDS             # plan_guard: what to do with the entry, and its checksum in this version
 declare -A GUARD_LIST GUARD_TIMING            # plan_guard: the list with an edited entry; 1 for a new timeout or fail_closed
 declare -A OLD_SKILLS                         # names of the skills by profile, from applied.json
@@ -912,24 +924,32 @@ install_soul() { # profile, 1 when this run created it
 
 guard_command() { python3 -c 'import shlex,sys; print("python3 " + shlex.quote(sys.argv[1]))' "$1"; }
 
-guard_label() { # profile
-  case "$1" in "$PM_ROLE") echo "planning guard" ;; "$INTERVIEW_ROLE") echo "interview guard" ;; *) echo guard ;; esac
+guard_label() { # key of the guard
+  case "$1" in *+read) echo "tracker-read guard" ;; "$PM_ROLE") echo "planning guard" ;; "$INTERVIEW_ROLE") echo "interview guard" ;; *) echo guard ;; esac
 }
-guard_name() { if guarded "$1"; then echo "$GUARD_NAME"; else echo "$PLANNING_GUARD_NAME"; fi; } # profile
+guard_name() { # key of the guard
+  case "$1" in *+read) echo "$READ_GUARD_NAME"; return ;; esac
+  if guarded "$1"; then echo "$GUARD_NAME"; else echo "$PLANNING_GUARD_NAME"; fi
+}
+guard_matcher() { # key of the guard
+  case "$1" in *+read) echo terminal; return ;; esac
+  if guarded "$1"; then echo "$GUARD_MATCHER"; else echo "$PLANNING_MATCHER"; fi
+}
+# A fault of the tracker-read guard must not stop a run, so its entry lets the call pass.
+guard_closed() { case "$1" in *+read) echo false ;; *) echo true ;; esac; } # key of the guard
 
-guard_call() { # profile -> the command of its guard entry
+guard_call() { # key of the guard -> the command of its guard entry
   local flag=""
   if [ "$1" = "$INTERVIEW_ROLE" ]; then flag=" $INTERVIEW_FLAG"; fi
   echo "$(guard_command "$(profile_dir "$1")/hooks/$(guard_name "$1")")$flag"
 }
 
-guard_entry() { # profile -> its entry of hooks.pre_tool_call in this version, as JSON
-  local matcher="$PLANNING_MATCHER"
-  if guarded "$1"; then matcher="$GUARD_MATCHER"; fi
+guard_entry() { # key of the guard -> its entry of hooks.pre_tool_call in this version, as JSON
   python3 -c '
 import json, sys
-print(json.dumps({"matcher": sys.argv[1], "command": sys.argv[2], "timeout": 10, "fail_closed": True}))
-' "$matcher" "$(guard_call "$1")"
+print(json.dumps({"matcher": sys.argv[1], "command": sys.argv[2], "timeout": 10,
+                  "fail_closed": sys.argv[3] == "true"}))
+' "$(guard_matcher "$1")" "$(guard_call "$1")" "$(guard_closed "$1")"
 }
 
 print_guard_manual() { # profile command
@@ -960,16 +980,16 @@ place_guard() { # profile (a guarded role)
 }
 
 # ---- the guard entry in config.yaml (contract 12.71) ----------------------------------------
-# Set GUARD_STATE of a profile with a guard:
+# Set GUARD_STATE of a guard:
 #   equal       the entry is there
 #   absent      it is not there and can be added
-#   others      it is not there, and the list has other hooks: the read-only guard touches no such list, and the
-#               other two guards only one that hermes gives as it stands in the file
+#   others      it is not there, and the list has other hooks: the read-only guard touches no such list, and each
+#               other guard only one that hermes gives as it stands in the file
 #   replace     --all and --update: there is another one, and it may be replaced
 #   edited      --update: there is another one that no run wrote
 #   unreadable  hermes did not give the list: --all and --update, and each run for a read-only guard
 # The older runs look for the name of the file only. --all and --update compare the whole entry.
-plan_guard() { # profile
+plan_guard() { # key of the guard
   local p="$1" cfg name cur="[]" state=absent new timing old there=0
   cfg="$(profile_dir "$p")/config.yaml"
   name="$(guard_name "$p")"
@@ -1002,7 +1022,7 @@ plan_guard() { # profile
       fi
     elif [ -f "$cfg" ] && grep -qF pre_tool_call "$cfg"; then
       # When hermes does not give the list, add_planning_entry asks again and reports the failed call.
-      if cur="$(read_pre_tool_call "$(profile_dir "$p")")" && ! as_in_file "$cfg" "$cur"; then state=others; fi
+      if cur="$(read_pre_tool_call "$(profile_dir "$p")")" && ! as_in_file "$cfg" "$cur" "$p"; then state=others; fi
     fi
   fi
   GUARD_STATE[$p]="$state"
@@ -1011,7 +1031,7 @@ plan_guard() { # profile
 
 # The older runs take an entry with the name of the file for the guard. It goes into applied.json only when it is
 # equal to the one of this version. hermes gives the list for that, and only when the record would change.
-older_guard_checksum() { # profile, name of the guard file: sets NEW_GUARDS
+older_guard_checksum() { # key of the guard, name of the guard file: sets NEW_GUARDS
   local p="$1" entry new cur state="${GUARD_STATE[$1]}"
   if [ "$DRY" = 1 ] || [ ! -f "$APPLIED" ]; then return 0; fi
   entry="$(guard_entry "$p")"
@@ -1027,16 +1047,20 @@ older_guard_checksum() { # profile, name of the guard file: sets NEW_GUARDS
 # Did `hermes config get` give each value of the list as it stands in the file? It fills in a ${VARIABLE}, and it
 # masks the value of a key whose name says that it is a secret. Only a list without both may be written back
 # (contract 12.73). These are the keys that Hermes reads in a hook (agent/shell_hooks/spec.py). None is masked.
-as_in_file() { # config.yaml, list that hermes gave
+# An entry with the exact command of a guard of this profile is no hook of the operator, so it does not count (12.104).
+as_in_file() { # config.yaml, list that hermes gave, key of a guard of the profile
+  local k own=()
   [ "$2" != "[]" ] || return 0
-  python3 - "$1" "$2" 2>/dev/null <<'PY'
+  for k in $(guards_of "${3%+read}"); do own+=("$(guard_call "$k")"); done
+  python3 - "$1" "$2" "${own[@]}" 2>/dev/null <<'PY'
 import json, sys
 KEYS = {"matcher", "command", "timeout", "fail_closed", "failClosed", "async_rewake", "asyncRewake", "max_consecutive_wakes"}
 with open(sys.argv[1], "rb") as fh:
     variable = b"${" in fh.read()
 def plain(entry):
     return isinstance(entry, dict) and set(entry) <= KEYS and not any(isinstance(v, (dict, list)) for v in entry.values())
-sys.exit(0 if not variable and all(map(plain, json.loads(sys.argv[2]))) else 1)
+others = [e for e in json.loads(sys.argv[2]) if not (plain(e) and e.get("command") in sys.argv[3:])]
+sys.exit(0 if not others or not variable and all(map(plain, others)) else 1)
 PY
 }
 
@@ -1065,23 +1089,23 @@ print(state, new, int(timing), unfinished if unfinished in found else old)
 PY
 }
 
-register_guard() { # profile, after plan_guard and the files of the guard
+register_guard() { # key of the guard, after plan_guard and the files of the guard
   local p="$1" label word=registered
   label="$(guard_label "$p")"
   GUARDS[$p]="${NEW_GUARDS[$p]:-}"
   case "${GUARD_STATE[$p]}" in
-    equal) say "$p: $label already registered in config.yaml" ;;
+    equal) say "${p%+read}: $label already registered in config.yaml" ;;
     edited)
-      say "$p: $label entry in config.yaml was edited and stays"
+      say "${p%+read}: $label entry in config.yaml was edited and stays"
       GUARDS[$p]="${OLD_GUARDS[$p]:-}"
       word=edited ;;
     others)
-      echo "$p: config.yaml already has other pre_tool_call hooks; not replacing them."
+      echo "${p%+read}: config.yaml already has other pre_tool_call hooks; not replacing them."
       print_manual "$p" "$label"
       GUARDS[$p]="${OLD_GUARDS[$p]:-}"
       word=NOT-registered ;;
     unreadable)
-      echo "$p: 'hermes config get hooks.pre_tool_call' failed, so the $label entry was not compared."
+      echo "${p%+read}: 'hermes config get hooks.pre_tool_call' failed, so the $label entry was not compared."
       # A run without --all has no next run that does this by itself, so it prints the step by hand.
       if [ "$ALL" = 0 ]; then print_manual "$p" "$label"; fi
       GUARDS[$p]="${OLD_GUARDS[$p]:-}"
@@ -1102,13 +1126,13 @@ register_guard() { # profile, after plan_guard and the files of the guard
 # A gateway serves these: the roles of a planning room and the interviewer. The other guarded roles only run
 # cards, and Hermes approves the hooks of a card itself.
 gateway_role() {
-  case "$1" in "$PM_ROLE"|"$INTERVIEW_ROLE"|if-product|if-architect|if-ux|if-qa|"$ARCHITECT2_ROLE"|"$CHALLENGER_ROLE") return 0 ;; esac
+  case "${1%+read}" in "$PM_ROLE"|"$INTERVIEW_ROLE"|if-product|if-architect|if-ux|if-qa|"$ARCHITECT2_ROLE"|"$CHALLENGER_ROLE") return 0 ;; esac
   return 1
 }
 
 # Would a gateway run the guard entry of the profile? As agent/shell_hooks/consent.py: the event and the command are
 # in the allowlist, or the setting accepts each hook. What cannot be read is no consent.
-guard_approved() { # profile, after register_guard
+guard_approved() { # key of the guard, after register_guard
   local pd list value
   pd="$(profile_dir "$1")"
   if [ "${GUARD_STATE[$1]}" = edited ]; then list="${GUARD_LIST[$1]}"; else list="[$(guard_entry "$1")]"; fi
@@ -1139,7 +1163,7 @@ sys.exit(0 if value is True else 1)
 PY
 }
 
-write_guard_entry() { # profile label
+write_guard_entry() { # key of the guard, label
   if [ "${GUARD_STATE[$1]}" = replace ]; then replace_guard_entry "$1" "$2"
   elif guarded "$1"; then first_guard_entry "$1"
   else add_planning_entry "$1" "$2"
@@ -1161,7 +1185,7 @@ first_guard_entry() { # profile
 
 # Only the one entry is written, by its number in the list. `hermes config get` fills in a ${VARIABLE} and masks the
 # value of a key with a secret name, so a list that it gave must not be written back over the hooks of the operator.
-replace_guard_entry() { # profile label
+replace_guard_entry() { # key of the guard, label
   local p="$1" pd entry cur back i ok=1 rows=()
   pd="$(profile_dir "$p")"
   entry="$(guard_entry "$p")"
@@ -1172,12 +1196,12 @@ replace_guard_entry() { # profile label
       change_at_home "$pd" config set "hooks.pre_tool_call.$i" "$entry" >/dev/null || ok=0
     done
     if [ "$ok" = 0 ] || ! back="$(read_pre_tool_call "$pd")" || ! same_json "${rows[0]}" "$back"; then
-      echo "$p: registering the $2 through 'hermes config get/set' failed or did not read back."
+      echo "${p%+read}: registering the $2 through 'hermes config get/set' failed or did not read back."
       print_manual "$p" "$2"
       return 1
     fi
   fi
-  say "$p: $2 entry replaced in config.yaml"
+  say "${p%+read}: $2 entry replaced in config.yaml"
 }
 
 replaced_guard() { # list, entry, name of the guard file -> the new list, then the number of each entry to replace
@@ -1224,9 +1248,9 @@ print(json.dumps(value))
 PY
 }
 
-# $1 current list, $2 entry JSON -> the list without planning-guard entries, plus the entry.
-planning_merge() {
-  python3 - "$1" "$2" "$PLANNING_GUARD_NAME" <<'PY'
+# -> the list without the entries of the guard, plus the entry.
+planning_merge() { # list, entry, name of the guard file
+  python3 - "$@" <<'PY'
 import json, sys
 cur, entry, name = json.loads(sys.argv[1]), json.loads(sys.argv[2]), sys.argv[3]
 keep = [e for e in cur if not (isinstance(e, dict) and name in str(e.get("command", "")))]
@@ -1234,10 +1258,10 @@ print(json.dumps(keep + [entry]))
 PY
 }
 
-# -> the list without planning-guard entries, then the number of each such entry, the highest first: a removal
+# -> the list without the entries of the guard, then the number of each such entry, the highest first: a removal
 # moves the entries after it.
-planning_numbers() { # list
-  python3 - "$1" "$PLANNING_GUARD_NAME" <<'PY'
+planning_numbers() { # list, name of the guard file
+  python3 - "$@" <<'PY'
 import json, sys
 cur, name = json.loads(sys.argv[1]), sys.argv[2]
 own = [i for i, e in enumerate(cur) if isinstance(e, dict) and name in str(e.get("command", ""))]
@@ -1255,19 +1279,19 @@ interview_registered() { # config
   grep -qF -- "$INTERVIEW_FLAG" <<<"$lines"
 }
 
-print_planning_manual() { # profile command [label]
+print_planning_manual() { # key of the guard, command, label
   cat <<EOF
-$1: ACTION NEEDED: add the ${3:-planning guard} to hooks.pre_tool_call in $(profile_dir "$1")/config.yaml, keeping the other entries:
+${1%+read}: ACTION NEEDED: add the $3 to hooks.pre_tool_call in $(profile_dir "$1")/config.yaml, keeping the other entries:
     hooks:
       pre_tool_call:
-        - matcher: "$PLANNING_MATCHER"
+        - matcher: "$(guard_matcher "$1")"
           command: "$2"
           timeout: 10
-          fail_closed: true
+          fail_closed: $(guard_closed "$1")
 EOF
 }
 
-print_manual() { # profile label: the step by hand for its guard
+print_manual() { # key of the guard, label: the step by hand for its guard
   if guarded "$1"; then print_guard_manual "$1" "$(guard_call "$1")"
   else print_planning_manual "$1" "$(guard_call "$1")" "$2"
   fi
@@ -1302,22 +1326,41 @@ place_planning_guard() { # profile (the PM, or the interviewer with mode intervi
   S_GUARD[$p]="$mode:$state"
 }
 
-add_planning_entry() { # profile label
+place_read_guard() { # profile (the PM or the worker)
+  local p="$1" pd dst st
+  pd="$(profile_dir "$p")"; dst="$pd/hooks/$READ_GUARD_NAME"
+  st="$(hook_file_state "$SRC/hooks/$READ_GUARD_NAME" "$dst")"
+  if [ "$st" = unchanged ]; then
+    say "$p: tracker-read guard file $READ_GUARD_NAME unchanged"
+  else
+    say "$p: $st tracker-read guard file -> $dst"
+    if [ "$DRY" = 0 ]; then place_file "$SRC/hooks/$READ_GUARD_NAME" "$dst" 755 "$pd"; fi
+  fi
+  S_GUARD[$p+read]="read:$st"
+}
+
+guard_words() { # profile -> the words of its guards in the SUMMARY line
+  local k words=""
+  for k in $(guards_of "$1"); do words="${words:+$words+}${S_GUARD[$k]}"; done
+  echo "${words:--}"
+}
+
+add_planning_entry() { # key of the guard, label
   local p="$1" label="$2" pd cmd cur merged back
   pd="$(profile_dir "$p")"
   cmd="$(guard_call "$p")"
   if [ "$DRY" = 1 ]; then
-    say "$p: register $label: read hooks.pre_tool_call, add {matcher: $PLANNING_MATCHER, command: $cmd, timeout: 10, fail_closed: true}, keep the other entries, HERMES_HOME=$pd $HERMES_BIN config set hooks.pre_tool_call <list>"
+    say "${p%+read}: register $label: read hooks.pre_tool_call, add {matcher: $(guard_matcher "$p"), command: $cmd, timeout: 10, fail_closed: $(guard_closed "$p")}, keep the other entries, HERMES_HOME=$pd $HERMES_BIN config set hooks.pre_tool_call <list>"
     return 0
   fi
   # The list is looked at again: the operator can have changed it since plan_guard.
-  if cur="$(read_pre_tool_call "$pd")" && as_in_file "$pd/config.yaml" "$cur" \
-     && merged="$(planning_merge "$cur" "$(guard_entry "$p")")" \
+  if cur="$(read_pre_tool_call "$pd")" && as_in_file "$pd/config.yaml" "$cur" "$p" \
+     && merged="$(planning_merge "$cur" "$(guard_entry "$p")" "$(guard_name "$p")")" \
      && change_at_home "$pd" config set hooks.pre_tool_call "$merged" >/dev/null \
      && back="$(read_pre_tool_call "$pd")" && same_json "$merged" "$back"; then
-    say "$p: $label registered (hooks.pre_tool_call has $(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])))' "$merged") entries)"
+    say "${p%+read}: $label registered (hooks.pre_tool_call has $(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])))' "$merged") entries)"
   else
-    echo "$p: registering the $label through 'hermes config get/set' failed or did not read back."
+    echo "${p%+read}: registering the $label through 'hermes config get/set' failed or did not read back."
     print_planning_manual "$p" "$cmd" "$label"
     return 1
   fi
@@ -1325,10 +1368,10 @@ add_planning_entry() { # profile label
 
 # Hermes takes each entry out of its file by its number, so no value that `hermes config get` gave is written.
 REMOVED=""                        # unregistered, or not-registered when the list has no such entry
-remove_planning_entry() { # profile-dir; exit 1 when the entry can still be there
+remove_planning_entry() { # profile-dir, name of the guard file; exit 1 when the entry can still be there
   local cur back i rows=()
   cur="$(read_pre_tool_call "$1")" || return 1
-  mapfile -t rows < <(planning_numbers "$cur")
+  mapfile -t rows < <(planning_numbers "$cur" "$2")
   [ "${#rows[@]}" -gt 0 ] || return 1
   REMOVED=not-registered
   [ "${#rows[@]}" -gt 1 ] || return 0
@@ -1348,7 +1391,7 @@ uninstall_planning_guard() { # profile (the PM, or the interviewer: mode intervi
     if [ "$DRY" = 1 ]; then
       say "$p: remove the planning guard entry from hooks.pre_tool_call (the other entries stay)"
       entry=would-unregister
-    elif remove_planning_entry "$pd"; then
+    elif remove_planning_entry "$pd" "$PLANNING_GUARD_NAME"; then
       entry="$REMOVED"
       if [ "$entry" = unregistered ]; then say "$p: planning guard entry removed from hooks.pre_tool_call"; fi
     else
@@ -1372,6 +1415,36 @@ uninstall_planning_guard() { # profile (the PM, or the interviewer: mode intervi
     fi
   done
   PLAN_GD="$mode:$files,$entry"
+}
+
+uninstall_read_guard() { # profile (the PM or the worker); sets READ_GD for the summary
+  # The entry goes first here, too. python3 ends with exit 2 when its script is gone, and Hermes takes exit 2 for a
+  # refusal, also without fail_closed.
+  local p="$1" pd dst file=absent entry=not-registered
+  pd="$(profile_dir "$p")"; dst="$pd/hooks/$READ_GUARD_NAME"
+  if [ -f "$pd/config.yaml" ] && grep -qF "$READ_GUARD_NAME" "$pd/config.yaml"; then
+    if [ "$DRY" = 1 ]; then
+      say "$p: remove the tracker-read guard entry from hooks.pre_tool_call (the other entries stay)"
+      entry=would-unregister
+    elif remove_planning_entry "$pd" "$READ_GUARD_NAME"; then
+      entry="$REMOVED"
+      if [ "$entry" = unregistered ]; then say "$p: tracker-read guard entry removed from hooks.pre_tool_call"; fi
+    else
+      echo "$p: ACTION NEEDED: remove the tracker-read-guard entry from hooks.pre_tool_call in $pd/config.yaml," \
+           "then run --uninstall again. The guard file is kept until then: an entry whose script is gone blocks" \
+           "every terminal call of this profile."
+      entry=config-entry-remains
+    fi
+  fi
+  if [ -e "$dst" ] || [ -L "$dst" ]; then
+    if [ "$entry" = config-entry-remains ]; then file=kept
+    else
+      say "$p: remove tracker-read guard file $dst"
+      [ "$DRY" = 1 ] || rm -f "$dst"
+      file=removed
+    fi
+  fi
+  READ_GD="read:$file,$entry"
 }
 
 # Print "enabled NAME" / "disabled NAME" lines from `hermes tools list` of a profile; fail if the
@@ -1529,6 +1602,10 @@ uninstall_profile() { # profile
   if [ "$p" = "$INTERVIEW_ROLE" ]; then
     uninstall_planning_guard "$p" interview
     gd="$PLAN_GD"
+  fi
+  if reads_tracker "$p"; then
+    uninstall_read_guard "$p"
+    if [ "$gd" = - ]; then gd="$READ_GD"; else gd="$gd+$READ_GD"; fi
   fi
   if guarded "$p"; then
     gd=absent
@@ -1790,14 +1867,16 @@ place_role() { # profile: its files
   if guarded "$1"; then place_guard "$1"; fi
   if [ "$1" = "$PM_ROLE" ]; then place_planning_guard "$1"; fi
   if [ "$1" = "$INTERVIEW_ROLE" ]; then place_planning_guard "$1" interview; fi
+  if reads_tracker "$1"; then place_read_guard "$1"; fi
 }
 
 configure_role() { # profile: the calls of hermes
-  if has_guard "$1"; then
+  local k
+  for k in $(guards_of "$1"); do
     # run_all planned the guards of the profiles that were there before its first write.
-    if [ "$ALL" = 0 ] || [ "${CREATED_NOW[$1]}" = 1 ]; then plan_guard "$1"; fi
-    register_guard "$1"
-  fi
+    if [ "$ALL" = 0 ] || [ "${CREATED_NOW[$1]}" = 1 ]; then plan_guard "$k"; fi
+    register_guard "$k"
+  done
   install_tools "$1"
   if [ "${CREATED_NOW[$1]}" = 1 ]; then install_model "$1"; fi
 }
@@ -1805,10 +1884,11 @@ configure_role() { # profile: the calls of hermes
 # An older run adds what it wrote or found equal to an applied.json that is there. Without that, the next update
 # would keep it as if the operator had made it (contract 12.75).
 record_role() { # profile
+  local k
   [ "$DRY" = 0 ] || return 0
   ROWS=()
   add_row souls "$1" "${SOULS[$1]:-}"
-  add_row guards "$1" "${GUARDS[$1]:-}"
+  for k in $(guards_of "$1"); do add_row guards "$k" "${GUARDS[$k]:-}"; done
   add_rows skills "$1" $(skills_for "$1")
   add_new_sums skillSums "$1" $(skills_for "$1")
   if [ "${#ROWS[@]}" -gt 0 ]; then edit_applied "${ROWS[@]}"; fi
@@ -1885,7 +1965,7 @@ if "skills" in data:
     print("has-skills")
 def profiles(record, key):
     found = record.get(key)
-    return [(name, value) for name, value in found.items() if re.fullmatch(r"if-[a-z0-9-]+", name)] \
+    return [(name, value) for name, value in found.items() if re.fullmatch(r"if-[a-z0-9-]+" + (r"(\+read)?" if key == "guards" else ""), name)] \
         if isinstance(found, dict) else []
 for prefix, record in (("", data), ("unfinished.", unfinished)):
     for key in ("souls", "guards"):
@@ -1925,14 +2005,14 @@ PY
   done
   # plan_guard does the same for the guard entry of a role. A profile that is no role any more has no plan.
   for p in "${!UNFINISHED_GUARDS[@]}"; do
-    if is_role "$p" || [ ! -d "$(profile_dir "$p")" ]; then continue; fi
+    if is_role "${p%+read}" || [ ! -d "$(profile_dir "$p")" ]; then continue; fi
     cur="$(read_pre_tool_call "$(profile_dir "$p")")" || continue
     read -r _ _ _ value < <(compare_guard "$cur" '{}' -guard.py "${OLD_GUARDS[$p]:-}" "${UNFINISHED_GUARDS[$p]}")
     OLD_GUARDS[$p]="$value"
   done
   while read -r p; do
     if [ -n "$p" ] && ! is_role "$p" && [ -d "$(profile_dir "$p")" ]; then LEFT+=("$p"); fi
-  done < <(printf '%s\n' "${!OLD_SOULS[@]}" "${!OLD_GUARDS[@]}" "${!OLD_SKILLS[@]}" | sort -u)
+  done < <(printf '%s\n' "${!OLD_SOULS[@]}" "${!OLD_GUARDS[@]}" "${!OLD_SKILLS[@]}" | sed 's/+read$//' | sort -u)
 }
 
 # ROWS holds what goes into applied.json, three words for each: the key, the profile, the checksum or the skill.
@@ -1947,6 +2027,7 @@ rows_of_left() { # the profiles that are no role any more keep what is recorded 
   for p in ${LEFT[@]+"${LEFT[@]}"}; do
     add_row souls "$p" "${OLD_SOULS[$p]:-}"
     add_row guards "$p" "${OLD_GUARDS[$p]:-}"
+    add_row guards "$p+read" "${OLD_GUARDS[$p+read]:-}"
     add_rows skills "$p" ${OLD_SKILLS[$p]:-}
     add_old_sums "$p" ${OLD_SKILLS[$p]:-}
   done
@@ -1954,7 +2035,7 @@ rows_of_left() { # the profiles that are no role any more keep what is recorded 
 
 # Before the first change of the target: from here on the commit in use is not known.
 write_unfinished() { # true or false: does the gateway need a restart?
-  local p old new s
+  local p k old new s
   ROWS=()
   for p in "${ROLES[@]}"; do
     old="${OLD_SOULS[$p]:-}"
@@ -1964,14 +2045,16 @@ write_unfinished() { # true or false: does the gateway need a restart?
       installed|overwritten) add_row unfinished.souls "$p" "$new" ;;
     esac
     add_row souls "$p" "$old"
-    old="${OLD_GUARDS[$p]:-}"
-    new="${NEW_GUARDS[$p]:-}"
-    case "${GUARD_STATE[$p]:-}" in
-      equal) old="$new" ;;
-      absent|replace) add_row unfinished.guards "$p" "$new" ;;
-      unreadable) add_row unfinished.guards "$p" "${UNFINISHED_GUARDS[$p]:-}" ;;   # the entry in place can be that one
-    esac
-    add_row guards "$p" "$old"
+    for k in $(guards_of "$p"); do
+      old="${OLD_GUARDS[$k]:-}"
+      new="${NEW_GUARDS[$k]:-}"
+      case "${GUARD_STATE[$k]:-}" in
+        equal) old="$new" ;;
+        absent|replace) add_row unfinished.guards "$k" "$new" ;;
+        unreadable) add_row unfinished.guards "$k" "${UNFINISHED_GUARDS[$k]:-}" ;;   # the entry in place can be that one
+      esac
+      add_row guards "$k" "$old"
+    done
     add_rows skills "$p" ${OLD_SKILLS[$p]:-}
     # A run can end before it places a skill. So a folder of the operator is not in the list.
     add_rows unfinished.skills "$p" ${OLD_SKILLS[$p]:-} $(known_skills "$p")
@@ -1990,11 +2073,11 @@ write_unfinished() { # true or false: does the gateway need a restart?
 }
 
 write_applied() { # the record of a run that ended well
-  local p names
+  local p k names
   ROWS=()
   for p in "${ROLES[@]}"; do
     add_row souls "$p" "${SOULS[$p]}"
-    add_row guards "$p" "${GUARDS[$p]:-}"
+    for k in $(guards_of "$p"); do add_row guards "$k" "${GUARDS[$k]:-}"; done
     if [ "$UPDATE" = 1 ]; then names="$(known_skills "$p")"; else names="$(skills_for "$p")"; fi
     add_rows skills "$p" $names
     add_new_sums skillSums "$p" $names
@@ -2106,8 +2189,11 @@ run_before_write() {
   [ "$rc" = 0 ] || stop "$BEFORE_WRITE ended with exit $rc"
 }
 
+# The name of a guard in a line OPEN. The older texts say only "guard", and the tracker-read guard has its whole name.
+open_guard() { case "$1" in *+read) guard_label "$1" ;; *) echo guard ;; esac; } # key of the guard
+
 open_points() { # one line for each point that needs a person
-  local p skill
+  local p k skill keys=()
   for p in "${ROLES[@]}"; do
     if [ "${S_SOUL[$p]}" = kept ]; then
       echo "OPEN: the SOUL.md of $p was edited and stays; the new text is in $REPO/profiles/$p/SOUL.md"
@@ -2127,24 +2213,25 @@ open_points() { # one line for each point that needs a person
   for p in "${!KEPT[@]}"; do printf '%s' "${KEPT[$p]}"; done   # from a killed run, for a profile that is no role any more
   say_unknown
   KEPT=() UNKNOWN=()     # they are named, so name_kept has nothing left to say
-  for p in "${ROLES[@]}"; do
-    case "${GUARD_STATE[$p]:-}" in
-      others) echo "OPEN: the guard of $p is not registered, because its config.yaml has other pre_tool_call hooks" ;;
-      edited) echo "OPEN: the guard entry of $p in config.yaml was edited and stays" ;;
+  for p in "${ROLES[@]}"; do keys+=($(guards_of "$p")); done
+  for k in "${keys[@]}"; do
+    case "${GUARD_STATE[$k]:-}" in
+      others) echo "OPEN: the $(open_guard "$k") of ${k%+read} is not registered, because its config.yaml has other pre_tool_call hooks" ;;
+      edited) echo "OPEN: the $(open_guard "$k") entry of ${k%+read} in config.yaml was edited and stays" ;;
     esac
   done
-  for p in "${ROLES[@]}"; do
+  for k in "${keys[@]}"; do
     # In a dry run, a new profile is not there yet, and hermes would make its folder.
-    if ! gateway_role "$p" || [ ! -d "$(profile_dir "$p")" ]; then continue; fi
-    case "${S_GUARD[$p]}" in *,registered|*,edited|*,would-register) ;; *) continue ;; esac
-    if ! guard_approved "$p"; then
-      echo "OPEN: the guard of $p is registered and not approved, so a gateway skips it; approve it as in step 1 of the install by hand"
+    if ! gateway_role "$k" || [ ! -d "$(profile_dir "$k")" ]; then continue; fi
+    case "${S_GUARD[$k]}" in *,registered|*,edited|*,would-register) ;; *) continue ;; esac
+    if ! guard_approved "$k"; then
+      echo "OPEN: the $(open_guard "$k") of ${k%+read} is registered and not approved, so a gateway skips it; approve it as in step 1 of the install by hand"
     fi
   done
-  for p in "${ROLES[@]}"; do
-    case "${GUARD_TIMING[$p]:-0}${S_GUARD[$p]}" in
+  for k in "${keys[@]}"; do
+    case "${GUARD_TIMING[$k]:-0}${S_GUARD[$k]}" in
       1*,registered|1*,would-register)
-        echo "OPEN: the guard entry of $p has a new timeout or fail_closed; a running gateway uses it after its next restart" ;;
+        echo "OPEN: the $(open_guard "$k") entry of ${k%+read} has a new timeout or fail_closed; a running gateway uses it after its next restart" ;;
     esac
   done
   say_not_enabled OPEN
@@ -2154,7 +2241,7 @@ open_points() { # one line for each point that needs a person
 }
 
 run_all() {
-  local p now needed=false restart="No restart is needed."
+  local p k now needed=false restart="No restart is needed."
   # Without the target there is no profile, and a run that stops must not make the target.
   if [ "$UPDATE" = 1 ] && [ ! -d "$HERMES_ROOT" ]; then stop_when_missing; fi
   take_lock
@@ -2169,7 +2256,7 @@ run_all() {
   check_dashboard_places
   # These calls of hermes only read. They come before the file, so that the first write follows it directly.
   for p in "${ROLES[@]}"; do
-    if has_guard "$p"; then plan_guard "$p"; fi
+    for k in $(guards_of "$p"); do plan_guard "$k"; done
   done
   find_foreign
   check_skill_folders
@@ -2290,7 +2377,7 @@ uninstall_all() {
 report_roles() {
   local p
   for p in "${ROLES[@]}"; do
-    echo "SUMMARY $p: skill=${S_SKILL[$p]} skills=${S_SKILLS[$p]} soul=${S_SOUL[$p]} guard=${S_GUARD[$p]} tools=${S_TOOLS[$p]} model=${S_MODEL[$p]}$([ "${CREATED_NOW[$p]}" = 1 ] && echo ' profile=created')"
+    echo "SUMMARY $p: skill=${S_SKILL[$p]} skills=${S_SKILLS[$p]} soul=${S_SOUL[$p]} guard=$(guard_words "$p") tools=${S_TOOLS[$p]} model=${S_MODEL[$p]}$([ "${CREATED_NOW[$p]}" = 1 ] && echo ' profile=created')"
   done
 }
 
@@ -2308,6 +2395,8 @@ $(for r in "${GUARDED_ROLES[@]}" "$PM_ROLE" "$INTERVIEW_ROLE"; do echo "        
 $(for r in "${GUARDED_ROLES[@]}" "$PM_ROLE" "$INTERVIEW_ROLE"; do echo "         HERMES_HOME=$(profile_dir "$r") $HERMES_BIN hooks doctor"; done)
      The planning guard checks only the PM's planning-room turns; outside a room it lets everything pass.
      The interview guard (if-interviewer) checks every session of that profile: it writes idea.md only.
+     The tracker-read guard checks each terminal command of if-pm and if-worker in a project of issue-flow. The step
+     for if-pm approves it too. if-worker needs no step, because Hermes approves the hooks of a card itself.
   2. Set each profile's model and credentials (blank profiles copy the active profile's keys; a
      profile created by this run got ISSUE_FLOW_MODEL_STANDARD, or an ACTION line above;
      if-architect-2 got ISSUE_FLOW_ARCHITECT_2_PROVIDER/ISSUE_FLOW_ARCHITECT_2_MODEL and

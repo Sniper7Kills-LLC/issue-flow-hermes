@@ -45,10 +45,9 @@ elif argv[0] == "api" and "-X" in argv:
     f.save(state)
 elif argv[0] == "api" and argv[1].endswith("/comments"):
     print(json.dumps([{"user": {"login": c["author"]}, "body": c["body"],
-                       "created_at": c["createdAt"]} for c in state["comments"]]))
-elif argv[0] == "api":
-    print(json.dumps({"labels": [{"name": x} for x in state["labels"]],
-                      "state": state.get("state", "open"),
-                      "title": state.get("title")}))
+                       "created_at": c["createdAt"], "html_url": f.comment_url(state, c)}
+                      for c in state["comments"]]))
+elif argv[0] == "api" and f.rest(state, argv[1]) is not None:
+    print(json.dumps(f.rest(state, argv[1])))
 else:
     print("fake tea: unsupported " + " ".join(argv), file=sys.stderr); sys.exit(2)

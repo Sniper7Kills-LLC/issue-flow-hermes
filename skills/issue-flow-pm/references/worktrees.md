@@ -11,7 +11,8 @@ below prevent.
   brief. `cards.py` makes the worktree and gives its path to Kanban.
 - One card per issue, for the whole life of the issue. Rework, checkpoint and escalation
   are new runs of the **same card**, in the same worktree and on the same branch — see
-  [Rework](#rework-and-re-spawn) below. The one exception is a session of a card: there, each
+  [Rework](#rework-and-re-spawn) below. There are two exceptions. Repair round 3 is a new card
+  on the same branch. In a session of a card, each
   further run is a new card in the same worktree
   ([headless-card.md](headless-card.md#send-a-worker-back)).
 - Nobody in the run runs `git worktree add`, `remove` or `prune` on a card's worktree but
@@ -85,8 +86,8 @@ Verified against Hermes v0.23.5 and the port's spike:
 - A card in `review` or `blocked` keeps its workspace. Hermes cleans a workspace up only on
   completion or archive.
 - `hermes kanban set-model` on a card that already ran applies to its next run (measured).
-  `cards.py escalate` and `cards.py step-up` use this; they are the only commands that
-  change a card's model.
+  `cards.py escalate`, `cards.py step-up` and repair round 2 of `cards.py rework` use this;
+  they are the only commands that change a card's model.
 - **The scratch directory is not isolated.** Workers share the temporary root of their
   profile, so each card makes its own directory under it, `card-<board>-<card id>` (the worker
   runbook, Worktree boundary). `cards.py check-verdict`, `verify-verdict`, `finish` and `merge`
@@ -106,10 +107,13 @@ again before it opens its PR and before Verify. So:
 
 1. **Put it on the forge first.** The tracker is the source of truth, and the next run of the
    card reads the issue too.
-2. **Then add a card comment**, at most 2048 characters (Hermes truncates a longer one):
+2. For an answer to a parked question, use [the steps for an answer](collaboration.md#an-answer-to-a-parked-question) instead of the following steps.
+   **Then add a card comment**, at most 2048 characters (Hermes truncates a longer one):
    `hermes kanban --board <slug> comment <card> "<text>"`. For a card in `review`, use
-   `cards.py rework` with the text as its findings file: it comments and queues the card
-   again. For a `blocked` card, use
+   `cards.py checkpoint` with the text, or the link to it, as `--remaining`: it comments and
+   queues the card again, and it is no repair round. **For a criterion that failed, use
+   `cards.py rework`,** for a card in `review` and for a `blocked` card. SKILL.md C1 step 1c
+   says what comes after the last round. For each other text to a `blocked` card, use
    `cards.py answer --issue <n> --card <id> --text-file <file>`: it comments and queues the
    card again with `unblock`.
 3. **Stop a run only when waiting is worse.** `hermes kanban --board <slug> reclaim <card>`
@@ -154,11 +158,13 @@ same card again:
 
 | | command | worktree | branch | context of the next run |
 |---|---|---|---|---|
-| rework | `cards.py rework` | the same | the same | empty, plus earlier attempts and the findings comment |
+| repair rounds 1 and 2 | `cards.py rework` ([issue-worker.md](issue-worker.md#rework-the-same-card-runs-again)) | the same | the same | empty, on the model of the round, plus earlier attempts and the findings comment |
+| repair round 3 | `cards.py rework`, which makes a new card | made again on the branch | the same | empty, on the other provider, with the findings in the brief |
+| merge conflict | `cards.py rework --conflict` | the same | the same | empty, plus earlier attempts and the findings comment |
 | checkpoint | `cards.py checkpoint` | the same | the same | empty, plus earlier attempts and the `checkpoint <k>:` comment |
 | escalation | `cards.py escalate` | the same | the same | empty, on the `strong` model, plus the `escalation:` comment |
 | tier step | `cards.py step-up` | the same | the same | empty, on the `standard` model, plus the `tier step:` comment |
-| answer after `blocked` | `cards.py answer` | the same | the same | empty, plus the answer |
+| answer after `blocked` [except for a failed criterion](collaboration.md#an-answer-to-a-parked-question) | `cards.py answer` with the label the worker had | the same | the same | empty, plus the answer |
 
 Every run is a fresh process with an empty context. That is what a `checkpoint` asks for,
 and the comment thread carries what a rework needs.
@@ -167,7 +173,10 @@ A card that is `done` or `archived` cannot run again. When an issue has no open 
 card archived by hand, or an earlier session's card that ended), archive a `done` card
 first (`hermes kanban --board <slug> archive <card>`): `cards.py launch` refuses while the
 issue's earlier card is `done`, and after the archive the same command makes a new card.
-Then launch a new card with
+It also refuses an issue with an open card and names that card. When the issue has no comment
+`worker launched: <card id>` for that card, do the step of SKILL.md Stage B for it, and launch no
+new card. Otherwise, send the open card the answer or the findings (the table above).
+Only when the issue has no open card, launch a new card with
 `--base <remote>/issue/<number>-<slug>` so that it continues the published branch. A
 leftover worktree under `.worktrees/worker_<n>` on that branch is reused by
 `cards.py launch`.
@@ -225,9 +234,11 @@ A parked card keeps its tree. A card that returned `needs-feedback` or `blocked`
 up neither. Do not remove the tree of a parked card: the card's next run needs it, and only
 that run can commit and push what the tree holds.
 
-When the answer comes or the blocker is gone, send it to the same card (`cards.py answer`
-from `blocked`, or `cards.py rework` from `review`; SKILL.md C1). The card
-runs again in the same tree.
+When the answer changes a failed criterion, start no worker. Run the check again on the same commit.
+For a failed criterion that the answer keeps, use `cards.py rework`
+([collaboration.md](collaboration.md#an-answer-to-a-parked-question)). Only the operator can allow another round after the last one.
+For each other answer or a blocker that is gone, follow the same reference. From `blocked`, use
+`cards.py answer` with the label the worker had. From `review`, use `cards.py checkpoint`, then set `status:in-review`.
 
 A parked card that nobody will answer this session holds one tree on disk. List the parked
 issues in the digest. When the operator drops such an issue, archive its card
@@ -245,6 +256,8 @@ card. A fix worker on the integration branch is a card of its own, made by
 Stage C2 step 3).
 
 ### Suite runs
+
+At a batch gate, first run the quick tests ([batching.md](batching.md#the-quick-tests-come-first)).
 
 When the gate is a local suite run (no CI in the repo, or CI that did not run), make a
 detached worktree of the integration branch and let one `delegate_task` child run the suite
