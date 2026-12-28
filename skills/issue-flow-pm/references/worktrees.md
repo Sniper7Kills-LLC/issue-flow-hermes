@@ -181,7 +181,8 @@ It also refuses an issue with an open card and names that card. When the issue h
 `worker launched: <card id>` for that card, do the step of SKILL.md Stage B for it, and launch no
 new card. Otherwise, send the open card the answer or the findings (the table above).
 Only when the issue has no open card, launch a new card with
-`--base <remote>/issue/<number>-<slug>` so that it continues the published branch. A
+`--base <remote>/issue/<number>-<slug>` so that it continues the published branch. For a
+fix worker, run `cards.py launch --fix` with the same `--slug` and with `--base <remote>/fix/<n>-<slug>`. A
 leftover worktree under `.worktrees/worker_<n>` on that branch is reused by
 `cards.py launch`.
 

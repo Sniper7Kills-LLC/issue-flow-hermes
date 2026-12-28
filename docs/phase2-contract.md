@@ -3302,7 +3302,7 @@ the third return of a member, section 12.97 can have one more step before the ne
 | `blocked` for a technical reason, no repair round is left | `status:needs-feedback`, and the question to the operator (12.110). This row wins over the rows below. A fix worker: no label (12.133) |
 | `blocked` for a technical reason, card on `light` | `cards.py step-up` |
 | `blocked` for a technical reason, card on `standard` | `cards.py escalate` |
-| `blocked` for a technical reason, card on `strong` or on another provider, or after the escalation | `status:blocked` |
+| `blocked` for a technical reason, card on `strong` or on another provider, or after the escalation | `status:blocked`. A fix worker: no label (12.133) |
 
 Who may decide does not change: Stage C1 step 1b, and 12.28 for a run without an operator.
 
@@ -16712,7 +16712,8 @@ No text of the port on the merges of an unattended run, on `prAuthority` or on `
 - The same file, Phase 0 step 12, one next step for each state of the offer: `A comment `revert offer: #<pr>`, that pull request is
   open, and the issue has no choice of the operator → it waits for the operator. Name it in the digest.` (since 12.133, only while the deploy of the hotfix is not `verified`) and `A comment `revert
   offer: #<pr>`, that pull request is open, and the issue has the choice of the operator → do not ask again. Go on with [After the
-  choice](references/deploy.md#after-the-choice).` and `A comment `revert offer: #<pr>`, and that pull request is merged, also by a
+  choice](references/deploy.md#after-the-choice).` (since 12.135, only while the deploy of the hotfix is not `verified`) and `A comment
+  `revert offer: #<pr>`, and that pull request is merged, also by a
   person → do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and watch the deploy of that merge
   as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, or the tracking issue has the verdict of
   that deploy.` and `An open hotfix issue, and no comment `revert offer: ` → do the revert offer of *Deploy failed* step 3
@@ -17280,7 +17281,8 @@ followed one of them changed the label of a whole batch, or ran `cards.py answer
   `cards.py answer` gets no `--status` (SKILL.md Stage C1).`
 
 **The one exception.** Stage C2 step 3: when no change of code can repair the failure, the tracking issue gets
-`status:blocked`. That step does not change.
+`status:blocked`. That step does not change. Since 12.135, it also removes that label when the cause is gone, and the
+paragraph on a fix worker ends with the sentences of 12.135.
 
 **What stays.** `criteria.md` does not change. A fix pull request has no criteria check, and "Before the checks of a member"
 says so in the same list. The sentences of 12.133 and the older ones stay.
@@ -17296,4 +17298,68 @@ says so in the same list. The sentences of 12.133 and the older ones stay.
 
 ### 12.135 A parked fix worker has a mark that each step reads
 
-Reserved for issue #312. Not built yet.
+Issue #312, from the review of batch #307. This section extends 12.133 and 12.134. It changes SKILL.md of the PM,
+`issue-worker.md`, `worktrees.md` and SKILL.md of the worker. `cards.py` and the plugins do not change, and the plugin version
+does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
+the owner. The new text has none of them.
+
+**Cause.** A fix worker leaves the label of its tracking issue as it is (12.133, 12.134). Three steps read a status label to
+know that an issue is parked: the count of the slots (Stage B step 2), the recovery of a session (Phase 0 step 12) and the list
+of the open questions (Stage A step 4). So a parked fix worker still counted as a slot. A new session gated its verdict again
+and could ask the question twice, and the list of the open questions did not have the question. The label `status:blocked` of
+Stage C2 step 3 had no step that removes it. Smaller gaps of the same review are in the list below.
+
+**The mark, and its exact text.** The paragraph on a fix worker in SKILL.md Stage C1 gets these sentences at its end:
+
+`**When the step parks a fix worker, the comment on the tracking issue starts with the line `fix worker parked: <card id>`.**
+The question, the findings or the `blocker` stands below it. The card is parked until its next run starts. This comment does
+what a label does for a member: the card holds no slot (Stage B step 2), its verdict is gated already (Phase 0 step 12), and
+its question is in the list of the open questions (Stage A step 4).`
+
+`cards.py answer` and `cards.py checkpoint` start a new run of the same card. That run ends the state, so no comment takes the
+mark back.
+
+**The three readers.**
+
+- Stage B step 2: `For a fix worker, the comment `fix worker parked: <card id>` on the tracking issue parks it, too, as long as
+  the card had no run after it.`
+- Phase 0 step 12, after `unless its issue is already parked on that verdict`: `For a fix worker, the comment `fix worker
+  parked: <card id>` on the tracking issue says so, too, as long as the card had no run after it.`
+- Stage A step 4: `For a fix worker, the comment `fix worker parked: <card id>` on the tracking issue counts, too, as long as
+  the card had no run after it.`
+
+**The way of the label.** `status:blocked` on the tracking issue stays the one exception of 12.134. It now has an end.
+
+- SKILL.md, Stage C2 step 3, after `Name the cause in a comment.`: `When the cause is gone, run `forge.py status-clear
+  <tracking issue>` first, and then send the fix worker the answer. The next gate of the batch sets its label.`
+- The paragraph on a fix worker in Stage C1, after the sentence on the exception: `When the cause is gone, `forge.py
+  status-clear` removes that label (Stage C2 step 3), and this removal is a part of the exception.`
+
+**The other texts.**
+
+- `issue-worker.md`, row *escalation*: `A fix worker on `strong` or on another provider with a round left gets no label: post
+  the `blocker` on the tracking issue, and ask the operator.`
+- SKILL.md, "Anything that goes back to the worker", `issue-worker.md`, "Rework", and `worktrees.md`, the text on a card that
+  is `done` or `archived`: `For a fix worker, run `cards.py launch --fix` with the same `--slug` and with
+  `--base <remote>/fix/<n>-<slug>`.`
+- SKILL.md, Phase 0 step 12, the line of an open revert pull request with the choice of the operator: it holds only while `the
+  deploy of the hotfix is not `verified``. So a `verified` hotfix fits only the line of *Deploy failed* step 4.
+- SKILL.md of the worker, "Escalation": `For a fix worker, the PM sets no label.`
+- The table of 12.110 in this file, row of a card on `strong` or on another provider: `A fix worker: no label (12.133)`.
+
+**Limits.**
+
+- The mark is text only. No script posts it or reads it.
+- An installed PM has the rules only after the next update.
+
+**Tests.**
+
+- `tests/test_cards.py` `SessionCardTest`: a fix worker card without `branch_name`, with the line `branch: fix/19-ci` in its
+  brief, after its last round. `rework` exits 3 with the whole message for a fix worker and writes nothing. `cards.py` had this
+  behaviour already, so this test passes on the code before this section.
+- `tests/test_skill_texts.py` `ParkedFixWorkerTest`: one whole sentence or clause for each changed text of the skill.
+  `FixWorkerLabelTest` asserts the whole longer paragraph. `RevertOfferTest` asserts the new line of Phase 0 step 12.
+
+`python3 scripts/upstream_sync.py --check` exits 0.

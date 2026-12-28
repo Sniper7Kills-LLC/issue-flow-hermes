@@ -4586,8 +4586,9 @@ class RevertOfferTest(TextCase):
         self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
             "- A comment `revert offer: #<pr>`, that pull request is open, the issue has no choice of the operator, and "
             "the deploy of the hotfix is not `verified` → it waits for the operator. Name it in the digest.",
-            "- A comment `revert offer: #<pr>`, that pull request is open, and the issue has the choice of the operator → "
-            "do not ask again. Go on with [After the choice](references/deploy.md#after-the-choice).",
+            "- A comment `revert offer: #<pr>`, that pull request is open, the issue has the choice of the operator, "
+            "and the deploy of the hotfix is not `verified` → do not ask again. Go on with [After the "
+            "choice](references/deploy.md#after-the-choice).",
             "- A comment `revert offer: #<pr>`, and that pull request is merged, also by a person → do "
             "[Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and watch the deploy of "
             "that merge as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, or the "
@@ -5178,7 +5179,13 @@ class FixWorkerLabelTest(TextCase):
             "whose branch starts with `fix/`. Its issue is the tracking issue of the batch, and that issue keeps "
             "its label. Do the rest of the step: post the question, the findings or the `blocker` on the tracking "
             "issue, name it in the digest, and ask the operator when the step says so. The one exception is Stage "
-            "C2 step 3: when no change of code can repair the failure, the tracking issue gets `status:blocked`.")
+            "C2 step 3: when no change of code can repair the failure, the tracking issue gets `status:blocked`. "
+            "When the cause is gone, `forge.py status-clear` removes that label (Stage C2 step 3), and this "
+            "removal is a part of the exception. **When the step parks a fix worker, the comment on the tracking "
+            "issue starts with the line `fix worker parked: <card id>`.** The question, the findings or the "
+            "`blocker` stands below it. The card is parked until its next run starts. This comment does what a "
+            "label does for a member: the card holds no slot (Stage B step 2), its verdict is gated already "
+            "(Phase 0 step 12), and its question is in the list of the open questions (Stage A step 4).")
         self.assertTrue(paragraphs[place[0] + 2].startswith("- **`needs-feedback`** → "))
 
     def test_the_rule_stands_directly_above_the_table_of_the_verdicts(self):
@@ -5189,6 +5196,71 @@ class FixWorkerLabelTest(TextCase):
             "For a fix worker, no row sets or removes a status label, and `cards.py answer` gets no `--status` "
             "(SKILL.md Stage C1).")
         self.assertTrue(paragraphs[2].startswith("| outcome | PM action (the gate) |"))
+
+
+class ParkedFixWorkerTest(TextCase):
+    """A parked fix worker has a mark that each step reads (12.135)."""
+
+    NEW_CARD = ("For a fix worker, run `cards.py launch --fix` with the same `--slug` and with "
+                "`--base <remote>/fix/<n>-<slug>`.")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+        cls.issue_worker = read("issue-flow-pm/references/issue-worker.md")
+
+    def test_each_reader_of_a_status_label_names_the_comment(self):
+        for start, end, rule in (
+                ("2. **Fill the pipeline", "3. **Plan + claim",
+                 "For a fix worker, the comment `fix worker parked: <card id>` on the tracking issue parks it, too, "
+                 "as long as the card had no run after it."),
+                ("12. **State recovery.**", "## Stage A0 ",
+                 "unless its issue is already parked on that verdict. For a fix worker, the comment "
+                 "`fix worker parked: <card id>` on the tracking issue says so, too, as long as the card had no run "
+                 "after it."),
+                ("4. **Feedback policy", "5. If nothing is workable",
+                 "For a fix worker, the comment `fix worker parked: <card id>` on the tracking issue counts, too, "
+                 "as long as the card had no run after it.")):
+            with self.subTest(step=start):
+                self.assert_rules(between(self.skill, start, end), [rule])
+
+    def test_the_label_of_the_exception_goes_away_before_the_fix_worker_goes_on(self):
+        self.assert_rules(between(self.skill, "### C2 ", "### Promotion to live"), [
+            "When the cause is gone, run `forge.py status-clear <tracking issue>` first, and then send the fix "
+            "worker the answer. The next gate of the batch sets its label.",
+        ])
+
+    def test_a_blocked_fix_worker_on_the_last_tier_gets_no_label(self):
+        row = [line for line in self.issue_worker.splitlines() if line.startswith("| *escalation* |")]
+        self.assertEqual(len(row), 1)
+        self.assert_rules(row[0], [
+            "A fix worker on `strong` or on another provider with a round left gets no label: post the `blocker` "
+            "on the tracking issue, and ask the operator.",
+        ])
+        self.assert_rules(read("issue-flow-worker/SKILL.md"), [
+            "is left. For a fix worker, the PM sets no label.",
+        ])
+
+    def test_a_new_card_of_a_fix_worker_starts_from_its_own_branch(self):
+        for name, text, start, end in (
+                ("SKILL.md", self.skill, "  **Anything that goes back to the worker**",
+                 "  **Escalation to the strong tier.**"),
+                ("issue-worker.md", self.issue_worker, "## Rework", "## Return contract"),
+                ("worktrees.md", read("issue-flow-pm/references/worktrees.md"),
+                 "A card that is `done` or `archived`", "## ")):
+            with self.subTest(place=name):
+                self.assert_rules(between(text, start, end), [self.NEW_CARD])
+
+    def test_a_verified_hotfix_with_an_open_revert_fits_one_line(self):
+        lines = [line.strip() for line in self.skill.splitlines()
+                 if line.strip().startswith("- A comment `revert offer: #<pr>`, that pull request is open")]
+        self.assertEqual(len(lines), 2)
+        self.assertIn(
+            "- A comment `revert offer: #<pr>`, that pull request is open, the issue has the choice of the operator, "
+            "and the deploy of the hotfix is not `verified` → do not ask again. Go on with [After the "
+            "choice](references/deploy.md#after-the-choice).", lines)
+        for line in lines:
+            self.assertIn("the deploy of the hotfix is not `verified` → ", line)
 
 
 if __name__ == "__main__":
