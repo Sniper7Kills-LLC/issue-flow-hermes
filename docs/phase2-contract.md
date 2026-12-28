@@ -17051,8 +17051,8 @@ answer of `POST /projects` has no `key`, as the one of the backend.
 | `` a list that is older than the add does not take its result away `` | A read from before the add, the old list in the same page and in the next one, and a failed read. |
 | `` the result of an add stays until `Close`, also when the `key` comes and goes `` | A normal add, also after the page was closed and opened again. |
 
-The first three cases fail on the code before this section. The last two describe what stays as it was. The fourth case fails when each list counts as
-newer than the add.
+The first three cases fail on the code before this section. The last two describe what stays as it was. When the page takes each
+list as newer than the add, the run of the driver fails, too.
 
 **Changed case.** `` the next add takes the kept result of an add away `` of 12.130: the list after the second add now has the second project.
 
