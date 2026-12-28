@@ -121,8 +121,8 @@ Commands for both forges, per `references/forge.md`:
 |---|---|---|
 | `status-set <n> <status:label>` | Read the issue's labels. Refuse a label that does not start with `status:`. Refuse `status:ready` for an issue that nobody accepted (12.103). Add the new label and remove every other `status:` label in one CLI call (`gh issue edit <n> --add-label X --remove-label A,B` / `tea issues edit <n> --add-labels X --remove-labels A,B`). When the issue already carries only the new label, make no write. Read the labels back. Exit 1 unless exactly one `status:` label remains and it is the new one. | `{"issue", "status", "removed": [...], "changed": bool}` |
 | `status-clear <n>` | Remove every `status:` label; read back; exit 1 if one remains. | `{"issue", "removed": [...]}` |
-| `comment <n> (--body TEXT \| --body-file PATH)` | Post one issue comment. GitHub: `gh issue comment <n> --body-file`. Gitea: `tea api -X POST /repos/{owner}/{repo}/issues/<n>/comments --data @<json file>`. With `--once`, post nothing when a comment with exactly the same body (after `strip()`) by a person with write access exists (12.103). | `{"issue", "posted": bool}` |
-| `comments <n> [--prefix P]...` | List the comments of people with write access, oldest first, optionally only those whose body starts with one of the prefixes. Of each other comment that matches, give only the author, the kind and the URL (12.103). | `{"issue", "comments": [{"author", "body", "createdAt"}], "heldBack": [{"author", "kind", "url"}]}` |
+| `comment <n> (--body TEXT \| --body-file PATH)` | Post one issue comment. GitHub: `gh issue comment <n> --body-file`. Gitea: `tea api -X POST /repos/{owner}/{repo}/issues/<n>/comments --data @<json file>`. With `--once`, post nothing when a comment with exactly the same body (after `strip()`) by a person with write access exists (12.103). When the access of the author of such a comment could not be read, post nothing and exit 1 (12.113). | `{"issue", "posted": bool}` |
+| `comments <n> [--prefix P]...` | List the comments of people with write access, oldest first, optionally only those whose body starts with one of the prefixes. Of each other comment that matches, give only the author, the kind and the URL (12.103). With `--prefix`, exit 1 when the access of the author of a matching comment could not be read (12.113). | `{"issue", "comments": [{"author", "body", "createdAt"}], "heldBack": [{"author", "kind", "url"}]}` |
 | `labels <n>` | The issue's label names. | `{"issue", "labels": [...]}` |
 | `sublink <parent> <child>` | GitHub only: link `child` as a sub-issue of `parent` with the two `gh api` calls the Codex port uses (find them in `~/src/issue-flow-codex`). Gitea: exit 1, "not supported". | `{"parent", "child", "linked": bool}` |
 
@@ -181,10 +181,10 @@ missing steps. On failure the stderr line names the step that failed.
 
 | Command | Steps, in order | stdout JSON |
 |---|---|---|
-| `launch --issue N --slug S --base REF --brief-file F [--tier light\|standard\|strong \| --model M] [--title T] [--max-runtime D] [--remote origin]` | 1. Refuse a brief over 8192 characters, an empty one and an unfilled placeholder (12.27). 2. `worktree.py create --task worker_<N> --branch issue/<N>-<S> --base REF`; when `.worktrees/worker_<N>` already is a worktree on that branch, reuse it. 3. Create the card (a returned card that is `done` or `archived` is an error: archive it first): assignee `if-worker`, `--workspace worktree:<path>`, `--branch issue/<N>-<S>`, `--skill issue-flow-worker`, `--idempotency-key if-issue:<N>`, title default `#<N> <issue title>`, else `#<N> <S>` (12.27), model from the tier (section 3) or `--model`; a tier without a model is an error (12.27). 4. `status-set N status:in-progress`. 5. Issue comment `worker launched: <card id>`, once. | `{"card", "issue", "branch", "worktree", "baseSha", "model"}` |
+| `launch --issue N --slug S --base REF --brief-file F [--tier light\|standard\|strong \| --model M] [--title T] [--max-runtime D] [--remote origin]` | 1. Refuse a brief over 8192 characters, an empty one and an unfilled placeholder (12.27). Then refuse an issue that has an open card, with exit code 2 (12.113). 2. `worktree.py create --task worker_<N> --branch issue/<N>-<S> --base REF`; when `.worktrees/worker_<N>` already is a worktree on that branch, reuse it. 3. Create the card (a returned card that is `done` or `archived` is an error: archive it first): assignee `if-worker`, `--workspace worktree:<path>`, `--branch issue/<N>-<S>`, `--skill issue-flow-worker`, `--idempotency-key if-issue:<N>`, title default `#<N> <issue title>`, else `#<N> <S>` (12.27), model from the tier (section 3) or `--model`; a tier without a model is an error (12.27). 4. `status-set N status:in-progress`. 5. Issue comment `worker launched: <card id>`, once. When a launch failed part-way and its card is open, the same command does only steps 4 and 5, and step 4 leaves a label other than `status:ready` (12.114). | `{"card", "issue", "branch", "worktree", "baseSha", "model"}` |
 | `check --issue N --head-sha SHA --brief-file F [--tier standard\|strong \| --model M]` | 1. Refuse a brief over 8192 characters and refuse tier `light`; refuse an empty or unfilled brief, a brief without the head SHA or numbered criteria, and a tier without a model (12.27). Then refuse a card of this commit that has another brief (12.41). 2. When `.worktrees/check_<N>` exists, remove it with `git worktree remove -f -f`. 3. `worktree.py create --task check_<N> --detach SHA`. 4. Create the card: assignee `if-checker`, `--workspace dir:<path>`, `--skill issue-flow-checker`, `--idempotency-key if-check:<N>:<SHA>`, title `check #<N> @<first 7 of SHA>`. No forge write. | `{"card", "issue", "worktree", "headSha", "model"}`, and `warnings` when there is one (12.27) |
 | `check-verdict --issue N --card ID` | 1. `show --json`. Status not `done`: exit 2, no change. 2. Take `metadata` of the last run. 3. Remove `.worktrees/check_<N>` with `git worktree remove -f -f` when it exists. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "verdict": <metadata>, "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) or the `summary` is not the neutral one (12.53) |
-| `rework --issue N --card ID --findings-file F [--conflict] [--remote origin]` | The next repair round of the issue, or with `--conflict` a return that is no round. Card status must be `review` or `blocked`, else exit 2. Refuse findings over 2048 characters. Section 12.110 has the steps, the models and the count. No label change. | `{"card", "issue", "requeued": true}`, and for a round the further keys of 12.110 |
+| `rework --issue N --card ID --findings-file F [--conflict] [--remote origin]` | The next repair round of the issue, or with `--conflict` a return that is no round. Card status must be `review` or `blocked`, else exit 2. Refuse findings over 2048 characters. Section 12.110 has the steps, the models and the count. No label change, except when round 3 runs again for its missing comment (12.114). | `{"card", "issue", "requeued": true}`, and for a round the further keys of 12.110 |
 | `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. 2. `k` = 1 + the number of issue comments that start with `checkpoint `. 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"` (12.27). No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
 | `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M]` | It counts as one repair round, after the last round it exits 3, and it refuses a card on another provider (12.110). 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: exactly one such comment, which names this card, and the card did not run since then (12.110); then continue. 2. Card status must be `review` or `blocked`, else exit 2. Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. 4. Issue comment `escalated: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
 | `wait --card ID [--card ID ...] [--timeout S] [--interval S] [--seen TEXT]` | Read only. See 12.25 and 12.41. | `{"reason", "cards", "parked", "seen", "waited"}` |
@@ -240,7 +240,7 @@ Facts verified against the real CLI on 2026-12-01 (Hermes v0.23.5):
 | `step-up --issue N --card ID --reason TEXT [--findings-file F]` | For a `light` worker that is `blocked` for a technical reason. It counts as one repair round, and after the last round it exits 3 (12.110). 1. `modelLight` and `modelStandard` must be set, else exit 1. 2. Card status must be `review` or `blocked`, else exit 2. Refuse a `blocked` card that nothing can be assigned to (12.27). 3. The card's `model_override` must equal `modelLight`, else exit 2. In a rerun after a failure part-way (12.110), it can be `modelStandard`. 4. Issue comment `worker moved to the standard tier: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <modelStandard>`. 6. Card comment `tier step: <TEXT>` and the findings when given (2048 limit; the message names the room for the file, 12.27). 7. `reopen-review` or `unblock` (with a PR URL in a comment, `assign` first, 12.27), reason `tier step`. No label change. This is not the escalation and writes no `escalated: ` comment. | `{"card", "issue", "model", "requeued": true}` |
 | `answer --issue N --card ID --text-file F [--status status:in-progress\|status:in-review]` | For a card the worker blocked with `needs-feedback` or `blocked`. 1. Refuse a text with a full PR URL (12.27). 2. Card status must be `blocked`, else exit 2. Refuse a card that nothing can be assigned to (12.27). 3. Refuse text over 2048 characters. 4. Card comment: the text. 5. `unblock ID --reason answered`; with a PR URL in a comment, `assign` first (12.27). 6. With `--status`: `status-set N <status>`. | `{"card", "issue", "requeued": true, "status"}` |
 | `block-reason --card ID` | Read only. Card status must be `blocked`, else exit 2. Prints the block reason; when it parses as a JSON object, also as `verdict`. | `{"card", "reason", "verdict": <object or null>}` |
-| `launch ... --fix` | A fix worker on the integration branch (PM skill Stage C2 step 3). Same as `launch`, with: `--issue` is the tracking issue; branch `fix/<N>-<S>`; worktree task `fix_<N>_<S>`; idempotency key `if-fix:<N>:<S>`; title default `fix #<N> <S>`; no `status-set`; issue comment `fix worker launched: <card id>`, once. | as `launch` |
+| `launch ... --fix` | A fix worker on the integration branch (PM skill Stage C2 step 3). Same as `launch`, with: `--issue` is the tracking issue; an open card counts only on the same branch or in the same worktree (12.113); branch `fix/<N>-<S>`; worktree task `fix_<N>_<S>`; idempotency key `if-fix:<N>:<S>`; title default `fix #<N> <S>`; no `status-set`; issue comment `fix worker launched: <card id>`, once. | as `launch` |
 | `verify --issue T --sha SHA --url URL --brief-file F [--tier standard\|strong \| --model M]` | The deploy verifier card. 1. Refuse a brief over 8192 characters, an empty or unfilled one (12.27) and tier `light`. 2. Create the card: assignee `if-verifier`, no `--workspace` flag (Hermes gives it a scratch directory), `--skill issue-flow-verifier`, `--idempotency-key if-verify:<T>:<SHA>`, title `verify #<T> @<first 7 of SHA>`. The URL is passed only inside the brief; the script checks that the brief contains it. No forge write. | `{"card", "issue", "sha", "url", "model"}` |
 | `verify-verdict --card ID` | Status not `done`: exit 2. Prints the `metadata` of the last run. Removes the scratch directory of the card (12.43), unless it holds the `verdictFile` of the verdict (12.46). | `{"card", "verdict", "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
 | `sweep [--dry-run]` | Remove the scratch directories of cards of this board that are `done` or `archived`. A `done` card whose verdict names a file in its directory keeps it (12.51). See 12.43. | `{"removed", "kept", "unknown", "freedBytes", "dryRun"}`, and `warnings` when a removal fails |
@@ -5354,11 +5354,11 @@ before its first write, with exit code 4.
 
 - `concurrency` comes from `.issue-flow.local.json` when that file has the key, else from
   `.issue-flow.json`. Both files are in the `--project` directory. Without the key there is no
-  limit, and the command does not list the board.
-- A command that would not queue a card is not refused. This is a `launch` for an issue that
-  already has a card on the board that is not archived, whatever the slug. For `--fix` it is a
-  card on the same branch. A `launch` of a `done` card then gives its own message. This is also
-  an `answer` that only sets the label.
+  limit, and the command does not list the board for it. `launch` always lists it (12.113).
+- A command that would not queue a card is not refused. This is a `launch` that failed part-way
+  and runs again: its card is on the board already, and the command does not call `create` (12.114). Each other `launch` beside an open card gets
+  the message of 12.113, before the limit. A `launch` of a `done` card gives its own message, too.
+  An `answer` that only sets the label is not refused either.
 - Cards of other profiles do not count, such as `if-checker` and `if-verifier`. Cards in
   `review`, `blocked`, `done` or another status do not count.
 - A command reads the card and checks its own input first. A refusal of that kind comes before
@@ -11683,7 +11683,8 @@ work to a session that does not exist.
   comment `replaced by <new card id>; do not run this card again`.
 - **The tree of the checker.** It is a detached tree at the head of the pull request, also as `dir`.
   `cards.py check-verdict` reads the verdict and removes the tree.
-- **The trace.** The title, the keys, the label and the comments are the ones of `cards.py`. So a later session finds
+- **The trace.** The title, the keys, the label and the comments are the ones of `cards.py`. Section 12.114 has the step for
+  a missing comment. So a later session finds
   the card (`SKILL.md` Phase 0 step 12).
 - **To watch a card,** the PM uses `kanban_show` with its id. It never reads the database file of the board. `SKILL.md`
   reads the list of the cards in some steps, and Hermes refuses that list in a card. There, the comments
@@ -11760,7 +11761,7 @@ sentence in the brief of a further run: `This is not a first run. Continue the b
   and its link.
 - The same file, class `PmNotesTest`: the fixed list of the commands in the text, and the amended rows of 12.81.
 - `tests/test_cards.py`, class `PmInACardTest`, with a fake board that permits only `show`: the three permitted commands
-  work, and `launch` makes a worktree and no card. `finish` completes a card without a branch.
+  work, and `launch` makes no worktree and no card (12.113). `finish` completes a card without a branch.
 
 Not run live at the time of writing: a whole loop in a card with this text.
 
@@ -12832,7 +12833,7 @@ could not be done in its order. "Worker" is `skills/issue-flow-worker/SKILL.md`.
 | S, Stage A step 4 | "**Answered** → record the answer as an issue comment" | Leftover 10 |
 | S, Stage A step 4 | "record the answer as an issue comment, apply it (relabel `status:ready`, adjust scope/priority, or close as declined), remove `status:needs-feedback`." | The same steps, with one action in each sentence |
 | S, Stage C2 step 1. `batching.md`, batch gate checklist, point 2 | "After each later push, push one again." | "After each later push, run the quick tests again. When they are green, push a new trigger." |
-| `collaboration.md`, the table of comments | "Record the answer as your own comment ("applying: …"), apply it". "(one operation — it removes `status:needs-feedback`), re-triage". "do not relabel `status:ready`: send the answer to that card instead". "also push the answer to its worker now — see" | The cell links to the new part "An answer to a parked question". It has one action in each sentence. It looks at `accepted` and at the result of a proof first |
+| `collaboration.md`, the table of comments | "Record the answer as your own comment ("applying: …"), apply it". "(one operation — it removes `status:needs-feedback`), re-triage". "do not relabel `status:ready`: send the answer to that card instead". "also push the answer to its worker now — see" | The cell links to the new part "An answer to a parked question". It has one action in each sentence. It looks at `accepted` and at the result of a proof first. Section 12.113 adds the step for a card in `review` |
 | S, Stage C1, `needs-feedback` | "record it on the issue first" | The same, and: "With `accepted: false`, do none of this. Stage A step 4 says what to do then." |
 | Worker, runbook step 4 | "**Address every PR thread** — yours, humans', bots', CI annotations." and "A thread is one that `trusted_text.py` gives for your PR, so the text of a review bot is held back." | Leftover 11 |
 | S, Stage C1 step 1 | "all PR threads resolved" | The same, and which threads count |
@@ -12848,7 +12849,7 @@ could not be done in its order. "Worker" is `skills/issue-flow-worker/SKILL.md`.
 | `batching.md`, sub-merge gate checklist, point 3b | "push a fresh subject-only trigger commit." | "first run [the quick tests](#the-quick-tests-come-first). Then push a fresh subject-only trigger commit." |
 | S, Stage C1 step 1c, "What a failed check leads to" | "So does one that the checker could not run." | The same, and: "When you cannot run it either, the point on that case below holds." |
 | S, Stage C1 step 1c and "Escalation to the strong tier" | A criterion that stays `unclear` was escalated | "Do not escalate for a proof that nobody here can run either." |
-| S, Stage A step 3 | Each resolved blocker gave `status:ready` | The same, and: "A member that waited for the result of a proof gets `status:in-review` instead. An issue that holds only a proof gets no `status:ready` here" |
+| S, Stage A step 3 | Each resolved blocker gave `status:ready` | The same, and: "A member that waited for the result of a proof gets `status:in-review` instead. An issue that holds only a proof gets no `status:ready` here". An issue with an open card gets no `status:ready` either (12.113) |
 | `labels.md`, the picture of the labels | `status:blocked`, "unblocked", `status:ready` | The same, and: "The result of a proof can lead to another label" |
 | `operator-answers.md`, "Create a card only when none fits" | "create only when none fits" | The same, and: "An issue that holds only a proof does not take the place of its operator card." |
 | `operator-answers.md`, "A decision that changes the plan" | "Comment the decision, with the list of places that it changes" | The same, and: "With `accepted: false`, post no comment" |
@@ -13030,7 +13031,8 @@ request. It prints one JSON object with these keys: `number`, `kind`, `url`, `st
 | Comment, review or line comment by another person | Nothing. No label accepts it |
 
 - `heldBack` has `{"author", "kind", "url"}` for each item without its text. `kind` is `body`, `comment`, `review` or `review-comment`.
-- Write access is `write`, `maintain` or `admin`, and `owner` on Gitea. A failed lookup, an unknown login and a deleted account count as none.
+- Write access is `write`, `maintain` or `admin`, and `owner` on Gitea. A failed lookup, an unknown login and a deleted account count as none. A count of
+  comments does not guess after a failed lookup: it stops (12.113).
 - One run makes one permission lookup for each login.
 - **Acceptance.** A person with write access adds `status:ready`. A later swap to another status label keeps the acceptance.
 - **End of the acceptance.** A person without write access changes the title or the body after it. To accept again, a person with write access removes
@@ -13083,8 +13085,9 @@ that answered. Both are in the normal output, too.
 
 - `comments` prints the text of people with write access only, and the other items in `heldBack` (section 4).
 - `cards.py` finds the lines `checkpoint <k>:`, `escalated:` and `worker moved to the standard tier:` with the same function. So a line of a stranger
-  does not change a count, and does not stop an escalation.
-- `comment --once` compares with the comments of people with write access only. So a stranger cannot stop a trace of the loop.
+  does not change a count, and does not stop an escalation. A failed lookup stops each of these commands (12.113).
+- `comment --once` compares with the comments of people with write access only. So a stranger cannot stop a trace of the loop. After a
+  failed lookup of the author of the same text, it posts nothing and exits 1 (12.113).
 - `issue_title` gives no title that nobody accepted. The title of the card is then `#<n> <slug>`.
 - **`status-set <n> status:ready` looks at the acceptance first.** The login of the loop has write access, so this label from it accepts the text of a
   stranger. When the author has no write access and nobody accepted the issue, the command changes nothing. It exits 1 with
@@ -13157,6 +13160,7 @@ name this commit.
 |---|---|
 | The docstring of the script names `${HERMES_SKILL_DIR}` | Upstream names `${CLAUDE_PLUGIN_ROOT}`, which Hermes does not have |
 | An error of the script names the kind of the fault only | Upstream puts the answer, or the stderr of `gh` and `tea`, into the error. A stranger can have written it, and the agent reads the error |
+| A review has `commit` and `at`, and `Reader.unread` keeps a failed lookup apart from an answer | Section 12.113 |
 | The worker skill has its own copy of the script, made by `install.sh` | Upstream passes `<pluginRoot>` in the brief. A Hermes brief has no such field, and a worker runs in another profile |
 | `forge.issue.view` is the script. There is no operation `forge.text.read` | The issue asks for it. One name less can be used in the wrong way |
 | `forge.py` uses the reader for `comments`, for `comment --once`, for `status-set <n> status:ready` and for the title of a card | Upstream has no `forge.py` and no cards |
@@ -13779,7 +13783,7 @@ merges any more", and in `operator-machines.md` after it.
 | Case | Old file | Now |
 |---|---|---|
 | A mention of the role of the bot | An input that the code ignores | It counts as a mention since version 0.3.0 of the plugin (12.105). A mention of another role is ignored |
-| The text of an issue or a pull request, here and of an upstream | No command named | Only with `trusted_text.py` (12.103) |
+| The text of an issue or a pull request, here and of an upstream | No command named | Only with `trusted_text.py` (12.103). Where the login cannot push to the upstream, a person brings the text (12.113) |
 | The issue of the watch on an upstream | No limit on its words | It never has the words of a person without write access (12.103) |
 | A merge that the operator allowed | Gates and merge in one command | The same, with the merge command of `SKILL.md`. The answer must be an approval of Stage C2 step 4b. A PM that may not merge leaves the card to its role (12.81). Before the merge, the chat does the sweep of Stage A0 (12.111) |
 | A limit of what blocks | The rule goes into the issue body | It goes into each criterion that it changes, and the checks run as Stage C1 step 1c says. The limit is a decision of the operator. The cases in which the PM decides alone stay in step 1c |
@@ -13928,6 +13932,7 @@ runs: <number of runs that the card had until then>
 
 - The script counts the comments that start with `repair round <number> of <number>: `, `escalated: `, `escalated to Opus: ` or
   `worker moved to the standard tier: `. Each is one round. Only the comments of people with write access count (12.103).
+  When the access of an author could not be read, the command stops before it writes (12.113).
 - A card without a model shows as `the model of the profile`.
 - `escalate` and `step-up` write the same three lines below their first line.
 - The issue of a fix worker is the tracking issue, which has the rounds of other workers, too. So for a branch `fix/...`, only
@@ -13955,7 +13960,8 @@ no second comment and makes no second card. This holds for `rework`, `escalate` 
 **Round 3**, in order. A refusal in steps 1 to 3 writes nothing.
 
 1. The branch starts with `issue/` or `fix/`, and it has an open pull request.
-2. The new brief is the old one and these lines. It has at most 8192 characters.
+2. The new brief is the old one and these lines. It has at most 8192 characters. The newest card comment that starts with
+   `crossCheck: ` takes the place of the line `crossCheck:` of the old brief (12.113).
 
    ```
    This is not a first run. Continue the branch and its pull request.
@@ -13971,7 +13977,8 @@ no second comment and makes no second card. This holds for `rework`, `escalate` 
 5. Make the worktree again on the branch, or use the one that is still there. Then bring it to the head of the remote branch.
 6. Create the card for `if-worker` with the model and the provider of the round, and with the title and the time limit of the
    old card. The key is `if-issue:<N>:round3`, or `if-fix:<N>:<slug>:round3`.
-7. Post `worker launched: <card id>`, or `fix worker launched: <card id>`. No label changes. When only this step failed, the same
+7. Post `worker launched: <card id>`, or `fix worker launched: <card id>`. No label changes, except in a rerun for this missing
+   comment (12.114). When only this step failed, the same
    command posts the comment and ends with exit 0, also when the new card ran already. When the comment is there and the new
    card has ended its run, the command exits 3, because round 3 is over.
 
@@ -14055,7 +14062,7 @@ the skills gives one next step for each of these cases:
 | A criterion failed, and a round is left | `cards.py rework`, for a card in `review` and for a `blocked` card |
 | `blocked` for a technical reason, and a round is left | `cards.py step-up` from `light`, `cards.py escalate` from `standard`. On `strong`, on another provider or after the escalation: `status:blocked` |
 | A criterion failed or `blocked` for a technical reason, and no round is left | `status:needs-feedback`, and the question to the operator |
-| `blocked` for another reason | `status:blocked`. When the blocker is gone: `cards.py answer` |
+| `blocked` for another reason | `status:blocked`. When the blocker is gone: `cards.py answer`, and not `status:ready` (12.113) |
 | A return without a fault, and a round that the operator allowed | `cards.py checkpoint` for a card in `review`, `cards.py answer` for a `blocked` card |
 | A merge conflict | `cards.py rework --conflict` |
 
@@ -14063,7 +14070,8 @@ the skills gives one next step for each of these cases:
 show too low a number, because a tier step or an escalation can come after it. A session of a
 card cannot run `cards.py rework`, so `headless-card.md` gives it the same comments and models by hand. The runbook of the worker
 knows a repair round on a new card. This change does not edit the settings of this repository. The PM asks the operator for
-`textPaths`. Section 12.111 adds the rule on which printed comments count.
+`textPaths`. Section 12.111 adds the rule on which printed comments count. Section 12.113 names the two lines of the
+brief by which the worker knows a repair round, for a session of a card.
 
 **Older sections that this one changes:** 5 and 8.1 (the commands, and when a rerun goes on), 12.19 (the PM rule on two checks),
 12.26 (`--check2`), 12.27 (the rerun of `escalate`), 12.29 (the rounds after a failed check), 12.87 and 12.97 (the same rounds,
@@ -14138,8 +14146,329 @@ the owner. The new text has none of them.
 
 ### 12.113 Six faults between the new rules and the scripts
 
-Reserved for issue #250. Not built yet.
+Issue #250. This section extends 5, 8.1, 12.49, 12.89, 12.97, 12.103, 12.107 and 12.110. It changes `trusted_text.py`,
+`forge.py`, `cards.py` and texts of the PM skill. No plugin changes, and the plugin version does not change.
+
+**Readers:** each PM and each worker that has these skills; must not see: a name of a machine, a person, a customer, a
+channel or a project of the owner. The new text has none of them. The new messages can name a login of the forge.
+
+**Causes.** An audit read the parts of 12.97, 12.103, 12.107 and 12.110 together:
+
+1. `forge.comments` dropped a comment when the permission of its author could not be read, as if he had no write access.
+   After one failed lookup, `cards.py rework` started at round 1 again, and a rerun posted a second comment for one round.
+   `escalate` could run twice, and `merge` with one check missed a round 3.
+2. For an answer, `collaboration.md` knew a `blocked` card and work in flight only. For a card in `review`, its last point
+   set `status:ready`. The next `launch` then made a second card in the same worktree, because the card of round 3 has
+   another key. `Unblock` in Stage A step 3 did the same for a blocker that is gone.
+3. A push after an approval voids it, but no command showed for which commit a review was given.
+4. GitHub tells the permission of an author only to a login that can push. So the skill named a command for the text of an
+   upstream that holds all of that text back.
+5. The new card of round 3 has no card comment of the old one. A `crossCheck: <URL>` in such a comment was lost, and the
+   worker returned `blocked` without work.
+6. The worker knows a repair round on a new card by two lines of the brief. `headless-card.md` did not name them.
+
+#### 1. A count never guesses
+
+`trusted_text.py` keeps a failed lookup apart from an answer. `Reader.unread` has each login whose access no lookup could
+tell. The output of the script does not change by this.
+
+| Result of the lookup | Kind |
+|---|---|
+| A permission below `write` | An answer |
+| No login, or the login `ghost` | An answer |
+| GitHub: HTTP 404 with `<login> is not a user` | An answer: the account is deleted |
+| Gitea: `user does not exist` | An answer: the account is deleted |
+| Gitea, after a refusal: the list of assignees without the login | An answer |
+| Gitea: the record of the repository, for the login of the token | An answer |
+| Gitea: a refusal in the repository of an organization, for another login than the one of the token | A failure for good |
+| Gitea: the login of the token or its record of the repository could not be read, after an answer without write access | A failure. The team of that login can have write access (12.103) |
+| Each other result. Examples are an answer whose `permission` is null, and one without `permission` | A failure |
+
+- `forge.comments` with first words fails when a comment with these words has an author in `Reader.unread`. Another comment
+  never makes it fail. An answer does not either: such a comment does not count, as before.
+- `rework`, `escalate`, `step-up`, `checkpoint` and `merge` with one check count before they write. So they fail before they
+  write anything, with exit code 1. When the lookup works again, the same command goes on with the right number.
+- `forge.py comment --once`, and each trace of `cards.py`, fails and posts nothing when the same text is there from such an
+  author. When a person with write access posted it, too, that is enough.
+- `forge.py comments <n> --prefix P` fails in the same way. Without `--prefix`, the command looks for no words. It prints the
+  comment under `heldBack`, as before.
+
+The message:
+
+```
+cards.py: forge: the access of <login> could not be read, so <what> cannot be counted; run the same command again
+```
+
+After a failure for good on Gitea, another next step takes the place of the last part, because a second run cannot help:
+
+```
+cards.py: forge: the access of <login> could not be read, so <what> cannot be counted; the token cannot read it, so ask the operator
+```
+
+`forge.py` gives the same message after `forge.py: `. The line `trusted_text: no permission for <login>: <error>` of 12.103
+stands above it. `<what>` is one of these:
+
+| `<what>` | Command |
+|---|---|
+| `the repair rounds` | `rework`, `escalate`, `step-up`, `merge` with one check |
+| `the escalations` | `escalate`, when only its second look fails |
+| `the checkpoints` | `checkpoint` |
+| `the comment "<first line>"` | A trace, for example `the comment "worker launched: t_x"`, and `forge.py comment --once` |
+| `the comments that start with "<P>" or "<P>"` | `forge.py comments --prefix` |
+
+#### 2. An answer for a card in `review`
+
+**The cases and their one next step.** Each text of the skills that names a case gives its step or points to it.
+
+| Case | Next step |
+|---|---|
+| A card in `review` or `blocked`, a failed criterion, the answer keeps the criterion | With a round left, use `cards.py rework`. Otherwise, ask the operator. If the operator allows one more round, use `cards.py checkpoint` from `review` or `cards.py answer` with `--status status:in-review` from `blocked`. |
+| The same, and the answer changes the criterion | no worker; the check runs again on the same commit |
+| A card in `review`, each other answer, or a blocker that is gone | `cards.py checkpoint`, then `status:in-review` |
+| A card in `blocked`, each other answer, or a blocker that is gone | `cards.py answer`, with the label that the worker had |
+| No open card, an answer or a blocker that is gone | `status:ready` |
+| An open card, and its comment `worker launched: <card id>` is on the issue | never launch again |
+| An open card without this comment, made by `cards.py launch` | the same launch again, with the same brief |
+| An open card without this comment, made by round 3 | the same `cards.py rework` again, with the id of the old card |
+| Requested changes, also inside an approving review | a worker, then a review again |
+| An approving review of the present head | the merge gate, and no worker |
+| An approving review of another commit | no approval; request a review of the present head once |
+
+In a session of a card, a new card takes the place of `rework`, `checkpoint` and `answer`, as `headless-card.md` says.
+`collaboration.md`, "An answer to a parked question", checks for a failed criterion before it sends an answer.
+For a card in `review`, the label is `status:in-review` in each case.
+
+`SKILL.md` (Stage A step 4, and `checkpoint` in Stage C1), `headless-card.md`, `worktrees.md` and `labels.md` agree with it.
+
+**A blocker that is gone has the same next step as an answer.** An issue with `status:blocked` can have an open card, in
+`blocked` or in `review`. An example is a card that the limit of checkpoints parked on a hard blocker. Stage A step 3
+(`Unblock`) looks for an open card first:
+
+| The issue has | Next step when the blocker is gone |
+|---|---|
+| A card in `blocked` | `cards.py answer` with what changed, and the status label that the worker had |
+| A card in `review` | `cards.py checkpoint` with what changed, then `status:in-review` |
+| No open card | `status:ready`, as before |
+
+The result of a proof keeps its own step (12.97, `criteria.md`). Stage A step 4, `checkpoint` in Stage C1,
+`collaboration.md`, `headless-card.md` and `labels.md` name both cases: an answer, and a blocker that is gone.
+
+**Triage does not schedule an issue with a card in `blocked` or `review`.** Such an issue can have `status:ready` or no
+`status:` label, for example when its acceptance ended and came back. Stage A step 1 looks at this first. It sets no
+`status:ready` and launches nothing. Stage C1 has the next step of the card.
+
+The comment `worker launched: <card id>` tells this case from a launch that failed part-way. With the comment, the launch
+reached its end, and Stage A step 1 holds. Without it, the PM looks for the line `repairRound: ` in the card body.
+With that line, the PM repeats `cards.py rework` with the old card id. Otherwise it repeats `cards.py launch` with the
+same brief. Each command writes the missing comment and starts no second card. Section 12.114 has these steps, also for a
+card without a branch and for Phase 0.
+
+The other places of the skills that set `status:ready` stay as they are. None of them leads to a launch beside an open card:
+
+| Place | Reason |
+|---|---|
+| `SKILL.md` Phase 0 step 12, an issue `status:in-progress` | The point holds only for an issue with no open card |
+| `SKILL.md` Stage A step 2, `spec-to-issues`, `project-review`, `spec-maintenance.md`, and the hotfix issue in Stage D and `deploy.md` | The issue is new |
+| `criteria.md`, the result of a proof shows a fault | The issue holds only the proof, and no worker had it |
+| `collaboration.md`, the last point for an answer | The points before it take each open card |
+| `collaboration.md`, how an issue is accepted | A person sets the label. Stage A step 1 then finds the card |
+
+`cards.py launch` refuses an issue that has an open worker card, with exit code 2. It changes nothing then:
+
+```
+cards.py: launch: issue #<n> has the open card <id> in <status>; send it the answer, or archive it first
+```
+
+- A card is open in each status except `done` and `archived`. A `done` card keeps its own message (5).
+- A card belongs to the issue when its branch starts with `issue/<n>-`, or when it works in `.worktrees/worker_<n>`. So the
+  card of round 3 and a card that a session of a card made count, too. For `--fix`, it is a card on the same branch or in the
+  same worktree, because one tracking issue can have more than one fix worker.
+- **A line that starts with `repairRound: ` in the card body rules out a partial launch.** Round 3 uses another key.
+  Even with the same brief and no trace, `launch` refuses the open card. Only `rework` with the old id finishes the round.
+- **A launch that failed part-way goes on.** Its last step is the trace `worker launched: <id>`. For a card without that
+  line, the branch and the brief must match and the trace must be absent. The board does not print the key of a card
+  (`hermes_cli/kanban_output.py`, `_TASK_DICT_FIELDS`). Section 12.114 says what the command then does.
+- A complete launch that runs a second time is refused. Before, it gave the same output again.
+- The look comes after the check of the brief and of the model, and before the worker limit (12.49). It lists the board. So
+  in a session of a card, `launch` now stops before it makes a worktree (12.89).
+
+#### 3. The commit of an approval
+
+Each review in `comments` of `trusted_text.py` has two more keys, on GitHub and on Gitea: `commit` is the field `commit_id`
+of the forge, and `at` is `submitted_at`. A field that the forge does not send is null. A review in `heldBack` does not have
+them.
+
+`SKILL.md` Stage C2 step 4b compares `commit` with the present head. Another commit, or none, is no approval. Phase 0 step 12
+and Stage C1 step 3 use the same rule, and so do `session-config.md` and `references/forge.md`. After an approval of another
+commit, the PM requests a review of the present head once.
+
+`SKILL.md` Stage A0 step 2 and the table of comments in `collaboration.md` sent each review to a worker, also an approval. Now
+the kind of the review gives the next step:
+
+| Review | Next step |
+|---|---|
+| Requested changes. A comment that asks for a change counts, too, also in an approving review | A worker, then a review again |
+| An approving review of the present head | The merge gate (Stage C2 step 4b), and no worker |
+| An approving review of another commit | No approval. The PM requests a review of the present head once |
+
+Phase 0 step 12 names the comment in an approving review, too. `labels.md` says that an approval counts for the present head
+only.
+
+Verified against: https://docs.github.com/en/rest/pulls/reviews and
+https://github.com/go-gitea/gitea/blob/v1.25.3/modules/structs/pull_review.go, retrieved 2026-12-27.
+
+#### 4. The text of an upstream
+
+`operator-machines.md`, "Watch and port an upstream", point 6: the PM reads the commits, the diff and the releases. Where the
+login cannot push, the text of an issue or a pull request comes from a person, who puts it into the issue of this repository.
+Where the login can push, `trusted_text.py` reads it, as before.
+
+GitHub answered `Must have push access to view collaborator permission.` with HTTP 403 for a repository without push access
+(run on 2026-12-27).
+
+#### 5. Round 3 keeps the cross-check
+
+The newest card comment that starts with `crossCheck: ` takes the place of the line `crossCheck:` in the new brief. Only its
+first line counts. When the old brief has no such line, the line comes after the old brief. The limit of 8192 characters holds
+for the changed brief. In a session of a card, `headless-card.md` has the same rule.
+
+#### 6. A repair round in a session of a card
+
+`headless-card.md`, "Send a worker back", point 3: the brief of a repair round has the line `repairRound: <k> of <max>` and
+the line `findings:`, with the findings below it. The worker knows the round by these two lines.
+
+**Limits.**
+
+- On GitHub, a login that cannot push gets HTTP 403 for each lookup. The message then says to run the command again, and that
+  does not help. Such a login cannot run the loop in any case.
+- The look at the open cards is a look and not a lock. Two launches at the same moment can both pass. The key then gives both
+  the same card.
+
+**Tests.**
+
+- `tests/test_trusted_text.py`: `Unread` has each row of the first table. `ReviewCommit` has the whole output of a review for
+  both forges.
+- `tests/test_forge.py` `TrustTest` and `GiteaTrustTest`: the messages of `comments` and `comment --once`, and no failure after
+  an answer.
+- `tests/test_cards.py`:
+  - `UnreadAccessTest`: `rework`, `escalate`, `step-up` and `checkpoint` stop with the whole message and write nothing. Then
+    they go on with the right number. A login without write access and a deleted account do not count and do not fail. The
+    refusal of Gitea gives the other next step. `OneCheckTest` has the same for `merge`.
+  - `LaunchTest`: the refusal for each open status, for a card of round 3, for a card without a branch and for another slug. A
+    rerun after each failed step passes. `LaunchFixTest` has both for a fix worker.
+  - `OtherProviderRoundTest`: the whole new brief with the newest `crossCheck: `, with and without the line in the old brief.
+    Before the last comment of round 3, `launch` with the same brief exits 2 without a write. `rework` finishes the round.
+- `tests/test_skill_texts.py` `SixFaultsTest`: whole sentences for the points 2, 3, 4 and 6, and no text with the old next step.
+  Point 2 checks both commands for an extra round that the operator allows. It also covers a blocker that is gone and triage.
+  Point 3 has a test for each kind of review.
+
+`python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a round 3 with a later cross-check,
+and a refused launch on a real board.
 
 ### 12.114 One launch never makes a second card, and a restart writes the missing comment
 
-Reserved for issue #253. Not built yet.
+Issue #253. This section extends 5, 8.1, 12.49, 12.89, 12.110 and 12.113. It changes `cards.py` and texts of the PM skill. No
+plugin changes, and the plugin version does not change. The issue also takes over #250, whose text is 12.113.
+
+**Readers:** each PM and each worker that has these skills; must not see: a name of a machine, a person, a customer, a
+channel or a project of the owner. The new text has none of them.
+
+**Causes.**
+
+1. The last step of `cards.py launch`, and of round 3 of `cards.py rework`, is the comment `worker launched: <card id>`. When
+   the PM session stops before it, the card can run already. The recovery of SKILL.md then left the comment out. So nobody
+   could see on the issue which card works on it.
+2. A launch that failed part-way found its card, and then called `create` again. The key gives only a card of the same key
+   back. For a card with another key, a second worker would have started in the same worktree.
+3. The same rerun set `status:in-progress` on an issue whose card was in `review` or `blocked`. So it took a newer label away.
+4. A session of a card posts the comment of a repair round before it makes the card. After a failure between the two, the round
+   counted, and it had no worker.
+
+**`launch` goes on with the card that it finds.** This holds for `launch --fix`, too. The command finds the card by the rule of
+12.113: an open card with the same branch and the same brief, without the line `repairRound: ` and without its comment. It then
+does these steps:
+
+1. For a launch without `--fix`, set `status:in-progress`, but only when the issue has `status:ready` or no `status:` label.
+2. Post `worker launched: <card id>`, or `fix worker launched: <card id>`.
+3. Print the output.
+
+- It does not call `create`, whatever the key of the card is. It makes no worktree and changes no card.
+- It starts no worker, so the worker limit (12.49) does not stop it.
+- It does this for a card in each status except `done` and `archived`.
+- When the issue has another open card, too, the command refuses with the message of 12.113, in any order of the cards.
+
+The output has the same keys as before. The values come from the card and its worktree:
+
+| Key | Value |
+|---|---|
+| `card`, `worktree` | The id of the card and its `workspace_path` |
+| `model`, `provider` | `model_override` and `provider_override` of the card. Without a provider, the key `provider` is not there |
+| `baseSha` | The newest common commit of the branch and `--base`. It is null when git finds none, for example when the branch is gone |
+
+**Round 3 of `rework`** did not make a second card before, too. When the comment is missing, the same command now also sets
+the label by the rule of step 1. For a branch `fix/...` it sets none. When the comment is there, it leaves the label.
+
+**Messages.** There is no new one. For another open card, `launch` exits 2 with the message of 12.113:
+
+```
+cards.py: launch: issue #<n> has the open card <id> in <status>; send it the answer, or archive it first
+```
+
+**SKILL.md Phase 0 step 12.** The PM first looks at each open worker card for its comment. When it is missing, the PM does the
+step of Stage B:
+
+| Card | Step |
+|---|---|
+| No branch (`branch_name` is null). A session of a card made it with `kanban_create`, and `launch` refuses it (12.113) | The PM writes the comment itself, with the steps of `headless-card.md` |
+| The line `repairRound: ` in its body | The same `cards.py rework`, with the id of the old card. The line `previousCard: ` has this id |
+| Each other card | The same `cards.py launch`, with the same brief. The brief is the body of the card |
+
+Then the PM goes on with the state of the card, as before: `running` and `ready` keep their slot, `review` and `blocked` have a
+verdict to read. The first row is there because `cards.py rework` with the id of the old card would start that card again beside
+the new one. Stage A step 1 points to these steps, too.
+
+**In a session of a card,** `cards.py launch` and `cards.py rework` cannot run. `headless-card.md`, "A comment of a launch that is
+missing", has the label and the comment as two steps by hand. The session finds the card with `kanban_create`, because the same
+key gives it back.
+
+**Four more places:**
+
+| Place | Text |
+|---|---|
+| `worktrees.md`, "Rework and re-spawn" | An open card without its comment gets the step of Stage B, and no new card. A new card is only for an issue with no open card |
+| `headless-card.md`, "Send a worker back" | Before a new round, the session looks whether the newest round has its card. When it has none, the session makes the card without a second comment |
+| `SKILL.md` Stage B | A session of a card uses `headless-card.md`, and not `cards.py rework` or `cards.py launch` |
+| `SKILL.md` Stage A0 step 2 | A pointer to `collaboration.md`, "An answer to a parked question" |
+
+A session of a card sees with `kanban_show` whether the newest round has its card. The first case that fits holds:
+
+| What it finds | Meaning |
+|---|---|
+| A card with the line `repairRound: <k> of <max>` of this round, named by a comment `worker launched: <card id>` that is newer than the comment of the round | The round has its card |
+| The card in the line `card: ` of the comment has more runs than its line `runs: ` says | The round has its card: `cards.py rework` started the same card again |
+| The card in the line `card: ` is `archived` | `cards.py rework` stopped in round 3. Its new card has the key `if-issue:<n>:round3`, and the session cannot see it. It makes no card, and gives the operator the same `cards.py rework` command |
+| None of these | The round has no card. The session makes it without a second comment |
+
+The session reads each newer card and not only the newest one, because a card for a checkpoint or an answer can come after the
+card of the round.
+
+**The comment of a repair round from a session of a card** has the lines `card: `, `branch: ` and `runs: ` of 12.110. So when no
+card came after it, `cards.py rework` in a later session goes on with the round, and does not count one more.
+
+**Limits.** When the card of the round is there without its own comment, a session of a card makes the card again. The key counts
+the comments `worker launched:`, so it is the same key, and Hermes gives the same card back.
+
+**Tests.**
+
+- `tests/test_cards.py`:
+  - `LaunchTest`: a rerun for a card in `ready`, `running`, `review` and `blocked`, each with five states of the label. It writes
+    exactly the comment, makes no card and changes no card. A card with another key, with the whole output. A card whose branch
+    is gone. Another open card, in both orders.
+  - `LaunchFixTest`: a card with another key in the four statuses, and the refusal for a card of round 3. The label stays.
+  - `OtherProviderRoundTest`: the same rerun for round 3, a rerun with the comment there, and a fix worker.
+  - `RoundTest`: `rework` goes on with a round whose comment is from a session of a card.
+- `tests/test_skill_texts.py` `OneLaunchTest`: whole sentences for the two points of Phase 0 step 12, for the four places and for the
+  step in a session of a card.
+
+`python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a rerun on a real board, and a repair
+round in a session of a card whose card was missing.

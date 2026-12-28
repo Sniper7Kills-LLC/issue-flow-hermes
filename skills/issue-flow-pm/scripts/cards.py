@@ -5,7 +5,8 @@
 
 Commands: launch (also --fix), check, check-verdict, rework, checkpoint, escalate, step-up,
 answer, block-reason, merge, finish, verify, verify-verdict, review-card, wait, sweep, requeue.
-See docs/phase2-contract.md sections 5, 8.1, 9.1, 12.25, 12.26, 12.27, 12.41, 12.43 and 12.110.
+See docs/phase2-contract.md sections 5, 8.1, 9.1, 12.25, 12.26, 12.27, 12.41, 12.43, 12.110,
+12.113 and 12.114.
 Success: exit 0 and one JSON object on one line.
 Failure: one line on stderr that starts with `cards.py: ` and names the failed step.
 Exit codes: 0 done, 1 error, 2 the card is not in a state the command accepts,
@@ -452,8 +453,52 @@ def worker_limit(ctx):
     return None
 
 
+def is_partial_launch(ctx, n, card, branch, brief, trace):
+    """Return True when `card` comes from this launch, and the launch did not reach its end.
+
+    The trace on the issue is the last write of a launch. The board does not print the key of a
+    card, so the branch and the brief tell this launch from another card of the issue.
+    """
+    if card.get("branch_name") != branch or card.get("body") != brief.removeprefix("\ufeff"):
+        return False
+    # Round 3 uses another key even when the PM supplies its exact brief.
+    if any(line.startswith("repairRound: ") for line in card["body"].splitlines()):
+        return False
+    return not any(c["body"].strip() == trace for c in forge_call(
+        forge.comments, ctx.project, n, (trace,), f'the comment "{trace}"'))
+
+
+def open_launch(ctx, n, same_launch, branch, brief, note):
+    """Return the open card of this launch when only its last steps are missing, else None.
+
+    Fail when the issue has another open worker card (contract 12.113). The key does not find
+    each one: repair round 3 and a session of a card use another key. A second card would work in
+    the same worktree.
+    """
+    found = None
+    for card, task in look(ctx, "launch").items():
+        if not same_launch(task) or task["status"] in ("done", "archived"):
+            continue
+        if not is_partial_launch(ctx, n, task, branch, brief, f"{note}{card}"):
+            fail("launch", f"issue #{n} has the open card {card} in {task['status']}; "
+                           "send it the answer, or archive it first", 2)
+        found = found or task
+    return found
+
+
+def set_in_progress(ctx, n):
+    """Set `status:in-progress` on an issue with `status:ready` or no status label (12.114).
+
+    Another label is newer than the launch: the card can have a verdict or a question already.
+    """
+    found = [name for name in forge_call(forge.labels, ctx.project, n)
+             if name.startswith("status:")]
+    if found in ([], ["status:ready"]):
+        forge_call(forge.status_set, ctx.project, n, "status:in-progress")
+
+
 def cmd_launch(ctx, args):
-    check_brief(args.brief_file)
+    brief = check_brief(args.brief_file)
     n = args.issue
     if args.fix:
         # A fix worker on the integration branch: `--issue` is the tracking issue.
@@ -472,21 +517,37 @@ def cmd_launch(ctx, args):
     else:
         model = ctx.model_for(args.tier, args.model, required=True)
     # One card per branch for a fix, and one per issue for a worker, whatever the slug.
-    check_worker_limit(ctx, same_launch=lambda card: (
-        card.get("branch_name") == branch if args.fix
-        else (card.get("branch_name") or "").startswith(f"issue/{n}-")))
-    title = args.title or title or f"#{n} {issue_title(ctx, n, args.slug)}"
-    path, base_sha = ctx.ensure_worktree(task, branch, args.base, args.remote)
-    card = ctx.create_card(title, "if-worker", f"worktree:{path}",
-                           args.brief_file, "issue-flow-worker", key, model,
-                           branch=branch, max_runtime=args.max_runtime, provider=provider)
-    # The idempotency key returns an earlier card of this issue. A finished one cannot run again.
-    status = ctx.show(card)["task"]["status"]
-    if status in ("done", "archived"):
-        fail("create card", f"card {card} of issue {n} is {status}; archive it "
-                            "(`hermes kanban archive`) before a new launch")
-    if not args.fix:
-        forge_call(forge.status_set, ctx.project, n, "status:in-progress")
+    # A card that a session of a card made has no branch, so the worktree counts, too.
+    tree = str(ctx.project / ".worktrees" / task)
+
+    def same_launch(card):
+        name = card.get("branch_name") or ""
+        return (name == branch if args.fix else name.startswith(f"issue/{n}-")) \
+            or card.get("workspace_path") == tree
+    found = open_launch(ctx, n, same_launch, branch, brief, note)
+    if found:
+        # The card can have another key, and then `create` would make a second one (12.114).
+        # This starts no worker, so the worker limit does not count.
+        card, path = found["id"], found.get("workspace_path") or tree
+        model, provider = found.get("model_override"), found.get("provider_override")
+        # The worker can have commits by now. The start of its work is still the common commit.
+        base_sha = ctx.git_ok("merge-base", branch, args.base).stdout.strip() or None
+        if not args.fix:
+            set_in_progress(ctx, n)
+    else:
+        check_worker_limit(ctx, same_launch=same_launch)
+        title = args.title or title or f"#{n} {issue_title(ctx, n, args.slug)}"
+        path, base_sha = ctx.ensure_worktree(task, branch, args.base, args.remote)
+        card = ctx.create_card(title, "if-worker", f"worktree:{path}",
+                               args.brief_file, "issue-flow-worker", key, model,
+                               branch=branch, max_runtime=args.max_runtime, provider=provider)
+        # The key returns an earlier card of this issue. A finished one cannot run again.
+        status = ctx.show(card)["task"]["status"]
+        if status in ("done", "archived"):
+            fail("create card", f"card {card} of issue {n} is {status}; archive it "
+                                "(`hermes kanban archive`) before a new launch")
+        if not args.fix:
+            forge_call(forge.status_set, ctx.project, n, "status:in-progress")
     forge_call(forge.comment, ctx.project, n, f"{note}{card}", once=True)
     out = {"card": card, "issue": n, "branch": branch, "worktree": path,
            "baseSha": base_sha, "model": model}
@@ -575,10 +636,12 @@ def require_status(data, card, allowed):
 def round_comments(ctx, issue, branch):
     """Return the comments that count as a repair round, oldest first (contract 12.110).
 
-    `forge.comments` gives only the comments of people with write access.
+    `forge.comments` gives only the comments of people with write access. It fails when an
+    access could not be read (contract 12.113).
     """
     found = [c for c in forge_call(forge.comments, ctx.project, issue,
-                                   ("repair round ", *OTHER_ROUND_PREFIXES))
+                                   ("repair round ", *OTHER_ROUND_PREFIXES),
+                                   "the repair rounds")
              if ROUND_RE.match(c["body"]) or c["body"].startswith(OTHER_ROUND_PREFIXES)]
     # The issue of a fix worker is the tracking issue. It has the rounds of other workers, too.
     if branch.startswith("fix/"):
@@ -694,6 +757,20 @@ def refuse_unpushed(ctx, tree, branch, remote):
     return ref
 
 
+def with_cross_check(brief, comments):
+    """Return the brief with the newest `crossCheck: ` line of the card comments (12.113).
+
+    The new card has no comment of the old one, and its worker stops without this line.
+    """
+    lines = [c["body"].splitlines()[0].rstrip() for c in comments or []
+             if (c.get("body") or "").startswith("crossCheck: ")]
+    if not lines:
+        return brief
+    # A function as the replacement, because a backslash in a text would count as a command.
+    changed, count = re.subn(r"(?m)^crossCheck:.*$", lambda _: lines[-1], brief, count=1)
+    return changed if count else f"{brief}\n{lines[-1]}"
+
+
 def other_provider_round(ctx, args, data, k, limit, findings, resumed):
     """Go on with a new card on the other provider. The branch and the pull request stay."""
     task = data["task"]
@@ -716,7 +793,8 @@ def other_provider_round(ctx, args, data, k, limit, findings, resumed):
     if made:
         card, path = made["id"], made.get("workspace_path")
     else:
-        brief = (f"{(task.get('body') or '').strip()}\n\n"
+        old_brief = with_cross_check((task.get("body") or "").strip(), data.get("comments"))
+        brief = (f"{old_brief}\n\n"
                  "This is not a first run. Continue the branch and its pull request.\n"
                  f"repairRound: {k} of {limit}\npullRequest: #{pr['number']}\n{mark}\n"
                  f"findings:\n{findings}\n")
@@ -746,10 +824,14 @@ def other_provider_round(ctx, args, data, k, limit, findings, resumed):
     trace += card
     # With its trace, round 3 is complete. A new card that ran since then has had its round.
     # Without it, only the trace is missing, whatever the new card did.
-    if (made and made["status"] in READY_STATUSES
-            and any(c["body"].strip() == trace
-                    for c in forge_call(forge.comments, ctx.project, args.issue, (trace,)))):
-        refuse_round(ctx, "rework", args.issue, k, task.get("provider_override"))
+    if made:
+        complete = any(c["body"].strip() == trace
+                       for c in forge_call(forge.comments, ctx.project, args.issue, (trace,),
+                                           f'the comment "{trace}"'))
+        if complete and made["status"] in READY_STATUSES:
+            refuse_round(ctx, "rework", args.issue, k, task.get("provider_override"))
+        if not complete and not branch.startswith("fix/"):
+            set_in_progress(ctx, args.issue)
     forge_call(forge.comment, ctx.project, args.issue, trace, once=True)
     return {"card": card, "issue": args.issue, "requeued": True, "round": k, "of": limit,
             "model": model, "provider": provider, "previousCard": args.card, "branch": branch,
@@ -763,7 +845,8 @@ def cmd_checkpoint(ctx, args):
     data = ctx.show(args.card)
     require_status(data, args.card, ("review",))
     check_worker_limit(ctx, args.card)
-    existing = forge_call(forge.comments, ctx.project, args.issue, ("checkpoint ",))
+    existing = forge_call(forge.comments, ctx.project, args.issue, ("checkpoint ",),
+                          "the checkpoints")
     k = 1 + len(existing)
     # A rerun after a failure part-way finds its own issue comment as the newest one,
     # with no matching card comment yet.
@@ -783,7 +866,8 @@ def cmd_escalate(ctx, args):
     data = ctx.show(args.card)
     provider = data["task"].get("provider_override")
     rounds = round_comments(ctx, args.issue, data["task"].get("branch_name") or "")
-    done = forge_call(forge.comments, ctx.project, args.issue, ESCALATED_PREFIXES)
+    done = forge_call(forge.comments, ctx.project, args.issue, ESCALATED_PREFIXES,
+                      "the escalations")
     text = card_note("escalation", f"escalation: {args.reason}", args.findings_file)
     # A rerun after a failure part-way finds the issue comment of this card, and the card did
     # not run since then. Any other escalation comment means the issue had its one escalation.

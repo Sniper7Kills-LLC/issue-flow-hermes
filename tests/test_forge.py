@@ -408,6 +408,44 @@ class TrustTest(ForgeTest):
                           "url": "https://forge.example/o/r/issues/7#issuecomment-1"}]}))
         self.assertIn("trusted_text: no permission for pm: ", result.stderr)
 
+    NO_ACCOUNT = {"message": "pm is not a user"}
+    UNREAD = "the access of pm could not be read, so {} cannot be counted; run the same command again"
+
+    def own(self, permission, body="escalated: mine", **state):
+        self.set_state(permissions={"pm": permission}, comments=[
+            {"author": "pm", "body": body, "createdAt": "2026-01-02T00:00:00Z"}], **state)
+
+    def test_a_failed_lookup_stops_a_search_for_first_words(self):
+        # contract 12.113
+        self.own(None)
+        with self.assertRaises(forge.ForgeError) as caught:
+            forge.comments(self.project, 7, ("escalated: ",), "the escalations")
+        self.assertEqual(str(caught.exception), self.UNREAD.format("the escalations"))
+        result = self.cli("comments", "7", "--prefix", "escalated: ", "--prefix", "repair round ")
+        self.assertEqual((result.returncode, result.stdout, result.stderr.splitlines()[-1]), (
+            1, "", "forge.py: " + self.UNREAD.format(
+                'the comments that start with "escalated: " or "repair round "')))
+        self.assertEqual(forge.comments(self.project, 7, ("checkpoint ",)), [])
+
+    def test_a_failed_lookup_posts_no_second_trace(self):
+        self.own(None, "worker launched: t_1")
+        result = self.cli("comment", "7", "--body", "worker launched: t_1\n", "--once")
+        self.assertEqual((result.returncode, result.stdout, result.stderr.splitlines()[-1]), (
+            1, "", "forge.py: " + self.UNREAD.format('the comment "worker launched: t_1"')))
+        self.assertEqual(self.writes(), [])
+        # The same trace of another person with write access is enough.
+        self.set_state(permissions={"pm": None}, comments=[
+            {"author": who, "body": "worker launched: t_1", "createdAt": "2026-01-02T00:00:00Z"}
+            for who in ("pm", "kim")])
+        self.assertEqual(forge.comment(self.project, 7, "worker launched: t_1", once=True),
+                         {"issue": 7, "posted": False})
+
+    def test_an_answer_without_write_access_is_no_failure(self):
+        for permission in ("read", "none", self.NO_ACCOUNT):
+            with self.subTest(permission=permission):
+                self.own(permission)
+                self.assertEqual(forge.comments(self.project, 7, ("escalated: ",)), [])
+
     def test_the_same_text_of_a_stranger_does_not_stop_a_trace(self):
         self.two_comments("worker launched: t_1")
         self.assertEqual(forge.comment(self.project, 7, "worker launched: t_1", once=True),
@@ -503,6 +541,24 @@ class TrustTest(ForgeTest):
 
 class GiteaTrustTest(TrustTest):
     kind = "gitea"
+    NO_ACCOUNT = {"message": "user does not exist [uid: 0, name: pm]"}
+    REFUSAL = {"message": "Only admins can query all permissions, repo admins can query all repo "
+                          "permissions, collaborators can query only their own"}
+
+    def test_a_refusal_for_good_leads_to_the_operator(self):
+        # Gitea does not use the list of assignees for the repository of an organization.
+        self.own(self.REFUSAL, teams=[{"name": "Owners"}])
+        with self.assertRaises(forge.ForgeError) as caught:
+            forge.comments(self.project, 7, ("escalated: ",), "the escalations")
+        self.assertEqual(str(caught.exception), (
+            "the access of pm could not be read, so the escalations cannot be counted; the token "
+            "cannot read it, so ask the operator"))
+
+    def test_after_a_refusal_the_list_of_assignees_is_an_answer(self):
+        self.own(self.REFUSAL, assignees=["kim"])
+        self.assertEqual(forge.comments(self.project, 7, ("escalated: ",)), [])
+        self.own(self.REFUSAL, assignees=["pm"])
+        self.assertEqual(len(forge.comments(self.project, 7, ("escalated: ",))), 1)
 
 
 class DetectTest(unittest.TestCase):

@@ -14,6 +14,9 @@
 the author, the kind and the URL, under `heldBack` (contract 12.103). `trusted_text.py` in
 this directory says who has write access.
 
+`comments --prefix` and `comment --once` exit 1 when the access of the author of a comment with
+those words could not be read. A count then has no guess in it (contract 12.113).
+
 `status-set <n> status:ready` changes nothing and exits 1 when the author has no write access
 and nobody accepted the issue. Each other status label needs no acceptance.
 
@@ -190,6 +193,8 @@ def by_trust(project, found):
     """Split comments of `read_issue` into those of people with write access and the rest.
 
     The rest has no text. Each author costs one permission lookup, and no comment costs none.
+    The third value has the authors whose access could not be read, as `Reader.unread`. Their
+    comments are in the rest, too.
     """
     reader = text_reader(project) if found else None
     trusted, held = [], []
@@ -198,19 +203,39 @@ def by_trust(project, found):
             trusted.append({key: c[key] for key in ("author", "body", "createdAt")})
         else:
             held.append({"author": c["author"], "kind": "comment", "url": c["url"]})
-    return trusted, held
+    return trusted, held, reader.unread if reader else {}
 
 
-def comments_and_held_back(project, n, prefixes=()):
+def need_access(unread, what):
+    """Fail when the access of an author could not be read. A count never guesses (12.113)."""
+    if unread:
+        login, for_good = next(iter(unread.items()))
+        raise ForgeError(f"the access of {login} could not be read, so {what} cannot be counted; "
+                         + ("the token cannot read it, so ask the operator" if for_good
+                            else "run the same command again"))
+
+
+def comments_and_held_back(project, n, prefixes=(), what=None):
+    """Return (comments, held back). With `prefixes`, fail when an access could not be read.
+
+    `what` names the wanted comments in that error.
+    """
     found = read_issue(project, n)[1]
     if prefixes:
         found = [c for c in found if c["body"].startswith(tuple(prefixes))]
-    return by_trust(project, found)
+    trusted, held, unread = by_trust(project, found)
+    if prefixes:
+        need_access(unread, what or "the comments that start with "
+                    + " or ".join(f'"{prefix}"' for prefix in prefixes))
+    return trusted, held
 
 
-def comments(project, n, prefixes=()):
-    """Return the comments of people with write access, as [{author, body, createdAt}]."""
-    return comments_and_held_back(project, n, prefixes)[0]
+def comments(project, n, prefixes=(), what=None):
+    """Return the comments of people with write access, as [{author, body, createdAt}].
+
+    It fails as `comments_and_held_back` does.
+    """
+    return comments_and_held_back(project, n, prefixes, what)[0]
 
 
 def edit_labels(project, n, add, remove):
@@ -259,8 +284,11 @@ def comment(project, n, body, once=False):
     if once:
         # Only a person with write access can post the trace first. A stranger must not hide it.
         same = [c for c in read_issue(project, n)[1] if c["body"].strip() == body.strip()]
-        if by_trust(project, same)[0]:
+        trusted, _, unread = by_trust(project, same)
+        if trusted:
             return {"issue": n, "posted": False}
+        first_line = body.strip().partition("\n")[0]
+        need_access(unread, f'the comment "{first_line}"')
     with tempfile.TemporaryDirectory(prefix="forge-") as tmp:
         if detect_forge(project) == "github":
             path = Path(tmp) / "body.md"

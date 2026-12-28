@@ -69,7 +69,12 @@ No priority label = normal priority.
                                           └──external blocker / open dependency──> status:blocked ──unblocked──> status:ready
 ```
 
+An approving review leads back to the merge only when it is for the present head of the pull
+request (SKILL.md Stage C2 step 4b).
 The result of a proof can lead to another label ([criteria.md](criteria.md#a-proof-that-cannot-run-here)).
+When the issue has an open card, neither an answer nor a blocker that is gone leads to
+`status:ready`. Both go to that card
+([collaboration.md](collaboration.md#an-answer-to-a-parked-question)).
 
 `status:deploying` and `status:deploy-failed` sit on the **tracking issue** (epic or
 `type:batch`) during Stage D, never on a member. `deploying` → `deploy-failed` on any

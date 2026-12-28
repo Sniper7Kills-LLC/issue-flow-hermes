@@ -60,6 +60,12 @@ Always give `--forge` with the type of the `forge` block. Without it, the script
 Write access is the permission `write`, `maintain` or `admin`, or `owner` on Gitea. A
 failed lookup, an unknown login and a deleted account count as no write access.
 
+**A count never guesses.** `cards.py` and `forge.py comments <n> --prefix` look for comments by their
+first words. When the access of the author of such a comment could not be read, the command stops
+before it writes. Its message ends with the next step: `run the same command again`, or
+`the token cannot read it, so ask the operator`. A login without write access and a deleted account
+do not stop a command.
+
 | Text | What the script returns |
 |---|---|
 | Title and body by a person with write access, also an issue that the loop filed | The text, unchanged |
@@ -218,7 +224,9 @@ in no other way.
 |---|---|---|
 | Human collaborator | answers a question you parked | Do the steps of [An answer to a parked question](#an-answer-to-a-parked-question) |
 | Human collaborator | new instruction / scope change on an issue | Authoritative. Update the issue, adjust plan or labels, re-triage. If it contradicts the spec, say so in the comment and ask which wins. If the issue is **in flight**, push it to the worker now rather than waiting for the gate |
-| Human reviewer | PR review or requested changes | Authoritative over any self-review. Route to a worker to address, then re-request review |
+| Human reviewer | requested changes on a PR | Authoritative over any self-review. Route them to a worker, then request a review again. A comment in a review that asks for a change is a requested change, also when the review approves. |
+| Human reviewer | an approving review of the present head | Go to the merge gate (SKILL.md Stage C2 step 4b), and start no worker |
+| Human reviewer | an approving review of another commit | It is no approval. Request a review of the present head once |
 | Human | claims an issue ("I'll take this"), or self-assigns | Drop the claim, unschedule it, treat as theirs. If a worker is already running on it, stop the worker, comment what was done, and hand over |
 | Another operator's PM | coordination note | Informational. Respect claims; never take an issue assigned to another login |
 | Bot / CI | status noise | Ignore unless it names a failure you own |
@@ -233,17 +241,36 @@ even when the author is a collaborator.
 
 ### An answer to a parked question
 
+Do these steps also when a blocker is gone and the issue has an open card (SKILL.md, Stage A
+step 3). What changed is then the answer.
+
 1. With `accepted: false`, do only the steps of
    [An answer for an issue that is not accepted](#an-answer-for-an-issue-that-is-not-accepted).
 2. For the result of a proof, do only the step of
    [criteria.md](criteria.md#a-proof-that-cannot-run-here).
 3. Record the answer as your own comment, `applying: …`.
 4. Apply the answer to the issue.
-5. When the issue has a **blocked card**, its worker parked the question. Send the answer to that card
+5. When a `blocked` card waits because of a failed criterion, use the first two cases of step 6.
+   For each other answer to a `blocked` card, use `cards.py answer` with the label the worker had
    (SKILL.md C1, `needs-feedback`). Do not set `status:ready`.
-6. When the issue is **in flight**, push the answer to its worker now
+6. When the card of the issue is in **`review`**, take the first case that fits. In each case, set
+   `status:in-review` after it, and not `status:ready`.
+   - **The card waits because of a failed criterion, and the answer keeps the criterion:** send the
+     failed criterion and the answer to that card with `cards.py rework`. It counts the repair round.
+     When no round is left, only the operator can allow one more (SKILL.md C1 step 1c).
+     With that permission, use `cards.py checkpoint` from `review` or `cards.py answer` with
+     `--status status:in-review` from `blocked`.
+   - **The card waits because of a failed criterion, and the answer changes the criterion:** start no
+     worker yet. The check runs again on the same commit (SKILL.md C1 step 1c, *What a failed check
+     leads to*).
+   - **Each other case:** send the answer to that card with `cards.py checkpoint`, as SKILL.md C1,
+     `checkpoint`, says. Its `--remaining` is the answer in one line, or the link to it.
+
+   In a session of a card, a new card takes the place of both commands
+   ([headless-card.md](headless-card.md#send-a-worker-back)).
+7. When the issue is **in flight**, push the answer to its worker now
    ([Corrections reach work in flight](#corrections-reach-work-in-flight)). Leave its label as it is.
-7. Otherwise, set `status:ready` with `forge.issue.status.set <n> status:ready`. The same command
+8. Otherwise, set `status:ready` with `forge.issue.status.set <n> status:ready`. The same command
    removes `status:needs-feedback`. Then triage the issue again.
 
 `forge.py` refuses the label for an issue that nobody accepted: see
@@ -261,7 +288,8 @@ starts from the pushed branch and reads the comment
 ([worktrees.md](worktrees.md#messaging-a-worker)). A reclaim loses what the run had not
 pushed, so use it only when continuing is worse.
 
-So when a sweep turns up something that changes what an **in-flight** issue should be, the
+For a parked card, use [An answer to a parked question](#an-answer-to-a-parked-question) instead.
+When a sweep turns up something that changes what an **in-flight** issue should be, the
 PM does three things, in this order:
 
 1. Update the tracker — comment, and relabel if the answer changes state. The tracker stays

@@ -154,7 +154,8 @@ A new card is the fallback only when the issue has no open card (a card archived
 or SKILL.md Phase 0 step 12). Its brief carries `base: <remote>/issue/<number>-<slug>` — the
 published branch — and the same `--base` goes to `cards.py launch`, plus the plan, the PR
 number, what the gate rejected, and **the same `crossCheck` URL the original brief
-carried**: a new card runs the First action exactly like a fresh launch and returns
+carried** (or the newest one of a card comment `crossCheck: `): a new card runs the First action
+exactly like a fresh launch and returns
 `blocked` without it. Passing the integration branch as `base` here would point the issue
 branch at it and orphan the PR's commits. A session of a card always takes a new card, and `base`
 stays the one of the old brief ([headless-card.md](headless-card.md#send-a-worker-back)). There the

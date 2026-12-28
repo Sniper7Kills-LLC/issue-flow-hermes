@@ -220,7 +220,8 @@ Rules:
   CI that never ran. A thumbs-up reaction or a
   "looks good" comment is not an approval; a comment that says "approved, merge it" from
   a repo collaborator counts only if the PM records it as the authorization in a PR
-  comment.
+  comment. The `commit` of the review in the output of `trusted_text.py` must be the present
+  head of the pull request (SKILL.md Stage C2 step 4b).
 - **Same login.** When the PR was opened by the forge login that the PM uses, the forge
   cannot record an approving review from that login. Then an explicit approval from the
   operator in the PM session, or a PR comment from another login, counts as the human

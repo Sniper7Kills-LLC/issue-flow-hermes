@@ -107,7 +107,8 @@ again before it opens its PR and before Verify. So:
 
 1. **Put it on the forge first.** The tracker is the source of truth, and the next run of the
    card reads the issue too.
-2. **Then add a card comment**, at most 2048 characters (Hermes truncates a longer one):
+2. For an answer to a parked question, use [the steps for an answer](collaboration.md#an-answer-to-a-parked-question) instead of the following steps.
+   **Then add a card comment**, at most 2048 characters (Hermes truncates a longer one):
    `hermes kanban --board <slug> comment <card> "<text>"`. For a card in `review`, use
    `cards.py checkpoint` with the text, or the link to it, as `--remaining`: it comments and
    queues the card again, and it is no repair round. **For a criterion that failed, use
@@ -163,7 +164,7 @@ same card again:
 | checkpoint | `cards.py checkpoint` | the same | the same | empty, plus earlier attempts and the `checkpoint <k>:` comment |
 | escalation | `cards.py escalate` | the same | the same | empty, on the `strong` model, plus the `escalation:` comment |
 | tier step | `cards.py step-up` | the same | the same | empty, on the `standard` model, plus the `tier step:` comment |
-| answer after `blocked` | `cards.py answer` | the same | the same | empty, plus the answer |
+| answer after `blocked` [except for a failed criterion](collaboration.md#an-answer-to-a-parked-question) | `cards.py answer` with the label the worker had | the same | the same | empty, plus the answer |
 
 Every run is a fresh process with an empty context. That is what a `checkpoint` asks for,
 and the comment thread carries what a rework needs.
@@ -172,7 +173,10 @@ A card that is `done` or `archived` cannot run again. When an issue has no open 
 card archived by hand, or an earlier session's card that ended), archive a `done` card
 first (`hermes kanban --board <slug> archive <card>`): `cards.py launch` refuses while the
 issue's earlier card is `done`, and after the archive the same command makes a new card.
-Then launch a new card with
+It also refuses an issue with an open card and names that card. When the issue has no comment
+`worker launched: <card id>` for that card, do the step of SKILL.md Stage B for it, and launch no
+new card. Otherwise, send the open card the answer or the findings (the table above).
+Only when the issue has no open card, launch a new card with
 `--base <remote>/issue/<number>-<slug>` so that it continues the published branch. A
 leftover worktree under `.worktrees/worker_<n>` on that branch is reused by
 `cards.py launch`.
@@ -230,9 +234,11 @@ A parked card keeps its tree. A card that returned `needs-feedback` or `blocked`
 up neither. Do not remove the tree of a parked card: the card's next run needs it, and only
 that run can commit and push what the tree holds.
 
-When the answer comes or the blocker is gone, send it to the same card (`cards.py answer`
-from `blocked`, or `cards.py checkpoint` from `review`; SKILL.md C1). The card
-runs again in the same tree.
+When the answer changes a failed criterion, start no worker. Run the check again on the same commit.
+For a failed criterion that the answer keeps, use `cards.py rework`
+([collaboration.md](collaboration.md#an-answer-to-a-parked-question)). Only the operator can allow another round after the last one.
+For each other answer or a blocker that is gone, follow the same reference. From `blocked`, use
+`cards.py answer` with the label the worker had. From `review`, use `cards.py checkpoint`, then set `status:in-review`.
 
 A parked card that nobody will answer this session holds one tree on disk. List the parked
 issues in the digest. When the operator drops such an issue, archive its card

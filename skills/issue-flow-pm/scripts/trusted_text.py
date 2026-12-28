@@ -7,6 +7,7 @@
 The output is one JSON object: number, kind, url, state, labels, author,
 permission, accepted, reason, title, body, comments, heldBack and lookups. A held-back
 item has an author, a kind and a URL, and no text.
+A review in `comments` has `commit`, the commit that it was given for, and `at`, its time.
 
 `accepted` is true when a worker may read the title and the body:
   - the author has write access; or
@@ -49,6 +50,9 @@ MAX_PAGES = 100
 # The two Gitea messages that select the second permission lookup.
 REFUSAL = "Only admins can query all permissions"
 NO_ORGANIZATION = "repo is not owned by an organization"
+# The answers for a login without an account. `gh` prints the one of GitHub on stderr.
+NO_USER_GITHUB = " is not a user (HTTP 404)"
+NO_USER_GITEA = "user does not exist"
 UNEXPECTED = "the answer has an unexpected form"
 # One status change can record the removal and the new label in two different seconds.
 SWAP = timedelta(seconds=5)
@@ -69,6 +73,10 @@ EDITS_QUERY = """query($owner: String!, $name: String!, $number: Int!, $after: S
 
 class ReadError(Exception):
     """A forge call failed or returned an unexpected shape."""
+
+
+class NoAccount(ReadError):
+    """The forge answered that a login has no account."""
 
 
 def run_command(args):
@@ -190,6 +198,10 @@ class Reader:
     def __init__(self, forge, repo=None, host=None, run=run_command, hosts=()):
         self.forge, self.repo, self.host, self.run, self.hosts = forge, repo, host, run, hosts
         self.permissions, self.lookups = {}, {}
+        # The logins whose access no lookup could tell. An answer "no write access" is not in it.
+        # The value is True when Gitea refuses the lookup to this token for good.
+        self.unread = {}
+        self.no_list = False  # Gitea: True when the assignees list does not count here.
         self.writers = False  # False: not read yet. None: not usable.
         self.own = False  # The login of the Gitea token. False: not read yet.
 
@@ -210,7 +222,8 @@ class Reader:
             raise ReadError(f"{command[0]} did not run, or it ran longer than 60 seconds")
         if code != 0:
             status = re.search(r"\bHTTP ([1-5]\d\d)\b", err)
-            raise ReadError(f"{command[0]} failed with " + (f"HTTP {status[1]}" if status else f"exit code {code}"))
+            kind = NoAccount if NO_USER_GITHUB in err else ReadError
+            raise kind(f"{command[0]} failed with " + (f"HTTP {status[1]}" if status else f"exit code {code}"))
         try:
             return json.loads(out)
         except ValueError:
@@ -264,13 +277,18 @@ class Reader:
             return None
         if login not in self.permissions:
             self.permissions[login] = None
+            refused = no_account = False
             try:
                 answer = self.call(self.path(f"collaborators/{quote(login, safe='')}/permission"))
-                if isinstance(answer, dict) and "permission" in answer:
-                    self.permissions[login] = answer["permission"]
+                level = answer.get("permission") if isinstance(answer, dict) else None
+                # No write access has a name, such as `none`. A null tells nothing.
+                if isinstance(level, str) and level:
+                    self.permissions[login] = level
                     self.lookups[login] = "permission endpoint"
                 else:
                     text = str(answer.get("message", answer) if isinstance(answer, dict) else answer)
+                    if self.forge == "gitea" and text.startswith(NO_USER_GITEA):
+                        raise NoAccount(fault(answer))
                     refused = text.startswith(REFUSAL)
                     writers = self.assignees() if self.forge == "gitea" and refused else None
                     if writers is None:
@@ -278,9 +296,13 @@ class Reader:
                     self.permissions[login] = "write" if login.lower() in writers else None
                     self.lookups[login] = "assignees list"
             except ReadError as error:
+                no_account = isinstance(error, NoAccount)
+                self.unread[login] = refused and self.no_list
                 print(f"trusted_text: no permission for {login}: {error}", file=sys.stderr)
             if self.forge == "gitea" and self.permissions[login] not in WRITE["gitea"]:
                 self.own_permission(login)
+            if no_account:
+                self.unread.pop(login, None)
         return self.permissions[login]
 
     def own_permission(self, login):
@@ -288,21 +310,24 @@ class Reader:
 
         The permission endpoint answers `read` for a person whose write access comes
         from a team only. The repository record counts the teams, but only for the
-        login of the token.
+        login of the token. When this lookup fails, that `read` is no sure answer.
         """
         try:
             if self.own is False:
                 self.own = None
                 self.own = self.call("/user")["login"].lower()
+            if self.own is None:
+                raise ReadError("the login of the token is not known")
             if login.lower() != self.own:
                 return
             rights = self.call(self.path("").rstrip("/"))["permissions"]
-            for name, permission in (("admin", "admin"), ("push", "write")):
+            for name, permission in (("push", "write"), ("admin", "admin")):
                 if rights.get(name) is True:
                     self.permissions[login] = permission
                     self.lookups[login] = "repository permissions of the token"
-                    return
+            self.unread.pop(login, None)
         except (ReadError, AttributeError, KeyError, TypeError) as error:
+            self.unread[login] = False
             print(f"trusted_text: no access record for {login}: {error}", file=sys.stderr)
 
     def assignees(self):
@@ -318,6 +343,7 @@ class Reader:
                 teams = self.call(self.path("teams"))
                 if isinstance(teams, dict) and teams.get("message") == NO_ORGANIZATION:
                     self.writers = {row["login"].lower() for row in self.call(self.path("assignees"))}
+                self.no_list = isinstance(teams, list)
             except (ReadError, AttributeError, KeyError, TypeError) as error:
                 print(f"trusted_text: no assignees list: {error}", file=sys.stderr)
         return self.writers
@@ -507,6 +533,8 @@ class Reader:
                 continue
             entry["body"] = body
             entry.update({key: record[key] for key in ("state", "path", "line") if record.get(key)})
+            if kind == "review":
+                entry.update(commit=record.get("commit_id"), at=record.get("submitted_at"))
             # Gitea names the line `position`. On GitHub, `position` is an offset in the diff.
             if self.forge == "gitea" and "line" not in entry and record.get("position"):
                 entry["line"] = record["position"]

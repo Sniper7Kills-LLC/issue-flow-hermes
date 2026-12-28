@@ -821,7 +821,7 @@ class PmNotesTest(TextCase):
         self.assertEqual({c for c in code if re.match(tools, c)}, {
             # Named as refused, or as a thing not to do.
             "hermes kanban", "hermes kanban list", "cards.py", "cards.py wait", "cards.py merge",
-            "cards.py launch", "gh pr merge", "gh api",
+            "cards.py launch", "cards.py rework", "gh pr merge", "gh api",
             # For the operator, outside a card.
             'gh pr merge <pr> --squash --subject "<title> (#<pr>)" --body "[skip ci]" '
             "--match-head-commit <sha>",
@@ -1349,10 +1349,14 @@ class PmRunRulesTest(TextCase):
             "Under `propose-only`, a person merges it first, and the command does the rest.",
         ])
         self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
-            "- An approving review landed: resume at the merge it was waiting on. "
+            "- An approving review landed, and its `commit` is the present head of the PR (Stage C2 step "
+            "4b): resume at the merge it was waiting on. "
+            "- An approving review landed for another commit: it is no approval. Request a review of the "
+            "present head once. "
             "- A person merged the PR: do the steps after the merge (Stage A0 step 3). "
             "- A reviewer requested changes: a member goes back to its worker (Stage C1). A batch PR "
-            "gets a fix worker. After the fix, request the review again. "
+            "gets a fix worker. After the fix, request the review again. A review that approves and also "
+            "asks for a change is a requested change (Stage A0 step 2). "
             "- When the PR still waits, carry it in the digest. Do nothing else with it.",
         ])
         self.assert_rules(between(self.skill, "3. **Reconcile what changed", "3b. "), [
@@ -2037,7 +2041,8 @@ class ChatPmLessonsTest(TextCase):
             "Never print the bot token."]),
         ("operator-machines.md", "## Watch and port an upstream", [
             "Offer to take a change early only when a risk is open here now.",
-            "Read an issue or a pull request of the upstream only with `trusted_text.py`."]),
+            "Where your login can push, read such a text only with `trusted_text.py`. Its `--repo` names the "
+            "upstream."]),
     ]
 
     @classmethod
@@ -2335,7 +2340,7 @@ class PmInACardTest(TextCase):
             "`hermes kanban list` is refused, too, because it also makes cards ready.",
             "So its use is no way around a refused command.",
             "Use no other one.",
-            "`cards.py wait` cannot read the board. `cards.py merge` would merge the pull request and "
+            "`cards.py launch` and `cards.py wait` cannot read the list of the board, so they stop there. `cards.py merge` would merge the pull request and "
             "then fail to complete its card.",
             "**Watch another card with `kanban_show` and its id.** Never read the database file of "
             "the board.",
@@ -2424,6 +2429,7 @@ class PmInACardTest(TextCase):
             ("Tier step", "`worker moved to the standard tier: <reason>`", "`modelStandard`"),
             ("Escalation", "`escalated: <reason>`", "`modelStrong`"),
             ("Answer", "the answer", "the same"),
+            ("Blocker that is gone", "what changed", "the same"),
         ])
 
     def test_the_traces_and_keys_are_the_ones_of_cards_py(self):
@@ -2680,6 +2686,287 @@ class OneNextStepTest(TextCase):
             "left.",
             "A proof that nobody here can run has its own point below, and `criteria.md` says whether a repair "
             "round starts.",
+        ])
+
+
+class SixFaultsTest(TextCase):
+    """The texts for the six faults between the new rules and the scripts (12.113)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+
+    def reference(self, name):
+        return read(f"issue-flow-pm/references/{name}")
+
+    def test_point_1_a_count_that_stops_has_its_next_step(self):
+        self.assert_rules(between(self.reference("collaboration.md"), "## Whose text an agent reads", "## "), [
+            "When the access of the author of such a comment could not be read, the command stops before it "
+            "writes. Its message ends with the next step: `run the same command again`, or `the token cannot "
+            "read it, so ask the operator`.",
+        ])
+        script = read("issue-flow-pm/scripts/forge.py")
+        for step in ("run the same command again", "the token cannot read it, so ask the operator"):
+            self.assertIn(f'"{step}"', script)
+
+    def test_point_2_an_answer_for_a_card_in_review_goes_to_that_card(self):
+        section = between(self.reference("collaboration.md"), "### An answer to a parked question", "### ")
+        self.assertEqual(re.findall(r"^(\d)\. ", section, re.M), list("12345678"))
+        self.assert_rules(section, [
+            "When the card of the issue is in **`review`**, take the first case that fits. In each case, set "
+            "`status:in-review` after it, and not `status:ready`. "
+            "- **The card waits because of a failed criterion, and the answer keeps the criterion:** send the "
+            "failed criterion and the answer to that card with `cards.py rework`. It counts the repair round. "
+            "When no round is left, only the operator can allow one more (SKILL.md C1 step 1c). "
+            "With that permission, use `cards.py checkpoint` from `review` or `cards.py answer` with "
+            "`--status status:in-review` from `blocked`. "
+            "- **The card waits because of a failed criterion, and the answer changes the criterion:** start no "
+            "worker yet. The check runs again on the same commit (SKILL.md C1 step 1c, *What a failed check "
+            "leads to*). "
+            "- **Each other case:** send the answer to that card with `cards.py checkpoint`, as SKILL.md C1, "
+            "`checkpoint`, says. Its `--remaining` is the answer in one line, or the link to it. "
+            "In a session of a card, a new card takes the place of both commands "
+            "([headless-card.md](headless-card.md#send-a-worker-back)).",
+        ])
+        # The first point that fits is done, so the one for `review` stands before `status:ready`.
+        self.assertLess(section.index("is in **`review`**"), section.index("8. Otherwise, set `status:ready`"))
+        self.assert_rules(between(self.skill, "- **`checkpoint`** →", "- **`ready-to-merge`**"), [
+            "send the answer to it later with `cards.py checkpoint`. Its `--remaining` is the answer in one "
+            "line, or the link to it. Set `status:in-review` directly after it, and never `status:ready`.",
+        ])
+        self.assert_rules(between(self.skill, "4. **Feedback policy", "5. If nothing is workable"), [
+            "When the issue has an open card, the answer goes to that card, and `status:ready` is wrong: do the "
+            "steps of [collaboration.md](references/collaboration.md#an-answer-to-a-parked-question).",
+        ])
+        self.assert_rules(self.reference("labels.md"), [
+            "When the issue has an open card, neither an answer nor a blocker that is gone leads to `status:ready`. "
+            "Both go to that card ([collaboration.md](collaboration.md#an-answer-to-a-parked-question)).",
+        ])
+        self.assert_rules(self.reference("headless-card.md"), [
+            "When it is `review` or `blocked`, do not launch: go on with \"Send a worker back\".",
+            "For an answer, or a blocker that is gone, also set the status label that the worker had. When the old "
+            "card is in `review`, that is `status:in-review`.",
+            "An answer that keeps a failed criterion starts a repair round: use the row of that round, and set "
+            "`status:in-review`.",
+        ])
+
+    def test_a_changed_criterion_needs_no_worker(self):
+        self.assert_rules(self.reference("worktrees.md"), [
+            "When the answer changes a failed criterion, start no worker. Run the check again on the same commit.",
+        ])
+
+    def test_a_blocked_card_uses_the_same_failed_criterion_rules(self):
+        self.assert_rules(self.reference("collaboration.md"), [
+            "When a `blocked` card waits because of a failed criterion, use the first two cases of step 6.",
+        ])
+
+    def test_point_2_a_blocker_that_is_gone_goes_to_the_open_card(self):
+        stage = between(self.skill, "## Stage A — ", "## ")
+        unblock = between(stage, "3. **Unblock.**", "4. ")
+        self.assert_rules(unblock, [
+            "Re-check `status:blocked` issues. When the named blocker is resolved (e.g. a depended-on issue merged), "
+            "look for an open card of the issue first. **With an open card, what changed goes to that card, and "
+            "`status:ready` is wrong:** do the same steps as for an answer "
+            "([collaboration.md](references/collaboration.md#an-answer-to-a-parked-question)). Without an open card, "
+            "`forge.issue.status.set <n> status:ready` (removes `status:blocked`).",
+        ])
+        self.assert_rules(between(stage, "4. **Feedback policy", "5. If nothing is workable"), [
+            "The same holds for a blocker that is gone (step 3).",
+        ])
+        self.assert_rules(between(self.skill, "- **`checkpoint`** →", "- **`ready-to-merge`**"), [
+            "When a hard blocker is gone, do the same, with what changed in place of the answer.",
+        ])
+        self.assert_rules(between(self.reference("collaboration.md"), "### An answer to a parked question", "### "), [
+            "Do these steps also when a blocker is gone and the issue has an open card (SKILL.md, Stage A step 3). "
+            "What changed is then the answer.",
+        ])
+        self.assert_rules(self.reference("headless-card.md"), [
+            "| Blocker that is gone | what changed | the same |",
+        ])
+
+    def test_point_2_triage_does_not_schedule_an_issue_with_a_parked_card(self):
+        triage = between(between(self.skill, "## Stage A — ", "## "), "1. `forge.issue.list`", "2. **Epics")
+        self.assert_rules(triage, [
+            "**It has an open card in `blocked` or `review`:** it is no new work, also with `status:ready` or with no "
+            "`status:` label. An example is an issue whose acceptance ended and came back. Never set `status:ready` "
+            "on it, and never launch it. Stage C1 has the next step of its card. This holds when the comment "
+            "`worker launched: <card id>` of that card is on the issue: the launch reached its end. Without that "
+            "comment, do the step of Stage B for a card without its comment, and nothing else with the card before "
+            "it.",
+        ])
+        # The first point that fits is done, so this one stands before the points that schedule or label.
+        self.assertLess(triage.index("**It has an open card"), triage.index("**Prefer** `status:ready`"))
+
+    def test_point_2_the_skill_names_the_refusal_of_a_launch(self):
+        self.assert_rules(self.skill, [
+            "**`cards.py launch` refuses an issue that has an open card,** whatever made that card. It exits 2 "
+            "with `issue #<n> has the open card <id> in <status>; send it the answer, or archive it first`. "
+            "With the comment `worker launched: <card id>` on the issue, never launch again (Stage A step 1).",
+            "Otherwise, check the card body. When it has the line `repairRound: `, run the same "
+            "`cards.py rework` again with the id of the old card. Otherwise, run the same `cards.py launch` "
+            "again with the same brief.",
+        ])
+        self.assertIn("send it the answer, or archive it first", read("issue-flow-pm/scripts/cards.py"))
+
+    def test_point_3_an_approval_counts_for_its_commit_only(self):
+        self.assert_rules(between(self.skill, "4b. **Authority gate.**", "4c. "), [
+            "`trusted_text.py <pr>` prints `commit` for each review, the commit that the review was given for.",
+            "An approving review with another `commit`, or with none, is no approval: request a review of the "
+            "present head.",
+        ])
+        self.assert_rules(between(self.skill, "12. **State recovery.**", "---"), [
+            "An approving review landed for another commit: it is no approval. Request a review of the present "
+            "head once.",
+        ])
+        self.assert_rules(between(self.skill, "  3. **Authority gate.**", "  4. "), [
+            "merge only after a human approving review lands for the present head (C2 step 4b;",
+        ])
+        self.assert_rules(self.reference("session-config.md"), [
+            "The `commit` of the review in the output of `trusted_text.py` must be the present head of the pull "
+            "request (SKILL.md Stage C2 step 4b).",
+        ])
+        self.assert_rules(read("../references/forge.md"), [
+            "An approval counts only when `commit` is the present head of the pull request.",
+        ])
+        self.assertNotIn("An approving review landed: resume", flat(self.skill))
+
+    def test_point_3_a_review_has_one_next_step_for_each_kind(self):
+        change = ("A comment in a review that asks for a change is a requested change, also when the review "
+                  "approves.")
+        sweep = between(self.skill, "2. **Apply what humans said.**", "3. **Reconcile what changed")
+        self.assert_rules(sweep, [
+            "A review of a PR is authoritative over self-review. Its kind gives the next step: "
+            "- Requested changes: route them to a worker, then request a review again. " + change + " "
+            "- An approving review of the present head: go to the merge gate (Stage C2 step 4b), and start no "
+            "worker. "
+            "- An approving review of another commit: it is no approval. Request a review of the present head "
+            "once.",
+        ])
+        table = between(self.reference("collaboration.md"), "### Classify every new comment", "### ")
+        self.assert_rules(table, [
+            "| Human reviewer | requested changes on a PR | Authoritative over any self-review. Route them to a "
+            "worker, then request a review again. " + change + " |",
+            "| Human reviewer | an approving review of the present head | Go to the merge gate (SKILL.md Stage C2 "
+            "step 4b), and start no worker |",
+            "| Human reviewer | an approving review of another commit | It is no approval. Request a review of the "
+            "present head once |",
+        ])
+        self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
+            "A review that approves and also asks for a change is a requested change (Stage A0 step 2).",
+        ])
+        self.assert_rules(self.reference("labels.md"), [
+            "An approving review leads back to the merge only when it is for the present head of the pull "
+            "request (SKILL.md Stage C2 step 4b).",
+        ])
+        for name in ("SKILL.md", "references/collaboration.md"):
+            with self.subTest(file=name):
+                self.assertNotRegex(flat(read(f"issue-flow-pm/{name}")), "PR reviews? (and|or) requested changes")
+
+    def test_point_4_a_person_brings_the_text_of_an_upstream(self):
+        section = between(self.reference("operator-machines.md") + "\n## ", "## Watch and port an upstream", "## ")
+        self.assert_rules(section, [
+            "After the yes, read the change of the upstream in full: its commits, its diff and its releases.",
+            "So `trusted_text.py` holds back all text of an upstream where your login cannot push.",
+            "A person reads it on the forge, and puts what counts into the issue of this repository.",
+        ])
+        self.assertNotIn("Read an issue or a pull request of the upstream only with", flat(section))
+
+    def test_points_5_and_6_the_brief_of_a_new_card_in_a_session_of_a_card(self):
+        section = between(self.reference("headless-card.md"), "## Send a worker back", "## ")
+        self.assert_rules(section, [
+            "When a comment of the old card starts with `crossCheck: `, the newest such comment takes the place "
+            "of the line `crossCheck:`.",
+            "For a repair round, the brief has the line `repairRound: <k> of <max>` and the line `findings:`, with "
+            "the findings below it.",
+            "The worker knows a repair round by these two lines.",
+        ])
+        script = read("issue-flow-pm/scripts/cards.py")
+        for line in ("repairRound: {k} of {limit}", "findings:\\n{findings}"):
+            self.assertIn(line, script)
+
+
+class OneLaunchTest(TextCase):
+    """The texts for a launch whose last comment is missing (12.114)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+        cls.headless = read("issue-flow-pm/references/headless-card.md")
+
+    def test_a_restart_looks_for_the_comment_of_each_open_card_first(self):
+        recovery = between(self.skill, "12. **State recovery.**", "13. ")
+        self.assert_rules(recovery, [
+            "**First look at each open worker card for its comment `worker launched: <card id>` on the issue** "
+            "(`fix worker launched: <card id>` for a fix worker).",
+            "When the comment is missing, do the step of Stage B for the card before you do anything else with it.",
+            "A card without a branch comes from a session of a card, and Stage B has a step of its own for it.",
+            "For a card whose body has the line `repairRound: `, run the same `cards.py rework` again with the id of "
+            "the old card. For each other card, run the same `cards.py launch` again with the same brief. The brief "
+            "is the body of the card.",
+        ])
+
+    def test_after_the_comment_the_state_of_the_card_decides(self):
+        self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
+            "It starts no second card and changes no status of a card. Then go on with the state of the card:** A "
+            "card in `running` or `ready` is still in flight: leave it and count its slot. A card in `review` or "
+            "`blocked` holds a verdict that may not be gated yet:",
+        ])
+
+    def test_worktrees_md_sends_a_card_without_its_comment_to_stage_b(self):
+        self.assert_rules(read("issue-flow-pm/references/worktrees.md"), [
+            "When the issue has no comment `worker launched: <card id>` for that card, do the step of SKILL.md Stage B "
+            "for it, and launch no new card. Otherwise, send the open card the answer or the findings (the table "
+            "above). Only when the issue has no open card, launch a new card with",
+        ])
+
+    def test_a_session_of_a_card_makes_the_card_of_a_round_without_a_second_comment(self):
+        section = between(self.headless, "## Send a worker back", "## ")
+        self.assert_rules(section, [
+            "**Put three more lines into the comment of a repair round:** `card: <old card id>`, `branch: <its "
+            "branch>` and `runs: <number of runs of the old card>`, each on a line of its own.",
+            "**Before you post a new round, look whether the newest round has its card.**",
+            "Read with `kanban_show` the card of each comment `worker launched: <card id>` that is newer than the "
+            "comment of the round. When the body of one has the line `repairRound: <k> of <max>`, the round has its "
+            "card.",
+            "When the card in the line `card: ` has more runs than the line `runs: ` says, `cards.py rework` started "
+            "it again. The round has its card.",
+            "When the card in the line `card: ` is `archived`, `cards.py rework` stopped in round 3. Its new card can "
+            "run already, and you cannot see it. Make no card.",
+            "Otherwise, the round has no card yet, also when it is the last round. Post no second comment for it. "
+            "Make the card of round `<k>` with the steps 3 to 6.",
+        ])
+        # The last round is no reason to stop, so the look stands before that rule.
+        self.assertLess(section.index("**Before you post a new round"), section.index("When `<max>` rounds are used"))
+
+    def test_stage_b_has_the_step_for_a_session_of_a_card(self):
+        self.assert_rules(between(self.skill, "## Stage B", "## "), [
+            "**In a session of a card, run neither command, because `cards.py rework` and `cards.py launch` cannot run "
+            "there:** use [headless-card.md](references/headless-card.md#a-comment-of-a-launch-that-is-missing) "
+            "instead.",
+            "When it is null, a session of a card made the card: write the comment yourself, with the steps of "
+            "[headless-card.md](references/headless-card.md#a-comment-of-a-launch-that-is-missing).",
+            "The line `previousCard: ` in the body names the old card, and the text below `findings:` is the findings "
+            "file.",
+        ])
+
+    def test_the_sweep_points_to_the_steps_for_an_answer(self):
+        self.assert_rules(between(self.skill, "2. **Apply what humans said.**", "3. **Reconcile what changed"), [
+            "Answers to parked questions → record, apply, clear `status:needs-feedback`, with the steps of "
+            "[An answer to a parked question](references/collaboration.md#an-answer-to-a-parked-question).",
+        ])
+
+    def test_a_session_of_a_card_writes_the_comment_itself(self):
+        self.assert_rules(between(self.headless, "### A comment of a launch that is missing", "## "), [
+            "`cards.py launch` and `cards.py rework` cannot run in a card, so a session of a card writes the missing "
+            "comment itself.",
+            "When the issue has `status:ready` or no `status:` label, run `forge.py status-set <n> "
+            "status:in-progress`. Leave each other label as it is.",
+            "Post `worker launched: <card id>` with `forge.py comment <n> --body-file <file> --once`.",
+            "Make no second card. Go on with the state of the card.",
+        ])
+        self.assert_rules(between(self.headless, "## Launch a worker", "### "), [
+            "When it is `running`, `review` or `blocked`, do the steps of [A comment of a launch that is missing]"
+            "(#a-comment-of-a-launch-that-is-missing) in place of step 7.",
         ])
 
 

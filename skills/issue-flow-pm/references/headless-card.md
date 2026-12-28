@@ -33,8 +33,8 @@ Hermes gives a card the tool `kanban_create` to make other cards. So its use is 
 refused command.
 
 1. **Three commands of `cards.py` work, because they only read the board:** `cards.py check-verdict`,
-   `cards.py verify-verdict` and `cards.py block-reason`. Use no other one. `cards.py launch` can make
-   the worktree and then fail to make the card. `cards.py wait` cannot read the board.
+   `cards.py verify-verdict` and `cards.py block-reason`. Use no other one. `cards.py launch` and
+   `cards.py wait` cannot read the list of the board, so they stop there.
    `cards.py merge` would merge the pull request and then fail to complete its card.
 2. **Watch another card with `kanban_show` and its id.** Never read the database file of the board.
    In a card, the comments `worker launched: <card id>` on the issues, with `kanban_show`, replace
@@ -62,6 +62,7 @@ No script checks these steps for you. Do them in this order.
 
 1. **Look for a card first.** The newest comment `worker launched: <card id>` on the issue names its
    card. Read that card with `kanban_show`. When it is `ready` or `running`, create nothing.
+   When it is `review` or `blocked`, do not launch: go on with "Send a worker back".
 2. **Count the slots.** Read the card of each issue in work with `kanban_show`. When `concurrency`
    worker cards are `ready` or `running`, wait for one of them.
 3. **Check the brief.** It has the fields of [issue-worker.md](issue-worker.md), fewer than 8192
@@ -88,7 +89,9 @@ No script checks these steps for you. Do them in this order.
    `worktree`, Hermes makes another tree on another branch, from the `HEAD` of the main checkout.
    **Leave out `parents`.** A card whose parent is this card starts only after this card is done.
 6. **Read the `status` in the answer of `kanban_create`.** The key can give back an old card. When it is
-   `review` or `blocked`, go on with that card. When it is `done`, no worker starts: create the card
+   `running`, `review` or `blocked`, do the steps of
+   [A comment of a launch that is missing](#a-comment-of-a-launch-that-is-missing) in place of step 7. Then go
+   on with that card. When it is `done`, no worker starts: create the card
    again, with `:<k>` at the end of the key (see "Send a worker back").
 7. **Write the trace on the forge.** Run `forge.py status-set <n> status:in-progress`. Then post
    `worker launched: <card id>` with `forge.py comment <n> --body-file <file> --once`. A later session
@@ -98,6 +101,24 @@ After a failure between two steps, do the steps again. The same key gives the sa
 
 A fix worker has the tree `fix_<n>_<slug>`, the branch `fix/<n>-<slug>`, the title `fix #<n> <slug>`
 and the key `if-fix:<n>:<slug>`. Its comment is `fix worker launched: <card id>`, and no label changes.
+
+### A comment of a launch that is missing
+
+The comment `worker launched: <card id>` is the last step of a launch. A session can stop before it, and then
+the card can run already. `cards.py launch` and `cards.py rework` cannot run in a card, so a session of a card
+writes the missing comment itself. Each session does so for a card without a branch, because `cards.py launch`
+refuses such a card.
+
+1. When the issue has `status:ready` or no `status:` label, run
+   `forge.py status-set <n> status:in-progress`. Leave each other label as it is.
+2. Post `worker launched: <card id>` with `forge.py comment <n> --body-file <file> --once`.
+3. Make no second card. Go on with the state of the card.
+
+For a fix worker, leave out point 1, and post `fix worker launched: <card id>`.
+
+A session of a card cannot list the cards. It finds such a card when it does the same launch or the same repair
+round again, because the same key gives the card back. The one exception is round 3 of `cards.py rework`, which has
+another key: "Send a worker back" has the step for it.
 
 ## Check a worker
 
@@ -125,6 +146,9 @@ commit again, put `:2` at the end of the key. For each later check of that commi
 
 ## Send a worker back
 
+First check [An answer to a parked question](collaboration.md#an-answer-to-a-parked-question).
+When an answer changes a failed criterion, start no card. Run the check again on the same commit.
+
 No tool of a card starts an old card again. So each further run of an issue is a new card in the same
 worktree. This holds for a rework, a checkpoint, an escalation, a tier step and an answer.
 
@@ -143,6 +167,7 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    | Tier step | `worker moved to the standard tier: <reason>` | `modelStandard` |
    | Escalation | `escalated: <reason>` | `modelStrong` |
    | Answer | the answer | the same |
+   | Blocker that is gone | what changed | the same |
 
    The limits of SKILL.md Stage C1 hold. Count the earlier comments before you post.
 
@@ -154,21 +179,49 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    worker, put the line `branch: <its branch>` into the comment, and count only the comments
    with that line.
 
+   **Put three more lines into the comment of a repair round:** `card: <old card id>`, `branch: <its branch>` and
+   `runs: <number of runs of the old card>`, each on a line of its own. `kanban_show` prints the runs. By these
+   lines, `cards.py rework` in a later session goes on with this round, and does not count one more.
+
+   **Before you post a new round, look whether the newest round has its card.** A session can stop after the
+   comment of a round and before its card. Do this look when the newest comment that counts is
+   `repair round <k> of <max>: ...`. Take the first case that fits:
+
+   - Read with `kanban_show` the card of each comment `worker launched: <card id>` that is newer than the comment
+     of the round. When the body of one has the line `repairRound: <k> of <max>`, the round has its card.
+   - When the card in the line `card: ` has more runs than the line `runs: ` says, `cards.py rework` started it
+     again. The round has its card.
+   - When the card in the line `card: ` is `archived`, `cards.py rework` stopped in round 3. Its new card can run
+     already, and you cannot see it. Make no card. Give the operator the same `cards.py rework` command, with the
+     id of the archived card, in a comment on the issue and in the result.
+   - Otherwise, the round has no card yet, also when it is the last round. Post no second comment for it. Make
+     the card of round `<k>` with the steps 3 to 6. The findings are in the comment of the round, or in the
+     comment before it.
+
    When `<max>` rounds are used, make no card: set `status:needs-feedback` and ask the operator.
    This holds for a repair round, a tier step and an escalation. The one exception is a further
    round that the operator allowed. Quote that permission on the issue first. Then make the card
    with the row "Round that the operator allowed". Post no comment `repair round` for it.
-3. **Write the new brief.** Take the brief of the old card, with the same `base` and `crossCheck`. Add
+3. **Write the new brief.** Take the brief of the old card, with the same `base` and `crossCheck`.
+   When a comment of the old card starts with `crossCheck: `, the newest such comment takes the place of
+   the line `crossCheck:`. Add
    the id of the old card, the pull request as `#<pr>`, and the findings, the answer or what remains.
+
+   For a repair round, the brief has the line `repairRound: <k> of <max>` and the line `findings:`, with
+   the findings below it. The worker knows a repair round by these two lines.
+
    For an escalation, put the findings into the field `escalation:`. Add this sentence:
    `This is not a first run. Continue the branch and its pull request.`
 4. **Keep the worktree and the branch.** Remove nothing, and do not reset the branch. When the tree is
    gone, make it again with `--base <remote>/issue/<n>-<slug>`.
 5. **Create the card as for a launch, with a new key:** `if-issue:<n>:<k>`. `<k>` is 1 more than the
    number of comments `worker launched:` on the issue.
-6. **Write the trace.** Post `worker launched: <new card id>` on the issue. For an answer, also set the
-   status label that the worker had. For a rework after a new acceptance, and for a round that the
-   operator allowed, set `status:in-review`. Then add a comment to the old card with `kanban_comment`:
+6. **Write the trace.** Post `worker launched: <new card id>` on the issue. For an answer, or a
+   blocker that is gone, also set the status label that the worker had. When the old card is in
+   `review`, that is `status:in-review`. For a rework after a new acceptance, and for a round that the
+   operator allowed, set `status:in-review`. An answer that keeps a failed criterion starts a repair
+   round: use the row of that round, and set `status:in-review`. Then add a comment to the old card
+   with `kanban_comment`:
    `replaced by <new card id>; do not run this card again`.
 
 For a fix worker, the key is `if-fix:<n>:<slug>:<k>`, and the comment is
