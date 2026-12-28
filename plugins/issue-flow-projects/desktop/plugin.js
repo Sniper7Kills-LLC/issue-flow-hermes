@@ -3039,10 +3039,20 @@ function MoveForm({ slug, project, source, take, machines, api, moves, run, clos
       h('summary', null, 'What will happen'), h(MovePreview, { answer })) : null)
 }
 
+// The number of the entry that this row shows. It changes only when another entry gets the slug. The row keeps the last `key` that
+// a list gave, because the `key` can come later or go away for the same project (contract 12.132).
+function useEntryNumber({ slug, key, addedAt }) {
+  const seen = useRef({ number: 0, slug, key, addedAt })
+  const before = seen.current, isSame = isSameEntry(before, { slug, key, addedAt })
+  if (!isSame || (key && !before.key)) seen.current = { number: before.number + (isSame ? 0 : 1), slug, key, addedAt }
+  return seen.current.number
+}
+
 function LocalProject(props) {
   const { project, channelNames, api, pmProfile, fresh, onChanged, drafts } = props
   const { call } = api
   const p = project
+  const entryNumber = useEntryNumber(p)
   const spec = formOf(p, 'spec'), place = placeOf(p)
   // '', 'channel' or 'remove'. An open form is one of `drafts`, so it is still there when the row comes back.
   const mode = ['channel', 'remove'].find(kind => drafts.get(formOf(p, kind))) || ''
@@ -3147,7 +3157,7 @@ function LocalProject(props) {
       note ? span(S.quiet, note) : null,
       h(ErrorBox, { text: error })) : null,
     // Its choice belongs to one entry. The row can stay when another entry gets the slug (contract 12.132).
-    next: nextStepKind(p) === 'configured' ? null : h(NextStep, { key: [p.addedAt, p.key].join('\n'), project: p, pmProfile, channelNames, api, fresh, session }),
+    next: nextStepKind(p) === 'configured' ? null : h(NextStep, { key: entryNumber, project: p, pmProfile, channelNames, api, fresh, session }),
     manage: mode === 'channel' ? null : h('details', { style: { borderTop: S.line.borderBottom, paddingTop: '8px' },
       open: manageOpen, onToggle: e => setManageOpen(e.currentTarget.open) },
       h('summary', { style: { cursor: 'pointer' } }, 'Manage'),
@@ -3208,7 +3218,7 @@ function isOf(draft, project) {
 const isSameProject = (a, b) => a.slug === b.slug && (!a.key || !b.key || a.key === b.key)
 // The answer of an add has no `key`, and the same clone can be added again. So the entry of the registry must be the same one,
 // too (contract 12.132).
-const isAddedProject = (added, project) => isSameProject(added, project) && (added.addedAt || '') === (project.addedAt || '')
+const isSameEntry = (added, project) => isSameProject(added, project) && (added.addedAt || '') === (project.addedAt || '')
 
 const ANOTHER_IDEA = 'This is another idea now, so nothing changed here.'
 const asText = value => (value === undefined || typeof value === 'string' ? value : JSON.stringify(value))
@@ -4073,7 +4083,7 @@ function ProjectsPage({ api }) {
   // project (contract 12.132). Its page can be closed when it ends. `list` and `stamp`: the source and its count at the end of the
   // add. The answer of that moment can be older than the add. Each later one is newer, because a write starts a new read.
   const addedBox = useBySlug(kept.added), lastAdd = addedBox.get('last')
-  const addedRow = lastAdd && projects?.find(p => isAddedProject(lastAdd, p))
+  const addedRow = lastAdd && projects?.find(p => isSameEntry(lastAdd, p))
   const isAddGone = !!lastAdd && !!projects && !addedRow && (lastAdd.list !== list || lastAdd.stamp !== list.stamp)
   const added = isAddGone ? null : lastAdd
   useEffect(() => {

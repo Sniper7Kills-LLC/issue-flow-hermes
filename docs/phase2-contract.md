@@ -17096,12 +17096,21 @@ The result holds the slug, the `key` and the `addedAt` of the added project. A p
 The result takes the `key` from the first list that has the project with one, as a draft does (12.116). A `key` that comes later or goes away does not
 change the project.
 
+**A limit.** `addedAt` has whole seconds, and the answer of the add has no `key`. Suppose that the project is removed, and another clone gets its slug in
+the same second as the add. When the page has not read the list before that, it takes the other clone for the added project. It then shows the old
+result there. This stays as it is: a removal and an add take longer than one second, and only a text would be wrong.
+
 #### Where the result shows
 
 - The box of 12.130 shows above the list, and in the open project only when that is the added one. Its texts are the same.
 - `Next step` begins with `Repository is empty` only for the added project, after an add with `A new GitHub repository`.
-- `Next step` starts again when another project takes the place of the open one. So the choice between `Repository is empty` and `Repository has code`
-  does not pass to the other project.
+
+#### The choice in `Next step`
+
+The choice between `Repository is empty` and `Repository has code` belongs to the project, too. The page compares the projects as above.
+
+- The choice stays when the `key` of the project comes later or goes away. The page keeps the last `key` that a list gave.
+- `Next step` starts again when another project gets the slug. The other project starts with the default, which is `Repository has code`.
 
 #### When the result goes away
 
@@ -17124,14 +17133,16 @@ answer of `POST /projects` has no `key`, as the one of the backend.
 
 | Case | It checks |
 |---|---|
-| `` another project gets the slug of the added one `` | Another clone, the same clone again, a missing clone, and another clone in the same second. The page is open, or it was closed and opened again. No text and no next step of the old project shows, also in the page after that. |
+| `` another project gets the slug of the added one `` | Another clone, the same clone again, a missing clone, and another clone in the same second, after the page has read the list. The page is open, or it was closed and opened again. No text and no next step of the old project shows, also in the page after that. |
 | `` another project gets the slug while the added one is open `` | The box goes away and `Next step` starts again, also when the project stays open. |
 | `` the first list after an add has another project with the slug `` | The page is open, closed, or on another host or profile when the add ends. The list has the card counts or not. |
 | `` a list that is older than the add does not take its result away `` | A read from before the add, the old list in the same page and in the next one, and a failed read. |
 | `` the result of an add stays until `Close`, also when the `key` comes and goes `` | A normal add, also after the page was closed and opened again. |
+| `` the choice in `Next step` stays when the `key` comes and goes `` | Each of the two choices, when it is not the default. The `key` comes, goes away and comes again. |
+| `` another project with the slug starts with the default choice `` | The operator chose `Repository is empty`. Then each other project of the first case gets the slug, also after a list with a null `key`. |
 
-The first three cases fail on the code before this section. The last two describe what stays as it was. When the page takes each
-list as newer than the add, the run of the driver fails, too.
+The first three cases fail on the code before this section. The next two describe what stays as it was. When the page takes each
+list as newer than the add, the run of the driver fails, too. The last two cases fail when each change of the `key` starts `Next step` again.
 
 **Changed case.** `` the next add takes the kept result of an add away `` of 12.130: the list after the second add now has the second project.
 

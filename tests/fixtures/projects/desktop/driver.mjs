@@ -6448,6 +6448,28 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       await visitProject('widgets', () => assert.deepEqual(addSays(), NO_RESULT, 'not in another project'))
       await click('Close'); assert.deepEqual(addSays(), NO_RESULT); leave(); await back(h, [], listOf(entry())); assert.deepEqual(addSays(), NO_RESULT)
     }
+    // Each choice is the one that is not the default at that moment. So a lost choice shows.
+    const CHOICES = { 'Repository has code': [false, FOR_CODE], 'Repository is empty': [true, FOR_EMPTY] }
+    belongs['the choice in `Next step` stays when the `key` comes and goes'] = async () => {
+      for (const [choice, [closeFirst, text]] of Object.entries(CHOICES)) {
+        const h = await sentAdd(); await endAdd(h); await serve(h, 1, [], listOf(entry({ key: null }))); assert.deepEqual(nextStep(), [FOR_EMPTY])
+        if (closeFirst) { await click('Close'); await click('Back to projects'); leave(); time += 31000; await back(h, [], listOf(entry({ key: null }))); await openProject('fresh'); assert.deepEqual(nextStep(), [FOR_CODE]) }
+        await click(choice); assert.deepEqual(nextStep(), [text], choice)
+        for (const key of ['key-fresh', null, 'key-fresh']) { await refresh(h, [entry({ key })]); assert.deepEqual([isOpen(), nextStep()], ['fresh', [text]], choice + ', ' + key) }
+        await click('Back to projects')
+      }
+    }
+    belongs['another project with the slug starts with the default choice'] = async () => {
+      for (const [name, other] of Object.entries(OTHERS)) {
+        // With a null `key` before the other project, the page still knows the `key` of the old one.
+        for (const last of ['key-fresh', null]) {
+          const h = await sentAdd(); await endAdd(h); await serve(h, 1, [], listOf(entry({ key: null })))
+          await click('Repository has code'); await refresh(h, [entry({ key: 'key-fresh' })]); await click('Repository is empty')
+          await refresh(h, [entry({ key: last })]); assert.deepEqual(nextStep(), [FOR_EMPTY]); await click('Back to projects')
+          await refresh(h, [other]); await checkOther(name + ', ' + last)
+        }
+      }
+    }
 
     for (const [section, scenario, all] of [['12.116', 'pageState', cases], ['12.119', 'otherHost', others], ['12.124', 'moveShows', starts], ['12.130', 'keptResult', results],
       ['12.132', 'addIdentity', belongs]]) {
