@@ -273,10 +273,14 @@ loses nothing.
 2. Merge the tested head with the flags of a batch PR (SKILL.md Stage C2 step 5): the subject, an empty
    body and `--merge`. Keep the branch, as for each standalone PR. When a person merges, tell them to
    use a merge commit.
-3. After the merge, run
-   `git fetch <remote> <dev> && git merge-base --is-ancestor <commit of the revert> <remote>/<dev>`. It
-   must exit 0. For exit 1, promote nothing. Do steps 1 and 2 of the hotfix again on a new branch from
-   dev, and merge its pull request with a merge commit.
+3. After the merge, first run `git fetch <remote> <dev>`. It must exit 0. Until it does, promote nothing.
+   Then run `git merge-base --is-ancestor <commit of the revert> <remote>/<dev>`. It must exit 0. For
+   exit 1, promote nothing. Do steps 1 and 2 of the hotfix again on a new branch from dev, and merge its
+   pull request with a merge commit.
+
+**For each other exit code of `git merge-base`, git gave no answer.** An unknown commit gives 128. Then run
+`git fetch <remote>`, take the full commit from the forge, and run the same command again. Until it exits 0
+or 1, merge nothing (point 1) and promote nothing (point 3).
 
 ## Starting a deploy that never started
 

@@ -4447,6 +4447,11 @@ class OtherProviderRoundTest(RoundCase):
         self.assertEqual((out["branch"], out["worktree"]), ("fix/19-ci", str(self.tree)))
         self.assertIn("if-fix:19:ci:round3", self.hermes_writes()[-1])
         self.assertEqual(self.traces()[-1], "fix worker launched: t_00000002")
+        # Round 3 ended, so the old card gets the message of the last round.
+        self.set_task(out["card"], status="review")
+        self.assert_refused(self.argv(out["previousCard"]), (
+            "rework: #19 has had 3 of 3 repair rounds; keep the label of the tracking issue and "
+            "ask the operator"), 3)
         # The issue is the tracking issue, so a rerun leaves its label.
         self.comments(*self.traces()[:3], labels=["status:ready"])
         self.assertEqual(self.assert_only_the_comment(
@@ -4699,6 +4704,19 @@ class RoundOfOtherCommandsTest(RoundCase):
                 self.assert_refused(command(self.card(model, status="blocked")), (
                     f"{step}: #19 has had 2 of 2 repair rounds; set status:needs-feedback and "
                     "ask the operator"), 3)
+
+    def test_after_the_last_round_a_fix_worker_keeps_the_label_of_the_tracking_issue(self):
+        self.settings(designWorker=None)
+        self.comments(*[f"repair round {k} of 2: m\n\ncard: t_old\nbranch: fix/19-ci"
+                        for k in (1, 2)])
+        for step, command, model in (("rework", self.argv, "m-std"),
+                                     ("escalation", self.escalate, "m-std"),
+                                     ("tier step", self.step_up, "m-light")):
+            with self.subTest(step=step):
+                card = self.card(model, status="blocked", branch_name="fix/19-ci")
+                self.assert_refused(command(card), (
+                    f"{step}: #19 has had 2 of 2 repair rounds; keep the label of the tracking "
+                    "issue and ask the operator"), 3)
 
     def test_a_rerun_of_the_last_one_is_not_refused(self):
         self.settings(designWorker=None)
