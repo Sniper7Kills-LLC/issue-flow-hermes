@@ -2937,10 +2937,11 @@ class OneLaunchTest(TextCase):
             "the comment of a round and before its card. Do this look when the newest comment that counts is `repair "
             "round <k> of <max>: ...`, `worker moved to the standard tier: ...` or `escalated: ...`. Take the first "
             "case that fits:",
-            "Read with `kanban_show` the card of each comment `worker launched: <card id>` that is newer than the "
-            "comment of the round. The round has its card when one of these cards, open or ended, has the line "
-            "`previousCard: ` with the id of the line `card: ` in its body. This holds for the three kinds of "
-            "comment. For a repair round, the line `repairRound: <k> of <max>` is enough, too.",
+            # Contract 12.129: a new launch ends a step that stopped, whatever its card has in its body.
+            "**When a comment `worker launched: <card id>` (`fix worker launched: <card id>` for a fix worker) is "
+            "newer than the comment of the round, the round is over, and nothing is missing.** Go on with the card "
+            "that the newest such comment names. The round still counts. For a fix worker, only the comments for "
+            "the cards of its branch count.",
             "When the card in the line `card: ` has more runs than the line `runs: ` says, `cards.py` started it "
             "again. The round has its card.",
             "When the card in the line `card: ` is `archived`, `cards.py` stopped after the archive. Its new card can "
@@ -4485,6 +4486,482 @@ class NextCardTest(TextCase):
             "**Use `--status status:in-review` for a member only.** For a fix worker, leave it out, because its "
             "tracking issue keeps its label.",
         ])
+
+
+class WeakenedTestsTest(TextCase):
+    """An edit of an existing test that no criterion requires is `unmet` (12.128)."""
+
+    def test_the_checker_names_each_edit_and_gives_the_status(self):
+        skill = read("issue-flow-checker/SKILL.md")
+        self.assert_rules(between(skill, "5. **Look for weakened tests.**", "6. **Give the status.**"), [
+            "5. **Look for weakened tests.** In the diff, find each existing test that the branch deletes, skips or "
+            "weakens. A test is weakened when it asserts less than at the base.",
+            "A test that only moves or gets another name is not weakened.",
+            "**Name each such edit in `notes`,** with the criterion that requires it, or with `no criterion requires "
+            "it`.",
+            "**An edit that follows from a criterion is no fault.** An example is the new text of a message that a "
+            "criterion changes.",
+            "**An edit that no criterion requires is `unmet`.** Give `unmet` to each criterion that the edited test "
+            "belongs to. When you cannot tell which one that is, it is each criterion that the branch delivers code "
+            "for.",
+        ])
+        self.assert_rules(between(skill, "6. **Give the status.**", "Evidence is concrete"), [
+            "An edit of a test that no criterion requires makes a criterion `unmet`, too (step 5).",
+        ])
+
+    def test_the_worker_edits_an_existing_test_only_for_a_criterion(self):
+        step = between(read("issue-flow-worker/SKILL.md"), "1. **Research & implement**", "2. **Open a PR")
+        self.assert_rules(step, [
+            "**Do not weaken an existing test.** Delete, skip or weaken an existing test only when an acceptance "
+            "criterion requires the edit.",
+            "Name each such edit and its criterion in the `evidence` of that criterion.",
+            "The checker looks for these edits, and an edit that no criterion requires is `unmet`.",
+            "When you cannot finish the issue without such an edit, return `needs-feedback` and name the test.",
+        ])
+
+    def test_the_gate_of_the_pm_has_the_same_rule(self):
+        skill = read("issue-flow-pm/SKILL.md")
+        step = flat(between(skill, "  1c. **Independent criteria check.**", "  2. **Conflict vs"))
+        rule = (
+            "- **The `notes` of a verdict name an existing test that the branch deletes, skips or weakens, and no "
+            "criterion requires that edit** → treat the edit as an `unmet` criterion, also when every criterion has the "
+            "status `met`. It is no side note. An edit that follows from a criterion is no fault.")
+        self.assert_rules(step, [rule, "- **Every criterion `met`, and no such edit** → go on to step 2."])
+        ruling = (
+            "**When you ruled that a limit in an existing test can be wider (*Unattended run* point 4), write that ruling "
+            "into the issue as a criterion before the check.** Without that criterion, the checker gives `unmet` to the "
+            "edit. A ruling after the verdict of the worker is no gap in the list of step 1b.")
+        self.assert_rules(step, [ruling])
+        self.assertLess(step.index(ruling), step.index("Then write the checker's brief to a file"))
+        self.assertLess(step.index(rule), step.index("- **Every criterion `met`, and no such edit**"))
+        self.assert_rules(between(skill, "  **Standalone/hotfix (`ci: run`)", "  **When this merge into dev"), [
+            "The rule of step 1c on weakened tests holds here, too.",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/issue-worker.md"), [
+            "when the `notes` of a verdict name an existing test that the branch deletes, skips or weakens, and no "
+            "criterion requires that edit, treat the edit as an `unmet` criterion, also for a standalone PR",
+        ])
+
+
+class DocumentedBehaviorTest(TextCase):
+    """A worker asks before it changes what the documentation describes (12.128)."""
+
+    def test_the_worker_asks_before_a_code_change(self):
+        step = between(read("issue-flow-worker/SKILL.md"), "1. **Research & implement**", "2. **Open a PR")
+        self.assert_rules(step, [
+            "**Documented behavior is not a defect.** When an issue reports as a defect what the documentation of the "
+            "project describes, return `needs-feedback` before any code change. Quote that sentence of the "
+            "documentation in `question`, with its `file:line`.",
+            "The rule does not hold when the issue, the plan or an answer says that the documentation must change.",
+            "A request for new or different behavior is no such report.",
+        ])
+
+
+class RevertOfferTest(TextCase):
+    """After a failed deploy with a fault in the code, the operator can choose a revert (12.128)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+        cls.deploy = read("issue-flow-pm/references/deploy.md")
+        cls.offer = between(cls.deploy, "## Revert offer", "## Starting a deploy")
+
+    def test_the_pm_prepares_it_and_never_merges_it_alone(self):
+        failed = between(self.skill, "### Deploy failed", "## Stage E")
+        self.assert_rules(failed, [
+            "**Then offer a revert, when a merge into the deploy branch caused the failure.** Prepare the revert of "
+            "that merge as a pull request into the deploy branch ([deploy.md](references/deploy.md#revert-offer)). "
+            "Never merge it on your own authority, with any `prAuthority`.",
+            "In one comment on the tracking issue, name the hotfix issue and the revert pull request, and ask the "
+            "operator to choose. When the merge holds a migration, say that the revert does not undo it. The hotfix "
+            "goes on at the same time.",
+            "With no operator, the choice is an operator step (*Unattended run* point 4).",
+            "**`config` / `secret` / `quota` / `infra`** (not a code fix) → prepare no revert. This needs human input.",
+            "A green deploy of the revert does not clear it. After the hotfix is `verified`, close a revert pull request "
+            "that is still open ([deploy.md](references/deploy.md#after-the-choice)).",
+        ])
+
+    def test_a_later_session_finds_the_offer(self):
+        self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
+            "- A comment `revert offer: #<pr>`, that pull request is open, and the issue has no choice of the operator → "
+            "it waits for the operator. Name it in the digest.",
+            "- A comment `revert offer: #<pr>`, that pull request is open, and the issue has the choice of the operator → "
+            "do not ask again. Go on with [After the choice](references/deploy.md#after-the-choice).",
+            "- A comment `revert offer: #<pr>`, and that pull request is merged, also by a person → do "
+            "[Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and watch the deploy of "
+            "that merge as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, or the "
+            "tracking issue has the verdict of that deploy.",
+            "- An open hotfix issue, and no comment `revert offer: ` → do the revert offer of *Deploy failed* step 3 "
+            "now.",
+        ])
+
+    def test_the_table_of_the_reaction_names_it(self):
+        self.assert_rules(between(self.deploy, "## PM reaction", "## Revert offer"), [
+            "After a merge into the deploy branch, also offer a revert ([Revert offer](#revert-offer)). |",
+            "Do not guess at infra/secret changes. Prepare no revert. |",
+        ])
+
+    def test_the_commands_leave_no_local_branch(self):
+        self.assert_rules(self.offer, [
+            "```bash git fetch <remote> <deploy-branch> "
+            "git worktree add -b revert/<n>-<slug> .worktrees/revert-<n> <remote>/<deploy-branch> "
+            "git -C .worktrees/revert-<n> revert -m 1 --no-edit <sha> # a squash merge has one parent: no -m 1 "
+            "git -C .worktrees/revert-<n> push <remote> revert/<n>-<slug> "
+            "git worktree remove .worktrees/revert-<n> "
+            "git branch -D revert/<n>-<slug> # the remote has it; this frees the local name only ```",
+            "Before a second attempt, remove what the first one left: the worktree, the local branch, the pull request "
+            "and the remote branch (`git push <remote> --delete revert/<n>-<slug>`).",
+            "**The revert has a conflict** → run `git -C .worktrees/revert-<n> revert --abort`, remove the worktree, "
+            "delete the local branch, and open no pull request.",
+        ])
+
+    def test_the_offer_has_one_form_of_the_comment(self):
+        self.assert_rules(self.offer, [
+            "`revert offer: #<revert pull request> or the hotfix #<hotfix issue>`",
+            "`revert offer: none, because <reason>`",
+            "**Prepare no revert of a hotfix or of a revert.** The deploy was broken before that merge, too.",
+            "**Never merge the revert on your own authority, with any value of `prAuthority`.** The operator chooses "
+            "it first.",
+        ])
+
+    def test_the_label_of_the_failed_deploy_stays(self):
+        self.assert_rules(between(self.offer, "### After the choice", "### Land the reverted"), [
+            "**Set neither `status:deploying` nor `status:awaiting-review`,** also at the gate of `batch-review`. Each "
+            "one removes `status:deploy-failed`.",
+            "On `verified`, comment it on the tracking issue. Keep the label, and do not close the issue.",
+            "**The hotfix** → close the revert pull request and delete its branch.",
+            "**No answer, and the deploy of the hotfix is `verified`** → close the revert pull request in the same way.",
+        ])
+
+    def test_the_hotfix_brings_the_reverted_work_back(self):
+        self.assert_rules(self.offer[self.offer.index("### Land the reverted work again"):], [
+            "Git counts the reverted commits as merged, so a second merge of their branch does not bring the changes "
+            "back",
+            "run `git revert <commit of the revert on the deploy branch>`",
+            "Write this into the hotfix issue.",
+        ])
+
+
+class LandAgainTest(TextCase):
+    """Reverted work comes back with the hotfix and stays at the next promotion (12.131)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+        cls.deploy = read("issue-flow-pm/references/deploy.md")
+        cls.again = between(cls.deploy, "### Land the reverted work again", "## Starting a deploy")
+
+    def run_text(self, cwd, command, names, check=True):
+        """Run a command of the text in `cwd`, with a value in place of each `<name>`."""
+        for name, value in names.items():
+            command = command.replace(f"<{name}>", value)
+        self.assertNotRegex(command, r"<[^>]+>")
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_EDITOR="true",
+                   GIT_AUTHOR_NAME="T", GIT_AUTHOR_EMAIL="t@example.invalid",
+                   GIT_COMMITTER_NAME="T", GIT_COMMITTER_EMAIL="t@example.invalid")
+        result = subprocess.run(["bash", "-ec", command], cwd=cwd, env=env, capture_output=True, text=True)
+        if check:
+            self.assertEqual(result.returncode, 0, command + "\n" + result.stdout + result.stderr)
+            return result.stdout.strip()
+        return result.returncode
+
+    def command(self, text):
+        """Return `text`, which must be a command of the section."""
+        self.assertIn(f"`{text}`", flat(self.again))
+        return text
+
+    def failed_promotion(self):
+        """Return a clone in which a promotion failed and its revert is on live, and the names for the commands."""
+        tmp = tempfile.TemporaryDirectory(prefix="land-again-")
+        self.addCleanup(tmp.cleanup)
+        repo = Path(tmp.name) / "repo"
+
+        def git(command):
+            return self.run_text(repo, command, {})
+
+        self.run_text(tmp.name, "git init -q --bare -b dev origin.git && git clone -q origin.git repo", {})
+        git("git switch -q -c dev && echo base > base.txt && git add . && git commit -q -m base "
+            "&& git push -q origin dev dev:live")
+        git("echo work > work.txt && echo test > test_work.txt && git add . && git commit -q -m work "
+            "&& git push -q origin dev")
+        promotion = self.promote(repo)
+        # The whole block of commands of the offer makes the revert.
+        block = re.search(r"```bash\n(.*?)```", between(self.deploy, "### Make the pull request", "### Ask"), re.S)[1]
+        names = {"remote": "origin", "deploy-branch": "live", "dev": "dev", "n": "7", "slug": "work"}
+        self.run_text(repo, block, {**names, "sha": promotion})
+        self.land(repo, "live", "revert/7-work", "--squash")
+        revert = git("git rev-parse origin/live")
+        self.assertEqual(self.files(repo, "origin/live"), ["base.txt"])
+        return repo, {**names, "commit of the revert": revert, "commit of the revert on the deploy branch": revert}
+
+    def land(self, repo, base, head, style):
+        """Merge the remote branch `head` into the remote branch `base`, as the forge does. Return the new head."""
+        self.run_text(repo, f"git fetch -q origin && git switch -q --detach origin/{base} "
+                            f"&& git merge -q {style} origin/{head} -m '{head}'", {})
+        if style == "--squash":
+            self.run_text(repo, f"git commit -q -m '{head} (squash)'", {})
+        return self.run_text(repo, f"git push -q origin HEAD:{base} && git fetch -q origin && git rev-parse HEAD", {})
+
+    def promote(self, repo):
+        return self.land(repo, "live", "dev", "--no-ff")
+
+    def files(self, repo, commit):
+        return self.run_text(repo, f"git ls-tree --name-only {commit}", {}).split("\n")
+
+    def bring_back(self, repo, names, branch):
+        """Do steps 1 and 2 of the section on a new branch from dev."""
+        self.run_text(repo, f"git fetch -q origin && git switch -q --no-track -c {branch} origin/dev", {})
+        self.run_text(repo, self.command("git merge <remote>/<deploy-branch>"), names)
+        self.run_text(repo, self.command("git revert <commit of the revert on the deploy branch>"), names)
+
+    def hotfix(self, repo, names):
+        """Do the three steps of the section, and return the names with the head of the hotfix."""
+        self.bring_back(repo, names, "hotfix")
+        head = self.run_text(repo, "echo fix > fix.txt && git add . && git commit -q -m fix "
+                                   "&& git push -q origin hotfix && git rev-parse HEAD", {})
+        return {**names, "head of the hotfix": head}
+
+    BEFORE = "git merge-base --is-ancestor <commit of the revert> <head of the hotfix>"
+    AFTER = "git fetch <remote> <dev> && git merge-base --is-ancestor <commit of the revert> <remote>/<dev>"
+    ALL = ["base.txt", "fix.txt", "test_work.txt", "work.txt"]
+
+    def test_the_next_promotion_keeps_the_work_with_a_merge_commit_and_loses_it_with_a_squash(self):
+        for style, exit_code, promoted in [("--no-ff", 0, self.ALL), ("--squash", 1, ["base.txt", "fix.txt"])]:
+            with self.subTest(style=style):
+                repo, names = self.failed_promotion()
+                names = self.hotfix(repo, names)
+                self.assertEqual(self.run_text(repo, self.command(self.BEFORE), names, check=False), 0)
+                self.land(repo, "dev", "hotfix", style)
+                # The work is on dev in both cases, so only the check shows the fault.
+                self.assertEqual(self.files(repo, "origin/dev"), self.ALL)
+                self.assertEqual(self.run_text(repo, self.command(self.AFTER), names, check=False), exit_code)
+                self.assertEqual(self.files(repo, self.promote(repo)), promoted)
+
+    def test_after_a_squash_the_same_steps_on_a_new_branch_repair_dev(self):
+        repo, names = self.failed_promotion()
+        names = self.hotfix(repo, names)
+        self.land(repo, "dev", "hotfix", "--squash")
+        self.bring_back(repo, names, "repair")
+        self.run_text(repo, "git push -q origin repair", {})
+        self.land(repo, "dev", "repair", "--no-ff")
+        self.assertEqual(self.run_text(repo, self.command(self.AFTER), names, check=False), 0)
+        self.assertEqual(self.files(repo, self.promote(repo)), self.ALL)
+
+    def test_a_hotfix_without_the_revert_fails_the_check_before_the_merge(self):
+        repo, names = self.failed_promotion()
+        head = self.run_text(repo, "git rev-parse origin/dev", {})
+        names = {**names, "head of the hotfix": head}
+        self.assertEqual(self.run_text(repo, self.command(self.BEFORE), names, check=False), 1)
+
+    def test_the_section_asks_for_a_merge_commit_and_two_checks(self):
+        self.assert_rules(self.again, [
+            "**Merge the pull request of such a hotfix with a merge commit, and never with a squash.** With dev and "
+            "live as two branches, a squash leaves the revert out of the history of dev. The next promotion then "
+            "removes the reverted work again, with no message. The rule also holds with one branch, where a squash "
+            "loses nothing.",
+            f"1. Before the merge, run `{self.BEFORE}`. It must exit 0. For exit 1, do not merge: the branch does not "
+            "have step 1 above, so send it back.",
+            "2. Merge the tested head with the flags of a batch PR (SKILL.md Stage C2 step 5): the subject, an empty "
+            "body and `--merge`. Keep the branch, as for each standalone PR. When a person merges, tell them to use a "
+            "merge commit.",
+            f"3. After the merge, run `{self.AFTER}`. It must exit 0. For exit 1, promote nothing. Do steps 1 and 2 of "
+            "the hotfix again on a new branch from dev, and merge its pull request with a merge commit.",
+        ])
+
+    def test_the_reverted_work_is_a_criterion_of_the_hotfix(self):
+        self.assert_rules(self.again, [
+            "**Write the reverted work into the hotfix issue as an acceptance criterion, before the check:** `The "
+            "branch brings the work of the reverted merge <sha> back. The edits of tests in that merge belong to this "
+            "criterion.` `<sha>` is the commit of the reverted merge.",
+            "Without this criterion, the checker gives `unmet` to each edit of a test in it.",
+        ])
+
+    def test_the_two_places_with_a_squash_name_the_exception(self):
+        self.assert_rules(between(self.skill, "  **Standalone/hotfix (`ci: run`)", "  **When this merge into dev"), [
+            "**The one exception to `--squash` is a hotfix that brings reverted work back: merge it with a merge "
+            "commit, and do the two checks of [deploy.md](references/deploy.md#land-the-reverted-work-again).**",
+            "Before the merge, run the criteria check of step 1c on the PR head, with `base` set to dev.",
+        ])
+        gate = between(self.skill, "### C2 —", "### Promotion to live")
+        self.assert_rules(gate[gate.index("5. **Before each merge into dev"):], [
+            "Standalone/hotfix PRs: `--squash`. **A hotfix that brings reverted work back gets `--merge` and never "
+            "`--squash`, because the next promotion loses the work after a squash** "
+            "([deploy.md](references/deploy.md#land-the-reverted-work-again)).",
+        ])
+
+    def test_the_rule_for_the_merge_message_names_the_exception(self):
+        self.assert_rules(self.skill, [
+            "and the same flags with `--squash` for a standalone (never for a hotfix that brings reverted work back) or "
+            "a project whose visible style demands it",
+        ])
+
+    def test_the_row_of_a_ready_verdict_names_the_exception(self):
+        table = read("issue-flow-pm/references/issue-worker.md")
+        row = next(line for line in table.splitlines() if line.startswith("| `ready-to-merge` |"))
+        self.assert_rules(row[row.index("Standalone/hotfix: gate the PR"):], [
+            "merge `--squash` without `--delete-branch` (a hotfix that brings reverted work back gets `--merge` and "
+            "never `--squash`: [deploy.md](deploy.md#land-the-reverted-work-again)), **close the issue**",
+        ])
+
+    def test_another_number_of_criteria_needs_both_checks_again(self):
+        self.assert_rules(between(self.skill, "  1c. **Independent criteria check.**", "  2. **Conflict vs"), [
+            "When it demands less, a verdict that met the stricter text stays. **When the number of the criteria "
+            "changes, run both checks again, also when the new text demands less.** An example is a ruling that you "
+            "add as a new criterion. `cards.py merge` refuses two verdicts with a different number of criteria.",
+        ])
+
+
+class ReworkLineTest(TextCase):
+    """A type of defect that comes back leads to one proposed check (12.128)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+        cls.section = between(read("issue-flow-pm/references/batching.md"),
+                              "## A type of defect that comes back", "## ")
+
+    def test_the_pm_writes_the_line_at_each_return_for_a_defect(self):
+        self.assert_rules(between(self.skill, "  **Anything that goes back to the worker**", "  **Escalation to"), [
+            "**When a batch member goes back for a defect, also post one line on the tracking issue of the batch: "
+            "`rework: #<n>, <type of defect>`.** A merge conflict is no defect. "
+            "[batching.md](references/batching.md#a-type-of-defect-that-comes-back) has the steps.",
+        ])
+        self.assert_rules(self.section, [
+            "`rework: #12, a missing input file gives a traceback`",
+            "Write it in words that also fit another issue.",
+            "`forge.py comment <tracking issue> --body-file <file> --once`",
+        ])
+
+    def test_the_comparison_comes_after_the_merge(self):
+        gate = between(self.skill, "### C2 —", "### Promotion to live")
+        step = "8b. **Stop a defect that comes back.**"
+        self.assert_rules(between(gate, step, "9. "), [
+            "After the merge, compare the `rework:` lines of this batch with the lines of the 10 batches that closed "
+            "before it. When a type of defect is there again, propose one check in a comment on the tracking issue of "
+            "this batch, and ask the operator. Never add the check without approval.",
+        ])
+        self.assertLess(gate.index("5. **Before each merge into dev"), gate.index(step))
+        self.assert_rules(read("issue-flow-pm/references/batching.md"), [
+            "9. Compare the `rework:` lines ([below](#a-type-of-defect-that-comes-back)). Then the digest (terminal + "
+            "status issue + push notification), then Stage D.",
+        ])
+
+    def test_the_section_has_the_commands(self):
+        self.assert_rules(self.section, [
+            "`python3 ${HERMES_SKILL_DIR}/scripts/forge.py comments <tracking issue> --prefix \"rework: \" "
+            "--prefix \"check proposal: \"`",
+            "Each command reads all closed batches first, and then it takes the 10 that closed last. A batch that closed "
+            "long ago can have the newest comment, so the time of the last update says nothing.",
+            "Exit 1 means that a call failed. It never means that there is no batch.",
+        ])
+
+    # The two programs answer as the forges do. Each takes the order and the limit of the call from its arguments.
+    FAKE_GH = """\
+import json, os, re, subprocess, sys
+args = sys.argv[1:]
+value = lambda name: args[args.index(name) + 1]
+assert args[:4] == ["issue", "list", "--state", "closed"], args
+assert 'label:"type:batch","type:epic"' in value("--search"), args
+key = {"updated": "updated_at", "created": "created_at"}[re.search(r"sort:(\\w+)-desc", value("--search"))[1]]
+found = sorted(json.load(open(os.environ["BATCHES"])), key=lambda issue: issue[key], reverse=True)
+found = [{"number": issue["number"], "closedAt": issue["closed_at"]} for issue in found[:int(value("--limit"))]]
+sys.exit(subprocess.run(["jq", "-r", value("--jq")], input=json.dumps(found), text=True).returncode)
+"""
+    FAKE_TEA = """\
+import json, os, sys
+from urllib.parse import parse_qs, urlsplit
+assert sys.argv[1] == "api" and len(sys.argv) == 3, sys.argv
+query = {name: values[0] for name, values in parse_qs(urlsplit(sys.argv[2]).query).items()}
+assert (query["state"], query["type"]) == ("closed", "issues"), query
+if query["labels"] == os.environ.get("BROKEN"):
+    print('{"message": "not found"}')  # `tea api` exits 0 here, too
+    sys.exit()
+found = [issue for issue in json.load(open(os.environ["BATCHES"])) if query["labels"] in issue["labels"]]
+found.sort(key=lambda issue: issue["created_at"], reverse=True)
+size, page = min(int(query["limit"]), 50), int(query.get("page", 1))
+print(json.dumps(found[(page - 1) * size:page * size]))
+"""
+
+    def run_search(self, number, **env):
+        """Run command `number` of point 2 on 130 closed batches. Batch 500 is the present one."""
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name, code in (("gh", self.FAKE_GH), ("tea", self.FAKE_TEA)):
+            (folder / name).write_text(f"#!{sys.executable}\n{code}", encoding="utf-8")
+            (folder / name).chmod(0o755)
+        # Batch 1 is the oldest one, and it closed last. The last batches to close have the oldest updates.
+        batches = [{"number": n, "created_at": f"2026-01-01T{n // 60:02}:{n % 60:02}:00Z",
+                    "closed_at": f"2026-03-01T{(200 - n) // 60:02}:{(200 - n) % 60:02}:00Z",
+                    "updated_at": f"2026-06-01T{n // 60:02}:{n % 60:02}:00Z",
+                    "labels": [["type:batch"], ["type:epic"], ["type:batch", "type:epic"]][n % 3]}
+                   for n in range(1, 131)]
+        batches.append({"number": 500, "created_at": "2026-05-01T00:00:00Z", "closed_at": "2026-07-01T00:00:00Z",
+                        "updated_at": "2026-07-01T00:00:00Z", "labels": ["type:batch"]})
+        (folder / "batches.json").write_text(json.dumps(batches), encoding="utf-8")
+        point = between(self.section, "2. Find the 10 batches", "3. Read the lines")
+        command = re.findall(r"^ *```bash\n(.*?)^ *```", point, re.M | re.S)[number]
+        command = command.replace("<tracking issue>", "500").replace("<file>", str(folder / "closed.txt"))
+        return subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=60,
+                              env={**os.environ, "PATH": f"{folder}:{os.environ['PATH']}",
+                                   "BATCHES": str(folder / "batches.json"), **env})
+
+    def test_the_read_guard_of_the_pm_allows_the_two_commands(self):
+        spec = importlib.util.spec_from_file_location("tracker_read_guard", ROOT / "hooks" / "tracker-read-guard.py")
+        guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guard)
+        commands = re.findall(r"^ *```bash\n(.*?)^ *```", self.section, re.M | re.S)
+        self.assertEqual(len(commands), 2)
+        for command in commands:
+            command = command.replace("<tracking issue>", "500").replace("<file>", "closed.txt")
+            with self.subTest(command=command):
+                self.assertIsNone(guard.find_read(command))
+
+    def test_the_search_on_github_finds_the_last_10_closed_batches(self):
+        run = self.run_search(0)
+        self.assertEqual((run.returncode, run.stderr), (0, ""))
+        self.assertEqual(run.stdout.split(), [str(n) for n in range(1, 11)])
+
+    def test_the_search_on_gitea_reads_each_page_of_the_two_labels(self):
+        run = self.run_search(1)
+        self.assertEqual((run.returncode, run.stderr), (0, ""))
+        self.assertEqual([line.split()[-1] for line in run.stdout.splitlines()], [str(n) for n in range(1, 11)])
+
+    def test_the_search_on_gitea_stops_at_an_answer_that_is_no_list(self):
+        run = self.run_search(1, BROKEN="type:epic")
+        self.assertEqual((run.returncode, run.stdout), (1, ""))
+        self.assertIn("not an issue list", run.stderr)
+
+    def test_the_operator_decides_about_the_check(self):
+        self.assert_rules(self.section, [
+            "Propose one check only: a lint rule, a hook or a test. When none of them can find the defect, propose one "
+            "line for `.claude/rules/quality.md`.",
+            "The first line of the comment is `check proposal: <check>`.",
+            "Quote the two `rework:` lines, and ask the operator for approval.",
+            "**Never add the check without approval,** and never decide it yourself.",
+            "This question gets no `status:` label, because its work is merged. The digest carries it until the operator "
+            "answers.",
+            "**After a yes,** create an issue for a later batch.",
+            "**After a no,** write the answer on the tracking issue, and add nothing.",
+        ])
+
+
+class NewLaunchTest(TextCase):
+    """A new launch ends an old stopped step (12.129). `NewLaunchTest` in test_cards.py goes this way."""
+
+    def test_a_session_of_a_card_looks_for_a_new_launch_first(self):
+        section = flat(between(read("issue-flow-pm/references/headless-card.md"), "## Send a worker back", "## "))
+        first = section.index("Take the first case that fits: - **When a comment `worker launched: <card id>`")
+        self.assertLess(first, section.index("When the card in the line `card: ` is `archived`"))
+
+    def test_a_restart_runs_no_command_again_after_a_new_launch(self):
+        recovery = flat(between(read("issue-flow-pm/SKILL.md"), "12. **State recovery.**", "13. "))
+        rule = (
+            "**When a comment `worker launched: <card id>` (`fix worker launched: <card id>` for a fix worker) is newer "
+            "than the comment of a repair round, of a tier step or of an escalation, that step is over, and nothing is "
+            "missing.** Go on with the card that the newest such comment names. The step still counts as a repair "
+            "round. For a fix worker, only the comments for the cards of its branch count.")
+        self.assert_rules(recovery, [rule])
+        self.assertLess(recovery.index(rule), recovery.index("**When the newest comment that counts is `repair round"))
 
 
 class AutoDecomposeTest(TextCase):

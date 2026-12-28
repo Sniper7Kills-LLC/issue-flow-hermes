@@ -383,7 +383,8 @@ Batch complete = every member `status:batched` or terminally parked.
    lines for members only.
 
    Then do [the step for the tracking issue](#when-a-tracking-issue-closes).
-9. Digest (terminal + status issue + push notification), then Stage D.
+9. Compare the `rework:` lines ([below](#a-type-of-defect-that-comes-back)). Then the digest (terminal +
+   status issue + push notification), then Stage D.
 
 ## When a tracking issue closes
 
@@ -411,6 +412,87 @@ operator step (SKILL.md, *Unattended run* point 4).
 **An issue with no batch closes at its own merge** (SKILL.md Stage C1, "Standalone/hotfix"). Stage D
 puts its labels on that closed issue. When it was the last open child of an epic, use the table for
 the epic at once.
+
+## A type of defect that comes back
+
+The same type of defect can come back in one batch after another. A check that a machine runs stops it.
+The PM proposes that check, and the operator decides.
+
+### Write the line at each return
+
+Post the line on the tracking issue of the batch when a member goes back for a defect. An example is
+`rework: #12, a missing input file gives a traceback`.
+
+- The reasons are a failed criterion, a criterion without evidence, a missed practice and a review
+  comment that names a defect.
+- It does not matter which command sends the member back. A session of a card posts the line, too.
+- Post no line for a merge conflict, a checkpoint, an answer to a question, a tier step, an escalation or a
+  new check of the same commit.
+- A standalone issue and an issue under `per-issue` have no batch, so they get no line.
+- Write it in words that also fit another issue. Name the type, and no file and no function.
+- Each type of defect gets a comment of its own. Write the line to a file, and run
+  `forge.py comment <tracking issue> --body-file <file> --once`.
+
+### Compare the lines after the merge
+
+This is Stage C2 step 8b of SKILL.md.
+
+1. Read the lines of this batch:
+   `python3 ${HERMES_SKILL_DIR}/scripts/forge.py comments <tracking issue> --prefix "rework: " --prefix "check proposal: "`.
+   When it has no line `rework:`, stop here.
+2. Find the 10 batches that closed before it. A batch has a tracking issue with `type:batch` or
+   `type:epic`. Each command reads all closed batches first, and then it takes the 10 that closed last. A
+   batch that closed long ago can have the newest comment, so the time of the last update says nothing.
+   On GitHub, one search gives at most 1000 results:
+
+   ```bash
+   gh issue list --state closed --search 'label:"type:batch","type:epic" sort:created-desc' --limit 1000 --json number,closedAt \
+     --jq 'map(select(.number != <tracking issue>)) | sort_by(.closedAt) | reverse | .[:10] | .[].number'
+   ```
+
+   On Gitea, two labels in one call mean both labels, and one call gives one page. So the command reads each
+   page of each label. `<file>` is a new file in your own directory. The number is the last word of each line:
+
+   ```bash
+   for label in type:batch type:epic; do
+     page=1
+     while :; do
+       out=$(tea api "/repos/{owner}/{repo}/issues?state=closed&type=issues&labels=$label&limit=50&page=$page" \
+         | jq -er 'if type == "array" then (length, (.[] | select(.number != <tracking issue>) | "\(.closed_at) \(.number)")) else error("not an issue list") end') \
+         || exit 1
+       [ "$(printf '%s\n' "$out" | head -n 1)" -eq 0 ] && break
+       printf '%s\n' "$out" | tail -n +2
+       page=$((page + 1))
+     done
+   done > <file>
+   sort -ru <file> | head -n 10
+   ```
+
+   Exit 1 means that a call failed. It never means that there is no batch.
+3. Read the lines of each of them with the command of point 1. When a read fails, run it once more. Then
+   go on without that batch, and name it in the digest.
+4. Compare the types. Two lines have the same type when one check would find both defects.
+5. When no type of this batch is in another batch, stop here. Otherwise, take the type with the most lines.
+   When a comment `check proposal: ` names a check for it already, make no second proposal.
+
+### Propose one check
+
+Propose one check only: a lint rule, a hook or a test. When none of them can find the defect, propose one
+line for `.claude/rules/quality.md`.
+
+- Write the proposal as a comment on the tracking issue of this batch. The first line of the comment is
+  `check proposal: <check>`.
+- Quote the two `rework:` lines, and ask the operator for approval.
+- **Never add the check without approval,** and never decide it yourself. It is no point of kind A.
+- This question gets no `status:` label, because its work is merged. The digest carries it until the
+  operator answers.
+- With no operator, also park a card `WILL: add the check <check>` (SKILL.md, *Unattended run* point 4). A
+  session of a card names the question in its result instead.
+
+**After a yes,** create an issue for a later batch. The operator asked for it, so the filing gate does not
+bind it, and it does not count as `filed`. Write its criteria by [criteria.md](criteria.md).
+
+**After a no,** write the answer on the tracking issue, and add nothing.
 
 ## The quick tests come first
 

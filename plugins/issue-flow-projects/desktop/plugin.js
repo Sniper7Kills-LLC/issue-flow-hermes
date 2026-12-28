@@ -219,8 +219,9 @@ const visitSource = (source, forced) => { if (forced || !isFresh(source)) readSo
 // request, and the open project. `draws`: the parts of the page that show a box now. A request that ends after its page was
 // left writes into the same box, so the next page shows it.
 // `sent`: slug -> a move of `useMoves` whose request still waits for its answer (contract 12.124).
+// `added` and `named`: the result of the last add, and of the last choice of an owner for each project (contract 12.130).
 const newBox = () => ({ values: new Map(), draws: new Set() })
-const newKept = place => ({ place, drafts: newBox(), notes: newBox(), answered: newBox(), unsent: newBox(), sent: new Map(), project: null })
+const newKept = place => ({ place, drafts: newBox(), notes: newBox(), answered: newBox(), unsent: newBox(), added: newBox(), named: newBox(), sent: new Map(), project: null })
 
 const placeName = (connection, profile) => JSON.stringify([connection || '', profile || ''])
 
@@ -230,6 +231,25 @@ function appPlace() {
   const read = name => host?.state?.[name]?.get()
   const connection = read('connectionId'), socket = read('gateway')
   return connection || socket === undefined || socket === 'open' ? placeName(connection, read('gatewayProfile')) : null
+}
+
+// The job of a request belongs to the host and profile that the request went to (contract 12.130). `null` is a place that nobody
+// knew, so it stops nothing.
+const isShown = place => place === null || appPlace() === place
+
+// Resolves when the app names `place` again and its connection is open. It listens to the app, because the page can be closed.
+function shownAgain(place) {
+  return new Promise(resolve => {
+    const atoms = ['connectionId', 'gatewayProfile', 'gateway'].map(name => host?.state?.[name]).filter(Boolean)
+    const look = () => {
+      const socket = host?.state?.gateway?.get()
+      if (!isShown(place) || (socket !== undefined && socket !== 'open')) return
+      stops.forEach(stop => stop())
+      resolve()
+    }
+    const stops = atoms.map(atom => atom.listen(look))
+    look() // the app can be back already
+  })
 }
 
 const NO_CHANGE = ', so nothing changed here.'
@@ -1130,7 +1150,7 @@ const NEW_PROJECT = {
   client: '', newClient: '', newName: '', slug: '', source: 'repo', owner: '', repoName: '', repoTouched: false,
   visibility: '', clone: '', folder: '', folderTouched: false, discord: 'none', channel: '', channelName: '', channelTouched: false
 }
-function AddForm({ api, drafts, clients, settings, onCancel }) {
+function AddForm({ api, drafts, added, clients, settings, onCancel }) {
   const { call } = api
   const { text: form = NEW_PROJECT, sending: busy, error } = drafts.get(NEW_PROJECT_FORM) || {}
   const setForm = change => drafts.keep(NEW_PROJECT_FORM, { text: change(form) })
@@ -1208,7 +1228,10 @@ function AddForm({ api, drafts, clients, settings, onCancel }) {
     }
     let result
     const done = await drafts.send(NEW_PROJECT_FORM, SLOW_MS, async take => {
-      const add = () => call('POST', '/projects', body, SLOW_MS)
+      const add = () => {
+        added.clear()
+        return call('POST', '/projects', body, SLOW_MS)
+      }
       if (form.client === NEW_CLIENT) {
         await call('POST', '/clients', { slug: clientSlug, ...(form.newName.trim() ? { name: form.newName.trim() } : {}) }, QUICK_MS)
         // The client exists now, so the next click must not make it again (contract 12.124).
@@ -1216,8 +1239,14 @@ function AddForm({ api, drafts, clients, settings, onCancel }) {
         result = await sendSecond(drafts.refusal(NEW_PROJECT_FORM), `The client ${clientSlug} was created, and the project was not.`, add)
       } else result = await add()
     })
-    // The add can take minutes, and this page can be closed now. The page that shows decides what to do.
-    if (done && drafts.isHere()) api.projectAdded(result, form.source === 'repo')
+    // The add can take minutes, and this page can be closed now. The result waits in the store for the next page of this host and
+    // profile (contract 12.130). The page that shows decides what else to do.
+    if (done) {
+      const { project: { slug, key, addedAt }, gateway, warnings } = result
+      const list = api.sources.get('list')
+      added.set('last', { slug, key, addedAt, list, stamp: list.stamp, fresh: form.source === 'repo', gateway: gateway?.command || '', warnings: warnings || [] })
+      if (drafts.isHere()) api.projectAdded(slug)
+    }
     if (done === false && form.client === NEW_CLIENT) api.sources.changed('clients') // the client can be there already
   }
 
@@ -2582,7 +2611,10 @@ function useMoves(api, load, alive, registry, machines, kept) {
   const readAt = useRef(new Map()) // slug -> when (`now`) the state file came last
   const reading = useRef(new Map()) // slug -> the newest read that runs
   const [released, setReleased] = useState(new Map())
-  const [notes, setNotes] = useState(new Map())
+  // { slug, key, texts, seen }: what the last choice of an owner said (contract 12.130). It has no control to close it, so it goes
+  // away with the page that has shown it in the open project. `seen`: this page has.
+  const named = useBySlug(kept.named)
+  useEffect(() => () => named.all().forEach(note => { if (note.seen) named.drop(note.slug) }), [])
   const list = useRef(null)
   list.current = machines || null
   const [answers, setAnswers] = useState([])
@@ -2605,6 +2637,10 @@ function useMoves(api, load, alive, registry, machines, kept) {
   function noticeOf({ slug, key }) {
     const later = unsent.get(slug)
     return notices.get(slug) || (later && isSameProject(later, { slug, key }) && !hasNewer(later) ? later.text : '')
+  }
+  function namedNote({ slug, key }) {
+    const note = named.get(slug)
+    return note && isSameProject(note, { slug, key }) ? note : null
   }
   // A newer state of the last move says more than the sentence of a click that sent nothing.
   function hasNewer({ slug, seen }) {
@@ -2748,7 +2784,7 @@ function useMoves(api, load, alive, registry, machines, kept) {
   async function send(slug, from, to, project, ofRun) {
     const before = states.get(slug)
     const posting = {}
-    setNotes(old => new Map([...old].filter(([s]) => s !== slug)))
+    named.drop(slug)
     closed.set(slug, false)
     const move = { slug, from, to, state: 'running', step: 'inspect', key: before?.key, run: ofRun, since: before?.since, posting, project }
     states.set(slug, move)
@@ -2855,11 +2891,13 @@ function useMoves(api, load, alive, registry, machines, kept) {
     if (answer.unasked) return 'Nothing changed here.'
     if (owns === null) return `${owner} did not answer, so nothing changed here.`
     if (!owns) return `${owner} does not count as owner now, so nothing changed here.`
+    named.drop(slug)
     // The next page can have read the list before this write ended. A write that failed can have worked.
     const result = await api.call('POST', '/projects/' + encodeURIComponent(slug) + '/owner', { owner }, 620000)
       .finally(() => { if (!alive.current) api.sources.changed('list') })
+    const texts = [...(result.warnings || []), ...(result.gateway ? ['Restart the gateway of this machine.'] : [])]
+    if (texts.length) named.set(slug, { slug, key: project, texts, seen: false })
     if (!alive.current) return ''
-    setNotes(old => new Map(old).set(slug, [...(result.warnings || []), ...(result.gateway ? ['Restart the gateway of this machine.'] : [])]))
     api.wanted = slug // the row of the new owner takes the place of this one, and gets the focus (contract 12.101)
     registry.name(slug, owner)
     load()
@@ -2875,13 +2913,13 @@ function useMoves(api, load, alive, registry, machines, kept) {
     const known = !!move && move.state !== 'unknown'
     const counted = answers.filter(a => known && a.asked > (move.since || 0)).map(a => [a.machine, ownerIn(a, slug, key)]).filter(([, owns]) => owns !== null)
     return moveView({ slug, owner: owner || 'local', move, hidden: closed.get(slug), released: released.get(slug),
-      answers: new Map(counted), machines: list.current, notice: noticeOf({ slug, key }) || notes.get(slug)?.length })
+      answers: new Map(counted), machines: list.current, notice: noticeOf({ slug, key }) || namedNote({ slug, key }) })
   }
   // The row appears, or its tab does, or `forced`: the operator clicked `Refresh`. The rule is that of `askAll`.
   const visit = (slug, forced) => { if (forced || !(reading.current.has(slug) || isRecent(readAt.current.get(slug)))) read(slug) }
   // `useLastMove` leaves a move that runs to its timer. A move of an older page is read at once, too.
   useEffect(() => { for (const slug of kept.sent.keys()) read(slug) }, [])
-  return { states, notes, say, noticeOf, clearNotices, machines: list.current, answers, oldBackend, isAnother, read, visit, run, hide, askAll, nameOwner, checkOwners, moveOf, viewOf }
+  return { states, namedNote, say, noticeOf, clearNotices, machines: list.current, answers, oldBackend, isAnother, read, visit, run, hide, askAll, nameOwner, checkOwners, moveOf, viewOf }
 }
 
 // Read the last move of a row when the row appears, on a return to the tab and on Refresh, and every three seconds while it is open.
@@ -2892,8 +2930,11 @@ function useLastMove(slug, moves, api, active, stamp) {
   useEffect(() => active && open ? api.delay(() => moves.read(slug), 3000) : undefined, [active, slug, move])
 }
 
-function ProjectBody({ project, api, moves, view, content }) {
+// `isCurrent`: the page shows this project, and not only its row in the list.
+function ProjectBody({ project, api, moves, view, content, isCurrent }) {
   const { slug, owner } = project
+  const named = moves.namedNote(project)
+  useEffect(() => { if (isCurrent && named) named.seen = true }, [isCurrent, named])
   const [open, setOpen] = useState(null) // { kind: 'move' | 'take' | 'name', machine, project }: `project` is the key of the row at the click
   // Kept above the rows: the owner of the row can change before the text is there.
   const notice = moves.noticeOf(project), setNotice = (text, key = project.key) => moves.say(slug, key, text)
@@ -2918,7 +2959,7 @@ function ProjectBody({ project, api, moves, view, content }) {
       !shown && (on || here) ? div(S.row,
         on ? sbtn(`It runs on ${on}`, () => start('name', on), false, 'name:' + on) : null,
         here ? sbtn('It runs here', () => start('take', here), false, 'take:' + here) : null) : null)),
-    ...(moves.notes.get(slug) || []).map((text, i) => h('div', { key: 'note' + i, style: plainStyle }, text)),
+    ...(named ? named.texts : []).map((text, i) => h('div', { key: 'note' + i, style: plainStyle }, text)),
     notice ? h('div', { role: 'status', style: plainStyle }, notice) : null,
     content,
     // The key: a sentence that comes or goes above the question must not start its form again.
@@ -2998,10 +3039,20 @@ function MoveForm({ slug, project, source, take, machines, api, moves, run, clos
       h('summary', null, 'What will happen'), h(MovePreview, { answer })) : null)
 }
 
+// The number of the entry that this row shows. It changes only when another entry gets the slug. The row keeps the last `key` that
+// a list gave, because the `key` can come later or go away for the same project (contract 12.132).
+function useEntryNumber({ slug, key, addedAt }) {
+  const seen = useRef({ number: 0, slug, key, addedAt })
+  const before = seen.current, isSame = isSameEntry(before, { slug, key, addedAt })
+  if (!isSame || (key && !before.key)) seen.current = { number: before.number + (isSame ? 0 : 1), slug, key, addedAt }
+  return seen.current.number
+}
+
 function LocalProject(props) {
   const { project, channelNames, api, pmProfile, fresh, onChanged, drafts } = props
   const { call } = api
   const p = project
+  const entryNumber = useEntryNumber(p)
   const spec = formOf(p, 'spec'), place = placeOf(p)
   // '', 'channel' or 'remove'. An open form is one of `drafts`, so it is still there when the row comes back.
   const mode = ['channel', 'remove'].find(kind => drafts.get(formOf(p, kind))) || ''
@@ -3105,7 +3156,8 @@ function LocalProject(props) {
       busy === 'usage' ? span(S.quiet, 'Loading usage. This can take up to a minute.') : null,
       note ? span(S.quiet, note) : null,
       h(ErrorBox, { text: error })) : null,
-    next: nextStepKind(p) === 'configured' ? null : h(NextStep, { project: p, pmProfile, channelNames, api, fresh, session }),
+    // Its choice belongs to one entry. The row can stay when another entry gets the slug (contract 12.132).
+    next: nextStepKind(p) === 'configured' ? null : h(NextStep, { key: entryNumber, project: p, pmProfile, channelNames, api, fresh, session }),
     manage: mode === 'channel' ? null : h('details', { style: { borderTop: S.line.borderBottom, paddingTop: '8px' },
       open: manageOpen, onToggle: e => setManageOpen(e.currentTarget.open) },
       h('summary', { style: { cursor: 'pointer' } }, 'Manage'),
@@ -3164,6 +3216,9 @@ function isOf(draft, project) {
 }
 // The open project has no text to protect. So one missing `key` is enough to take it for the same one, as for an owner (12.106).
 const isSameProject = (a, b) => a.slug === b.slug && (!a.key || !b.key || a.key === b.key)
+// The answer of an add has no `key`, and the same clone can be added again. So the entry of the registry must be the same one,
+// too (contract 12.132).
+const isSameEntry = (added, project) => isSameProject(added, project) && (added.addedAt || '') === (project.addedAt || '')
 
 const ANOTHER_IDEA = 'This is another idea now, so nothing changed here.'
 const asText = value => (value === undefined || typeof value === 'string' ? value : JSON.stringify(value))
@@ -3456,7 +3511,7 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
       div(S.row, span(S.chip, 'Runs on ' + machine),
         remote && !report ? null : h(CardCounts, { cards: remote ? report.counts : project.cards, loading }),
         h(ProjectRead, { source: remote ? board : navigation.list, name: 'Board' })),
-      h(ProjectBody, { project, api, moves, view, content }),
+      h(ProjectBody, { project, api, moves, view, content, isCurrent: navigation.current === project }),
       moving ? metadata : manage,
       moving ? says : null))
 }
@@ -3467,12 +3522,12 @@ function Project(props) {
   return h(project.owner && project.owner !== 'local' ? ProjectRow : LocalProject, props)
 }
 
-function ClientProjects({ client, projects, freshSlug, ...props }) {
+function ClientProjects({ client, projects, freshProject, ...props }) {
   const { current } = props.navigation
   return div({ overflowWrap: 'anywhere' },
     current ? null : h('h3', { style: { ...S.title, margin: 0 } }, client + ' (' + projects.length + ')'),
     ...projects.map(project => h('div', { key: project.slug + ':' + (project.owner || 'local'), style: current && current !== project ? { display: 'none' } : null },
-      h(Project, { ...props, project, fresh: project.slug === freshSlug }))))
+      h(Project, { ...props, project, fresh: project === freshProject }))))
 }
 
 // ---- clients ---------------------------------------------------------------------------------
@@ -4024,7 +4079,19 @@ function ProjectsPage({ api }) {
   const settings = settingsSource.answer ?? null
   const [version, setVersion] = useState(null) // GET /version, or null
   const [adding, setAdding] = useState(false)
-  const [added, setAdded] = useState(null) // { slug, fresh }
+  // { slug, key, addedAt, list, stamp, fresh, gateway, warnings }: the last add, until `Close`, the next add, or a list without its
+  // project (contract 12.132). Its page can be closed when it ends. `list` and `stamp`: the source and its count at the end of the
+  // add. The answer of that moment can be older than the add. Each later one is newer, because a write starts a new read.
+  const addedBox = useBySlug(kept.added), lastAdd = addedBox.get('last')
+  const addedRow = lastAdd && projects?.find(p => isSameEntry(lastAdd, p))
+  const isAddGone = !!lastAdd && !!projects && !addedRow && (lastAdd.list !== list || lastAdd.stamp !== list.stamp)
+  const added = isAddGone ? null : lastAdd
+  useEffect(() => {
+    if (addedBox.get('last') !== lastAdd) return // a new add ended after this drawing
+    if (isAddGone) addedBox.clear()
+    // As a draft, it keeps the first `key` that a list gives (contract 12.116).
+    else if (addedRow?.key && !lastAdd.key) addedBox.set('last', { ...lastAdd, key: addedRow.key })
+  }, [lastAdd, isAddGone, addedRow])
   const [ideas, setIdeas] = useState(null) // GET /ideas: null until it has answered
   const [ideasError, setIdeasError] = useState('')
   const [ideasLoading, setIdeasLoading] = useState(true)
@@ -4220,12 +4287,9 @@ function ProjectsPage({ api }) {
   }
   // `POST /projects` ended well. The project opens only in a page that still shows the form, and never over another project
   // (contract 12.116 and 12.119). The operator can have opened that one meanwhile, and only `kept` knows it here.
-  api.projectAdded = (result, fresh) => {
-    const { slug } = result.project
+  api.projectAdded = slug => {
     if (alive.current) {
-      const gateway = result.gateway && result.gateway.command
       setAdding(false)
-      setAdded({ slug, fresh, gateway: gateway || '', warnings: result.warnings || [] })
       if (adding && !kept.project) showProject(slug)
       else load()
     } else api.sources.changed('list') // the next page reads it
@@ -4377,17 +4441,17 @@ function ProjectsPage({ api }) {
       ...(current ? [] : noticesOf(version)).map(notice => h('div', { key: notice, role: 'status', style: S.box }, notice)),
       !current && missingProject ? h('div', { role: 'status', style: S.row },
         `Project ${missingProject} is not in the registry any more.`, sbtn('Close', () => reportMissing(''))) : null,
-      added && (!current || current.slug === added.slug)
+      added && (!current || current === addedRow)
         ? div(
             S.box,
-            div(S.row, span(S.title, 'Project ' + added.slug + ' was added.'), sbtn('Close', () => setAdded(null))),
+            div(S.row, span(S.title, 'Project ' + added.slug + ' was added.'), sbtn('Close', addedBox.clear)),
             added.gateway ? span(S.quiet, 'A new Discord route applies after the gateway is restarted (' + added.gateway + ').') : null,
             added.warnings.map((w, i) => h('div', { key: i, style: S.quiet }, w))
           )
         : null,
       adding
         ? h('div', { key: 'add', style: current ? { display: 'none' } : null }, h(AddForm, {
-            api, drafts, clients: clients || [], settings, onCancel: () => { drafts.close(NEW_PROJECT_FORM); setAdding(false) }
+            api, drafts, added: addedBox, clients: clients || [], settings, onCancel: () => { drafts.close(NEW_PROJECT_FORM); setAdding(false) }
           }))
         : null,
       projects !== null && !names.length
@@ -4398,7 +4462,7 @@ function ProjectsPage({ api }) {
         h('div', { key: 'gone:' + draftKey(draft), style: S.box }, span(S.quiet, draft.slug),
           h(GoneCard, { draft, another: projects.some(p => p.slug === draft.slug), close: () => drafts.close(draft) }))),
       ...names.map(client => h(ClientProjects, { key: client, client, navigation, projects: groups.get(client), loading: loading && list.at === null, channelNames: channelInfo.names, api, pmProfile,
-        active: tab === 'projects', stamp: refreshes, moves, drafts, freshSlug: added && added.fresh ? added.slug : '', onChanged: load })),
+        active: tab === 'projects', stamp: refreshes, moves, drafts, freshProject: added?.fresh ? addedRow : null, onChanged: load })),
       ...moves.answers.filter(r => !current && !r.ok && !r.unasked).map(r => h('div', { key: r.machine, style: S.quiet },
         `${r.machine} did not answer, so the page cannot say whether it has the same projects.`)),
       !current && footOf(version) ? span(S.quiet, footOf(version)) : null
@@ -4461,7 +4525,7 @@ export default {
     const viaRpc = async (method, path, body, timeoutMs) => {
       const deadline = now() + (timeoutMs || 30 * 1000)
       const first = { method, path }
-      const from = appPlace()
+      const from = appPlace() ?? api.sources.place()
       if (body !== undefined) first.body = body
       let answer
       try {
@@ -4475,12 +4539,20 @@ export default {
         return viaRest(method, path, body, timeoutMs)
       }
       while (answer && answer.done === false && typeof answer.job === 'string') {
-        if (now() > deadline) {
+        if (!isShown(from)) {
+          // Another host does not know the job. The answer can be there after the return, also when the time is over then.
+          await shownAgain(from)
+          if (!isShown(from)) continue
+        } else if (now() > deadline) {
           const late = new Error('aborted: no answer in time')
           late.name = 'AbortError'
           throw late
         }
-        answer = await host.request(RPC_WAIT, { job: answer.job }, RPC_MS)
+        try {
+          answer = await host.request(RPC_WAIT, { job: answer.job }, RPC_MS)
+        } catch (error) {
+          if (isShown(from)) throw error // else the change of the host has ended this request, and not the job
+        }
       }
       if (!answer || answer.done !== true || typeof answer.status !== 'number') {
         // `unread`: this is no answer of the route, so nobody knows what the route did.

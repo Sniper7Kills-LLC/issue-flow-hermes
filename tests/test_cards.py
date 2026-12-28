@@ -4471,10 +4471,9 @@ class OtherProviderRoundTest(RoundCase):
             f"rework: the worktree {self.tree} is on no branch, not on {BRANCH}"))
 
     def test_refuses_a_card_without_the_branch_of_a_worker(self):
-        for branch, shown in ((None, "none"), ("review/x", "review/x")):
-            card = self.card(branch_name=branch)
-            self.assert_refused(self.argv(card), (
-                f"rework: card {card} has the branch {shown}, not the branch of a worker"))
+        card = self.card(branch_name="review/x")
+        self.assert_refused(self.argv(card), (
+            f"rework: card {card} has the branch review/x, not the branch of a worker"))
 
     def test_refuses_without_an_open_pull_request(self):
         pr = self.gh()["prs"]["34"]
@@ -5581,10 +5580,9 @@ class TriageTest(TriageCase):
                 f"{name}: issue #19 has the open card t_new in triage; write its missing comment "
                 "first, as SKILL.md Phase 0 step 12 says"), 2)
             self.set_task("t_new", status="done")
-            for branch, message in ((None, "none, not the branch of a worker"),
-                                    ("issue/13-y", "issue/13-y, not a branch of issue #19")):
-                self.set_task(self.OLD, branch_name=branch)
-                self.assert_refused(argv, f"{name}: card {self.OLD} has the branch {message}")
+            self.set_task(self.OLD, branch_name="issue/13-y")
+            self.assert_refused(argv, (
+                f"{name}: card {self.OLD} has the branch issue/13-y, not a branch of issue #19"))
             self.set_task(self.OLD, branch_name=BRANCH)
             (self.tree / "c.txt").write_text("not committed\n")
             self.assert_refused(argv, (
@@ -5902,6 +5900,101 @@ class NextCardTest(TriageCase):
                         self.assert_refused([*argv, "--status", label], (
                             f"answer: card {self.OLD} is a fix worker, so its tracking issue keeps "
                             "its label; run the command without --status"), 2)
+
+
+class NewLaunchTest(TriageCase):
+    """A new launch ends an old stopped step, and a card without a branch has a way out (12.129)."""
+
+    def new_launch(self):
+        """The operator archives the card and launches the issue again. Return the new card."""
+        self.set_task(self.OLD, status="archived")
+        # Hermes removes the worktree of an archived card when its work is on the remote.
+        git(self.project, "worktree", "remove", str(self.tree))
+        return self.ok("launch", "--issue", "19", "--slug", "demo", "--base", f"origin/{BRANCH}",
+                       "--brief-file", str(self.brief), "--tier", "standard")["card"]
+
+    def step(self, command, *extra):
+        return [command, "--issue", "19", "--card", self.OLD, *extra]
+
+    def no_branch(self, command):
+        return (f"{command}: card {self.OLD} has no branch and no line \"branch: \" in its brief; "
+                "archive it and launch the issue again")
+
+    def test_a_round_after_a_new_launch_has_the_next_number_and_one_comment(self):
+        lines = f"\n\ncard: {self.OLD}\nbranch: {BRANCH}\nruns: 2"
+        for argv, model, first, stop in (
+                (self.step("escalate", "--reason", "too hard"), "m-std", "escalated: too hard",
+                 f"set-model {self.OLD} m-strong"),
+                (self.step("step-up", "--reason", "too weak"), "m-light",
+                 "worker moved to the standard tier: too weak", f"set-model {self.OLD} m-std"),
+                (self.argv(self.OLD), "m-std", "repair round 1 of 3: m-std",
+                 f"comment {self.OLD} {self.FINDINGS}")):
+            for status in ("review", "blocked"):
+                with self.subTest(command=argv[0], status=status):
+                    self.start(model)
+                    self.set_task(self.OLD, status=status)
+                    # The first write on the board fails, so only the comment on the issue is there.
+                    self.set_hermes(**{**self.hermes(), "failOn": stop})
+                    self.assertEqual(self.cli(*argv).returncode, 1)
+                    self.assertEqual(self.traces(), [first + lines])
+                    new = self.new_launch()
+                    launched = [first + lines, f"worker launched: {new}"]
+                    self.assertEqual(self.traces(), launched)
+                    # The old command ends with exit code 2 each time, so no text may name it now.
+                    self.assertEqual(self.cli(*argv).returncode, 2)
+                    self.assertEqual(self.traces(), launched)
+                    self.came_back(new)
+                    self.assertEqual(self.ok(*self.argv(new)), {
+                        "card": new, "issue": 19, "requeued": True, "round": 2, "of": 3,
+                        "model": "m-strong", "provider": None})
+                    self.assertEqual(self.traces(), [*launched, (
+                        f"repair round 2 of 3: m-strong\n\ncard: {new}\nbranch: {BRANCH}\nruns: 1")])
+
+    def test_a_round_after_a_step_that_stopped_after_the_archive(self):
+        # The old card has the mark of 12.122, and the new launch is newer than the step.
+        for argv, _, _, note, _, _ in self.cases():
+            with self.subTest(command=argv[0]):
+                self.set_hermes(**{**self.hermes(), "failCreate": True})
+                self.assertEqual(self.cli(*argv).returncode, 1)
+                self.assertEqual(self.task(self.OLD)["status"], "archived")
+                new = self.new_launch()
+                launched = [*note, f"worker launched: {new}"]
+                self.assert_refused(argv, (
+                    f"{argv[0]}: issue #19 has the open card {new} in ready, and its comment is "
+                    "there; archive the one of the two cards that does not go on"), 2)
+                self.came_back(new)
+                k = len(note) + 1
+                model = "m-strong" if k == 2 else "m-std"
+                self.assertEqual(self.ok(*self.argv(new)), {
+                    "card": new, "issue": 19, "requeued": True, "round": k, "of": 3,
+                    "model": model, "provider": None})
+                self.assertEqual(self.traces(), [*launched, (
+                    f"repair round {k} of 3: {model}\n\ncard: {new}\nbranch: {BRANCH}\nruns: 1")])
+
+    def test_a_card_in_triage_without_a_branch_names_the_way_out(self):
+        # The text of a person can quote the line, and the quote names no branch.
+        for body in (self.BODY, f"{self.BODY}findings:\nbranch: {BRANCH}\n"):
+            for argv, *_ in self.cases():
+                with self.subTest(command=argv[0], body=body):
+                    self.set_task(self.OLD, branch_name=None, body=body)
+                    self.assert_refused(argv, self.no_branch(argv[0]), 2)
+
+    def test_the_last_round_of_a_card_without_a_branch_names_the_way_out(self):
+        for status in ("review", "blocked"):
+            with self.subTest(status=status):
+                self.start("m-std")
+                self.used(2)
+                self.set_task(self.OLD, status=status, branch_name=None)
+                self.assert_refused(self.argv(self.OLD), self.no_branch("rework"), 2)
+
+    def test_the_way_out_leads_to_a_card_that_each_command_takes(self):
+        argv = next(self.cases())[0]
+        self.set_task(self.OLD, branch_name=None)
+        self.assert_refused(argv, self.no_branch("answer"), 2)
+        new = self.new_launch()
+        self.assertEqual(self.task(new)["branch_name"], BRANCH)
+        self.came_back(new, "triage")
+        self.assertEqual(self.ok(*[new if a == self.OLD else a for a in argv])["previousCard"], new)
 
 
 class UnreadAccessTest(RoundCase):

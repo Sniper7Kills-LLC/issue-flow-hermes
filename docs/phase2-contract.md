@@ -60,7 +60,8 @@ Modelled on `scripts/upstream_sync.py` of the Codex port
 4. No eval import command.
 
 Lock header: `repository`, `tag = "issue-flow--v0.21.0"`,
-`commit = "39f2261b11cc1a5c6cf75ee1310bc2419767644f"`.
+`commit = "39f2261b11cc1a5c6cf75ee1310bc2419767644f"`. Since section 12.128, it is `tag = "issue-flow--v0.22.0"`,
+`commit = "2d4c5ead7f913fa1383d9273283c7abbd6c2c275"`.
 
 Initial entries. `U/` stands for `issue-flow/` in the upstream repository.
 
@@ -1946,12 +1947,14 @@ agent.
   body?}, 45000)`. While the answer is `done: false` it sends
   `host.request(RPC_WAIT, {job}, 45000)`, until `timeoutMs` has passed: then it rejects
   with an `AbortError`. A status of 400 or more rejects with
-  `Error("<status>: <JSON body>")`, the shape `ctx.rest` throws.
+  `Error("<status>: <JSON body>")`, the shape `ctx.rest` throws. While the window shows another
+  host or profile, it sends no `RPC_WAIT` and asks again after the return (12.130).
 - `host.request` uses the window's own gateway socket, so the agent Hermes is started for
   answers, whichever chat is in focus.
 - When the first `call` RPC fails with JSON-RPC error `-32601` (an older backend, or the
   plugin is switched off), nothing ran: the request goes to `ctx.rest`, and so does every
-  later request of that page load. Any other RPC failure is the error of the request. A
+  later request of that page load. Any other RPC failure is the error of the request, except a
+  `wait` that a change of the host has ended (12.130). A
   write is never sent a second time. When the window shows another host or profile since the
   RPC, a write does not go to `ctx.rest` either (12.119).
 - A host without `host.request` uses `ctx.rest` only.
@@ -3262,7 +3265,8 @@ form changes, and the demand stays. Another demand is a product question.
    returns the old card of the same commit until then. When the new text demands more than the
    old one, the same checks run again, also one that said `met` (12.110).
 
-   When it demands less, a verdict that met the stricter text stays (12.87).
+   When it demands less, a verdict that met the stricter text stays (12.87). When the number of the criteria changes, both checks run
+   again, also when the new text demands less (12.131).
 2. In three cases only, the PM makes a criterion narrower after a verdict:
    - No worker can build it as written.
    - It would break something.
@@ -11371,7 +11375,7 @@ Stage A0 step 3b and Stage E, "Stop", needed no change for the five subjects.
 | `issue-worker.md`, row `ready-to-merge` | "any `unmet` or `unclear` criterion → back to the worker" | The same, for a criterion that is exact and that the checker could run |
 | S, Stage C1 step 1c | "A criterion is made narrower after a verdict only when it cannot be built as written, or when it would break something." | Three cases. The third is a criterion that is wider than the rule of the issue that it tests |
 | S, Stage C1 step 1c | "Never narrow a criterion that states a behavior that the code just does not have." | "When the rule demands a behavior that the code just does not have, never narrow the criterion." |
-| S, Stage C1 step 1c | "When the new text demands more than the old one, run both checks again." | The same, and: "When it demands less, a verdict that met the stricter text stays." Section 12.110 later replaced "both checks" with "the same checks" |
+| S, Stage C1 step 1c | "When the new text demands more than the old one, run both checks again." | The same, and: "When it demands less, a verdict that met the stricter text stays." Section 12.110 later replaced "both checks" with "the same checks". Section 12.131 adds the case of another number of criteria |
 | S, Stage C1 step 1c, "A red base", and point 6 of the list in 12.29 | "the fix of the base merges first. Then the members merge the new base before their checks." | The fix merges first. It does not wait for a member that calls what the fix changes. Each waiting member then merges the new base. Its checks run at its new head. A member that is in its checks does the same |
 | S, Stage C1 step 4 | "a "hold this" posted a minute ago outranks your gate — then merge the member with one command" | The look at the other members stands before the merge |
 | S, Stage C2 step 1 | "So the trigger is not a one-time step at the top of C2: **re-run it after every later push to the integration branch**" | "While the batch has an open member (C1 step 4b), push no new trigger. **In a repository with CI, a complete batch needs a trigger: push one. After each later push, push one again.**" The sentence on the SHA of the gate is shorter. Section 12.97 puts the quick tests before each later trigger, here and in `batching.md` |
@@ -12546,7 +12550,7 @@ then the owner in the row can be old.
    - When the storage does not take a change, the page remembers it until the page is closed. `Show it` takes the entry away.
    - A closed failure is closed after a reload, too: the row then has `The move stopped. Show it`.
 3. **`It runs on <M>` and the gateway.** Before, the page dropped the `gateway` of `set --owner`. Now, when it is there, the row also says
-   `Restart the gateway of this machine.`
+   `Restart the gateway of this machine.` When the page was closed before the answer, the next page says it (12.130).
 4. **`It runs here`.** Before, the page said `When it runs here, move it from <M> to this machine: name <M> first, then use Bring to this machine.`
    After the first step this machine was no owner, and the move could write over the entry here without a word.
    - Now the control `It runs here` opens the preview of `transfer` with `from: <M>`, and the dry run starts at once. It names no owner before it.
@@ -13625,8 +13629,8 @@ profile call it at `${HERMES_SKILL_DIR}/../issue-flow-pm/scripts/`. Without the 
 #### Differences from upstream
 
 The source is https://github.com/Sniper7Kills-LLC/claude-plugins, branch `dev` at `8da94551918790936e29a15285e2923c335c092d`: the commits 4d3c439,
-273ce98 (its part of the script) and c47a59c. It was not released. So the header of `upstream.lock` keeps its release, and the notes of the two entries
-name this commit.
+273ce98 (its part of the script) and c47a59c. It was not released then. So the header of `upstream.lock` kept its release, and the notes of the
+two entries name this commit. The release 0.22.0 has the script without a change (section 12.128).
 
 | Difference | Reason |
 |---|---|
@@ -13640,7 +13644,7 @@ name this commit.
 | `operator-answers.md` prints the number of an issue that fits, not its line | The same |
 | `project-review` and `project-inherit` name the script, too | They read issues in the PM profile |
 | The guard on direct reads is not here | It is section 12.104 (#221) |
-| No separate confirmation of `autonomous` on a public repository | Upstream added it in the same commit. The issue does not ask for it, and it changes no read |
+| No separate confirmation of `autonomous` on a public repository | Upstream added it in the same commit. The issue does not ask for it, and it changes no read. Issue #292 holds it |
 | `tests/test_trusted_text.py` has no class `EvalTrackers` | The class tests the trackers below `evals/` of upstream. This repository does not have them |
 | `tests/test_trusted_text.py` has the class `Story` | It shows the whole output for the life of one issue |
 | `tests/test_trusted_text.py` has the class `Faults` | It tests the errors, which differ from upstream |
@@ -13803,7 +13807,8 @@ The step by hand has the matcher `terminal` and `fail_closed: false`. The closin
 #### Differences from upstream
 
 The source is `issue-flow/hooks/guard-tracker-read.py` of https://github.com/Sniper7Kills-LLC/claude-plugins, branch `dev` at
-`8da94551918790936e29a15285e2923c335c092d`. It was not released, so the notes in `upstream.lock` name this commit.
+`8da94551918790936e29a15285e2923c335c092d`. It was not released then, so the notes in `upstream.lock` name this commit. Section 12.128 compares
+it with the release 0.22.0.
 
 | Difference | Reason |
 |---|---|
@@ -14555,7 +14560,8 @@ no second comment and makes no second card. This holds for `rework`, `escalate` 
 **Round 3**, in order. A refusal in steps 1 to 3 writes nothing. Since 12.122, `answer`, `step-up` and `escalate` use the steps 2 to 6 for a
 card in `triage`, too.
 
-1. The branch starts with `issue/` or `fix/`, and it has an open pull request.
+1. The branch starts with `issue/` or `fix/`, and it has an open pull request. For a card with no branch at all, 12.129 has the
+   message and exit code 2.
 2. The new brief is the old one and these lines. It has at most 8192 characters. The newest card comment that starts with
    `crossCheck: ` takes the place of the line `crossCheck:` of the old brief (12.113).
 
@@ -14634,7 +14640,7 @@ Exit 1:
 ```
 cards.py: escalation: the card t_w runs on openai-codex; escalate sets a model of the main provider
 cards.py: rework: rework needs designWorker with model and provider in .issue-flow.hermes.json
-cards.py: rework: card t_w has the branch none, not the branch of a worker
+cards.py: rework: card t_w has the branch review/x, not the branch of a worker
 cards.py: rework: card t_w has the branch issue/13-y, not a branch of issue #12
 cards.py: rework: branch issue/12-x has no open pull request
 cards.py: rework: the new brief has 8193 characters; the limit is 8192; shorten the findings or the body of card t_w
@@ -15183,14 +15189,13 @@ A session of a card sees with `kanban_show` whether the newest round has its car
 
 | What it finds | Meaning |
 |---|---|
-| A card with the line `repairRound: <k> of <max>` of this round, named by a comment `worker launched: <card id>` that is newer than the comment of the round | The round has its card |
+| A comment `worker launched: <card id>` that is newer than the comment of the round (12.129) | The round is over, and nothing is missing |
 | The card in the line `card: ` of the comment has more runs than its line `runs: ` says | The round has its card: `cards.py rework` started the same card again |
 | The card in the line `card: ` is `archived` | `cards.py rework` stopped in round 3. Its new card has the key `if-issue:<n>:round3`, and the session cannot see it. It makes no card, and gives the operator the same `cards.py rework` command |
 | None of these | The round has no card. The session makes it without a second comment |
 
-The session reads each newer card and not only the newest one, because a card for a checkpoint or an answer can come after the
-card of the round. Section 12.123 extends this look to a tier step and an escalation. Since then, the line `previousCard: ` with
-the id of the line `card: ` shows the card of a round, too. For the case `archived`, the comment `continued on a new card: ` on the
+Section 12.123 extends this look to a tier step and an escalation. Since 12.129, the body of the newer card does not count, only
+its comment. For the case `archived`, the comment `continued on a new card: ` on the
 old card can name another command than `cards.py rework` (12.123).
 
 **The comment of a repair round from a session of a card** has the lines `card: `, `branch: ` and `runs: ` of 12.110. So when no
@@ -15318,6 +15323,7 @@ The store of 12.99 for the drafts is now beside the sources, in `api.sources`. I
 - what a row says after a request, for example `Answer sent to <owner>.`
 - why a row sent no move and named no owner after a change of the host (12.119) or after its page was closed (12.124)
 - each move whose request still waits for its answer (12.124)
+- the result of the last add, and of the last choice of an owner for each project (12.130, 12.132)
 - the open project
 
 These forms are drafts, too, and follow the rule of 12.99 for each open form:
@@ -15613,7 +15619,7 @@ on a real board.
 Issue #267. The review of #263 found points 1 and 3. A check of #256 found point 2. This section describes the desktop half, which the Webapp shows too.
 It extends 12.116 and overrides sentences of 11.6, 12.15, 12.96 and 12.116. Each of them names this section. The reader is the operator on the
 Projects page. No text of this section holds a token.
-Section 12.124 overrides sentences of this section, where they name it.
+Sections 12.124 and 12.130 override sentences of this section, where they name them.
 
 **Cause.**
 
@@ -15679,7 +15685,8 @@ The form is one more row in the table of 12.116. It belongs to the host and prof
   second time. Before, the text began with `Working.`
 - After a failure the form has the text and the error.
 - After a success the form is empty. A page that is open says `Project <slug> was added.` and reads the list. The new project opens only when this page
-  still shows the form and no other project is open. A page that opens later reads the list and says nothing.
+  still shows the form and no other project is open. A page that opens later reads the list. Before 12.130 it said nothing. Now it shows the same
+  notice with the warnings and the sentence to restart the gateway, until `Close` (12.130) or until the project is gone (12.132).
 
 #### Tests
 
@@ -15872,7 +15879,8 @@ check of the command stays: the model, the provider, the count of the rounds and
 needs no assignee, because the new card gets `if-worker`. Then the command does these steps. A refusal in steps 1 to 3 writes
 nothing.
 
-1. The branch of the card starts with `issue/<n>-` or `fix/<n>-`. Since 12.127, the commands check this for a card in `review` and
+1. The branch of the card starts with `issue/<n>-` or `fix/<n>-`. A card with no branch and no line `branch: ` gives exit code 2, and
+   its message names the way out (12.129). Since 12.127, the commands check the branch for a card in `review` and
    `blocked`, too. No other open worker card has this work (12.121). A card in
    `triage` counts as open.
 2. The new brief is the old one and the lines below. It has at most 8192 characters. The newest card comment that starts with
@@ -15971,7 +15979,7 @@ and `checkpoint` keep their text for each other status.
 Exit 1. The messages of round 3 (12.110) start with the name of the command. For `answer`, one of them names the answer:
 
 ```
-cards.py: <command>: card <id> has the branch none, not the branch of a worker
+cards.py: <command>: card <id> has the branch review/x, not the branch of a worker
 cards.py: <command>: card <id> has the branch issue/13-y, not a branch of issue #12
 cards.py: <command>: the new brief has 8193 characters; the limit is 8192; shorten the findings or the body of card <id>
 cards.py: answer: the new brief has 8193 characters; the limit is 8192; shorten the answer or the body of card <id>
@@ -16013,6 +16021,7 @@ an older card". The new card has no prior attempt, so the worker would take it f
 - The look at the open cards is a look and not a lock, as in 12.113.
 - A card can leave `triage` by another way after a command stopped on it, and come back later. The old comment of step 5 still
   counts then. Run the command that it names. When that command refuses the card, too, archive the card and launch the issue again.
+  The new launch ends the step (12.129).
 
 **Tests.**
 
@@ -16074,15 +16083,14 @@ three kinds of comment. The first case that fits holds:
 
 | What the session finds | Meaning |
 |---|---|
-| A card of a newer comment `worker launched: <card id>`, open or ended. Its body has `previousCard: ` with the id of the line `card: `. For a repair round, `repairRound: <k> of <max>` is enough, too | The round has its card |
+| A comment `worker launched: <card id>` that is newer than the comment of the round, whatever the body of its card has (12.129) | The round is over, and nothing is missing. The session goes on with the card of that comment |
 | The card in the line `card: ` has more runs than the line `runs: ` says | `cards.py` started it again. The round has its card |
 | The card in the line `card: ` is `archived` | `cards.py` stopped after the archive. The session makes no card, and gives the operator the same command. The comment `continued on a new card: cards.py <command>` on that card names it. Without this comment, it is `rework`, `step-up` or `escalate`, as the comment of the round says |
 | The comment of a tier step or an escalation has no line `runs: ` | An older version wrote it. The round is over |
 | None of these | The session makes the card, without a second comment |
 
-The line `previousCard: ` counts for a repair round because of point 6. There, the PM posts the comment of the round, and
-`cards.py answer` makes a card without the line `repairRound: `. Without this rule, the session took the third case. It then named
-`cards.py rework` with the id of the archived card, and that command exits 2.
+Before 12.129, the first case needed the line `previousCard: ` or `repairRound: ` in the body of the newer card. A card of a new
+launch has neither of them, so the session took the third case.
 
 **A card in `triage` in a session of a card.** The session goes on from it with a new card, as from a `blocked` card. "Send a worker
 back", point 1, says so. "Launch a worker", points 1 and 6, "Wait for a card" and SKILL.md Phase 0 step 12 name `triage`, too. The
@@ -16184,7 +16192,7 @@ cards.py: show: cards.py <step-up or escalate> stopped before its end on card <i
 
 - `rework` that stopped after its comment does not hold the card. The round counts, and the PM runs the same command again (12.110).
 - The command that stopped can refuse the card, for example after a change of the model settings. Then archive the card and launch the
-  issue again.
+  issue again. The new launch ends the step (12.129).
 - A checkpoint of the old version that stopped half-way counts as finished. The next try is a new checkpoint.
 - The comment of a checkpoint from a session of a card has no line `runs: `. So it counts as finished, too.
 
@@ -16247,7 +16255,8 @@ The row of the next page says:
   - The state file can still be from before the move. While the request runs, such a state changes nothing in the row.
   - After the request has ended, the rule of 12.96 for a lost request holds. When three answers in a row have the old state, the step `inspect` is
     failed with the message `The move did not start.` and `Continue`.
-- The choice of an owner. When its request ends, well or not, the page that is open reads the registry again.
+- The choice of an owner. When its request ends, well or not, the page that is open reads the registry again. It also shows the warnings and the
+  sentence to restart the gateway (12.130).
 
 #### A refused form says what was done
 
@@ -16348,7 +16357,7 @@ the whole sentence.
 
 Not run live at the time of writing: a change of the host, or a closed page, in the real app during one of these requests.
 
-The plugin version is `0.13.0` in `plugin.yaml` and `dashboard/manifest.json`.
+The plugin version is `0.13.0` in `plugin.yaml` and `dashboard/manifest.json` (12.130 raises it to `0.14.0`).
 
 ### 12.125 The loop needs kanban.auto_decompose switched off
 
@@ -16607,3 +16616,536 @@ point 2, when no round is left, and in point 6. Both points say that the label i
 
 `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a second new card of a session, on a
 real board.
+
+### 12.128 Upstream: port issue-flow 0.22.0
+
+Issue #289. This section extends 2, 5, 8.1, 12.26, 12.87, 12.97, 12.103, 12.104 and 12.110. It changes texts of the skills and
+`upstream.lock`. `gitea-ci-watch.sh` has the new comment of upstream. No other script and no plugin changes, and the plugin version
+does not change.
+
+**Readers:** each PM, each worker and each checker that has these skills; must not see: a name of a machine, a person, a
+customer, a channel or a project of the owner. The new text has none of them.
+
+**Cause.** Upstream released issue-flow 0.22.0 on 2026-12-27: tag `issue-flow--v0.22.0`, commit
+`2d4c5ead7f913fa1383d9273283c7abbd6c2c275`. The port was on 0.21.0. Four rules of the release were missing here:
+
+1. A branch could delete, skip or weaken an existing test, and no gate looked for it.
+2. After a failed deploy with a fault in the code, the operator had only the hotfix.
+3. A worker changed the code when an issue reported as a defect what the documentation describes.
+4. The same type of defect could come back in batch after batch, and nobody saw it.
+
+**Left out by the decision of the operator of 2026-12-28:**
+
+- **#291:** the limit on the merges of an unattended run, its guard and the block `unattended` of `.issue-flow.json`.
+- **#292:** the separate yes for `autonomous` on a public repository.
+
+No text of the port on the merges of an unattended run, on `prAuthority` or on `autonomous` changes.
+
+#### 1. Weakened tests
+
+- The checker names each existing test that the branch deletes, skips or weakens. A test is weakened when it asserts less than at
+  the base.
+- An edit that follows from a criterion is no fault. A changed whole message text is an example.
+- An edit that no criterion requires is `unmet`. The verdict has one entry for each criterion of the brief, so the edit has no
+  entry of its own. The checker gives `unmet` to a criterion of the brief. `cards.py merge` reads only these entries, so it
+  refuses the member. This is stricter than upstream, where only `notes` name the edit.
+- The gate of the PM reads `notes`, too. It treats such an edit as an `unmet` criterion, also when every criterion is `met`.
+- The PM can rule on a test limit (*Unattended run* point 4, kind A). A ruling that makes a limit wider goes into the issue as a
+  criterion before the check. The checker then finds the criterion that requires the edit.
+
+**Exact texts:**
+
+- `skills/issue-flow-checker/SKILL.md`, "Procedure", step 5: `**Look for weakened tests.** In the diff, find each existing test
+  that the branch deletes, skips or weakens. A test is weakened when it asserts less than at the base.` and `**Name each such
+  edit in `notes`,** with the criterion that requires it, or with `no criterion requires it`.` and `**An edit that no criterion
+  requires is `unmet`.** Give `unmet` to each criterion that the edited test belongs to. When you cannot tell which one that is,
+  it is each criterion that the branch delivers code for.`
+- `skills/issue-flow-worker/SKILL.md`, runbook step 1: `**Do not weaken an existing test.** Delete, skip or weaken an existing
+  test only when an acceptance criterion requires the edit.` and `When you cannot finish the issue without such an edit, return
+  `needs-feedback` and name the test.`
+- `skills/issue-flow-pm/SKILL.md`, Stage C1 step 1c: `**The `notes` of a verdict name an existing test that the branch deletes,
+  skips or weakens, and no criterion requires that edit** → treat the edit as an `unmet` criterion, also when every criterion has
+  the status `met`. It is no side note. An edit that follows from a criterion is no fault.` The next point starts with `**Every
+  criterion `met`, and no such edit**`. "Standalone/hotfix" says: `The rule of step 1c on weakened tests holds here, too.`
+- The same step 1c, before the brief of the checker: `**When you ruled that a limit in an existing test can be wider (*Unattended
+  run* point 4), write that ruling into the issue as a criterion before the check.** Without that criterion, the checker gives
+  `unmet` to the edit. A ruling after the verdict of the worker is no gap in the list of step 1b.`
+- `skills/issue-flow-pm/references/issue-worker.md`, the row `ready-to-merge`: `when the `notes` of a verdict name an existing test
+  that the branch deletes, skips or weakens, and no criterion requires that edit, treat the edit as an `unmet` criterion, also for
+  a standalone PR`
+
+#### 2. The revert offer
+
+- It comes after the hotfix issue, and only for a fault in the code that a merge into the deploy branch brought in. For
+  `config`, `secret`, `quota` and `infra` there is no revert. Without a deploy target nothing changes.
+- The PM makes the revert of that merge as a pull request. It asks the operator to choose in one comment on the tracking issue. The
+  hotfix goes on at the same time.
+- The PM never merges the revert on its own authority. After the choice, the gate of the batch-PR column holds, too.
+- The comment starts with `revert offer: #<revert pull request> or the hotfix #<hotfix issue>`, or with
+  `revert offer: none, because <reason>`. A later session finds the offer by it (Phase 0 step 12).
+- With no operator, the choice is an operator step: the card `OPS: choose the revert #<pr> or the hotfix #<n>`.
+- The hotfix that brings the reverted work back gets a merge commit into dev, and never a squash. Its issue has the reverted work as a
+  criterion. Section 12.131 has both rules.
+- The corrections of upstream (`d84a0c4`, `56e3c1d`) are in it. The local branch goes away after the push and after a conflict.
+  Before a second attempt, the rest of the first one goes away, the remote branch included. Neither `status:deploying` nor
+  `status:awaiting-review` replaces `status:deploy-failed`.
+
+**Exact texts:**
+
+- `skills/issue-flow-pm/SKILL.md`, "Deploy failed", step 3: `**Then offer a revert, when a merge into the deploy branch caused the
+  failure.** Prepare the revert of that merge as a pull request into the deploy branch
+  ([deploy.md](references/deploy.md#revert-offer)). Never merge it on your own authority, with any `prAuthority`. In one comment
+  on the tracking issue, name the hotfix issue and the revert pull request, and ask the operator to choose. When the merge holds a
+  migration, say that the revert does not undo it. The hotfix goes on at the same time. With no operator, the choice is an
+  operator step (*Unattended run* point 4).` Step 4 ends with `A green deploy of the revert does not clear it. After the hotfix
+  is `verified`, close a revert pull request that is still open ([deploy.md](references/deploy.md#after-the-choice)).`
+- The same file, Phase 0 step 12, one next step for each state of the offer: `A comment `revert offer: #<pr>`, that pull request is
+  open, and the issue has no choice of the operator → it waits for the operator. Name it in the digest.` and `A comment `revert
+  offer: #<pr>`, that pull request is open, and the issue has the choice of the operator → do not ask again. Go on with [After the
+  choice](references/deploy.md#after-the-choice).` and `A comment `revert offer: #<pr>`, and that pull request is merged, also by a
+  person → do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and watch the deploy of that merge
+  as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, or the tracking issue has the verdict of
+  that deploy.` and `An open hotfix issue, and no comment `revert offer: ` → do the revert offer of *Deploy failed* step 3
+  now.`
+- `skills/issue-flow-pm/references/deploy.md`, "Revert offer": the commands, the two forms of the comment, the steps after the
+  choice and "Land the reverted work again". It says: `**Never merge the revert on your own authority, with any value of
+  `prAuthority`.** The operator chooses it first.` and `**Set neither `status:deploying` nor `status:awaiting-review`,** also at the
+  gate of `batch-review`. Each one removes `status:deploy-failed`.`
+
+| Difference from upstream | Reason |
+|---|---|
+| The exception for the revert is not in `session-config.md`, section `prAuthority` | #291 holds the text there. `deploy.md` and SKILL.md have the rule |
+| No `gh pr revert` | One way for both forges gives one name of the branch, which the later steps need |
+| No revert of a hotfix or of a revert | The deploy was broken before that merge, so such a revert repairs nothing |
+| The revert pull request gets no checker card | It has no criteria, and a revert removes tests |
+| The merge of the revert is a squash merge | It has one commit, and the hotfix then reverts it without `-m 1` |
+
+#### 3. Documented behavior is not a defect
+
+The worker returns `needs-feedback` before a code change. The rule ends when the issue, the plan or an answer says that the
+documentation must change. So the next run of the card does not ask again.
+
+**Exact text** of `skills/issue-flow-worker/SKILL.md`, runbook step 1: `**Documented behavior is not a defect.** When an issue
+reports as a defect what the documentation of the project describes, return `needs-feedback` before any code change. Quote that
+sentence of the documentation in `question`, with its `file:line`. The rule does not hold when the issue, the plan or an answer
+says that the documentation must change. A request for new or different behavior is no such report.`
+
+#### 4. A type of defect that comes back
+
+- The PM posts a line `rework: #<n>, <type of defect>` on the tracking issue of the batch, when a member goes back for a defect. A
+  merge conflict is none.
+- After the merge, it compares the lines with the ones of the 10 batches that closed before this one. `batching.md` has the
+  commands for GitHub and Gitea. Each command reads all closed batches before it sorts them by the time of the close. On Gitea, it
+  reads each page of `type:batch` and of `type:epic`. The time of the last update decides nothing, because an old batch can have a new
+  comment. A failed call on Gitea ends the command with exit 1.
+- When a type is there again, it proposes one check in a comment that starts with `check proposal: <check>`. It adds nothing without
+  approval. After a yes, the check becomes an issue for a later batch.
+- The question gets no `status:` label. The digest carries it. With no operator, it is also a card `WILL: add the check <check>`.
+- A type that has a proposal already gets no second one. Upstream does not say this. Without it, a declined check comes back
+  after each batch.
+
+**Exact texts:**
+
+- `skills/issue-flow-pm/SKILL.md`, Stage C1, "Anything that goes back to the worker": `**When a batch member goes back for a
+  defect, also post one line on the tracking issue of the batch: `rework: #<n>, <type of defect>`.** A merge conflict is no
+  defect.`
+- The same file, Stage C2 step 8b: `**Stop a defect that comes back.** After the merge, compare the `rework:` lines of this batch
+  with the lines of the 10 batches that closed before it. When a type of defect is there again, propose one check in a comment on
+  the tracking issue of this batch, and ask the operator. Never add the check without approval.`
+- `skills/issue-flow-pm/references/batching.md`, "A type of defect that comes back": `Each command reads all closed batches first, and
+  then it takes the 10 that closed last. A batch that closed long ago can have the newest comment, so the time of the last update
+  says nothing.` and `Exit 1 means that a call failed. It never means that there is no batch.` and `Propose one check only: a lint
+  rule, a hook or a test. When none of them can find the defect, propose one line for `.claude/rules/quality.md`.` and `**Never add
+  the check without approval,** and never decide it yourself.`
+
+#### 5. The comparison by hand
+
+These files came from `8da94551918790936e29a15285e2923c335c092d`, before the release. Each one was compared from that commit to
+the tag with `git diff`:
+
+| Upstream file | Difference | Taken |
+|---|---|---|
+| `issue-flow/scripts/trusted_text.py` | None | Nothing to take |
+| `scripts/test-trusted-text.py` | None | Nothing to take |
+| `issue-flow/hooks/guard-tracker-read.py` | `find_read` is split. The new `simple_commands` gives each command of a shell text, and `find_read` uses it. The same commands are refused | Not needed. Only the new guard on merges uses `simple_commands`, and that guard is #291 |
+| `scripts/test-guard-tracker-read.py` | None | Nothing to take |
+
+#### 6. The other changes of the release
+
+| Upstream change | Here |
+|---|---|
+| Trusted text and the read guard, in `forge.md`, `collaboration.md`, SKILL.md, `issue-worker.md`, `project-review`, `spec-to-issues` and `repo-mirror` | The port has it: 12.103 and 12.104 |
+| `forge.repo.visibility`, and the rule on `autonomous` in `session-config.md` | Left out: #292 |
+| The section "Unattended runs" of `session-config.md`, the unattended parts of SKILL.md, `preflight.py` and `guard-unattended-merge.py` | Left out: #291 |
+| SKILL.md Phase 0: the branch model is read from `notes` of `.issue-flow.json` and recorded there | Left out: #291. An unattended run needs it, because it cannot ask |
+| `gitea-ci-watch.sh`: another comment | Taken. The file is verbatim |
+| `worktrees.md`, the rule on children in the foreground, `plugin.json`, `hooks.json`, `pricing.json` and the README of upstream | Not needed: Claude Code only |
+| `evals/rule-inventory.json` | Only the hash. The file is `deferred` |
+
+`upstream.lock` names the new tag and its commit, with the hash of each upstream file at the tag. The new entry
+`issue-flow/hooks/guard-unattended-merge.py` is `dropped`. The notes of this entry, of SKILL.md of the PM, of `preflight.py` and of
+`session-config.md` name #291. The one of `session-config.md` names #292, too. README.md and the example in `session-config.md` name
+0.22.0.
+
+**Limits.**
+
+- A fix pull request of a batch has no checker card. There, only the runbook of the worker has the rule on weakened tests.
+- An epic that stays open after its merge is not among the 10 closed batches.
+- One search on GitHub gives at most 1000 results. With more closed batches, the command leaves out the ones that were created first.
+- The command for Gitea follows the source of Gitea 1.25.3. It ran against a program that answers as Gitea does, and it did not run on
+  a Gitea server.
+- The commands of the revert ran in a local repository with a merge commit, a squash merge and a conflict. A revert offer after a
+  real failed deploy did not run at the time of writing.
+- An installed checker, worker or PM has the new rules only after the next update.
+
+**Tests.**
+
+- `tests/test_skill_texts.py`, whole sentences in each file that points 1 to 4 name:
+  - `WeakenedTestsTest`: the checker, the worker, SKILL.md of the PM and `issue-worker.md`.
+  - `RevertOfferTest`: SKILL.md of the PM and `deploy.md`, with the whole block of commands.
+  - `DocumentedBehaviorTest`: the worker.
+  - `ReworkLineTest`: SKILL.md of the PM and `batching.md`. It also runs the whole command for GitHub and the one for Gitea on 131
+    closed batches, where the 10 that closed last have the oldest updates. It asserts the 10 numbers, and exit 1 of the command for
+    Gitea after an answer that is no list. The read guard (12.104) allows both commands.
+- `tests/test_upstream_sync.py` `RealLockTest`: the tag, the commit, and the notes that name #291 and #292.
+
+`python3 scripts/upstream_sync.py --check` exits 0.
+
+### 12.129 A new launch ends an old stopped step, and a card without a branch has a way out
+
+Issue #297. This section extends 12.110, 12.114, 12.118, 12.122, 12.123 and 12.127. It changes `headless-card.md`, SKILL.md of the PM and
+`cards.py`. No plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
+the owner. The new text has none of them.
+
+**Causes.** The review of #295 named them:
+
+1. A repair round, a tier step or an escalation posts its comment and stops. The operator then archives the card and launches the
+   issue again, as the limits of 12.122 and 12.123 say. The card of that launch has no line `previousCard: ` and no line
+   `repairRound: `. So a later session of a card did not take it for the card of the step. It found the archived card, made no card,
+   and gave the operator the old command. That command exits 2, each time.
+2. A card in `triage` had no branch of its own and no line `branch: ` in its brief. `answer`, `step-up` and `escalate` then exited 1
+   with `has the branch none, not the branch of a worker`. This message names no step.
+
+**1. A new launch ends a step that stopped.** When a comment `worker launched: <card id>` is newer than the comment of the step, the
+step is over, and nothing is missing. For a fix worker, the comment is `fix worker launched: <card id>`.
+
+- The session goes on with the card that this comment names. With more than one such comment, it is the newest one.
+- The step still counts as a repair round.
+- For a fix worker, only the comments for the cards of its branch count. A tracking issue can have more than one fix worker.
+- `headless-card.md`, "Send a worker back", point 2, has this as the first case of the look. It takes the place of the case that
+  read the body of the newer card. A step that made its card in the right way has such a comment, too, and the comment names the
+  card of the step. That section calls each step a round.
+- The look for the comment `continued on a new card: cards.py <command>` (12.127) stays before this look. With that comment and no newer
+  launch, nothing changes.
+
+**2. SKILL.md Phase 0 step 12 has the same rule,** for a session that uses `cards.py`. Before, only two places there looked for a newer
+launch: the one for the comment `continued on a new card: `, and the one for a repair round. A tier step and an escalation had no
+such text.
+
+`cards.py` does not change for points 1 and 2. `rework` with the new card already gives the next round its right number, because the
+comment of the old step names another card.
+
+**3. A card with no branch at all has a way out.** Such a card has no branch of its own, and no line `branch: ` in its brief. A line
+in the text of a person does not count (12.122). Each command that needs the branch of a worker card to go on with a new card exits
+2, writes nothing and says:
+
+```
+cards.py: <command>: card <id> has no branch and no line "branch: " in its brief; archive it and launch the issue again
+```
+
+| Command | When it needs the branch |
+|---|---|
+| `answer`, `step-up`, `escalate` | The card is in `triage` |
+| `rework` | Round 3 |
+
+- One function, `worker_branch`, decides this for the four commands.
+- In each other case, these commands and `checkpoint` start the same card again. They need no branch for it, and they do not change.
+- A card with another branch, for example `review/x`, keeps its message and exit code 1.
+- `merge` and `finish --status status:batched` keep their messages, too. They read only the branch of the card itself, also when the
+  brief has the line (12.118). They come after the work, and the pull request can be merged already. A new launch would then do
+  the work again.
+
+**Exact texts.**
+
+- `headless-card.md`, "Send a worker back", point 2: `**When a comment `worker launched: <card id>` (`fix worker launched: <card id>` for
+  a fix worker) is newer than the comment of the round, the round is over, and nothing is missing.** Go on with the card that the
+  newest such comment names. The round still counts. For a fix worker, only the comments for the cards of its branch count.`
+- SKILL.md Phase 0 step 12: `**When a comment `worker launched: <card id>` (`fix worker launched: <card id>` for a fix worker) is newer
+  than the comment of a repair round, of a tier step or of an escalation, that step is over, and nothing is missing.** Go on with the
+  card that the newest such comment names. The step still counts as a repair round. For a fix worker, only the comments for the cards
+  of its branch count.`
+
+**Limit.** The findings of the old step do not come into the brief of the new launch by themselves. The one who launches puts them
+there, as Phase 0 step 12 says.
+
+**Tests.**
+
+- `tests/test_cards.py` `NewLaunchTest`:
+  - `escalate`, `step-up` and `rework` stop after their comment on the issue, for a card in `review` and in `blocked`. Then come the
+    archive, a new launch and `rework` with the new card. It is round 2, with one comment. The old command exits 2 and writes no
+    comment.
+  - `answer`, `step-up` and `escalate` stop after the archive of a card in `triage`. After the new launch, the old command exits 2 with
+    the whole message of 12.127. `rework` with the new card has the right number and posts one comment.
+  - The whole message of point 3 with exit code 2, for `answer`, `step-up` and `escalate` in `triage` and for round 3 of `rework`. The
+    board and the issue do not change. One brief has the line `branch: ` only in the text of a person.
+  - The way out: after the archive and the new launch, the card has a branch, and `answer` takes it.
+- `tests/test_skill_texts.py`: `OneLaunchTest` has the whole text of point 1. `NewLaunchTest` has its place before the other cases, and
+  the whole text and the place of point 2.
+
+`python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a new launch after a step that stopped, on a
+real board.
+
+### 12.130 The result of a write is kept when its page was closed
+
+Issue #298, from the findings 2 and 3 of the review of #295. This section describes the desktop half, which the Webapp shows too.
+It overrides sentences of 12.15, 12.96, 12.116, 12.119 and 12.124. Each of them names this section. The reader is the operator on the Projects
+page. No text of this section holds a token.
+Section 12.132 extends the rules for the result of an add.
+
+**Cause.**
+
+1. `Add project` and the control for the owner (`Confirm` of `It runs on <M>`) can end after their page was closed. The next page then read the list,
+   but the result was in the closed page only. So the warnings and the sentence to restart the gateway never showed. Section 12.119 had decided so.
+2. A request that runs for more than 20 seconds gives a job, and the page asks for the answer with `wait` (12.15). `host.request` uses the connection
+   that the window has at that moment. When the window showed another host or profile, the `wait` went there. That host does not know the job and
+   answers 410. So the form said that the answer is gone, and the answer was still on the first host.
+
+#### The result waits for the next page
+
+The store of 12.116 keeps the result of these two writes. It belongs to the host and profile of the write. The next page of this host and profile shows
+it at the place where an open page shows it, with the same text. Another host or profile does not show it.
+
+**`Add project`.** The box stands on the tab `Projects`, above the form and the list. It has these texts:
+
+- `Project <slug> was added.` with `Close`
+- `A new Discord route applies after the gateway is restarted (<command>).`, when the answer has a `gateway`
+- each warning of the answer
+
+The box stays until `Close`, also when the operator leaves the page before that. This holds for an add that ends in an open page, too. The next add
+takes the box away when its `POST /projects` goes out, whatever its end is. The box belongs to its project. It goes away for good when a newer list
+does not have this project (12.132). The new project does not open in a page that did not show the form (12.119).
+
+**The owner.** The open project has these texts, each in a line of its own:
+
+- each warning of the answer
+- `Restart the gateway of this machine.`, when the answer has a `gateway`
+
+These rules hold for the texts on the owner:
+
+- The result belongs to one project: the slug and the `key` are compared as for the open project (12.116).
+- The row in the list says `Check move details.`, as for each result of this kind.
+- The texts have no control to close them, in an open page either. They go away with the page that has shown them in the open project. A page that
+  showed only the list does not take them away.
+- The next choice of an owner for this project takes them away when its `POST` goes out, whatever its end is. A move of this project does so, too.
+
+A write that fails has no result of this kind. The error of an add is in its form (12.119). After a failed choice of an owner, the page that is open
+reads the registry again (12.124).
+
+#### The answer is asked from the host of the request
+
+This holds for each request over the RPC methods, and not only for an add. The page sends `wait` only while the app names the host and profile that the
+request went to.
+
+- When the app names another one, or none, the page sends nothing. It waits for the return, also when the page itself is closed. Then it asks again
+  when the connection is open.
+- A `wait` that is on its way during the change can end with an error of the connection. That says nothing about the job, so the page asks again
+  after the return. At the same host, such an error is the error of the request, as before.
+- The time for the request does not end while the window shows another host. After the return, the page asks at least once.
+- Until the answer is there, the form says `Sending… Creating the repository, cloning and creating the board can take a minute.`, and it sends nothing
+  a second time.
+- The host keeps an answer that nobody asked for during 900 seconds (12.15). When the answer is gone after the return, the form has its text and
+  this error, which is true then:
+
+`the answer of this request is gone (the gateway restarted, or it was fetched already); reload the page to see what it did`
+
+The first request of a write gives the job after 20 seconds at most. When the connection is closed before that, the page has no job to ask for. The
+error of the connection is then the error of the request, as before.
+
+#### Tests
+
+`DesktopHalf.test_stub_sdk_run` in `tests/test_projects_plugin.py` runs `tests/fixtures/projects/desktop/driver.mjs`. Its block "contract 12.130" has these
+cases. `check_page_state` compares their names with this table. The cases of point 1 compare the whole texts. The cases of point 2 use the RPC
+methods and count each `wait`.
+
+| Case | Point |
+|---|---|
+| `` an add with a warning and a restart ends after the page was closed `` | 1 |
+| `` an add ends after the page was closed, with only a warning, only a restart, or none `` | 1 |
+| `` the next add takes the kept result of an add away `` | 1 |
+| `` another host or profile does not show the kept result of an add `` | 1 |
+| `` the choice of an owner with a warning and a restart ends after the page was closed `` | 1 |
+| `` the choice of an owner ends after the page was closed, with only a warning, only a restart, or none `` | 1 |
+| `` the kept result of an owner waits until a page shows the project `` | 1 |
+| `` the next choice of an owner, or a move, takes the kept result of an owner away `` | 1 |
+| `` another host, another profile or another project does not show the kept result of an owner `` | 1 |
+| `` the window shows another host or profile during an add of more than 20 seconds `` | 2 |
+| `` the window goes to another host twice during an add of more than 20 seconds `` | 2 |
+| `` the answer of an add is gone after the return to its host `` | 2 |
+| `` an error of the connection at the same host ends the request as before `` | 2 |
+
+**Changed case.** `` an add that is on its way when the page is closed `` of 12.119: a page that opens after the end of the add now says
+`Project fresh was added.`, too.
+
+Not run live at the time of writing: a change of the host, or a closed page, in the real app during one of these requests.
+
+The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`).
+
+### 12.131 Reverted work is not lost at the next promotion
+
+Issue #301, from the findings 1, 2 and 3 of the audit of batch #293. This section extends 12.87, 12.110 and 12.128. It changes `deploy.md`,
+`issue-worker.md` and SKILL.md of the PM. No script and no plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
+the owner. The new text has none of them.
+
+**Causes.** The first two came with 12.128:
+
+1. A project can have dev and live as two branches. A promotion fails, and its revert lands on live. The hotfix takes live in and
+   reverts the revert. It then went into dev with a squash, so dev did not have the revert as an ancestor. At the next promotion, git
+   compares both sides with the old dev. Only live changed the work there: it removed it. So git removes the work from the
+   result, with no message. Dev itself has the work, so nothing on dev shows the fault.
+2. The diff of such a hotfix can show the whole old batch, with its edits of tests. No criterion of the hotfix required these
+   edits. So the checker gave `unmet` for each one (12.128, point 1).
+3. The PM can add a ruling as a new criterion after a verdict. The text said that a verdict stays when the new text demands less.
+   Then the two verdicts have a different number of criteria, and `cards.py merge` refuses them.
+
+**Behaviour.**
+
+1. The pull request of a hotfix that brings reverted work back is merged with a merge commit, and never with a squash.
+   - Before the merge, the commit of the revert is an ancestor of the head of the hotfix. After the merge, it is an ancestor of dev. The
+     same git command shows both, with exit code 0.
+   - Exit 1 before the merge: the PM does not merge, and sends the branch back.
+   - Exit 1 after the merge: the PM promotes nothing. Steps 1 and 2 of the hotfix on a new branch from dev repair it. That pull
+     request gets a merge commit, too.
+   - The merge has the flags of a batch PR: the subject, an empty body and the tested head. The branch stays.
+   - The rule also holds with dev and live as one branch. A squash loses nothing there, and one rule for both is simpler.
+   - Each other standalone PR keeps its `--squash`.
+2. The PM writes the reverted work into the hotfix issue as an acceptance criterion, with the commit of the reverted merge. The edits
+   of tests in that merge belong to this criterion.
+3. When the number of the criteria changes after a verdict, both checks run again, also when the new text demands less.
+
+**Exact texts:**
+
+- `skills/issue-flow-pm/references/deploy.md`, "Land the reverted work again":
+  - Step 1 of the hotfix has its command: `git merge <remote>/<deploy-branch>`.
+  - `**Merge the pull request of such a hotfix with a merge commit, and never with a squash.** With dev and live as two branches, a
+    squash leaves the revert out of the history of dev. The next promotion then removes the reverted work again, with no message.
+    The rule also holds with one branch, where a squash loses nothing.`
+  - Before the merge: `git merge-base --is-ancestor <commit of the revert> <head of the hotfix>`.
+  - After the merge: `git fetch <remote> <dev> && git merge-base --is-ancestor <commit of the revert> <remote>/<dev>`.
+  - `**Write the reverted work into the hotfix issue as an acceptance criterion, before the check:**` with the criterion `The branch
+    brings the work of the reverted merge <sha> back. The edits of tests in that merge belong to this criterion.`
+- `skills/issue-flow-pm/SKILL.md`, Stage C1, "Standalone/hotfix": `**The one exception to `--squash` is a hotfix that brings reverted
+  work back: merge it with a merge commit, and do the two checks of
+  [deploy.md](references/deploy.md#land-the-reverted-work-again).**` The sentence on the criteria check there now starts with `Before
+  the merge`, because the check comes before each of the two merges.
+- The same file, Stage C2 step 5: `**A hotfix that brings reverted work back gets `--merge` and never `--squash`, because the next
+  promotion loses the work after a squash** ([deploy.md](references/deploy.md#land-the-reverted-work-again)).`
+- The same step, "Write the merge message": `the same flags with `--squash` for a standalone (never for a hotfix that brings reverted work
+  back)`.
+- `skills/issue-flow-pm/references/issue-worker.md`, row `ready-to-merge`: `merge `--squash` without `--delete-branch` (a hotfix that
+  brings reverted work back gets `--merge` and never `--squash`: [deploy.md](deploy.md#land-the-reverted-work-again))`. A PM that
+  reads only this row must see the exception, too.
+- SKILL.md, Stage C1 step 1c: `**When the number of the criteria changes, run both checks again, also when the new text demands
+  less.** An example is a ruling that you add as a new criterion. `cards.py merge` refuses two verdicts with a different number of
+  criteria.`
+
+**Limits.**
+
+- The command before the merge shows that the hotfix took the revert in. It does not show that the hotfix reverted it. The criterion of
+  point 2 covers that.
+- An installed PM has the new rules only after the next update.
+- Not run live at the time of writing: a promotion after a real revert on a forge. The tests use `git merge --no-ff` and
+  `git merge --squash` for the two merges of the forge.
+
+**Tests.** `tests/test_skill_texts.py` `LandAgainTest`:
+
+- One test runs the whole way in a temporary repository, with the commands of `deploy.md`: a promotion, its revert on live, the
+  hotfix, its merge into dev and the next promotion. With the merge commit, the work is in the result, and the check after the merge
+  exits 0. With a squash, the work is lost, and that check exits 1.
+- The repair after a squash: the next promotion has the work.
+- A hotfix that did not take the revert in: the check before the merge exits 1.
+- Whole sentences or clauses for the seven texts: the merge commit and the criterion in `deploy.md`, the four places in SKILL.md,
+  and the row in `issue-worker.md`.
+
+`python3 scripts/upstream_sync.py --check` exits 0.
+
+### 12.132 The result of an add belongs to its project and not to a slug
+
+Issue #302, from finding 4 of the audit of batch #293 and a note of the second check of #298. This section describes the desktop half, which the
+Webapp shows too. It overrides sentences of 12.116, 12.119 and 12.130. Each of them names this section. The reader is the operator on the Projects
+page. No text of this section holds a token.
+
+**Cause.** Since 12.130, the result of the last add stays until `Close`. The page compared it with a project by the slug only. The operator adds a
+project and does not click `Close`. Then the project is removed, and another window or the command line adds another one with the same slug. The page
+showed the old warnings and the sentence to restart the gateway for the new project. After an add with `A new GitHub repository`, the next step of the
+new project also began with the text for an empty repository.
+
+#### The identity of the added project
+
+The result holds the slug, the `key` and the `addedAt` of the added project. A project of the list is the added one when both of these are true:
+
+- The slug and the `key` are equal, compared as for the open project (12.116). With a null `key` on one side, only the slug counts here.
+- `addedAt` is equal, or missing in both.
+
+`addedAt` is necessary for two reasons. The answer of `POST /projects` has no `key`. And the same clone can be removed and added again. It has the same
+`key` then, but the result of the first add says nothing about the second one.
+
+The result takes the `key` from the first list that has the project with one, as a draft does (12.116). A `key` that comes later or goes away does not
+change the project.
+
+**A limit.** `addedAt` has whole seconds, and the answer of the add has no `key`. Suppose that the project is removed, and another clone gets its slug in
+the same second as the add. When the page has not read the list before that, it takes the other clone for the added project. It then shows the old
+result there. This stays as it is: a removal and an add take longer than one second, and only a text would be wrong.
+
+#### Where the result shows
+
+- The box of 12.130 shows above the list, and in the open project only when that is the added one. Its texts are the same.
+- `Next step` begins with `Repository is empty` only for the added project, after an add with `A new GitHub repository`.
+
+#### The choice in `Next step`
+
+The choice between `Repository is empty` and `Repository has code` belongs to the project, too. The page compares the projects as above.
+
+- The choice stays when the `key` of the project comes later or goes away. The page keeps the last `key` that a list gave.
+- `Next step` starts again when another project gets the slug. The other project starts with the default, which is `Repository has code`.
+
+#### When the result goes away
+
+`Close` and the next add take it away, as in 12.130. A list takes it away, too, when it is newer than the add and does not have the added project. The
+project is then gone, or another one has its slug. The result leaves the store of 12.116, so it does not come back. A later page does not show it, also
+when a later list has the old entry again.
+
+A list that is older than the add takes nothing away, because it cannot have the project yet:
+
+- The page notes the state of the list when the add ends. This list never counts.
+- A read that runs at that moment does not count either. The page starts a new one (12.99).
+- A failed read gives no list, so the result stays. The list without the card counts is a list.
+- When the add ends while the window shows another host or profile, the first list after the return is newer.
+
+#### Tests
+
+`DesktopHalf.test_stub_sdk_run` in `tests/test_projects_plugin.py` runs `tests/fixtures/projects/desktop/driver.mjs`. Its block "contract 12.132" has these
+cases. `check_page_state` compares their names with this table. The cases compare the whole box, and they look for each of its texts on the page. Their
+answer of `POST /projects` has no `key`, as the one of the backend.
+
+| Case | It checks |
+|---|---|
+| `` another project gets the slug of the added one `` | Another clone, the same clone again, a missing clone, and another clone in the same second, after the page has read the list. The page is open, or it was closed and opened again. No text and no next step of the old project shows, also in the page after that. |
+| `` another project gets the slug while the added one is open `` | The box goes away and `Next step` starts again, also when the project stays open. |
+| `` the first list after an add has another project with the slug `` | The page is open, closed, or on another host or profile when the add ends. The list has the card counts or not. |
+| `` a list that is older than the add does not take its result away `` | A read from before the add, the old list in the same page and in the next one, and a failed read. |
+| `` the result of an add stays until `Close`, also when the `key` comes and goes `` | A normal add, also after the page was closed and opened again. |
+| `` the choice in `Next step` stays when the `key` comes and goes `` | Each of the two choices, when it is not the default. The `key` comes, goes away and comes again. |
+| `` another project with the slug starts with the default choice `` | The operator chose `Repository is empty`. Then each other project of the first case gets the slug, also after a list with a null `key`. |
+
+The first three cases fail on the code before this section. The next two describe what stays as it was. When the page takes each
+list as newer than the add, the run of the driver fails, too. The last two cases fail when each change of the `key` starts `Next step` again.
+
+**Changed case.** `` the next add takes the kept result of an add away `` of 12.130: the list after the second add now has the second project.
+
+Not run live at the time of writing: a project that is removed and added again from another window.
+
+The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json`.

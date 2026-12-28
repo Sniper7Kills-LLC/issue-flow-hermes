@@ -379,11 +379,25 @@ class RealLockTest(unittest.TestCase):
         with (ROOT / "upstream.lock").open("rb") as handle:
             cls.lock = tomllib.load(handle)
 
-    def test_lock_names_v0_21_0(self):
+    def test_lock_names_v0_22_0(self):
         self.assertEqual(self.lock["repository"],
                          "https://github.com/Sniper7Kills-LLC/claude-plugins")
-        self.assertEqual(self.lock["tag"], "issue-flow--v0.21.0")
-        self.assertEqual(self.lock["commit"], "39f2261b11cc1a5c6cf75ee1310bc2419767644f")
+        self.assertEqual(self.lock["tag"], "issue-flow--v0.22.0")
+        self.assertEqual(self.lock["commit"], "2d4c5ead7f913fa1383d9273283c7abbd6c2c275")
+
+    def test_the_notes_name_the_issues_of_the_parts_that_are_left_out(self):
+        notes = {e["path"]: e["notes"] for e in self.lock["file"]}
+        limit = "The limit on the merges of an unattended run is left out: issue #291."
+        public = "The separate yes for `autonomous` on a public repository is left out: issue #292."
+        for path, texts in {
+            "issue-flow/hooks/guard-unattended-merge.py": [limit],
+            "skills/issue-flow-pm/SKILL.md": [limit],
+            "skills/issue-flow-pm/scripts/preflight.py": [limit],
+            "skills/issue-flow-pm/references/session-config.md": [limit, public],
+        }.items():
+            for text in texts:
+                with self.subTest(path=path, text=text):
+                    self.assertIn(text, notes[path])
 
     def test_every_sourced_entry_has_upstream_path_and_hash(self):
         for entry in self.lock["file"]:
