@@ -933,6 +933,12 @@ function ErrorBox({ text, id }) {
   return text ? h('div', { id, style: S.error, role: 'alert' }, text) : null
 }
 
+function rowCounts(cards, source) {
+  if (!cards) return source.error ? 'unavailable' : source.run ? 'loading…' : 'unavailable'
+  const counts = Object.keys(cards).sort().map(name => name + ' ' + cards[name]).join(' · ')
+  return (source.error ? 'Last known: ' : '') + (counts || 'no cards')
+}
+
 function CardCounts({ cards, loading }) {
   if (cards === null || cards === undefined) return span(S.quiet, loading ? 'loading…' : 'unavailable')
   const names = Object.keys(cards).sort()
@@ -3180,6 +3186,7 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
   const report = remote ? board.answer : project.openCards && { cards: project.openCards }
   const parked = report ? report.cards.filter(card => card.parked) : []
   const work = report ? report.cards.filter(card => !card.parked) : []
+  const questions = parked.filter(card => card.parked === 'WILL' && card.status === 'blocked').length
   const note = digest.answer
 
   const detail = (label, value, title) => value ? div(S.row, span(S.quiet, label),
@@ -3217,10 +3224,16 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
       specOpen ? h(SpecView, { key: 'spec:' + (project.key || ''), project, api, onClose: () => setSpecOpen(false) }) : null))
   return h('div', { ref: row, tabIndex: -1, 'data-ifp-row': slug,
     style: { ...S.panel, overflowWrap: 'anywhere', minWidth: 0, gap: '8px', padding: '12px 0', borderBottom: S.line.borderBottom } },
-    navigation.current ? null : h('button', { type: 'button', style: { ...S.plain, minHeight: 44, textDecoration: 'underline' },
+    navigation.current ? null : h('button', { type: 'button', className: 'ifp-project',
+      style: { ...S.plain, minHeight: 44, display: 'grid', alignItems: 'center', gap: '4px 12px',
+        textAlign: 'left', overflowWrap: 'anywhere', cursor: 'pointer', border: 0, width: '100%' },
       'aria-label': slug + ', open project', ref: navigation.returnTo === project ? navigation.row : null,
-      onClick: () => navigation.open(project) }, slug),
-    div(S.row, span(S.chip, 'Runs on ' + machine),
+      onClick: () => navigation.open(project) },
+      span({ ...S.title, textDecoration: 'underline' }, slug),
+      span(S.quiet, 'Runs on ' + machine),
+      span(null, rowCounts(remote ? report?.counts : project.cards, remote ? board : navigation.list)),
+      questions ? span({ ...S.title, textAlign: 'right', gridArea: 'questions' }, questions === 1 ? '1 question' : questions + ' questions') : null),
+    div(navigation.current ? S.row : { display: 'none' }, span(S.chip, 'Runs on ' + machine),
       remote && !report ? null : h(CardCounts, { cards: remote ? report.counts : project.cards, loading })),
     h(ProjectBody, { project, api, moves, view, content }),
     moving ? metadata : manage,
@@ -3710,7 +3723,7 @@ function ProjectsPage({ api }) {
   }, [selection, projects, current])
   const heading = useRef(null), row = useRef(null), previous = useRef(null)
   const scroller = useRef(null)
-  const navigation = { current, row, returnTo: previous.current?.project, open(project) {
+  const navigation = { current, row, list, returnTo: previous.current?.project, open(project) {
     waitForProject(null)
     VIEW.project = { slug: project.slug, key: project.key, scroll: scroller.current.scrollTop }
     select(VIEW.project)
@@ -3955,6 +3968,14 @@ function ProjectsPage({ api }) {
   const panel = (key, ...kids) => h('div', { key, id: 'ifp-panel-' + key, role: 'tabpanel', 'aria-labelledby': 'ifp-tab-' + key, style: tab === key ? S.panel : { ...S.panel, display: 'none' } }, ...kids)
 
   return h('div', { style: S.root, ref: scroller },
+    h('style', { style: { display: 'none' } }, `
+      .ifp-project { grid-template: "name machine counts questions" auto / 1fr 1fr 1.5fr 8em; }
+      .ifp-project > :first-child { grid-area: name; }
+      .ifp-project > :nth-child(2) { grid-area: machine; }
+      .ifp-project > :nth-child(3) { grid-area: counts; }
+      @media (max-width: 760px) {
+        .ifp-project { grid-template: "name questions" auto "machine machine" auto "counts counts" auto / 1fr auto; }
+      }`),
     div(current ? { display: 'none' } : null, h(WorkSummary, { api, list, machines, ideas, ideasError, retryIdeas: () => loadIdeas(true), moves, answerCard, answerIdea, tab, refreshes })),
     h(
       'div',

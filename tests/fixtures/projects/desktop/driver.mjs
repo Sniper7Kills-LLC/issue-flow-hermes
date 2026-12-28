@@ -328,6 +328,30 @@ async function openProject(slug) {
   render(); await settle()
 }
 
+// Only a blocked WILL card adds a question to the row (12.112).
+{
+  const cards = ['OPS', 'WILL', 'AIBOX', 'WILL'].map((parked, i) => ({
+    id: 't_' + i, title: parked + ': Choose', parked, status: i === 3 ? 'review' : 'blocked'
+  }))
+  const projects = [{ ...REGISTRY[0], openCards: cards }, { ...REGISTRY[1], owner: 'lab' }]
+  const h = await loaded(projects)
+  const rows = () => ['widgets', 'gadgets'].map(slug => textOf(projectButton(slug)).trim())
+  const path = '/projects/gadgets/remote?digest=false'
+  assert.deepEqual(rows(), ['widgets Runs on this machine todo 1 1 question', 'gadgets Runs on lab loading…'])
+  await fail(h, path, new Error('offline'))
+  assert.equal(rows()[1], 'gadgets Runs on lab unavailable')
+  await click('Retry')
+  await reply(h, path, { ok: true, cards: [], counts: {} })
+  assert.equal(rows()[1], 'gadgets Runs on lab no cards')
+  await click('Refresh')
+  await reply(h, path, { ok: true, cards: [...cards, { ...cards[1], id: 'extra' }], counts: { review: 1, blocked: 4 } })
+  await reply(h, '/projects?cards=true&open=true', { projects })
+  assert.equal(rows()[1], 'gadgets Runs on lab blocked 4 · review 1 2 questions')
+  await click('Refresh')
+  await fail(h, path, new Error('offline'))
+  assert.equal(rows()[1], 'gadgets Runs on lab Last known: blocked 4 · review 1 2 questions')
+}
+
 // A visit elsewhere keeps the project. Back restores the row (12.112).
 {
   const h = await loaded()
@@ -2476,9 +2500,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const local = { ...REGISTRY[1], owner: 'local' }
   const controls = () => ({ buttons: findButtons(isButton).map(textOf).filter(x => ['Edit channel', 'Remove', 'Usage', 'Spec'].includes(x)),
     next: pageText().includes('Next step'), owner: findAll('span', n => textOf(n).startsWith('Runs on ')).map(textOf) })
-  await loaded([local])
+  await loaded([local]); await openProject('gadgets')
   const rows = out.scenarios.ownership = { local: controls() }
-  await loaded([remote])
+  await loaded([remote]); await openProject('gadgets')
   rows.remote = controls()
 
   const { default: assert } = await import('node:assert/strict')
@@ -2519,9 +2543,11 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   assert.equal(findAll('a')[0].props.href, digest.url)
   assert.equal(findAll('img').length, 0)
   await toggle(false)
+  await openProject('gadgets')
   for (const line of ['blocked 1 review 1 running 1', 'Build running · 2 min', 'Check review · 1 h', 'Wait blocked · age unknown', 'Read at 2026-12-25 07:00']) {
     assert.ok(pageText().includes(line), line)
   }
+  await click('Back to projects')
   Date.now = now
 
   const cards = ['OPS', 'WILL', 'AIBOX'].map((parked, i) => ({ id: 't_123' + i, parked, status: 'blocked', title: parked + ': Choose ' + html }))
@@ -4298,13 +4324,21 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       return labels
     }
     const common = ['blocked 1', 'Waiting for you', 'OPS: Choose', 'Repository', 'Folder', 'Board']
+    await openProject('widgets')
     assert.deepEqual(parts('widgets'), [...common, 'Discord channel', 'Usage', 'Edit channel', 'Move to another machine'])
+    await click('Back to projects'); await openProject('gadgets')
     assert.deepEqual(parts('gadgets'), [...common, 'Read at', 'Bring to this machine'])
+    await click('Back to projects'); await openProject('zed')
     assert.deepEqual(parts('zed'), ['Repository', 'Folder', 'Board', 'Spec', 'Usage', 'Edit channel', 'Move to another machine'])
   }
 
   // ---- the table: each row for each source ----
-  const boardText = (n, state, read) => `gadgets Runs on lab blocked ${n} Waiting for you OPS: Choose blocked · age unknown${state} Project details Repository github acme/gadgets Folder /src/gadgets Board if-gadgets ${read ? `Read at ${read} ` : ''}PM digest Bring to this machine`
+  async function checkBoard(read) {
+    assert.equal(textOf(projectButton('gadgets')).trim(), `gadgets Runs on lab ${read ? '' : 'Last known: '}blocked 1`)
+    await openProject('gadgets')
+    assert.equal(row(), `Runs on lab blocked 1 Waiting for you OPS: Choose blocked · age unknown Project details Repository github acme/gadgets Folder /src/gadgets Board if-gadgets ${read ? `Read at ${read} ` : ''}PM digest Bring to this machine`)
+    await click('Back to projects')
+  }
   const lost = new Error('It broke.')
   const sources = {
     list: { path: LIST, error: 'It broke.', has: n => pageText().includes('todo ' + n),
@@ -4341,12 +4375,12 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     is(1, prefix + 'loading…', null)
     const first = localMinute()
     await serve(h, 1); is(3, '', 1)
-    if (path === BOARD) assert.equal(row(), boardText(1, '', first))
+    if (path === BOARD) await checkBoard(first)
     time += 40000; await click('Refresh'); await serve(h, 1, [path])
     is(4, 'Updating', 1)
-    if (path === BOARD) assert.equal(row(), boardText(1, '', first))
+    if (path === BOARD) await checkBoard(first)
     time += 1000; await broken(h); is(5, `${offline} Last checked ${first}. Retry`, 1)
-    if (path === BOARD) assert.equal(row(), boardText(1, '', ''))
+    if (path === BOARD) await checkBoard('')
     assert.deepEqual(sourceReasons(), [error])
     await click('Retry'); is(4, 'Updating', 1)
     await serve(h, 2); is(3, '', 2)
@@ -4723,7 +4757,10 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const h = await open([], {}, true); assert.ok(row().includes('blocked 1') && digestText().includes('Digest 1'))
     const swapped = alone([{ ...local(1), key: 'another' }, { ...remote, key: 'another' }])
     await click('Refresh'); await serve(h, 2, [BOARD, DIGEST], swapped)
-    assert.equal(row(), 'gadgets Runs on lab lab does not count as owner now, and no machine that answered does. No PM works on this project. To name this machine, run here: projects.py set --slug gadgets --owner local Project details Repository github acme/gadgets Folder /src/gadgets Board if-gadgets PM digest')
+    assert.equal(textOf(projectButton('gadgets')).trim(), 'gadgets Runs on lab loading…')
+    await openProject('gadgets')
+    assert.equal(row(), 'Runs on lab lab does not count as owner now, and no machine that answered does. No PM works on this project. To name this machine, run here: projects.py set --slug gadgets --owner local Project details Repository github acme/gadgets Folder /src/gadgets Board if-gadgets PM digest')
+    await click('Back to projects')
     assert.equal(head(), 'Board gadgets: loading… PM digest gadgets: loading…')
     await serve(h, 3, [], swapped); assert.ok(row().includes('blocked 3') && digestText().includes('Digest 3'))
     await click('Refresh'); await serve(h, 3, [LIST], swapped); await fail(h, LIST, lost)
