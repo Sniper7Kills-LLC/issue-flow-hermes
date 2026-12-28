@@ -89,7 +89,9 @@ No script checks these steps for you. Do them in this order.
    `worktree`, Hermes makes another tree on another branch, from the `HEAD` of the main checkout.
    **Leave out `parents`.** A card whose parent is this card starts only after this card is done.
 6. **Read the `status` in the answer of `kanban_create`.** The key can give back an old card. When it is
-   `review` or `blocked`, go on with that card. When it is `done`, no worker starts: create the card
+   `running`, `review` or `blocked`, do the steps of
+   [A comment of a launch that is missing](#a-comment-of-a-launch-that-is-missing) in place of step 7. Then go
+   on with that card. When it is `done`, no worker starts: create the card
    again, with `:<k>` at the end of the key (see "Send a worker back").
 7. **Write the trace on the forge.** Run `forge.py status-set <n> status:in-progress`. Then post
    `worker launched: <card id>` with `forge.py comment <n> --body-file <file> --once`. A later session
@@ -99,6 +101,23 @@ After a failure between two steps, do the steps again. The same key gives the sa
 
 A fix worker has the tree `fix_<n>_<slug>`, the branch `fix/<n>-<slug>`, the title `fix #<n> <slug>`
 and the key `if-fix:<n>:<slug>`. Its comment is `fix worker launched: <card id>`, and no label changes.
+
+### A comment of a launch that is missing
+
+The comment `worker launched: <card id>` is the last step of a launch. A session can stop before it, and then
+the card can run already. `cards.py launch` and `cards.py rework` cannot run in a card, so a session of a card
+writes the missing comment itself. Each session does so for a card without a branch, because `cards.py launch`
+refuses such a card.
+
+1. When the issue has `status:ready` or no `status:` label, run
+   `forge.py status-set <n> status:in-progress`. Leave each other label as it is.
+2. Post `worker launched: <card id>` with `forge.py comment <n> --body-file <file> --once`.
+3. Make no second card. Go on with the state of the card.
+
+For a fix worker, leave out point 1, and post `fix worker launched: <card id>`.
+
+A session of a card cannot list the cards. It finds such a card when it does the launch or the repair round
+again: the same key gives the card back.
 
 ## Check a worker
 
@@ -158,6 +177,17 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    table is its first line. `<max>` is 3, or 2 when the configuration names no other provider. For a fix
    worker, put the line `branch: <its branch>` into the comment, and count only the comments
    with that line.
+
+   **Before you post a new round, look whether the newest round has its card.** A session can stop after the
+   comment of a round and before its card. Do this look when the newest comment that counts is
+   `repair round <k> of <max>: ...`:
+
+   - Read the card of the newest comment `worker launched: <card id>` on the issue with `kanban_show`. When its
+     body has the line `repairRound: <k> of <max>`, the round has its card.
+   - A comment with the line `runs: <number>` is from `cards.py rework`, which can start the same card again.
+     When the card in its line `card: ` has more runs than this number, the round has its card, too.
+   - Otherwise, the round has no card yet, also when it is the last round. Post no second comment for it. Make
+     the card of round `<k>` with the steps 3 to 6, with the findings in the comment of the round.
 
    When `<max>` rounds are used, make no card: set `status:needs-feedback` and ask the operator.
    This holds for a repair round, a tier step and an escalation. The one exception is a further

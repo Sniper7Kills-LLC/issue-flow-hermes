@@ -2802,8 +2802,8 @@ class SixFaultsTest(TextCase):
         self.assert_rules(self.skill, [
             "**`cards.py launch` refuses an issue that has an open card,** whatever made that card. It exits 2 "
             "with `issue #<n> has the open card <id> in <status>; send it the answer, or archive it first`. "
-            "With the comment `worker launched: <card id>` on the issue, never launch again (Stage A step 1). "
-            "Without that comment, check the card body. When it has the line `repairRound: `, run the same "
+            "With the comment `worker launched: <card id>` on the issue, never launch again (Stage A step 1).",
+            "Otherwise, check the card body. When it has the line `repairRound: `, run the same "
             "`cards.py rework` again with the id of the old card. Otherwise, run the same `cards.py launch` "
             "again with the same brief.",
         ])
@@ -2884,6 +2884,85 @@ class SixFaultsTest(TextCase):
         script = read("issue-flow-pm/scripts/cards.py")
         for line in ("repairRound: {k} of {limit}", "findings:\\n{findings}"):
             self.assertIn(line, script)
+
+
+class OneLaunchTest(TextCase):
+    """The texts for a launch whose last comment is missing (12.114)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+        cls.headless = read("issue-flow-pm/references/headless-card.md")
+
+    def test_a_restart_looks_for_the_comment_of_each_open_card_first(self):
+        recovery = between(self.skill, "12. **State recovery.**", "13. ")
+        self.assert_rules(recovery, [
+            "**First look at each open worker card for its comment `worker launched: <card id>` on the issue** "
+            "(`fix worker launched: <card id>` for a fix worker).",
+            "When the comment is missing, do the step of Stage B for the card before you do anything else with it.",
+            "A card without a branch comes from a session of a card, and Stage B has a step of its own for it.",
+            "For a card whose body has the line `repairRound: `, run the same `cards.py rework` again with the id of "
+            "the old card. For each other card, run the same `cards.py launch` again with the same brief. The brief "
+            "is the body of the card.",
+        ])
+
+    def test_after_the_comment_the_state_of_the_card_decides(self):
+        self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
+            "It starts no second card and changes no status of a card. Then go on with the state of the card:** A "
+            "card in `running` or `ready` is still in flight: leave it and count its slot. A card in `review` or "
+            "`blocked` holds a verdict that may not be gated yet:",
+        ])
+
+    def test_worktrees_md_sends_a_card_without_its_comment_to_stage_b(self):
+        self.assert_rules(read("issue-flow-pm/references/worktrees.md"), [
+            "When the issue has no comment `worker launched: <card id>` for that card, do the step of SKILL.md Stage B "
+            "for it, and launch no new card. Otherwise, send the open card the answer or the findings (the table "
+            "above). Only when the issue has no open card, launch a new card with",
+        ])
+
+    def test_a_session_of_a_card_makes_the_card_of_a_round_without_a_second_comment(self):
+        section = between(self.headless, "## Send a worker back", "## ")
+        self.assert_rules(section, [
+            "**Before you post a new round, look whether the newest round has its card.**",
+            "Read the card of the newest comment `worker launched: <card id>` on the issue with `kanban_show`. When "
+            "its body has the line `repairRound: <k> of <max>`, the round has its card.",
+            "When the card in its line `card: ` has more runs than this number, the round has its card, too.",
+            "Otherwise, the round has no card yet, also when it is the last round. Post no second comment for it. "
+            "Make the card of round `<k>` with the steps 3 to 6, with the findings in the comment of the round.",
+        ])
+        # The last round is no reason to stop, so the look stands before that rule.
+        self.assertLess(section.index("**Before you post a new round"), section.index("When `<max>` rounds are used"))
+
+    def test_stage_b_has_the_step_for_a_session_of_a_card(self):
+        self.assert_rules(between(self.skill, "## Stage B", "## "), [
+            "**In a session of a card, run neither command, because `cards.py rework` and `cards.py launch` cannot run "
+            "there:** use [headless-card.md](references/headless-card.md#a-comment-of-a-launch-that-is-missing) "
+            "instead.",
+            "When it is null, a session of a card made the card: write the comment yourself, with the steps of "
+            "[headless-card.md](references/headless-card.md#a-comment-of-a-launch-that-is-missing).",
+            "The line `previousCard: ` in the body names the old card, and the text below `findings:` is the findings "
+            "file.",
+        ])
+
+    def test_the_sweep_points_to_the_steps_for_an_answer(self):
+        self.assert_rules(between(self.skill, "2. **Apply what humans said.**", "3. **Reconcile what changed"), [
+            "Answers to parked questions → record, apply, clear `status:needs-feedback`, with the steps of "
+            "[An answer to a parked question](references/collaboration.md#an-answer-to-a-parked-question).",
+        ])
+
+    def test_a_session_of_a_card_writes_the_comment_itself(self):
+        self.assert_rules(between(self.headless, "### A comment of a launch that is missing", "## "), [
+            "`cards.py launch` and `cards.py rework` cannot run in a card, so a session of a card writes the missing "
+            "comment itself.",
+            "When the issue has `status:ready` or no `status:` label, run `forge.py status-set <n> "
+            "status:in-progress`. Leave each other label as it is.",
+            "Post `worker launched: <card id>` with `forge.py comment <n> --body-file <file> --once`.",
+            "Make no second card. Go on with the state of the card.",
+        ])
+        self.assert_rules(between(self.headless, "## Launch a worker", "### "), [
+            "When it is `running`, `review` or `blocked`, do the steps of [A comment of a launch that is missing]"
+            "(#a-comment-of-a-launch-that-is-missing) in place of step 7.",
+        ])
 
 
 class FailedCheckTest(TextCase):

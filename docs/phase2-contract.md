@@ -181,10 +181,10 @@ missing steps. On failure the stderr line names the step that failed.
 
 | Command | Steps, in order | stdout JSON |
 |---|---|---|
-| `launch --issue N --slug S --base REF --brief-file F [--tier light\|standard\|strong \| --model M] [--title T] [--max-runtime D] [--remote origin]` | 1. Refuse a brief over 8192 characters, an empty one and an unfilled placeholder (12.27). Then refuse an issue that has an open card, with exit code 2 (12.113). 2. `worktree.py create --task worker_<N> --branch issue/<N>-<S> --base REF`; when `.worktrees/worker_<N>` already is a worktree on that branch, reuse it. 3. Create the card (a returned card that is `done` or `archived` is an error: archive it first): assignee `if-worker`, `--workspace worktree:<path>`, `--branch issue/<N>-<S>`, `--skill issue-flow-worker`, `--idempotency-key if-issue:<N>`, title default `#<N> <issue title>`, else `#<N> <S>` (12.27), model from the tier (section 3) or `--model`; a tier without a model is an error (12.27). 4. `status-set N status:in-progress`. 5. Issue comment `worker launched: <card id>`, once. | `{"card", "issue", "branch", "worktree", "baseSha", "model"}` |
+| `launch --issue N --slug S --base REF --brief-file F [--tier light\|standard\|strong \| --model M] [--title T] [--max-runtime D] [--remote origin]` | 1. Refuse a brief over 8192 characters, an empty one and an unfilled placeholder (12.27). Then refuse an issue that has an open card, with exit code 2 (12.113). 2. `worktree.py create --task worker_<N> --branch issue/<N>-<S> --base REF`; when `.worktrees/worker_<N>` already is a worktree on that branch, reuse it. 3. Create the card (a returned card that is `done` or `archived` is an error: archive it first): assignee `if-worker`, `--workspace worktree:<path>`, `--branch issue/<N>-<S>`, `--skill issue-flow-worker`, `--idempotency-key if-issue:<N>`, title default `#<N> <issue title>`, else `#<N> <S>` (12.27), model from the tier (section 3) or `--model`; a tier without a model is an error (12.27). 4. `status-set N status:in-progress`. 5. Issue comment `worker launched: <card id>`, once. When a launch failed part-way and its card is open, the same command does only steps 4 and 5, and step 4 leaves a label other than `status:ready` (12.114). | `{"card", "issue", "branch", "worktree", "baseSha", "model"}` |
 | `check --issue N --head-sha SHA --brief-file F [--tier standard\|strong \| --model M]` | 1. Refuse a brief over 8192 characters and refuse tier `light`; refuse an empty or unfilled brief, a brief without the head SHA or numbered criteria, and a tier without a model (12.27). Then refuse a card of this commit that has another brief (12.41). 2. When `.worktrees/check_<N>` exists, remove it with `git worktree remove -f -f`. 3. `worktree.py create --task check_<N> --detach SHA`. 4. Create the card: assignee `if-checker`, `--workspace dir:<path>`, `--skill issue-flow-checker`, `--idempotency-key if-check:<N>:<SHA>`, title `check #<N> @<first 7 of SHA>`. No forge write. | `{"card", "issue", "worktree", "headSha", "model"}`, and `warnings` when there is one (12.27) |
 | `check-verdict --issue N --card ID` | 1. `show --json`. Status not `done`: exit 2, no change. 2. Take `metadata` of the last run. 3. Remove `.worktrees/check_<N>` with `git worktree remove -f -f` when it exists. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "verdict": <metadata>, "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) or the `summary` is not the neutral one (12.53) |
-| `rework --issue N --card ID --findings-file F [--conflict] [--remote origin]` | The next repair round of the issue, or with `--conflict` a return that is no round. Card status must be `review` or `blocked`, else exit 2. Refuse findings over 2048 characters. Section 12.110 has the steps, the models and the count. No label change. | `{"card", "issue", "requeued": true}`, and for a round the further keys of 12.110 |
+| `rework --issue N --card ID --findings-file F [--conflict] [--remote origin]` | The next repair round of the issue, or with `--conflict` a return that is no round. Card status must be `review` or `blocked`, else exit 2. Refuse findings over 2048 characters. Section 12.110 has the steps, the models and the count. No label change, except when round 3 runs again for its missing comment (12.114). | `{"card", "issue", "requeued": true}`, and for a round the further keys of 12.110 |
 | `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. 2. `k` = 1 + the number of issue comments that start with `checkpoint `. 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"` (12.27). No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
 | `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M]` | It counts as one repair round, after the last round it exits 3, and it refuses a card on another provider (12.110). 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: exactly one such comment, which names this card, and the card did not run since then (12.110); then continue. 2. Card status must be `review` or `blocked`, else exit 2. Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. 4. Issue comment `escalated: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
 | `wait --card ID [--card ID ...] [--timeout S] [--interval S] [--seen TEXT]` | Read only. See 12.25 and 12.41. | `{"reason", "cards", "parked", "seen", "waited"}` |
@@ -5356,7 +5356,7 @@ before its first write, with exit code 4.
   `.issue-flow.json`. Both files are in the `--project` directory. Without the key there is no
   limit, and the command does not list the board for it. `launch` always lists it (12.113).
 - A command that would not queue a card is not refused. This is a `launch` that failed part-way
-  and runs again: its card is on the board already. Each other `launch` beside an open card gets
+  and runs again: its card is on the board already, and the command does not call `create` (12.114). Each other `launch` beside an open card gets
   the message of 12.113, before the limit. A `launch` of a `done` card gives its own message, too.
   An `answer` that only sets the label is not refused either.
 - Cards of other profiles do not count, such as `if-checker` and `if-verifier`. Cards in
@@ -11683,7 +11683,8 @@ work to a session that does not exist.
   comment `replaced by <new card id>; do not run this card again`.
 - **The tree of the checker.** It is a detached tree at the head of the pull request, also as `dir`.
   `cards.py check-verdict` reads the verdict and removes the tree.
-- **The trace.** The title, the keys, the label and the comments are the ones of `cards.py`. So a later session finds
+- **The trace.** The title, the keys, the label and the comments are the ones of `cards.py`. Section 12.114 has the step for
+  a missing comment. So a later session finds
   the card (`SKILL.md` Phase 0 step 12).
 - **To watch a card,** the PM uses `kanban_show` with its id. It never reads the database file of the board. `SKILL.md`
   reads the list of the cards in some steps, and Hermes refuses that list in a card. There, the comments
@@ -13976,7 +13977,8 @@ no second comment and makes no second card. This holds for `rework`, `escalate` 
 5. Make the worktree again on the branch, or use the one that is still there. Then bring it to the head of the remote branch.
 6. Create the card for `if-worker` with the model and the provider of the round, and with the title and the time limit of the
    old card. The key is `if-issue:<N>:round3`, or `if-fix:<N>:<slug>:round3`.
-7. Post `worker launched: <card id>`, or `fix worker launched: <card id>`. No label changes. When only this step failed, the same
+7. Post `worker launched: <card id>`, or `fix worker launched: <card id>`. No label changes, except in a rerun for this missing
+   comment (12.114). When only this step failed, the same
    command posts the comment and ends with exit 0, also when the new card ran already. When the comment is there and the new
    card has ended its run, the command exits 3, because round 3 is over.
 
@@ -14258,7 +14260,8 @@ The result of a proof keeps its own step (12.97, `criteria.md`). Stage A step 4,
 The comment `worker launched: <card id>` tells this case from a launch that failed part-way. With the comment, the launch
 reached its end, and Stage A step 1 holds. Without it, the PM looks for the line `repairRound: ` in the card body.
 With that line, the PM repeats `cards.py rework` with the old card id. Otherwise it repeats `cards.py launch` with the
-same brief. Each command writes the missing comment and starts no second card.
+same brief. Each command writes the missing comment and starts no second card. Section 12.114 has these steps, also for a
+card without a branch and for Phase 0.
 
 The other places of the skills that set `status:ready` stay as they are. None of them leads to a launch beside an open card:
 
@@ -14284,7 +14287,7 @@ cards.py: launch: issue #<n> has the open card <id> in <status>; send it the ans
   Even with the same brief and no trace, `launch` refuses the open card. Only `rework` with the old id finishes the round.
 - **A launch that failed part-way goes on.** Its last step is the trace `worker launched: <id>`. For a card without that
   line, the branch and the brief must match and the trace must be absent. The board does not print the key of a card
-  (`hermes_cli/kanban_output.py`, `_TASK_DICT_FIELDS`).
+  (`hermes_cli/kanban_output.py`, `_TASK_DICT_FIELDS`). Section 12.114 says what the command then does.
 - A complete launch that runs a second time is refused. Before, it gave the same output again.
 - The look comes after the check of the brief and of the model, and before the worker limit (12.49). It lists the board. So
   in a session of a card, `launch` now stops before it makes a worktree (12.89).
@@ -14364,4 +14367,99 @@ and a refused launch on a real board.
 
 ### 12.114 One launch never makes a second card, and a restart writes the missing comment
 
-Reserved for issue #253. Not built yet.
+Issue #253. This section extends 5, 8.1, 12.49, 12.89, 12.110 and 12.113. It changes `cards.py` and texts of the PM skill. No
+plugin changes, and the plugin version does not change. The issue also takes over #250, whose text is 12.113.
+
+**Readers:** each PM and each worker that has these skills; must not see: a name of a machine, a person, a customer, a
+channel or a project of the owner. The new text has none of them.
+
+**Causes.**
+
+1. The last step of `cards.py launch`, and of round 3 of `cards.py rework`, is the comment `worker launched: <card id>`. When
+   the PM session stops before it, the card can run already. The recovery of SKILL.md then left the comment out. So nobody
+   could see on the issue which card works on it.
+2. A launch that failed part-way found its card, and then called `create` again. The key gives only a card of the same key
+   back. For a card with another key, a second worker would have started in the same worktree.
+3. The same rerun set `status:in-progress` on an issue whose card was in `review` or `blocked`. So it took a newer label away.
+4. A session of a card posts the comment of a repair round before it makes the card. After a failure between the two, the round
+   counted, and it had no worker.
+
+**`launch` goes on with the card that it finds.** This holds for `launch --fix`, too. The command finds the card by the rule of
+12.113: an open card with the same branch and the same brief, without the line `repairRound: ` and without its comment. It then
+does these steps:
+
+1. For a launch without `--fix`, set `status:in-progress`, but only when the issue has `status:ready` or no `status:` label.
+2. Post `worker launched: <card id>`, or `fix worker launched: <card id>`.
+3. Print the output.
+
+- It does not call `create`, whatever the key of the card is. It makes no worktree and changes no card.
+- It starts no worker, so the worker limit (12.49) does not stop it.
+- It does this for a card in each status except `done` and `archived`.
+- When the issue has another open card, too, the command refuses with the message of 12.113, in any order of the cards.
+
+The output has the same keys as before. The values come from the card and its worktree:
+
+| Key | Value |
+|---|---|
+| `card`, `worktree` | The id of the card and its `workspace_path` |
+| `model`, `provider` | `model_override` and `provider_override` of the card. Without a provider, the key `provider` is not there |
+| `baseSha` | The newest common commit of the branch and `--base`. It is null when git finds none, for example when the branch is gone |
+
+**Round 3 of `rework`** did not make a second card before, too. When the comment is missing, the same command now also sets
+the label by the rule of step 1. For a branch `fix/...` it sets none. When the comment is there, it leaves the label.
+
+**Messages.** There is no new one. For another open card, `launch` exits 2 with the message of 12.113:
+
+```
+cards.py: launch: issue #<n> has the open card <id> in <status>; send it the answer, or archive it first
+```
+
+**SKILL.md Phase 0 step 12.** The PM first looks at each open worker card for its comment. When it is missing, the PM does the
+step of Stage B:
+
+| Card | Step |
+|---|---|
+| No branch (`branch_name` is null). A session of a card made it with `kanban_create`, and `launch` refuses it (12.113) | The PM writes the comment itself, with the steps of `headless-card.md` |
+| The line `repairRound: ` in its body | The same `cards.py rework`, with the id of the old card. The line `previousCard: ` has this id |
+| Each other card | The same `cards.py launch`, with the same brief. The brief is the body of the card |
+
+Then the PM goes on with the state of the card, as before: `running` and `ready` keep their slot, `review` and `blocked` have a
+verdict to read. The first row is there because `cards.py rework` would start the old card again beside the new one: the comment
+of a round from a session of a card does not have the lines `card: ` and `runs: `, so the command would count one more round.
+
+**In a session of a card,** `cards.py launch` and `cards.py rework` cannot run. `headless-card.md`, "A comment of a launch that is
+missing", has the label and the comment as two steps by hand. The session finds the card with `kanban_create`, because the same
+key gives it back.
+
+**Four more places:**
+
+| Place | Text |
+|---|---|
+| `worktrees.md`, "Rework and re-spawn" | An open card without its comment gets the step of Stage B, and no new card. A new card is only for an issue with no open card |
+| `headless-card.md`, "Send a worker back" | Before a new round, the session looks whether the newest round has its card. When it has none, the session makes the card without a second comment |
+| `SKILL.md` Stage B | A session of a card uses `headless-card.md`, and not `cards.py rework` or `cards.py launch` |
+| `SKILL.md` Stage A0 step 2 | A pointer to `collaboration.md`, "An answer to a parked question" |
+
+A session of a card sees with `kanban_show` whether the newest round has its card. It reads the card of the newest comment
+`worker launched: <card id>`. The round has its card in one of two cases:
+
+- The body of that card has the line `repairRound: <k> of <max>` of this round.
+- The comment of the round has the line `runs: <number>`, and the card in its line `card: ` has more runs. Then `cards.py rework`
+  started the same card again.
+
+**Limits.** When the comment of the round is there and the card is there without its own comment, the session makes the card
+again. The key counts the comments `worker launched:`, so it is the same key, and Hermes gives the same card back.
+
+**Tests.**
+
+- `tests/test_cards.py`:
+  - `LaunchTest`: a rerun for a card in `ready`, `running`, `review` and `blocked`, each with five states of the label. It writes
+    exactly the comment, makes no card and changes no card. A card with another key, with the whole output. A card whose branch
+    is gone. Another open card, in both orders.
+  - `LaunchFixTest`: a card with another key in the four statuses, and the refusal for a card of round 3. The label stays.
+  - `OtherProviderRoundTest`: the same rerun for round 3, a rerun with the comment there, and a fix worker.
+- `tests/test_skill_texts.py` `OneLaunchTest`: whole sentences for the two points of Phase 0 step 12, for the four places and for the
+  step in a session of a card.
+
+`python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a rerun on a real board, and a repair
+round in a session of a card whose card was missing.
