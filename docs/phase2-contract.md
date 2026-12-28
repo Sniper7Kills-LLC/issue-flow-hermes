@@ -16008,3 +16008,7 @@ Reserved for issue #278. Not built yet.
 ### 12.123 A stopped step of a card session is found again, and a checkpoint counts once
 
 Reserved for issue #277. Not built yet.
+
+### 12.125 The loop needs kanban.auto_decompose switched off
+
+Reserved for issue #281. Not built yet.
