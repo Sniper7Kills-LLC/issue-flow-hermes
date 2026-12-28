@@ -6,7 +6,7 @@
 Commands: launch (also --fix), check, check-verdict, rework, checkpoint, escalate, step-up,
 answer, block-reason, merge, finish, verify, verify-verdict, review-card, wait, sweep, requeue.
 See docs/phase2-contract.md sections 5, 8.1, 9.1, 12.25, 12.26, 12.27, 12.41, 12.43, 12.110,
-12.113 and 12.114.
+12.113, 12.114 and 12.115.
 Success: exit 0 and one JSON object on one line.
 Failure: one line on stderr that starts with `cards.py: ` and names the failed step.
 Exit codes: 0 done, 1 error, 2 the card is not in a state the command accepts,
@@ -457,12 +457,16 @@ def is_partial_launch(ctx, n, card, branch, brief, trace):
     """Return True when `card` comes from this launch, and the launch did not reach its end.
 
     The trace on the issue is the last write of a launch. The board does not print the key of a
-    card, so the branch and the brief tell this launch from another card of the issue.
+    card, so the branch and the brief tell this launch from another card of the issue. Line ends at
+    the end of the two texts do not count, because a PM can write the brief again from the card
+    (12.115).
     """
-    if card.get("branch_name") != branch or card.get("body") != brief.removeprefix("\ufeff"):
+    body = card.get("body") or ""
+    if card.get("branch_name") != branch \
+            or body.rstrip("\r\n") != brief.removeprefix("\ufeff").rstrip("\r\n"):
         return False
     # Round 3 uses another key even when the PM supplies its exact brief.
-    if any(line.startswith("repairRound: ") for line in card["body"].splitlines()):
+    if any(line.startswith("repairRound: ") for line in body.splitlines()):
         return False
     return not any(c["body"].strip() == trace for c in forge_call(
         forge.comments, ctx.project, n, (trace,), f'the comment "{trace}"'))

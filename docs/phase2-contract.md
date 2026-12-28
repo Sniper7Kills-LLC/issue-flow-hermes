@@ -13981,7 +13981,8 @@ no second comment and makes no second card. This holds for `rework`, `escalate` 
 7. Post `worker launched: <card id>`, or `fix worker launched: <card id>`. No label changes, except in a rerun for this missing
    comment (12.114). When only this step failed, the same
    command posts the comment and ends with exit 0, also when the new card ran already. When the comment is there and the new
-   card has ended its run, the command exits 3, because round 3 is over.
+   card has ended its run, the command exits 3, because round 3 is over. When the command stopped after step 4 and made no
+   card, SKILL.md Phase 0 step 12 has the step for a later session (12.115).
 
 **`rework --conflict`** is for a return only for a merge conflict. It posts no comment on the issue, does not count and changes
 no model. It works after the last round, too. The reason of the new start is `merge conflict`. The output is
@@ -14287,7 +14288,8 @@ cards.py: launch: issue #<n> has the open card <id> in <status>; send it the ans
 - **A line that starts with `repairRound: ` in the card body rules out a partial launch.** Round 3 uses another key.
   Even with the same brief and no trace, `launch` refuses the open card. Only `rework` with the old id finishes the round.
 - **A launch that failed part-way goes on.** Its last step is the trace `worker launched: <id>`. For a card without that
-  line, the branch and the brief must match and the trace must be absent. The board does not print the key of a card
+  line, the branch and the brief must match and the trace must be absent. Line ends at the end of the brief do not count
+  (12.115). The board does not print the key of a card
   (`hermes_cli/kanban_output.py`, `_TASK_DICT_FIELDS`). Section 12.114 says what the command then does.
 - A complete launch that runs a second time is refused. Before, it gave the same output again.
 - The look comes after the check of the brief and of the model, and before the worker limit (12.49). It lists the board. So
@@ -14386,7 +14388,8 @@ channel or a project of the owner. The new text has none of them.
    counted, and it had no worker.
 
 **`launch` goes on with the card that it finds.** This holds for `launch --fix`, too. The command finds the card by the rule of
-12.113: an open card with the same branch and the same brief, without the line `repairRound: ` and without its comment. It then
+12.113: an open card with the same branch and the same brief, without the line `repairRound: ` and without its comment. Line ends
+at the end of the brief do not count (12.115). It then
 does these steps:
 
 1. For a launch without `--fix`, set `status:in-progress`, but only when the issue has `status:ready` or no `status:` label.
@@ -14426,11 +14429,11 @@ step of Stage B:
 
 Then the PM goes on with the state of the card, as before: `running` and `ready` keep their slot, `review` and `blocked` have a
 verdict to read. The first row is there because `cards.py rework` with the id of the old card would start that card again beside
-the new one. Stage A step 1 points to these steps, too.
+the new one. Stage A step 1 points to these steps, too. Section 12.115 adds the step for a round 3 that has no card at all.
 
 **In a session of a card,** `cards.py launch` and `cards.py rework` cannot run. `headless-card.md`, "A comment of a launch that is
 missing", has the label and the comment as two steps by hand. The session finds the card with `kanban_create`, because the same
-key gives it back.
+key gives it back. Since 12.115, "Launch a worker" leads a card in `ready` to these steps, too.
 
 **Four more places:**
 
@@ -14476,4 +14479,73 @@ round in a session of a card whose card was missing.
 
 ### 12.115 Three rests of a stopped command
 
-Reserved for issue #255. Not built yet.
+Issue #255. This section extends 5, 8.1, 12.89, 12.110, 12.113 and 12.114. It changes the comparison of the brief in
+`cards.py launch`, and texts of the PM skill. No plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
+the owner. The new text has none of them.
+
+**Causes.** The checks of #253 named three rests. None of them starts a second worker:
+
+1. Round 3 of `cards.py rework` posts its comment, archives the old card and then makes the new one (12.110). When it stops
+   between the last two steps, the round counts and the issue has no open card. SKILL.md Phase 0 step 12 then launched a
+   plain card, and its brief did not have the findings.
+2. `cards.py launch` compared the brief with the body of the card byte for byte. SKILL.md takes the brief from the body of the
+   card, and a PM that writes this file can lose or add line ends at its end. `launch` then refused its own card.
+3. In a session of a card, `headless-card.md` led a card in `ready` past the steps for a missing launch comment. "Launch a
+   worker", step 7, then set `status:in-progress` over a newer label, for example `status:in-review`.
+
+**1. A round that stopped after the archive.** `rework` could finish such a round already, so the script does not change. Phase 0
+step 12 now has the step. The card of the round is missing when all of this holds:
+
+- The newest comment that counts (12.110) is `repair round <k> of <max>: ...`.
+- The card in its line `card: ` is `archived`.
+- The issue has no open worker card.
+- No comment `worker launched: <card id>` is newer than the comment of the round.
+
+For a fix worker, only the cards of its branch and their comments `fix worker launched: <card id>` count here. The tracking
+issue can have more than one fix worker.
+
+The PM then runs the same `cards.py rework` with the id of the archived card:
+
+| Result | Meaning |
+|---|---|
+| Exit 0 | The round has its one new card and the comment `worker launched: <card id>`. There is no second comment for the round |
+| Exit 2, with `cards.py: show: card <id> is archived; expected review or blocked` | The round did not stop there. Examples are round 1 or 2, whose card a person archived later, and a card that ran after the comment. The command changes nothing, and the PM goes on with the next steps of Phase 0 |
+
+The rule stands before the steps for a leftover tree, because these end with a plain launch. In a session of a card, the case
+`archived` of "Send a worker back" holds, as before (12.114).
+
+**2. Line ends at the end of a brief.** `launch`, also with `--fix`, compares the two texts without the line ends (`\n` and `\r`)
+at their end. Each other difference is another brief, also one space or one more line with a text. The card keeps its body.
+`check` still compares the whole text (12.41).
+
+**3. A card in `ready`.** `headless-card.md`, "Launch a worker", step 6, names `ready` beside `running`, `review` and `blocked`. A
+new card is `ready`, too. The steps fit it, because its issue has `status:ready` or no `status:` label, and then they set
+`status:in-progress`. Each other label stays.
+
+**Messages.** There is no new one. For another brief, `launch` exits 2 with the message of 12.113, as before:
+
+```
+cards.py: launch: issue #<n> has the open card <id> in <status>; send it the answer, or archive it first
+```
+
+**Exact texts.**
+
+- SKILL.md Phase 0 step 12: `**When the newest comment that counts is `repair round <k> of <max>: ...` and its card is missing,
+  run the same `cards.py rework` again with the id of the archived card, before you do a step below for its tree.**`
+- `headless-card.md`: `When it is `ready`, `running`, `review` or `blocked`, do the steps of [A comment of a launch that is
+  missing](#a-comment-of-a-launch-that-is-missing) in place of step 7.`
+
+**Tests.**
+
+- `tests/test_cards.py`:
+  - `LaunchTest`: `launch` goes on with its card for each pair of no, one or two line ends, and of `\r\n`, at the end of the
+    brief and of the body. It writes only the comment and the label. Six other differences are refused without a write.
+  - `OtherProviderRoundTest`: `create` fails after the archive. The same `rework` with the id of the archived card makes one card
+    and no second round comment. An archived card of a round that did not stop there gives exit 2 without a write.
+- `tests/test_skill_texts.py` `OneLaunchTest`: the whole text of points 1 and 3, and the place of point 1 before the steps for a
+  leftover tree.
+
+`python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a round 3 that stopped after the
+archive, on a real board.

@@ -53,6 +53,10 @@ if cmd == "create":
     if key in state["keys"]:
         print(json.dumps({"id": state["keys"][key]}))
         sys.exit(0)
+    if state.pop("failCreate", None):  # the next new card fails once; `failOn` needs the body file
+        save()
+        print("fake hermes: the board is locked", file=sys.stderr)
+        sys.exit(1)
     cid = f"t_{len(state['cards']) + 1:08d}"
     ws = opt("--workspace")
     state["cards"][cid] = {"task": {"id": cid, "status": "ready", "assignee": opt("--assignee"),

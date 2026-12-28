@@ -89,8 +89,9 @@ No script checks these steps for you. Do them in this order.
    `worktree`, Hermes makes another tree on another branch, from the `HEAD` of the main checkout.
    **Leave out `parents`.** A card whose parent is this card starts only after this card is done.
 6. **Read the `status` in the answer of `kanban_create`.** The key can give back an old card. When it is
-   `running`, `review` or `blocked`, do the steps of
-   [A comment of a launch that is missing](#a-comment-of-a-launch-that-is-missing) in place of step 7. Then go
+   `ready`, `running`, `review` or `blocked`, do the steps of
+   [A comment of a launch that is missing](#a-comment-of-a-launch-that-is-missing) in place of step 7. A new
+   card is `ready`, too, and these steps fit it. Then go
    on with that card. When it is `done`, no worker starts: create the card
    again, with `:<k>` at the end of the key (see "Send a worker back").
 7. **Write the trace on the forge.** Run `forge.py status-set <n> status:in-progress`. Then post
