@@ -750,14 +750,14 @@ def is_round_card(card, old, k):
         line.startswith(f"repairRound: {k} of ") for line in (card.get("body") or "").splitlines())
 
 
-def refuse_open_card(ctx, issue, task, branch, stopped_round):
-    """Fail with exit code 2 when another open worker card has this work (contract 12.118).
+def refuse_open_card(ctx, command, issue, task, branch, stopped_round=None):
+    """Fail with exit code 2 when another open worker card has this work (contract 12.118, 12.120).
 
     A session of a card gives each further run a new card. When it stopped before the comment
     `worker launched: `, a start of the old card would put two workers into one worktree.
-    `stopped_round` is the number of a round 3 that goes on, else None.
+    `stopped_round` is the number of a round 3 of `rework` that goes on, else None.
     """
-    cards = look(ctx, "rework")
+    cards = look(ctx, command)
     # Such a session cannot archive the card that it replaced, so that card stays in `review` or
     # `blocked` for good. It is no reason to refuse the newer card.
     replaced, todo = set(), [task]
@@ -775,8 +775,8 @@ def refuse_open_card(ctx, issue, task, branch, stopped_round):
         if stopped_round and card.get("branch_name") \
                 and is_round_card(card, task["id"], stopped_round):
             continue
-        fail("rework", f"issue #{issue} has the open card {card['id']} in {card['status']}; write its "
-                       "missing comment first, as SKILL.md Phase 0 step 12 says", 2)
+        fail(command, f"issue #{issue} has the open card {card['id']} in {card['status']}; write its "
+                      "missing comment first, as SKILL.md Phase 0 step 12 says", 2)
 
 
 def cmd_rework(ctx, args):
@@ -799,7 +799,7 @@ def cmd_rework(ctx, args):
         if resumed and k > 2:
             allowed += ("archived",)  # Round 3 archives the card before it makes the new one.
     status = require_status(data, args.card, allowed)
-    refuse_open_card(ctx, args.issue, task, branch, k if resumed and k > 2 else None)
+    refuse_open_card(ctx, "rework", args.issue, task, branch, k if resumed and k > 2 else None)
     if not args.conflict:
         limit = refuse_round(ctx, "rework", args.issue, k - 1, provider)
     findings = read_text("findings", args.findings_file).strip()
@@ -977,6 +977,7 @@ def cmd_escalate(ctx, args):
         fail("escalation", f"the card {args.card} runs on {provider}; escalate sets a model of "
                            "the main provider")
     model = args.model or ctx.model_for("strong", None)
+    refuse_open_card(ctx, "escalate", args.issue, data["task"], card_branch(data["task"]))
     check_worker_limit(ctx, args.card)
     if not resumed:
         forge_call(forge.comment, ctx.project, args.issue,
@@ -1009,6 +1010,7 @@ def cmd_step_up(ctx, args):
     if not resumed:
         refuse_round(ctx, "tier step", args.issue, len(rounds),
                      data["task"].get("provider_override"))
+    refuse_open_card(ctx, "step-up", args.issue, data["task"], card_branch(data["task"]))
     check_worker_limit(ctx, args.card)
     if not resumed:
         forge_call(forge.comment, ctx.project, args.issue,
