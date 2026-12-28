@@ -145,6 +145,28 @@ class CardsTest(unittest.TestCase):
         return self.cli("launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
                         "--brief-file", str(self.brief), *extra)
 
+    # contract 12.114: each label of the issue, and the one after the missing comment is there.
+    LABELS = ((["status:ready"], ["status:in-progress"]), ([], ["status:in-progress"]),
+              (["status:in-progress"], ["status:in-progress"]),
+              (["status:in-review"], ["status:in-review"]),
+              (["status:needs-feedback"], ["status:needs-feedback"]))
+
+    def assert_only_the_comment(self, argv, comment, labels):
+        """The command adds the comment and sets the label. It changes nothing else.
+
+        `labels` has the labels after the command. Return the output of the command.
+        """
+        before = self.gh()
+        board, trees = self.hermes(), git(self.project, "worktree", "list")
+        self.hermes_log.unlink(missing_ok=True)
+        out = self.ok(*argv)
+        self.assertEqual([c["body"] for c in self.gh()["comments"]],
+                         [*(c["body"] for c in before["comments"]), comment])
+        self.assertEqual(self.gh()["labels"], labels)
+        self.assertEqual(self.hermes_writes(), [])
+        self.assertEqual((self.hermes(), git(self.project, "worktree", "list")), (board, trees))
+        return out
+
 
 class LaunchTest(CardsTest):
     def test_happy_path(self):
@@ -204,6 +226,56 @@ class LaunchTest(CardsTest):
                     self.assertEqual([c["body"] for c in self.gh()["comments"]],
                                      ["worker launched: t_00000001"])
                     self.assertEqual(self.gh()["labels"], ["status:in-progress"])
+
+    def test_a_rerun_writes_only_the_missing_comment_for_each_open_card(self):
+        argv = ["launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
+                "--brief-file", str(self.brief), "--tier", "standard"]
+        first = self.ok(*argv)
+        for status in ("ready", "running", "review", "blocked"):
+            for labels, after in self.LABELS:
+                with self.subTest(status=status, labels=labels):
+                    self.set_status("t_00000001", status)
+                    self.set_gh(labels=labels, comments=[])
+                    self.assertEqual(self.assert_only_the_comment(
+                        argv, "worker launched: t_00000001", after), first)
+
+    def test_goes_on_with_the_card_of_another_key(self):
+        # `create` would not find this card by its key, and a second worker would start.
+        tree = self.project / ".worktrees" / "worker_19"
+        git(self.project, "worktree", "add", "-q", "-b", BRANCH, str(tree), "origin/main")
+        base = git(self.project, "rev-parse", "origin/main")
+        git(tree, "commit", "-q", "--allow-empty", "-m", "the work of the card")
+        for status in ("ready", "running"):
+            with self.subTest(status=status):
+                self.add_card("t_other", status, assignee="if-worker", body=self.brief.read_text(),
+                              model_override="m-card", provider_override="p-card")
+                self.set_gh(labels=["status:ready"], comments=[])
+                out = self.assert_only_the_comment(
+                    ["launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
+                     "--brief-file", str(self.brief), "--tier", "standard"],
+                    "worker launched: t_other", ["status:in-progress"])
+                self.assertEqual(out, {
+                    "card": "t_other", "issue": 19, "branch": BRANCH, "worktree": str(tree),
+                    "baseSha": base, "model": "m-card", "provider": "p-card"})
+
+    def test_a_card_whose_branch_is_gone_gets_its_comment_and_no_base(self):
+        self.add_card("t_other", "review", assignee="if-worker", body=self.brief.read_text())
+        self.set_gh(labels=["status:in-review"], comments=[])
+        out = self.assert_only_the_comment(
+            ["launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
+             "--brief-file", str(self.brief)], "worker launched: t_other", ["status:in-review"])
+        self.assertIsNone(out["baseSha"])
+
+    def test_another_open_card_stops_a_rerun_in_each_order(self):
+        for cards in (("t_a", "t_b"), ("t_b", "t_a")):
+            with self.subTest(cards=cards):
+                self.set_hermes(cards={}, keys={})
+                for card in cards:
+                    self.add_card(card, "review", assignee="if-worker", body=self.brief.read_text())
+                self.set_gh(labels=["status:ready"], comments=[
+                    {"author": "pm", "body": "worker launched: t_b",
+                     "createdAt": "2026-01-01T00:00:00Z"}])
+                self.assert_open("t_b", "review")
 
     def set_status(self, card, status):
         state = self.hermes()
@@ -1168,6 +1240,35 @@ class LaunchFixTest(CardExtras, CardsTest):
             "cards.py: launch: issue #19 has the open card t_00000001 in ready; "
             "send it the answer, or archive it first\n")))
         self.assertEqual((self.gh(), self.hermes()), world)
+
+    def test_goes_on_with_the_card_of_another_key(self):
+        tree = self.project / ".worktrees" / "fix_19_demo"
+        git(self.project, "worktree", "add", "-q", "-b", self.FIX, str(tree), "origin/main")
+        for status in ("ready", "running", "review", "blocked"):
+            with self.subTest(status=status):
+                self.add_card("t_other", status, assignee="if-worker", branch_name=self.FIX,
+                              workspace_path=str(tree), body=self.brief.read_text(),
+                              model_override="m-card")
+                self.set_gh(labels=["status:ready"], comments=[])
+                # The issue is the tracking issue, so its label stays.
+                out = self.assert_only_the_comment(
+                    ["launch", "--fix", "--issue", "19", "--slug", "demo", "--base", "origin/main",
+                     "--brief-file", str(self.brief)], "fix worker launched: t_other",
+                    ["status:ready"])
+                self.assertEqual(out, {
+                    "card": "t_other", "issue": 19, "branch": self.FIX, "worktree": str(tree),
+                    "baseSha": git(self.project, "rev-parse", "origin/main"), "model": "m-card"})
+
+    def test_refuses_the_card_of_round_3(self):
+        self.brief.write_text("do the work\nrepairRound: 3 of 3\npreviousCard: t_old\n")
+        self.add_card("t_other", "running", assignee="if-worker", branch_name=self.FIX,
+                      body=self.brief.read_text())
+        before = self.gh(), self.hermes()
+        result = self.fix()
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (2, "", (
+            "cards.py: launch: issue #19 has the open card t_other in running; "
+            "send it the answer, or archive it first\n")))
+        self.assertEqual((self.gh(), self.hermes()), before)
 
     def test_does_not_collide_with_the_member_worker_of_the_same_issue(self):
         self.assertEqual(self.launch().returncode, 0)
@@ -4167,6 +4268,26 @@ class OtherProviderRoundTest(RoundCase):
                 self.assertEqual(self.first_lines()[2:], [
                     "repair round 3 of 3: g-design", f"worker launched: {first['card']}"])
 
+    def test_a_rerun_writes_only_the_missing_comment_for_each_open_card(self):
+        old = self.card()
+        first = self.ok(*self.argv(old))
+        rounds = self.traces()[:3]
+        for status in ("ready", "running", "review", "blocked"):
+            for labels, after in self.LABELS:
+                with self.subTest(status=status, labels=labels):
+                    self.set_task(first["card"], status=status)
+                    self.comments(*rounds, labels=labels)
+                    self.assertEqual(self.assert_only_the_comment(
+                        self.argv(old), f"worker launched: {first['card']}", after), first)
+
+    def test_a_rerun_with_the_comment_there_leaves_the_label(self):
+        old = self.card()
+        first = self.ok(*self.argv(old))
+        self.set_gh(**{**self.gh(), "labels": ["status:ready"]})
+        before = self.world()
+        self.assertEqual(self.ok(*self.argv(old)), first)
+        self.assertEqual(self.world(), before)
+
     def test_a_fix_worker_keeps_its_names(self):
         git(self.project, "worktree", "remove", str(self.tree))
         self.tree = self.project / ".worktrees" / "fix_19_ci"
@@ -4181,6 +4302,10 @@ class OtherProviderRoundTest(RoundCase):
         self.assertEqual((out["branch"], out["worktree"]), ("fix/19-ci", str(self.tree)))
         self.assertIn("if-fix:19:ci:round3", self.hermes_writes()[-1])
         self.assertEqual(self.traces()[-1], "fix worker launched: t_00000002")
+        # The issue is the tracking issue, so a rerun leaves its label.
+        self.comments(*self.traces()[:3], labels=["status:ready"])
+        self.assertEqual(self.assert_only_the_comment(
+            self.argv(out["previousCard"]), "fix worker launched: t_00000002", ["status:ready"]), out)
 
     def test_refuses_work_that_is_not_pushed(self):
         card = self.card()
