@@ -821,7 +821,7 @@ class PmNotesTest(TextCase):
         self.assertEqual({c for c in code if re.match(tools, c)}, {
             # Named as refused, or as a thing not to do.
             "hermes kanban", "hermes kanban list", "cards.py", "cards.py wait", "cards.py merge",
-            "cards.py launch", "gh pr merge", "gh api",
+            "cards.py launch", "cards.py rework", "gh pr merge", "gh api",
             # For the operator, outside a card.
             'gh pr merge <pr> --squash --subject "<title> (#<pr>)" --body "[skip ci]" '
             "--match-head-commit <sha>",
