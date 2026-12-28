@@ -4591,8 +4591,9 @@ class RevertOfferTest(TextCase):
             "choice](references/deploy.md#after-the-choice).",
             "- A comment `revert offer: #<pr>`, and that pull request is merged, also by a person → do "
             "[Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and watch the deploy of "
-            "that merge as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, or the "
-            "tracking issue has the verdict of that deploy.",
+            "that merge as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, the "
+            "tracking issue has the verdict of that deploy, or the revert is in dev (the check of *Promotion to live* "
+            "point 1b prints no revert).",
             "- An open hotfix issue, and no comment `revert offer: ` → do the revert offer of *Deploy failed* step 3 "
             "now.",
         ])
