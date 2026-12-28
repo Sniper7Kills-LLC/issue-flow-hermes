@@ -16027,145 +16027,6 @@ an older card". The new card has no prior attempt, so the worker would take it f
 The false `hermes` refuses `unblock` for a card in `triage`, as the real one. `python3 scripts/upstream_sync.py --check` exits 0. Not run
 live at the time of writing: one of the three commands for a card in `triage`, on a real board.
 
-### 12.124 A move that starts always shows, and a refused form says what was done
-
-Issue #278, from the findings 5, 6 and 8 of the audit of batch #259. This section describes the desktop half, which the Webapp shows too.
-It overrides sentences of 12.96, 12.99, 12.116 and 12.119. Each of them names this section. The reader is the operator on the Projects page.
-No text of this section holds a token.
-
-**Cause.**
-
-1. The check of 12.119 compared only the host of that moment. The operator clicked `Confirm`, changed the host and came back before the read of the
-   state ended. The old page then sent the `POST`. The new page had read the state before that, and it asks again only for an open move. So the
-   row had no `Move in progress.` and still offered the move. A page that was closed and opened again did the same.
-2. `The window is connected to another host or profile now, so nothing changed here.` was the one sentence for each form. In two forms the first
-   request is a write. The client or the channel existed then, and the next click sent the first write again.
-3. The kept sentence of 12.119 went away only with the end of a move that the page saw run. A new page finds the end of another window's move in
-   the state file. So the row said that the project runs here now, and also that nothing changed here.
-
-#### A move that starts always shows
-
-`Confirm` and `Continue` of a move, and `Confirm` of `It runs on <M>`, read first and then send. A page that was closed since the click does not send.
-This holds also when the window shows the first host and profile again. A change of the host or profile closes the page, too.
-The row of the next page says:
-
-`The page was closed before the move started, so nothing changed here.`
-
-- When the window shows another host or profile at that moment, the sentence of 12.119 wins.
-- The sentence has the place, the store and the end of the sentence of 12.119. No move runs, and the preview or the question is closed.
-- `Back to projects` and another tab of the page do not close the page. The move goes on then, and its row shows it.
-- The forms of 12.116 and `Add project` are not in this rule. Their second request goes out after the page was closed, and its end goes into the store.
-
-**A write that went out before the page was closed.** The next page reads its result again.
-
-- A move. The store of 12.116 keeps it until its request has an answer. The next page shows it from its start, with the step `inspect` as running, and
-  no other control. It reads the state at once and then every three seconds.
-  - The state file can still be from before the move. While the request runs, such a state changes nothing in the row.
-  - After the request has ended, the rule of 12.96 for a lost request holds. When three answers in a row have the old state, the step `inspect` is
-    failed with the message `The move did not start.` and `Continue`.
-- The choice of an owner. When its request ends, well or not, the page that is open reads the registry again.
-
-#### A refused form says what was done
-
-When the second request is refused because of the host or profile, the form says after the return:
-
-| Form | First request | Sentence |
-|---|---|---|
-| `Add project` with `New client…` | `POST /clients` | `The window is connected to another host or profile now. The client <slug> was created, and the project was not.` |
-| `Create channel "<slug>"` | `POST /discord/channels` | `The window is connected to another host or profile now. The channel <name> was created, and it is not linked yet.` |
-
-`POST /discord/channels` can find a channel with this name in the category of the client. It then gives back that channel with
-`created.channel: false`. That channel can be linked already, so the sentence is:
-
-`The window is connected to another host or profile now. The channel <name> was there already, and this form linked nothing.`
-
-An answer without `created.channel` counts as a new channel. `POST /clients` never gives back an older client: it fails with
-`client '<slug>' already exists`.
-
-`<name>` is the name in the answer to the first request. `Save client` keeps the sentence of 12.119, because its first request only reads.
-
-**The refusal before the HTTP request.** When the backend does not know the RPC methods, the page sends a request a second time over HTTP. The check
-of 12.119 can refuse the second request of a form there, too. The form then has the same sentence.
-
-**Another project has the slug.** When another project has the slug before the second request of `Create channel "<slug>"`, the page shows the form
-outside of the rows (12.99). The card has the id of the channel and one of these sentences, in place of the sentence of 12.106:
-
-- `This is another project now. The channel <name> was created, and it is not linked yet.`
-- `This is another project now. The channel <name> was there already, and this form linked nothing.`
-
-The card says so also when the host was refused first, and another project gets the slug later. When the second request went out and failed, the card
-says `This is another project now.` and then the error of that request. A form without such a channel keeps the sentence of 12.106.
-`Add project` has no such sentence: its project has no row before the second request, so the page compares only the host and profile.
-
-**No filter changes a sentence of the page.** The page makes `No answer within <n> seconds.` out of an error with the word `aborted`. A client `aborted`
-or a channel `build-aborted` has this word in its name. So an error whose text the page writes for the operator has its own class, `PageError`.
-`messageOf` gives its text back as it is. The filters stay for the errors of the network and of the server. Two errors of the transport (12.15) are no
-`PageError`, because the page makes them in the form of such an error: the end of the time for a request, and an answer that the page cannot read.
-
-The next click does not send the first write again, whatever refused or failed the second request:
-
-- As soon as the first request ended well, the form takes the new client or the channel of the answer as its choice. This comes before the check
-  of the second request. The choice replaces what the operator chose during the first request.
-- `Add project` then has the new client in the list `Client`, and the fields for a new client are gone. The page reads the clients again after
-  the failure.
-- The channel form has the new channel in its list. `Use this channel` and `Create channel "<slug>"` both send only the `PATCH`. `Cancel` forgets
-  the channel, and then `Create channel "<slug>"` asks for one again.
-- A choice that is not in the list yet stands there with its slug, or with `#` and its name.
-- When both requests end well, the form is empty, as before.
-
-#### The kept sentence and a newer report
-
-The kept sentence is the one of 12.119 or the one above. The page keeps with it the last move that the row knew at the click. The sentence goes away as
-soon as the page knows another state of the last move: a move that runs, or another end. It does not matter which of the two came first.
-
-- It goes away for good: the page drops it from the store of 12.116. A later page that cannot read the last move does not show it again.
-- An end that the row knew at the click stands beside the sentence, for example the failure of a `Continue`.
-- When the row knew no state at the click, the page compares with the first state that it reads after it.
-- A move that this window sends takes the sentence away, too. So a read of an older page that ends later says nothing beside the move.
-
-#### Tests
-
-`DesktopHalf.test_stub_sdk_run` in `tests/test_projects_plugin.py` runs `tests/fixtures/projects/desktop/driver.mjs`. Its block "contract 12.124" has these
-cases. `check_page_state` compares their names with this table. Each case of point 1 before a write checks that no `POST` goes out, and that the row has
-the whole sentence.
-
-| Case | Point |
-|---|---|
-| `` the window shows another host or profile and then the first one again, during the read of `Confirm` of a move `` | 1 |
-| `` the page is closed and opened again during the read of `Confirm` of a move `` | 1 |
-| `` the window shows another host or profile and then the first one again, during the read of `Continue` of a move `` | 1 |
-| `` the page is closed and opened again during the read of `Continue` of a move `` | 1 |
-| `` the window shows another host or profile and then the first one again, during the read of `Confirm` of `It runs on <M>` `` | 1 |
-| `` the page is closed and opened again during the read of `Confirm` of `It runs on <M>` `` | 1 |
-| `` the page is closed after `Confirm` of a move sent its request `` | 1 |
-| `` the page is closed after `Continue` of a move sent its request `` | 1 |
-| `` the page is closed after a move sent its request, and the move does not start `` | 1 |
-| `` the page is closed after `Confirm` of `It runs on <M>` sent its request `` | 1 |
-| `` the read of a closed page ends after the next page sent the move `` | 1, 3 |
-| `` a second click on `Add project` after the client was created `` | 2 |
-| `` a second click in the form of a channel after the channel was created `` | 2 |
-| `` a second click in the form of a channel after the server found an older channel `` | 2 |
-| `` a client `aborted` or a channel `build-aborted` in the sentence of a refused form `` | 2 |
-| `` another project gets the slug before the second request of a new channel `` | 2 |
-| `` the host changes before the second request of a form goes out again over HTTP `` | 2 |
-| `` a newer report of a move takes the kept sentence away `` | 3 |
-| `` the kept sentence does not come back when a later page cannot read the last move `` | 3 |
-
-**Changed cases.**
-
-| Section | Case | Now |
-|---|---|---|
-| 12.119 | the three cases `` the page is closed during the read of … `` | The same host gets no write either, and the next page has the new sentence. |
-| 12.119 | `` the page and the settings are closed, and the host changes between the two requests of a new channel `` | The new sentence. |
-| 12.119 | `` the host changes between the two requests of `Add project` with a new client `` | The new sentence, and the new client is the choice. |
-| 12.116 | `` the window shows another host between two requests of one form `` | The new sentence in the form of a channel. |
-| 12.99 | another project gets the slug between the two requests of a new channel | The card shows the id of the new channel, and says that it was created. |
-| 12.96 | `` one request after a double click, and no promise before it is sent `` | The page stays open during the read. |
-
-Not run live at the time of writing: a change of the host, or a closed page, in the real app during one of these requests.
-
-The plugin version is `0.13.0` in `plugin.yaml` and `dashboard/manifest.json`.
-
 ### 12.123 A stopped step of a card session is found again, and a checkpoint counts once
 
 Issue #277. This section extends 5, 12.110, 12.113, 12.114, 12.115, 12.118, 12.121 and 12.122. It changes `cards.py`, SKILL.md of the PM,
@@ -16337,6 +16198,145 @@ cards.py: show: cards.py <step-up or escalate> stopped before its end on card <i
   of point 6, and the one of Phase 0 step 12.
 
 `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a step that stopped, on a real board.
+
+### 12.124 A move that starts always shows, and a refused form says what was done
+
+Issue #278, from the findings 5, 6 and 8 of the audit of batch #259. This section describes the desktop half, which the Webapp shows too.
+It overrides sentences of 12.96, 12.99, 12.116 and 12.119. Each of them names this section. The reader is the operator on the Projects page.
+No text of this section holds a token.
+
+**Cause.**
+
+1. The check of 12.119 compared only the host of that moment. The operator clicked `Confirm`, changed the host and came back before the read of the
+   state ended. The old page then sent the `POST`. The new page had read the state before that, and it asks again only for an open move. So the
+   row had no `Move in progress.` and still offered the move. A page that was closed and opened again did the same.
+2. `The window is connected to another host or profile now, so nothing changed here.` was the one sentence for each form. In two forms the first
+   request is a write. The client or the channel existed then, and the next click sent the first write again.
+3. The kept sentence of 12.119 went away only with the end of a move that the page saw run. A new page finds the end of another window's move in
+   the state file. So the row said that the project runs here now, and also that nothing changed here.
+
+#### A move that starts always shows
+
+`Confirm` and `Continue` of a move, and `Confirm` of `It runs on <M>`, read first and then send. A page that was closed since the click does not send.
+This holds also when the window shows the first host and profile again. A change of the host or profile closes the page, too.
+The row of the next page says:
+
+`The page was closed before the move started, so nothing changed here.`
+
+- When the window shows another host or profile at that moment, the sentence of 12.119 wins.
+- The sentence has the place, the store and the end of the sentence of 12.119. No move runs, and the preview or the question is closed.
+- `Back to projects` and another tab of the page do not close the page. The move goes on then, and its row shows it.
+- The forms of 12.116 and `Add project` are not in this rule. Their second request goes out after the page was closed, and its end goes into the store.
+
+**A write that went out before the page was closed.** The next page reads its result again.
+
+- A move. The store of 12.116 keeps it until its request has an answer. The next page shows it from its start, with the step `inspect` as running, and
+  no other control. It reads the state at once and then every three seconds.
+  - The state file can still be from before the move. While the request runs, such a state changes nothing in the row.
+  - After the request has ended, the rule of 12.96 for a lost request holds. When three answers in a row have the old state, the step `inspect` is
+    failed with the message `The move did not start.` and `Continue`.
+- The choice of an owner. When its request ends, well or not, the page that is open reads the registry again.
+
+#### A refused form says what was done
+
+When the second request is refused because of the host or profile, the form says after the return:
+
+| Form | First request | Sentence |
+|---|---|---|
+| `Add project` with `New client…` | `POST /clients` | `The window is connected to another host or profile now. The client <slug> was created, and the project was not.` |
+| `Create channel "<slug>"` | `POST /discord/channels` | `The window is connected to another host or profile now. The channel <name> was created, and it is not linked yet.` |
+
+`POST /discord/channels` can find a channel with this name in the category of the client. It then gives back that channel with
+`created.channel: false`. That channel can be linked already, so the sentence is:
+
+`The window is connected to another host or profile now. The channel <name> was there already, and this form linked nothing.`
+
+An answer without `created.channel` counts as a new channel. `POST /clients` never gives back an older client: it fails with
+`client '<slug>' already exists`.
+
+`<name>` is the name in the answer to the first request. `Save client` keeps the sentence of 12.119, because its first request only reads.
+
+**The refusal before the HTTP request.** When the backend does not know the RPC methods, the page sends a request a second time over HTTP. The check
+of 12.119 can refuse the second request of a form there, too. The form then has the same sentence.
+
+**Another project has the slug.** When another project has the slug before the second request of `Create channel "<slug>"`, the page shows the form
+outside of the rows (12.99). The card has the id of the channel and one of these sentences, in place of the sentence of 12.106:
+
+- `This is another project now. The channel <name> was created, and it is not linked yet.`
+- `This is another project now. The channel <name> was there already, and this form linked nothing.`
+
+The card says so also when the host was refused first, and another project gets the slug later. When the second request went out and failed, the card
+says `This is another project now.` and then the error of that request. A form without such a channel keeps the sentence of 12.106.
+`Add project` has no such sentence: its project has no row before the second request, so the page compares only the host and profile.
+
+**No filter changes a sentence of the page.** The page makes `No answer within <n> seconds.` out of an error with the word `aborted`. A client `aborted`
+or a channel `build-aborted` has this word in its name. So an error whose text the page writes for the operator has its own class, `PageError`.
+`messageOf` gives its text back as it is. The filters stay for the errors of the network and of the server. Two errors of the transport (12.15) are no
+`PageError`, because the page makes them in the form of such an error: the end of the time for a request, and an answer that the page cannot read.
+
+The next click does not send the first write again, whatever refused or failed the second request:
+
+- As soon as the first request ended well, the form takes the new client or the channel of the answer as its choice. This comes before the check
+  of the second request. The choice replaces what the operator chose during the first request.
+- `Add project` then has the new client in the list `Client`, and the fields for a new client are gone. The page reads the clients again after
+  the failure.
+- The channel form has the new channel in its list. `Use this channel` and `Create channel "<slug>"` both send only the `PATCH`. `Cancel` forgets
+  the channel, and then `Create channel "<slug>"` asks for one again.
+- A choice that is not in the list yet stands there with its slug, or with `#` and its name.
+- When both requests end well, the form is empty, as before.
+
+#### The kept sentence and a newer report
+
+The kept sentence is the one of 12.119 or the one above. The page keeps with it the last move that the row knew at the click. The sentence goes away as
+soon as the page knows another state of the last move: a move that runs, or another end. It does not matter which of the two came first.
+
+- It goes away for good: the page drops it from the store of 12.116. A later page that cannot read the last move does not show it again.
+- An end that the row knew at the click stands beside the sentence, for example the failure of a `Continue`.
+- When the row knew no state at the click, the page compares with the first state that it reads after it.
+- A move that this window sends takes the sentence away, too. So a read of an older page that ends later says nothing beside the move.
+
+#### Tests
+
+`DesktopHalf.test_stub_sdk_run` in `tests/test_projects_plugin.py` runs `tests/fixtures/projects/desktop/driver.mjs`. Its block "contract 12.124" has these
+cases. `check_page_state` compares their names with this table. Each case of point 1 before a write checks that no `POST` goes out, and that the row has
+the whole sentence.
+
+| Case | Point |
+|---|---|
+| `` the window shows another host or profile and then the first one again, during the read of `Confirm` of a move `` | 1 |
+| `` the page is closed and opened again during the read of `Confirm` of a move `` | 1 |
+| `` the window shows another host or profile and then the first one again, during the read of `Continue` of a move `` | 1 |
+| `` the page is closed and opened again during the read of `Continue` of a move `` | 1 |
+| `` the window shows another host or profile and then the first one again, during the read of `Confirm` of `It runs on <M>` `` | 1 |
+| `` the page is closed and opened again during the read of `Confirm` of `It runs on <M>` `` | 1 |
+| `` the page is closed after `Confirm` of a move sent its request `` | 1 |
+| `` the page is closed after `Continue` of a move sent its request `` | 1 |
+| `` the page is closed after a move sent its request, and the move does not start `` | 1 |
+| `` the page is closed after `Confirm` of `It runs on <M>` sent its request `` | 1 |
+| `` the read of a closed page ends after the next page sent the move `` | 1, 3 |
+| `` a second click on `Add project` after the client was created `` | 2 |
+| `` a second click in the form of a channel after the channel was created `` | 2 |
+| `` a second click in the form of a channel after the server found an older channel `` | 2 |
+| `` a client `aborted` or a channel `build-aborted` in the sentence of a refused form `` | 2 |
+| `` another project gets the slug before the second request of a new channel `` | 2 |
+| `` the host changes before the second request of a form goes out again over HTTP `` | 2 |
+| `` a newer report of a move takes the kept sentence away `` | 3 |
+| `` the kept sentence does not come back when a later page cannot read the last move `` | 3 |
+
+**Changed cases.**
+
+| Section | Case | Now |
+|---|---|---|
+| 12.119 | the three cases `` the page is closed during the read of … `` | The same host gets no write either, and the next page has the new sentence. |
+| 12.119 | `` the page and the settings are closed, and the host changes between the two requests of a new channel `` | The new sentence. |
+| 12.119 | `` the host changes between the two requests of `Add project` with a new client `` | The new sentence, and the new client is the choice. |
+| 12.116 | `` the window shows another host between two requests of one form `` | The new sentence in the form of a channel. |
+| 12.99 | another project gets the slug between the two requests of a new channel | The card shows the id of the new channel, and says that it was created. |
+| 12.96 | `` one request after a double click, and no promise before it is sent `` | The page stays open during the read. |
+
+Not run live at the time of writing: a change of the host, or a closed page, in the real app during one of these requests.
+
+The plugin version is `0.13.0` in `plugin.yaml` and `dashboard/manifest.json`.
 
 ### 12.125 The loop needs kanban.auto_decompose switched off
 
