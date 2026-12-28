@@ -61,7 +61,14 @@ refused command.
 No script checks these steps for you. Do them in this order.
 
 1. **Look for a card first.** The newest comment `worker launched: <card id>` on the issue names its
-   card. Read that card with `kanban_show`. When it is `ready` or `running`, create nothing.
+   card. Read that card with `kanban_show`.
+   **When the newest card of the issue is `archived` and has the comment `continued on a new card: cards.py
+   <command>`, and the issue has no newer comment `worker launched: <card id>` or
+   `fix worker launched: <card id>`, make no card.** Give the operator that command with the id of the archived
+   card, in a comment on the issue and in the result, and stop the work on this issue. For a fix worker, only the
+   cards of its branch and their comments count. The command can have made its new card already, and you cannot
+   see it.
+   When that card is `ready` or `running`, create nothing.
    When it is `review`, `blocked` or `triage`, do not launch: go on with "Send a worker back".
    **Launch no plain card when the newest comment of a round has no card.** Its brief does not have the
    findings. So for each other card, first do the look "whether the newest round has its card" of
@@ -156,7 +163,13 @@ When an answer changes a failed criterion, start no card. Run the check again on
 No tool of a card starts an old card again. So each further run of an issue is a new card in the same
 worktree. This holds for a rework, a checkpoint, an escalation, a tier step and an answer.
 
-1. **Read the old card with `kanban_show`.** When it is `archived`, a command of `cards.py` can have stopped after
+1. **Read the old card with `kanban_show`.**
+   **When the newest card of the issue is `archived` and has the comment `continued on a new card: cards.py
+   <command>`, and the issue has no newer comment `worker launched: <card id>` or
+   `fix worker launched: <card id>`, make no card.** Give the operator that command with the id of the archived
+   card, in a comment on the issue and in the result, and stop the work on this issue. For a fix worker, only the
+   cards of its branch and their comments count.
+   When the old card is `archived`, a command of `cards.py` can have stopped after
    the archive. So first look whether the newest round has its card (point 2). That look has the step for this case.
    Go on only when it is `review`, `blocked` or `triage`. Two cards must never work in one tree.
    Hermes puts a card that blocks twice for the same reason into `triage`. Go on from it with a new card, as from
@@ -215,7 +228,8 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
      comment of the round, or in the comment before it.
 
    When `<max>` rounds are used, make no card: set `status:needs-feedback` and ask the operator.
-   This holds for a repair round, a tier step and an escalation. The one exception is a further
+   **Set a status label for a member only.** A fix worker keeps the label of its tracking issue.
+   This limit holds for a repair round, a tier step and an escalation. The one exception is a further
    round that the operator allowed. Quote that permission on the issue first. Then make the card
    with the row "Round that the operator allowed". Post no comment `repair round` for it.
 3. **Write the new brief.** Take the brief of the old card, with the same `base` and `crossCheck`.
@@ -223,16 +237,43 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    the line `crossCheck:`. Add the pull request as `#<pr>`, and the findings, the answer or what remains.
 
    **The body of each new card has the lines `previousCard: <old card id>` and `branch: <its branch>`.** Each
-   stands on a line of its own, above the line `findings:` or `escalation:`. When the brief has the field
+   stands on a line of its own, above the text of a person. When the brief has the field
    `branch:` already, that field is the line. By the first line, `cards.py rework` in a later session finds this
    card, and starts no second worker beside it. By the second line, `cards.py` knows the branch, because
    `kanban_create` gives the card none.
 
-   For a repair round, the brief has the line `repairRound: <k> of <max>` and the line `findings:`, with
-   the findings below it. The worker knows a repair round by these two lines.
+   **Put these lines into a new block at the end of the brief, and start the block with the sentence
+   `This is not a first run. Continue the branch and its pull request.`** This holds for a repair round, a
+   checkpoint, an answer, a tier step, an escalation and each other run of the table. The old brief can end with
+   the text of a person, and `cards.py` reads no line of such a text. Only this sentence ends the text. Directly
+   below the sentence stands the line `repairRound: ` or `previousCard: `, without an empty line between them.
+   Without an open pull request, the sentence is `This is not a first run. Continue the branch.`, and the line
+   `pullRequest: ` is not there.
 
-   For an escalation, put the findings into the field `escalation:`. Add this sentence:
-   `This is not a first run. Continue the branch and its pull request.`
+   This is a whole block, for a repair round:
+
+       This is not a first run. Continue the branch and its pull request.
+       repairRound: <k> of <max>
+       previousCard: <old card id>
+       branch: <its branch>
+       pullRequest: #<pr>
+       findings:
+         Criterion 2 is unmet: the list shows no text when it is empty.
+         The test of the list does not look at an empty one.
+
+   **Put two spaces before each line of the text of a person.** Then no line of it looks like a line of the
+   brief. The line above the text names the run:
+
+   | Run | Line above the text |
+   |---|---|
+   | Repair round | `findings:` |
+   | Tier step | `tier step: <reason>` |
+   | Escalation | `escalation: <reason>` |
+   | Each other run | `answer:` |
+
+   For a repair round, the brief has the line `repairRound: <k> of <max>` and the line `findings:`, with
+   the findings below it. The worker knows a repair round by these two lines. In the block of each other run,
+   leave out the line `repairRound: `.
 4. **Keep the worktree and the branch.** Remove nothing, and do not reset the branch. When the tree is
    gone, make it again with `--base <remote>/issue/<n>-<slug>`.
 5. **Create the card as for a launch, with a new key:** `if-issue:<n>:<k>`. `<k>` is 1 more than the
@@ -241,8 +282,9 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    blocker that is gone, also set the status label that the worker had. When the old card is in
    `review`, that is `status:in-review`. For a rework after a new acceptance, and for a round that the
    operator allowed, set `status:in-review`. An answer that keeps a failed criterion starts a repair
-   round: use the row of that round, and set `status:in-review`. Then add a comment to the old card
-   with `kanban_comment`:
+   round: use the row of that round, and set `status:in-review`.
+   **Set a status label for a member only.** A fix worker keeps the label of its tracking issue.
+   Then add a comment to the old card with `kanban_comment`:
    `replaced by <new card id>; do not run this card again`.
 
 For a fix worker, the key is `if-fix:<n>:<slug>:<k>`, and the comment is
