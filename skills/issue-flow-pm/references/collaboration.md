@@ -257,8 +257,9 @@ step 3). What changed is then the answer.
    `status:in-review` after it, and not `status:ready`.
    - **The card waits because of a failed criterion, and the answer keeps the criterion:** send the
      failed criterion and the answer to that card with `cards.py rework`. It counts the repair round.
-     When no round is left, only a permission of the operator starts one more, with
-     `cards.py checkpoint` (SKILL.md C1 step 1c).
+     When no round is left, only the operator can allow one more (SKILL.md C1 step 1c).
+     With that permission, use `cards.py checkpoint` from `review` or `cards.py answer` with
+     `--status status:in-review` from `blocked`.
    - **The card waits because of a failed criterion, and the answer changes the criterion:** start no
      worker yet. The check runs again on the same commit (SKILL.md C1 step 1c, *What a failed check
      leads to*).

@@ -14220,7 +14220,7 @@ stands above it. `<what>` is one of these:
 
 | Case | Next step |
 |---|---|
-| A card in `review` or `blocked`, a failed criterion, the answer keeps the criterion | `cards.py rework`; without a round left, only the operator allows one more |
+| A card in `review` or `blocked`, a failed criterion, the answer keeps the criterion | With a round left, use `cards.py rework`. Otherwise, ask the operator. If the operator allows one more round, use `cards.py checkpoint` from `review` or `cards.py answer` with `--status status:in-review` from `blocked`. |
 | The same, and the answer changes the criterion | no worker; the check runs again on the same commit |
 | A card in `review`, each other answer, or a blocker that is gone | `cards.py checkpoint`, then `status:in-review` |
 | A card in `blocked`, each other answer, or a blocker that is gone | `cards.py answer`, with the label that the worker had |
@@ -14356,8 +14356,8 @@ the line `findings:`, with the findings below it. The worker knows the round by 
   - `OtherProviderRoundTest`: the whole new brief with the newest `crossCheck: `, with and without the line in the old brief.
     Before the last comment of round 3, `launch` with the same brief exits 2 without a write. `rework` finishes the round.
 - `tests/test_skill_texts.py` `SixFaultsTest`: whole sentences for the points 2, 3, 4 and 6, and no text with the old next step.
-  Point 2 has a test for an answer, one for a blocker that is gone, and one for triage. Point 3 has a test for each kind of
-  review.
+  Point 2 checks both commands for an extra round that the operator allows. It also covers a blocker that is gone and triage.
+  Point 3 has a test for each kind of review.
 
 `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a round 3 with a later cross-check,
 and a refused launch on a real board.
