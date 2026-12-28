@@ -611,7 +611,8 @@ accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreat
   editable; Discord, one of "none", "existing channel" (a choice from `GET /discord/channels`,
   channels bound to another project shown as taken), "new channel" (name default = slug,
   under the client's category). A failing Discord or GitHub lookup shows its error beside
-  that part and leaves the rest of the form usable.
+  that part and leaves the rest of the form usable. Section 12.119: the fields are a draft, so
+  they stay when the operator leaves the page.
 - For a project on another machine, see section 12.24.
 - **After a project is added**, and on each local project row: a "Next step" text that depends on
   `state`: no `.issue-flow.json` and no spec: planning. It shows the prompt to give the PM
@@ -1951,7 +1952,8 @@ agent.
 - When the first `call` RPC fails with JSON-RPC error `-32601` (an older backend, or the
   plugin is switched off), nothing ran: the request goes to `ctx.rest`, and so does every
   later request of that page load. Any other RPC failure is the error of the request. A
-  write is never sent a second time.
+  write is never sent a second time. When the window shows another host or profile since the
+  RPC, a write does not go to `ctx.rest` either (12.119).
 - A host without `host.request` uses `ctx.rest` only.
 
 #### 12.15.3 Limits
@@ -12479,6 +12481,8 @@ review found one more order that it did not handle. These rules hold for all of 
 
 1. **Read before each move.** `Confirm` and `Continue` read the state of the last move first, each time. Before, the page read it only when it
    knew none. So it could show the failure of another window as its own, and `Continue` then sent the target of the other window.
+   - When the window shows another host or profile after the read, the page sends nothing and says so after the return (12.119). This wins over the
+     next points.
    - When the read fails, the page sends no move. It says `The state of the last move is not known, so nothing was sent.` until the next
      `Refresh`, the next click on a control of the row, or a new end of a move.
    - When a move runs already, the page shows that move and sends nothing.
@@ -12560,7 +12564,8 @@ then the owner in the row can be old.
 7. **The answers on the owners.** Before, only a row of this machine used them. A row of `<M>` offered `Bring to this machine` also when `<M>` did
    not count as owner. Now both kinds of row use them. An answer of the other machine wins over a sentence of the page.
 8. **Two people who each name the other machine.** Before, the project was then without an owner. Now `Confirm` of `It runs on <M>` asks
-   `GET /machines/{machine}/projects` of that machine first. The answer counts only for the same `key` (12.106). In these three cases the page sends no POST:
+   `GET /machines/{machine}/projects` of that machine first. The answer counts only for the same `key` (12.106). In these four cases the page sends no POST:
+   - The window shows another host or profile after the read. The sentence of 12.119 shows after the return.
    - The row has another `key` than at the click on `It runs on <M>`: `This is another project now, so nothing changed here.`
    - It does not count as owner: `<M> does not count as owner now, so nothing changed here.`
    - It does not answer: `<M> did not answer, so nothing changed here.`
@@ -13987,7 +13992,7 @@ The operator decides on the project and on the report that the page shows. Both 
 `Move to another machine`, `Bring to this machine` or `Continue`. When the row has another `key` later, these clicks send no POST. The question or
 the preview closes, and the row says `This is another project now, so nothing changed here.`:
 
-- `Confirm` of `It runs on <M>`. The page looks at the `key` after the newest answer of `<M>`. This sentence wins over the other two of 12.96, point 8.
+- `Confirm` of `It runs on <M>`. The page looks at the `key` after the newest answer of `<M>`. This sentence wins over the last two of 12.96, point 8.
 - `Show what will happen` and `Check again`. A preview is a POST, too.
 - `Confirm` of a move. The page looks at the `key` after the read of the state (12.96, rule 1).
 - `Continue`, after the same read. The report of a refusal can stay in the row when the slug goes to another project. For it, the page takes the
@@ -15283,6 +15288,7 @@ The store of 12.99 for the drafts is now beside the sources, in `api.sources`. I
 
 - the drafts, with their text, the state of their request and their last error
 - what a row says after a request, for example `Answer sent to <owner>.`
+- why a row sent no move and named no owner after a change of the host (12.119)
 - the open project
 
 These forms are drafts, too, and follow the rule of 12.99 for each open form:
@@ -15290,6 +15296,7 @@ These forms are drafts, too, and follow the rule of 12.99 for each open form:
 | Form | Belongs to | What empties it, beside a request that ended well |
 |---|---|---|
 | `Plan an idea with the team` | the host and profile | `Cancel` |
+| `Add project` (12.119) | the host and profile | `Cancel` |
 | the answers and the note for the team | the idea | the remove of the idea |
 | the comment on the plan of an idea | the idea | `Close` of the plan, the remove of the idea |
 | `Change the spec` of an idea | the idea | the remove of the idea |
@@ -15304,7 +15311,8 @@ These forms are drafts, too, and follow the rule of 12.99 for each open form:
   into the list and nothing opens. This holds also when the page was closed before the answer came and is opened again after it.
 - On another host or profile the page shows none of these texts. On the way back they are there again.
 - A form with two requests sends the second one only to the host and profile of the first one. Else nothing is sent, and the form says after the return:
-  `The window is connected to another host or profile now, so nothing changed here.`
+  `The window is connected to another host or profile now, so nothing changed here.` Section 12.119 extends this rule to the moves and to the owner, and
+  to a page that is closed.
 
 #### The same idea
 
@@ -15355,7 +15363,7 @@ hidden, too. So the page was empty. Now one function changes both, and they neve
 - When another tab is selected, no project is open.
 - An add or a move can end when another host, another profile or another page of the app shows. Then it changes neither the tab nor the open project.
 
-**An add that ends.** The new project opens only when no other project is open. Else the list has its row and the notice
+**An add that ends.** The new project opens only when the page still shows the form (12.119) and no other project is open. Else the list has its row and the notice
 `Project <slug> was added.`, and the project, its texts and the focus stay.
 
 #### The reads of the ideas
@@ -15429,7 +15437,7 @@ after a write that failed. The driver answers that read, and the texts and the c
 | `Start the team` | `POST /ideas/{slug}/start` |
 | `Add the challenger` | `POST /ideas/{slug}/members` |
 
-The plugin version is `0.11.0` in `plugin.yaml` and `dashboard/manifest.json`.
+The plugin version is `0.11.0` in `plugin.yaml` and `dashboard/manifest.json` (12.119 raises it to `0.12.0`).
 
 ### 12.117 The import of repo-mirror looks for the hold on dev
 
@@ -15463,4 +15471,100 @@ Reserved for issue #266. Not built yet.
 
 ### 12.119 A write of the page never goes to another host, and Add project keeps its text
 
-Reserved for issue #267. Not built yet.
+Issue #267. The review of #263 found points 1 and 3. A check of #256 found point 2. This section describes the desktop half, which the Webapp shows too.
+It extends 12.116 and overrides sentences of 11.6, 12.15, 12.96 and 12.116. Each of them names this section. The reader is the operator on the
+Projects page. No text of this section holds a token.
+
+**Cause.**
+
+1. `Confirm` and `Continue` of a move, and `Confirm` of `It runs on <M>`, read first and then send. Only the forms of 12.116 compared the host between
+   the two. When the window showed another host or profile meanwhile, the write went there.
+2. The check of 12.116 compared the store of the page. Only a drawn page, or drawn settings, tell the store which host the window shows. When both were
+   closed, the store did not see the new host. So the second request of `Save client` went there.
+3. `Add project` kept its text in the form itself. The text, the state of the request and its error went away with the page.
+
+#### One check before a write
+
+A control with two or more requests sends the next one only to the host and profile of the first one. Otherwise nothing is sent.
+One function decides this, `refusal` of `api.sources`:
+
+- It asks the app at that moment, with `connectionId`, `gatewayProfile` and `gateway` of `host.state`. The SDK reference gives `get()` for a read outside
+  of a drawing. So the check also works while the page and the settings are closed.
+- When the connection is not open and the app names no host, the last known host counts. That is a pause, as in 12.99.
+- When the app names another host already and its connection is not open yet, nothing is sent.
+- When the host is the same, a closed page does not stop the write.
+
+After the return to the first host and profile, this sentence shows:
+`The window is connected to another host or profile now, so nothing changed here.`
+
+- A form shows it as its error, with its text.
+- A row shows it in the place of the other sentences of 12.96, rule 1. It wins over each of them. The move has not started: the row says no
+  `Move in progress.`, and the preview or the question is closed. The report of a `Continue` stands as before, with `Continue`.
+- The store of 12.116 keeps the sentence of a row for its host and profile, so a new page shows it, too. It belongs to one project: the slug and the `key`
+  are compared as for the open project (12.116).
+- It goes away with the next click on a control of the row, with `Refresh`, and with the end of a move that the page saw run.
+
+**Each control of `plugin.js` that sends more than one request, with a write after the first one:**
+
+| Control | Requests | Place of the check |
+|---|---|---|
+| `Confirm` of a move | `GET /projects/{slug}/transfer`, `POST /projects/{slug}/transfer` | `run` of `useMoves`, after the read |
+| `Continue` of a move | `GET /projects/{slug}/transfer`, `POST /projects/{slug}/transfer` | `run` of `useMoves`, after the read |
+| `Confirm` of `It runs on <M>` | `GET /machines/{machine}/projects` once or more, `POST /projects/{slug}/owner` | `nameOwner` of `useMoves`, after each read |
+| `Save client` | `GET /clients/full`, `PATCH /clients/{slug}` | `save` of `ClientRow`, after the read |
+| `Create channel "<slug>"` | `POST /discord/channels`, `PATCH /projects/{slug}` | `createNew` of `ChannelEditor`, after the first request |
+| `Add project` with `New client…` | `POST /clients`, `POST /projects` | `submit` of `AddForm`, after the first request |
+| each write to a backend without the RPC methods (12.15) | the RPC, then the same request over HTTP | `viaRpc`, before the HTTP request |
+
+The forms ask through `refusal` of `useDrafts`, which also compares the project or the idea. The moves, the owner and `viaRpc` ask `api.sources` directly.
+
+Each other control sends one write at most, and no write after another request:
+
+- After a write, the page reads its sources again. These requests only read, so they have no check.
+- `Refresh`, `Retry`, `Reload`, and the controls that open a form, a card or a plan only read.
+- The preview of a move or of a hand-off and its `Confirm` are two controls. Another host or profile gets a new page without the preview.
+- `Open a new chat with this text`, `Ask for a revision` and the other controls for a conversation call the app and no route of this plugin.
+
+#### `Add project` is a draft
+
+The form is one more row in the table of 12.116. It belongs to the host and profile.
+
+- The text is there when the form opens again after a visit elsewhere. The form itself is closed then, as `Plan an idea with the team`.
+- `Hide the form` keeps the text. `Cancel` empties it.
+- While the request runs, the form says
+  `Sending… Creating the repository, cloning and creating the board can take a minute.` It says so also when it opens again, and it sends nothing a
+  second time. Before, the text began with `Working.`
+- After a failure the form has the text and the error.
+- After a success the form is empty. A page that is open says `Project <slug> was added.` and reads the list. The new project opens only when this page
+  still shows the form and no other project is open. A page that opens later reads the list and says nothing.
+
+#### Tests
+
+`DesktopHalf.test_stub_sdk_run` in `tests/test_projects_plugin.py` runs `tests/fixtures/projects/desktop/driver.mjs`. Its block "contract 12.119" has these
+cases. `check_page_state` compares their names with this table. Each case on a host checks that no write goes out and that the whole sentence shows after
+the return.
+
+| Case | Point |
+|---|---|
+| `` the window shows another host or profile during the read of `Confirm` of a move `` | 1 |
+| `` the page is closed during the read of `Confirm` of a move, and the host changes or not `` | 1, 2 |
+| `` the window shows another host or profile during the read of `Continue` of a move `` | 1 |
+| `` the page is closed during the read of `Continue` of a move, and the host changes or not `` | 1, 2 |
+| `` the window shows another host or profile during the read of `Confirm` of `It runs on <M>` `` | 1 |
+| `` the page is closed during the read of `Confirm` of `It runs on <M>`, and the host changes or not `` | 1, 2 |
+| `` the sentence of a move that was not sent goes away with `Refresh`, and belongs to one project `` | 1 |
+| `` the page and the settings are closed, and the host changes between the two requests of `Save client` `` | 2 |
+| `` the page and the settings are closed, and the host changes between the two requests of a new channel `` | 2 |
+| `` the connection is lost between the two requests of `Save client` `` | 2 |
+| `` the host changes before the page sends a request a second time over HTTP `` | 1 |
+| `` the text of `Add project` after the page was closed and opened again `` | 3 |
+| `` an add that is on its way when the page is closed `` | 3 |
+| `` the form of `Add project` is hidden while its request runs `` | 3 |
+| `` an add that fails after the page was closed `` | 3 |
+| `` the host changes between the two requests of `Add project` with a new client `` | 1, 3 |
+
+**Changed case.** `addRepo` now looks for the new text of a running add.
+
+Not run live at the time of writing: a change of the host in the real app during one of these requests.
+
+The plugin version is `0.12.0` in `plugin.yaml` and `dashboard/manifest.json`.
