@@ -12610,7 +12610,9 @@ that is closed leaves nothing. The usual control is `Move to another machine` fo
 
 | | Last move | The machines | The row says and offers |
 |---|---|---|---|
-| 22 | any | any | only `This machine cannot reach <machine>, so the move must start there.` |
+| 22 | any | any | `This machine cannot reach <machine>, so the move must start there.` Keep the move text (12.112). |
+
+Section 12.112 adds the owner warning to each applicable report above, also before `Close`.
 
 - While the answer of a machine is not there yet, the row is as for a silent machine.
 - While the state of the last move is not there yet, or its first read failed, each machine is silent for the row. The page does not know then
@@ -13690,6 +13692,13 @@ Only blocked `WILL:` cards count towards `1 question` or `<n> questions`. Omit z
 
 **Last line.** `moveView` gives the move text and then the owner text. Join them with one space in bold.
 For example: `Move failed. Two owners.` Omit an empty line.
+An open report could hide the owner warning. An unsaved machine could hide the report.
+The row now gives both states. The project page keeps the full sentences for both.
+For example: `Move complete. Restart needed. No confirmed owner.` or `Move status unknown. Machine unreachable.`
+Keep the controls of the report. Do not offer a new move or owner change in its place.
+Row 18a keeps its controls. For an unsaved machine, omit `Continue`.
+The driver checks the row, sentences and controls with an owner problem for each case:
+a clean success, a restart, a lost report, a failed move here and an unsaved machine.
 
 | Move | Text |
 |---|---|

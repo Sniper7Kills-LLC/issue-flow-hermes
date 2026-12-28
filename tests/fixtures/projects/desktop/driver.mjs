@@ -3179,6 +3179,22 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await open(world)
     await shortLine(expected)
   }
+  const finished = ['widgets runs on lab now.', `Finished at ${doneOut.at}.`]
+  for (const [world, line, messages, offers] of [
+    [worldOf('lab', { ...doneOut, result: { ...doneOut.result, gateway: {}, warnings: [] } }, { lab: false }),
+      'No confirmed owner.', [...finished, ...NOBODY], [CLOSE]],
+    [worldOf('lab', { ...doneOut, result: { ...doneOut.result, warnings: [] } }, { lab: false }),
+      'Move complete. Restart needed. No confirmed owner.', [...finished, GATE(HERE), GATE('lab'), ...NOBODY], [CLOSE]],
+    [worldOf('lab', file(out_, 'release', 'stopped'), { lab: false, box: true }),
+      'Move stopped. Report lost. Owner mismatch.', [GONE, GATE(HERE), GATE('lab'), OTHER('lab', 'box')], [CLOSE]],
+    [worldOf('lab', file(in_, 'push', 'failed'), { lab: true, box: true }),
+      'Move failed. Two owners.', [at('push', 'failed'), BACK, PUSH('lab'), T2('box')], [CONTINUE, CLOSE]],
+    [worldOf('desk', offline()), 'Move status unknown. Machine unreachable.', [UNKNOWN, FAR], []]
+  ]) {
+    await open(world)
+    await shortLine(line)
+    is(messages, offers, line)
+  }
   await open(complete({}))
   await click(CLOSE); await shortLine('')
   await open(worldOf('local', file(out_, 'release', 'failed'), { lab: true }))
@@ -3191,11 +3207,12 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   await plain('2', worldOf('local', doneIn, { lab: true }), [T2('lab')], [MOVE, ...both], closedAt(doneIn))
   for (const way of [out_, in_]) for (const owned of [true, false, null, HOLD]) {
     const lost = worldOf('local', file(way, 'push', 'running'), { lab: owned })
-    const h = await plain('3', lost, [at('push', 'running'), MINUTES], [])
+    const warnings = owned === true ? [T2('lab')] : []
+    const h = await plain('3', lost, [at('push', 'running'), MINUTES, ...warnings], [])
     assert.ok(!hasButton('Edit channel') && !hasButton('Remove'))
     lost.move = offline(); await poll(h, lost); rows.push('4')
-    is([at('push', 'running'), MINUTES, LOST], [], '4')
-    await shortLine('Move may still be running.')
+    is([at('push', 'running'), MINUTES, LOST, ...warnings], [], '4')
+    await shortLine(owned === true ? 'Move may still be running. Two owners.' : 'Move may still be running.')
     lost.move = refusal('Status refused.'); await poll(h, lost)
     assert.ok(lines().includes('Status refused.'))
     assert.equal(findAll('summary', n => textOf(n) === 'Message').length, 0)
@@ -3229,7 +3246,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await click(CLOSE); is([TR], [SHOW, MOVE], '6a closed')
   }
   for (const [row, way, move, name, from] of [['11', in_, doneIn, HERE, 'lab'], ['20', out_, doneOut, 'lab', HERE]]) for (const owned of [true, false, null, HOLD]) {
-    await plain(row, worldOf(way.to, move, { lab: owned }), [`widgets runs on ${name} now.`, `Finished at ${move.at}.`, GATE(from), GATE(name)], [CLOSE])
+    const warnings = way === in_ && owned === true ? [T2('lab')] : way === out_ && owned === false ? NOBODY : []
+    await plain(row, worldOf(way.to, move, { lab: owned }), [`widgets runs on ${name} now.`, `Finished at ${move.at}.`, GATE(from), GATE(name), ...warnings], [CLOSE])
     assert.ok(lines().includes('One warning.'))
   }
   await plain('12', worldOf('local', doneOut, { lab: false }), [], [MOVE])
@@ -3248,9 +3266,10 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     for (const move of odd) await plain('21', worldOf('lab', move, owns), says, offers)
     // An owner and a silent machine have row 18. For a machine that denies it, the report says nothing about the owner (12.109).
     const denied = owns.lab === false
+    const warnings = says.filter(text => text !== FIRST)
     for (const state of states) for (const [step, text] of [['inspect', INSPECT], ['push', PUSH('lab')], ['take', TAKE('lab', HERE)]]) {
       const move = file(in_, step, state)
-      if (!denied) { await report('18', worldOf('lab', move, owns), [text], [says, offers]); continue }
+      if (!denied) { await report('18', worldOf('lab', move, owns), [text, ...warnings], [says, offers]); continue }
       const h = await plain('18a', worldOf('lab', move, owns), [at(step, state), ...says], [CLOSE, ...offers])
       const whole = [...Object.keys(STEP).map((name, i, all) => at(name, i < all.indexOf(step) ? 'done' : name === step ? state : 'waiting')),
         'Message', 'The whole reason.', CLOSE].join(' ')
@@ -3260,18 +3279,20 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       await click(SHOW); is([at(step, state), ...says], [CLOSE, ...offers], '18a shown again'); assert.deepEqual(panel(), [whole])
       assert.deepEqual(posts(h), [])
     }
-    const h = await plain('19', worldOf('lab', file(out_, 'release', 'stopped'), owns), [GONE, GATE(HERE), GATE('lab')], [CLOSE])
+    const h = await plain('19', worldOf('lab', file(out_, 'release', 'stopped'), owns), [GONE, GATE(HERE), GATE('lab'), ...warnings], [CLOSE])
     await click(CLOSE); is(says, offers, '19 closed')
     await refresh(h, worldOf('lab', odd[2], owns)); is(says, offers)
   }
   for (const way of [out_, in_]) for (const owned of [true, false, HOLD]) {
     const world = worldOf('lab', file(way, 'take', 'running'), { lab: owned })
-    const h = await plain('17', world, [at('take', 'running'), MINUTES], [])
+    const warnings = owned === false ? NOBODY : []
+    const h = await plain('17', world, [at('take', 'running'), MINUTES, ...warnings], [])
     world.move = offline(); await poll(h, world)
-    is([at('take', 'running'), MINUTES, LOST], [], '17')
+    is([at('take', 'running'), MINUTES, LOST, ...warnings], [], '17')
   }
   for (const move of [none, doneOut, file(out_, 'push', 'running'), file({ from: 'desk', to: 'local' }, 'push', 'failed')]) {
-    await plain('22', worldOf('desk', move, { lab: true, box: false }), [FAR], [])
+    const messages = move.state === 'running' ? [at('push', 'running'), MINUTES] : move.state === 'failed' ? [at('push', 'failed')] : []
+    await plain('22', worldOf('desk', move, { lab: true, box: false }), [FAR, ...messages], move.state === 'failed' ? [CLOSE] : [])
   }
 
   // ---- the age of an answer: an answer that the page asked for before the end of the move does not count ----
@@ -3354,7 +3375,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     world.move = file(out_, 'take', 'running'); await poll(h, world)
     is([at('take', 'running'), MINUTES], [], 'the sentence goes away with the next answer')
     world.move = file(out_, 'release', 'done'); world.owner = 'lab'; await poll(h, world)
-    is(['widgets runs on lab now.', `Finished at ${world.move.at}.`, GATE(HERE), GATE('lab')], [CLOSE])
+    is(['widgets runs on lab now.', `Finished at ${world.move.at}.`, GATE(HERE), GATE('lab'), ...NOBODY], [CLOSE])
     assert.equal(h.polls.size, 0)
     assert.equal(posts(h).filter(p => p[1].dryRun === false).length, 1)
   }
@@ -3952,7 +3973,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const last = world.move
     world.move = offline(); await refresh(h, world); is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE], 'a known state stays')
     world.move = { ...last, step: 'release', state: 'done', at: time(), message: null, result: result('local', 'lab') }; world.owner = 'lab'
-    await refresh(h, world); is(['widgets runs on lab now.', `Finished at ${world.move.at}.`, GATE(HERE), GATE('lab')], [CLOSE])
+    await refresh(h, world); is(['widgets runs on lab now.', `Finished at ${world.move.at}.`, GATE(HERE), GATE('lab'), ...NOBODY], [CLOSE])
     world.move = none; world.owns.lab = true; await refresh(h, world); is([], [BRING], 'an old success goes away')
   }
   {

@@ -2290,16 +2290,11 @@ function moveView({ slug, owner, move, hidden, released, answers, machines, noti
   const local = owner === 'local'
   const saved = id => (machines || []).some(m => m.id === id)
   const say = (text, controls) => { view.says.push({ text, ...controls }) }
-  if (!local && machines && !saved(owner)) {
-    view.ownerState = 'unreachable'
-    say(`This machine cannot reach ${owner}, so the move must start there.`)
-    return view
-  }
+  const unreachable = !local && machines && !saved(owner)
   const { state, step, from, to } = move || {}
   if (state === 'running') {
     view.moveState = move.lost ? 'disconnected' : 'running'
     view.report = { kind: 'running' }
-    return view
   }
   if (state === 'done' && move.result && to === owner && !hidden) {
     const { gateway, warnings } = move.result
@@ -2307,7 +2302,6 @@ function moveView({ slug, owner, move, hidden, released, answers, machines, noti
     if (warnings?.length) view.moveState = restart ? 'restartWarnings' : 'warnings'
     else if (restart) view.moveState = 'restart'
     view.report = { kind: 'done' }
-    return view
   }
   if (state === 'unknown') {
     view.moveState = 'unknown'
@@ -2343,30 +2337,35 @@ function moveView({ slug, owner, move, hidden, released, answers, machines, noti
       return view
     }
     if (unconfirmedRelease) say(TWO_OWNERS)
-    twins(id => saved(id) ? { on: id, here: id } : {})
+    twins(id => (!view.report || ended) && saved(id) ? { on: id, here: id } : {})
     if (!view.report && machines && machines.length) view.usual = 'Move to another machine'
     return view
   }
 
   if (ended && to === 'local' && from === owner && step !== 'release') {
     // projects.py refuses Continue for a source that does not count as owner (row 18a, contract 12.109).
-    const denied = answers.get(owner) === false
+    const denied = unreachable || answers.get(owner) === false
     if (hidden) view.reopen = true
     else {
       view.moveState = state
       view.report = { kind: 'ended', denied, text: texts.get(step) }
-      if (!denied) return view
     }
   }
   // The process ended after it wrote the owner here and before it wrote its result.
   if (state === 'stopped' && step === 'release' && to === owner && !hidden) {
     view.moveState = 'lost'
     view.report = { kind: 'lost' }
+  }
+  if (unreachable) {
+    view.ownerState = 'unreachable'
+    say(`This machine cannot reach ${owner}, so the move must start there.`)
     return view
   }
+  // Only row 18a allows a change of owner beside an open report.
   if (answers.get(owner) === false) {
     view.ownerState = owners.length ? 'mismatch' : 'none'
-    owners.forEach(id => say(`${owner} does not count as owner now. ${id} does.`, saved(id) ? { on: id } : {}))
+    owners.forEach(id => say(`${owner} does not count as owner now. ${id} does.`,
+      (!view.report || view.report.denied) && saved(id) ? { on: id } : {}))
     if (!owners.length) {
       say(`${owner} does not count as owner now, and no machine that answered does. No PM works on this project.`)
       say(`To name this machine, run here: projects.py set --slug ${slug} --owner local`)
@@ -2376,9 +2375,9 @@ function moveView({ slug, owner, move, hidden, released, answers, machines, noti
   if (answers.get(owner) && owners.length) {
     view.ownerState = 'two'
     twins()
-    say('First use Bring to this machine. Then this page can name one owner.')
+    if (!view.report) say('First use Bring to this machine. Then this page can name one owner.')
   }
-  if (saved(owner)) view.usual = 'Bring to this machine'
+  if (!view.report && saved(owner)) view.usual = 'Bring to this machine'
   return view
 }
 
