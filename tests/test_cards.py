@@ -4939,8 +4939,9 @@ class SessionCardTest(RoundCase):
                 self.card(status="archived")
                 card = self.session_card(status=old, k=3)
                 self.set_task(card, branch_name=BRANCH)
+                expected = "blocked or triage" if argv[0] == "answer" else old
                 self.assert_refused([*argv, "--issue", "19", "--card", "t_review01"],
-                                    f"show: card t_review01 is archived; expected {old}", 2)
+                                    f"show: card t_review01 is archived; expected {expected}", 2)
                 self.assert_returned(argv, card, out, writes)
 
     def test_the_open_card_wins_over_the_limit_for_answer_and_checkpoint(self):
