@@ -2550,7 +2550,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   assert.deepEqual(reads(), [['GET', path, null]], 'Needs you reads the board on Ideas')
   await click('Projects')
   assert.deepEqual(reads(), [['GET', path, null]])
+  await openProject('widgets')
   assert.ok(pageText().includes('widgets') && hasButton('Edit channel'))
+  await click('Back to projects')
   assert.equal(textOf(byId('ifp-sources')), 'Board gadgets: loading…')
   const failed = { ok: false, error: 'offline', cards: [], counts: null, fetchedAt: '2026-12-25T12:00:00Z' }
   const html = '<img src=x onerror=...>'
@@ -2570,26 +2572,30 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   ] }
   await reply(h, path, status)
   // The board is there, and nothing has asked for the digest. Only opening it does (contract 12.99).
+  await openProject('gadgets')
   assert.deepEqual([digestDetails().props.open, textOf(digestDetails()), reads(digestPath)], [false, 'PM digest', []])
   await toggle(true); await toggle(true)
-  assert.deepEqual([textOf(digestDetails()), textOf(byId('ifp-sources')), reads(digestPath)], ['PM digest', 'PM digest gadgets: loading…', [['GET', digestPath, null]]])
+  assert.equal(textOf(digestDetails()), 'PM digest')
+  await click('Back to projects')
+  assert.deepEqual([textOf(byId('ifp-sources')), reads(digestPath)], ['PM digest gadgets: loading…', [['GET', digestPath, null]]])
+  await openProject('gadgets')
   assert.ok(pageText().includes('Build running'))
   await reply(h, digestPath, { slug: 'gadgets', digest })
   assert.equal(textOf(digestDetails()), 'PM digest ' + digest.updatedAt + ' Open issue ' + digest.text)
   assert.equal(findAll('a')[0].props.href, digest.url)
   assert.equal(findAll('img').length, 0)
   await toggle(false)
-  await openProject('gadgets')
   for (const line of ['blocked 1 review 1 running 1', 'Build running · 2 min', 'Check review · 1 h', 'Wait blocked · age unknown', 'Read at 2026-12-25 07:00']) {
     assert.ok(pageText().includes(line), line)
   }
-  await click('Back to projects')
   Date.now = now
 
   const cards = ['OPS', 'WILL', 'AIBOX'].map((parked, i) => ({ id: 't_123' + i, parked, status: 'blocked', title: parked + ': Choose ' + html }))
   let board = { ...status, cards: [...status.cards, ...cards], counts: { ...status.counts, blocked: 4 } }
   async function refresh() {
+    await click('Back to projects')
     await click('Refresh')
+    await openProject('gadgets')
     assert.ok(pending(h, path) && !pending(h, digestPath), 'no source waits for another one, and a closed digest is not read')
     await reply(h, path, board)
     await reply(h, '/projects?cards=true&open=true', { projects })
@@ -2656,6 +2662,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const { default: assert } = await import('node:assert/strict')
   await loaded([{ ...REGISTRY[1], owner: 'local' }])
   await click('Projects')
+  await openProject('gadgets')
   await click('Spec')
   assert.ok(pageText().includes('Spec of '))
   assert.ok(!pageText().includes('Add comments there.') && !pageText().includes('You read the copy on this machine.'))
@@ -2690,6 +2697,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const h = await loaded([w('widgets', 'acme', { owner })])
     await reply(h, '/machines', { machines: saved })
     if (saved.length && (owner === 'local' || saved.some(m => m.id === owner))) await reply(h, path, status)
+    await openProject('widgets')
     return h
   }
   const lines = () => findAll('div', n => n.kids.length === 1 && typeof n.kids[0] === 'string').map(textOf)
@@ -2782,7 +2790,10 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       'This can take minutes. You can close this page; the move goes on.'].forEach(line)
     assert.ok(!hasButton('Remove') && !hasButton('Edit channel') && !hasButton(move))
   }
-  await poll(h, running); steps()
+  await click('Back to projects')
+  await poll(h, running)
+  await openProject('widgets'); steps()
+  await click('Back to projects')
   await click('Clients'); assert.equal(h.polls.size, 0)
   const loadedMove = await row('local', machines, running)
   const lab = '/machines/lab/projects', box = '/machines/box/projects'
@@ -2868,6 +2879,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   await reply(dual, lab, { ...owned, projects: [{ slug: 'widgets', owned: false, key: 'key-widgets' }, { slug: 'other', owned: true }] })
   assert.ok(!lines().includes(both))
   // A return to the tab: the answer of lab is old, and the request to box still runs (12.99).
+  await click('Back to projects')
   await click('Clients'); later(); await click('Projects'); await reply(dual, '/machines', { machines })
   await reply(dual, '/projects?cards=true&open=true', { projects: [w('widgets', 'acme')] })
   assert.deepEqual(reads(), [...pair, pair[1]])
@@ -2876,10 +2888,13 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   await reply(dual, '/machines', { machines })
   assert.deepEqual(reads(), [...pair, pair[1], ...pair])
   await reply(dual, lab, owned); await reply(dual, box, owned)
+  await openProject('widgets')
   assert.ok(!lines().includes(both))
+  await click('Back to projects')
   await reply(dual, lab, owned)
   await reply(dual, box, { machine: 'box', ok: false, projects: [], error: 'Private diagnostic.' })
   line('box did not answer, so the page cannot say whether it has the same projects.')
+  await openProject('widgets')
   assert.ok(!pageText().includes('Private diagnostic.') && !hasButton('It runs on box'))
   line(both)
   assert.ok(hasButton('It runs here'))
@@ -2916,14 +2931,16 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   refused(busy)
   await reload(behind, 'local', owned)
   refused(busy); line(both)
-  await click('Clients'); later(); await click('Projects'); await reply(behind, path, old)
+  await click('Back to projects'); await click('Clients'); later(); await click('Projects'); await reply(behind, path, old)
+  await openProject('widgets')
   refused(busy)
   await click('Continue'); await reply(behind, path, old); await refuse(behind, unsaved)
   refused(unsaved)
   await answer(behind, path, old)
   refused(unsaved)
   await reload(behind, 'local', owned)
-  await click('Close'); await click('Clients'); later(); await click('Projects'); await reply(behind, path, old)
+  await click('Close'); await click('Back to projects'); await click('Clients'); later(); await click('Projects'); await reply(behind, path, old)
+  await openProject('widgets')
   assert.ok(!lines().includes(unsaved) && !hasButton('Continue'))
   await click('The move stopped. Show it'); refused(unsaved)
   await click('Continue'); await reply(behind, path, old); await refuse(behind, failed.message)
@@ -2935,7 +2952,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await click(move); await click(show); await reply(first, path, empty)
     await click(ask); await click('Confirm'); await reply(first, path, file); await refuse(first, unsaved); await reply(first, path, file)
     refused(unsaved)
-    await click('Clients'); later(); await click('Projects'); await reply(first, path, file)
+    await click('Back to projects'); await click('Clients'); later(); await click('Projects'); await reply(first, path, file)
+    await openProject('widgets')
     refused(unsaved)
   }
   const choice = written(failed)
@@ -2958,6 +2976,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     for (const [owner, other, from, to] of [['local', 'lab', 'this machine', 'lab'], ['lab', 'local', 'lab', 'this machine']]) {
       for (const warnings of [[], [warning]]) {
         const named = await loaded([w(slug, slug, { owner })])
+        await openProject(slug)
         await reply(named, '/machines', { machines })
         await reply(named, where, { slug, state: 'none' })
         const plan = { ...empty, slug, from: owner, to: other }
@@ -2976,6 +2995,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       }
     }
     const twin = await loaded([w(slug, slug, { owner: 'local' })])
+    await openProject(slug)
     await reply(twin, '/machines', { machines }); await reply(twin, where, { slug, state: 'none' })
     await reply(twin, lab, { ...owned, projects: [{ slug, owned: true, key: 'key-' + slug }] })
     await click('It runs on lab'); line(`Name lab as the owner of ${slug}? This machine then only shows it.`)

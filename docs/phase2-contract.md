@@ -13735,3 +13735,5 @@ These driver cases now open a project for its controls or text:
 - `remove`, `channel`, `channelFallback`, `usage`, `nextStep`, `nextStepNoChannel` and `freshRepo`.
 - `channelNames`, `channelNamesFail` and `buttonKinds`. The source errors and `Refresh` stay on the list.
 - The specification cases (control, view, comments, notices, failed read and large page) and the PM conversation cases.
+- `ownership`, the remote board, PM digest, parked cards and the read-only specification. The list shows the source while the digest loads.
+- The move cases of 12.92: preview, refusal, progress, stop, failure, continue, success, two owners, old reports and special names. The driver reads a running move on the list and checks its steps after it opens the project again.
