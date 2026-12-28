@@ -185,8 +185,8 @@ missing steps. On failure the stderr line names the step that failed.
 | `check --issue N --head-sha SHA --brief-file F [--tier standard\|strong \| --model M]` | 1. Refuse a brief over 8192 characters and refuse tier `light`; refuse an empty or unfilled brief, a brief without the head SHA or numbered criteria, and a tier without a model (12.27). Then refuse a card of this commit that has another brief (12.41). 2. When `.worktrees/check_<N>` exists, remove it with `git worktree remove -f -f`. 3. `worktree.py create --task check_<N> --detach SHA`. 4. Create the card: assignee `if-checker`, `--workspace dir:<path>`, `--skill issue-flow-checker`, `--idempotency-key if-check:<N>:<SHA>`, title `check #<N> @<first 7 of SHA>`. No forge write. | `{"card", "issue", "worktree", "headSha", "model"}`, and `warnings` when there is one (12.27) |
 | `check-verdict --issue N --card ID` | 1. `show --json`. Status not `done`: exit 2, no change. 2. Take `metadata` of the last run. 3. Remove `.worktrees/check_<N>` with `git worktree remove -f -f` when it exists. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "verdict": <metadata>, "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) or the `summary` is not the neutral one (12.53) |
 | `rework --issue N --card ID --findings-file F [--conflict] [--remote origin]` | The next repair round of the issue, or with `--conflict` a return that is no round. Card status must be `review` or `blocked`, else exit 2. For `triage`, the message names `answer` (12.122). Another open worker card of the issue: exit 2, no change (12.118). Refuse findings over 2048 characters. Section 12.110 has the steps, the models and the count. No label change, except when round 3 runs again for its missing comment (12.114). | `{"card", "issue", "requeued": true}`, and for a round the further keys of 12.110 |
-| `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. For `triage`, the message names `answer` (12.122). Another open worker card of the issue: exit 2, no change (12.121). 2. `k` = 1 + the number of issue comments that start with `checkpoint `. 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"` (12.27). No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
-| `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M] [--remote origin]` | It counts as one repair round, after the last round it exits 3, and it refuses a card on another provider (12.110). 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: exactly one such comment, which names this card, and the card did not run since then (12.110), or a comment of an older version whose step did not reach the card (12.118); then continue. 2. Card status must be `review`, `blocked` or `triage`, else exit 2. For `triage`, a new card takes the place of the steps 5 to 7 (12.122). Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. Another open worker card of the issue: exit 2, no change (12.120). 4. Issue comment `escalated: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
+| `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. For `triage`, the message names `answer` (12.122). Another open worker card of the issue: exit 2, no change (12.121). A step of `step-up` or `escalate` that stopped: exit 2, no change (12.123). 2. `k` = 1 + the number of issue comments that start with `checkpoint `. When one of them names this card with its present number of runs, `k` is its number, and step 3 is done (12.123). 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`, with the lines of 12.110. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"` (12.27). No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
+| `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M] [--remote origin]` | It counts as one repair round, after the last round it exits 3, and it refuses a card on another provider (12.110). 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: one such comment names this card, and the card did not run since then (12.110, 12.123), or the only one is a comment of an older version whose step did not reach the card (12.118); then continue. 2. Card status must be `review`, `blocked` or `triage`, else exit 2. For `triage`, a new card takes the place of the steps 5 to 7 (12.122). Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. Another open worker card of the issue: exit 2, no change (12.120). 4. Issue comment `escalated: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
 | `wait --card ID [--card ID ...] [--timeout S] [--interval S] [--seen TEXT]` | Read only. See 12.25 and 12.41. | `{"reason", "cards", "parked", "seen", "waited"}` |
 | `requeue --card ID` | Free a `ready` card that the guard `active_pr` holds. Status not `ready`: exit 2. See 12.41. | `{"card", "requeued": true}` |
 | `merge --issue N --card ID --pr P --check ID [--check2 ID] --title T [--remote origin]` | Merge one member with green checks on its head commit, then `finish` it, which removes the scratch directory of the card (12.43). See 12.26. | `{"card", "issue", "pr", "headSha", "mergeSha", "base", "criteria", ...}` and the keys of `finish` |
@@ -14517,7 +14517,8 @@ runs: <number of runs that the card had until then>
   `worker moved to the standard tier: `. Each is one round. Only the comments of people with write access count (12.103).
   When the access of an author could not be read, the command stops before it writes (12.113).
 - A card without a model shows as `the model of the profile`.
-- `escalate` and `step-up` write the same three lines below their first line.
+- `escalate` and `step-up` write the same three lines below their first line. Since 12.123, `checkpoint` writes them, too. A
+  session of a card writes them for a repair round, a tier step and an escalation.
 - The issue of a fix worker is the tracking issue, which has the rounds of other workers, too. So for a branch `fix/...`, only
   the comments with the line `branch: <its branch>` count.
 
@@ -14528,13 +14529,15 @@ no second comment and makes no second card. This holds for `rework`, `escalate` 
   runs. Then the card did not start, and the command goes on with that round. In each other case, the next round begins. Since
   12.122, the first line of each kind counts: `card: `, `branch: ` and `runs: `.
 - For `escalate`, that comment is the one escalation of the issue. The comment of another card is never open, also not with the
-  same reason. So an older tier step with the same reason counts.
+  same reason. So an older tier step with the same reason counts. Since 12.123, an open comment of this card counts also beside
+  the escalation of another card.
 - No comment on the card decides. Hermes writes the comment `UNBLOCK: <reason>` before it unblocks the card
   (`hermes_cli/kanban.py`, `_commented`). So the comment is there also after an `unblock` that failed.
 - A card that is `ready` or `running` has started. `rework` and `step-up` then exit 2. `escalate` exits 2 for `ready`, and 3 for
   `running`.
 - When another command starts the card after a failure, the round still counts. But the card then runs without the model of the
-  round. So the PM runs the same command again, and no other one.
+  round. So the PM runs the same command again, and no other one. Since 12.123, each other command refuses the card after a
+  `step-up` or an `escalate` that stopped. After a `rework` that stopped, no script checks it.
 - An `escalated:` or `worker moved to the standard tier:` comment of an older version has no `runs:` line. Then the model and
   the status of the card decide whether the same command goes on (12.118).
 - `rework` starts nothing beside another open worker card of the issue. It exits 2 (12.118). `escalate` and `step-up` do the
@@ -14569,7 +14572,8 @@ card in `triage`, too.
 7. Post `worker launched: <card id>`, or `fix worker launched: <card id>`. No label changes, except in a rerun for this missing
    comment (12.114). When only this step failed, the same
    command posts the comment and ends with exit 0, also when the new card ran already. When the comment is there and the new
-   card has ended its run, the command exits 3, because round 3 is over. When the command stopped after step 4 and made no
+   card has ended its run, the command exits 3, because round 3 is over. When the new card is `archived` or `done`, the command
+   exits 2 in both cases (12.123). When the command stopped after step 4 and made no
    card, SKILL.md Phase 0 step 12 has the step for a later session (12.115).
 
 **`rework --conflict`** is for a return only for a merge conflict. It posts no comment on the issue, does not count and changes
@@ -14649,7 +14653,7 @@ the skills gives one next step for each of these cases:
 
 | Case | Command or label |
 |---|---|
-| A criterion failed, and a round is left | `cards.py rework`, for a card in `review` and for a `blocked` card |
+| A criterion failed, and a round is left | `cards.py rework`, for a card in `review` and for a `blocked` card. For a card in `triage`: the comment of the round by hand, then `cards.py answer` (12.123) |
 | `blocked` for a technical reason, and a round is left | `cards.py step-up` from `light`, `cards.py escalate` from `standard`. On `strong`, on another provider or after the escalation: `status:blocked` |
 | A criterion failed or `blocked` for a technical reason, and no round is left | `status:needs-feedback`, and the question to the operator |
 | `blocked` for another reason | `status:blocked`. When the blocker is gone: `cards.py answer`, and not `status:ready` (12.113) |
@@ -14909,7 +14913,8 @@ tell. The output of the script does not change by this.
 
 - `forge.comments` with first words fails when a comment with these words has an author in `Reader.unread`. Another comment
   never makes it fail. An answer does not either: such a comment does not count, as before.
-- `rework`, `escalate`, `step-up`, `checkpoint` and `merge` with one check count before they write. So they fail before they
+- `rework`, `escalate`, `step-up`, `checkpoint` and `merge` with one check count before they write. Since 12.123, `answer` and
+  `rework --conflict` read these comments, too. So they fail before they
   write anything, with exit code 1. When the lookup works again, the same command goes on with the right number.
 - `forge.py comment --once`, and each trace of `cards.py`, fails and posts nothing when the same text is there from such an
   author. When a person with write access posted it, too, that is enough.
@@ -14933,7 +14938,7 @@ stands above it. `<what>` is one of these:
 
 | `<what>` | Command |
 |---|---|
-| `the repair rounds` | `rework`, `escalate`, `step-up`, `merge` with one check |
+| `the repair rounds` | `rework`, `escalate`, `step-up`, `merge` with one check. Since 12.123, `answer` and `checkpoint`, too |
 | `the escalations` | `escalate`, when only its second look fails |
 | `the checkpoints` | `checkpoint` |
 | `the comment "<first line>"` | A trace, for example `the comment "worker launched: t_x"`, and `forge.py comment --once` |
@@ -15180,7 +15185,7 @@ A session of a card sees with `kanban_show` whether the newest round has its car
 | None of these | The round has no card. The session makes it without a second comment |
 
 The session reads each newer card and not only the newest one, because a card for a checkpoint or an answer can come after the
-card of the round.
+card of the round. Section 12.123 extends this look to a tier step and an escalation.
 
 **The comment of a repair round from a session of a card** has the lines `card: `, `branch: ` and `runs: ` of 12.110. So when no
 card came after it, `cards.py rework` in a later session goes on with the round, and does not count one more.
@@ -15238,9 +15243,10 @@ The PM then runs the same `cards.py rework` with the id of the archived card:
 |---|---|
 | Exit 0 | The round has its one new card and the comment `worker launched: <card id>`. There is no second comment for the round |
 | Exit 2, with `cards.py: show: card <id> is archived; expected review or blocked` | The round did not stop there. Examples are round 1 or 2, whose card a person archived later, and a card that ran after the comment. The command changes nothing, and the PM goes on with the next steps of Phase 0 |
+| Exit 2, with `cards.py: rework: the card <id> of repair round <k> is <status>; launch the issue again or ask the operator` | The round has its new card, and that card is `archived` or `done` (12.123). The command changes nothing, and the PM goes on with the next steps of Phase 0 |
 
 The rule stands before the steps for a leftover tree, because these end with a plain launch. In a session of a card, the case
-`archived` of "Send a worker back" holds, as before (12.114).
+`archived` of "Send a worker back" holds, as before (12.114). Since 12.123, point 1 of that section leads to this case.
 
 **2. Line ends at the end of a brief.** `launch`, also with `--fix`, compares the two texts without the line ends (`\n` and `\r`)
 at their end. Each other difference is another brief, also one space or one more line with a text. The card keeps its body.
@@ -15551,6 +15557,9 @@ when all of this holds:
 - The card does not have the new model: `--model` or `modelStrong` for `escalate`, `modelStandard` for `step-up`.
 - The issue has no other open worker card. A session of a card writes such a comment, too, and then makes a new card (12.120).
 
+Since 12.123, a session of a card writes the line `runs: `, too. Then the number of runs decides, and the reason can have other
+words.
+
 A finished step has changed the model. So `escalate` exits 3 with `issue <n> was already escalated`, and `step-up` exits 2 with
 `card <id> runs on <model>, not modelLight`, as before. The limit of the rounds does not stop a step that goes on, because its
 comment counts already.
@@ -15793,7 +15802,7 @@ The exceptions of 12.118 hold for each of the five:
 
 **Which message wins.** For `answer` and `checkpoint`, the look comes after the checks of the text, the status and the assignee.
 It comes before the worker limit (12.49) and before the count of the checkpoints. The order of `rework` (12.118) and the one of
-`escalate` and `step-up` (12.120) stay.
+`escalate` and `step-up` (12.120) stay. After a step that stopped, the look comes first, before the check of the status (12.123).
 
 **What does not look:**
 
@@ -15919,9 +15928,11 @@ texts of a person. Such a text can quote a mark, and the quote never counts:
 **A command that stopped keeps the card.** The comment of step 5 names its command. When the old card is in `triage` or `archived`,
 that command has its end with the comment of step 9. Before that, `rework`, `checkpoint` and each other command of point 2 exit 2,
 write nothing and name it. Else the first command would later find the card of the second one, and its own text would be lost. When
-the card has two such comments, the first one counts.
+the card has two such comments, the first one counts. Section 12.123 holds the card also between the comment on the issue (step 4)
+and this one.
 
-**4. `rework` and `checkpoint`** still exit 2 for a card in `triage`, and the message names the way.
+**4. `rework` and `checkpoint`** still exit 2 for a card in `triage`, and the message names the way. For a failed criterion, 12.123 has
+the whole next step.
 
 **Messages.** Exit 2:
 
@@ -16007,7 +16018,128 @@ Reserved for issue #278. Not built yet.
 
 ### 12.123 A stopped step of a card session is found again, and a checkpoint counts once
 
-Reserved for issue #277. Not built yet.
+Issue #277. This section extends 5, 12.110, 12.113, 12.114, 12.115, 12.118, 12.121 and 12.122. It changes `cards.py`, SKILL.md of the PM,
+`headless-card.md`, `worktrees.md` and `collaboration.md`. No plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
+the owner. The new text has none of them.
+
+**Causes.** The audit of batch #259 named the first four, and a check of #276 named the other two:
+
+1. A session of a card wrote the lines `card: `, `branch: ` and `runs: ` only into the comment of a repair round. It stopped after
+   the comment of an escalation or a tier step, and before the new card. A later `escalate` with another reason then exited 3, and
+   the strong run never came. A later `step-up` posted a second comment, so one step counted as two rounds.
+2. In `headless-card.md`, "Send a worker back", point 1 stopped for an archived card. Point 2 has the step for a round 3 that stopped
+   after the archive. So no session came to it, and a plain launch could put a second worker into the worktree.
+3. `checkpoint` took its own comment on the card as the sign that this checkpoint was over. Three stops at `reopen-review` gave
+   three checkpoints, and the card never ran. The limit of three checkpoints in SKILL.md then parked the issue.
+4. The new card of a round 3 was `archived` or `done`, and its comment `worker launched: ` was missing. `rework` then wrote that
+   comment and printed `"requeued": true`, but no card was in the queue.
+5. `step-up` and `escalate` post their comment on the issue first. When one stopped there, `answer` started the card. The escalation
+   was then lost, or the tier step counted without a step.
+6. The skill named `rework` for a failed criterion. It cannot take a card in `triage`, and `answer` counts no round.
+
+**1. An escalation or a tier step of a session of a card.** The comments `escalated: <reason>` and `worker moved to the standard
+tier: <reason>` of a session have the three lines of 12.110. By them, `escalate` and `step-up` go on with the step, also with other words
+in the reason. They post no second comment. A later session of a card looks whether the newest round has its card, for each of the
+three kinds of comment. The first case that fits holds:
+
+| What the session finds | Meaning |
+|---|---|
+| A card of a newer comment `worker launched: <card id>`. For a repair round, its body has `repairRound: <k> of <max>`. For the other two, it has `previousCard: ` with the id of the line `card: ` | The round has its card |
+| The card in the line `card: ` has more runs than the line `runs: ` says | `cards.py` started it again. The round has its card |
+| The card in the line `card: ` is `archived` | `cards.py` stopped after the archive. The session makes no card, and gives the operator the same command: `rework`, `step-up` or `escalate` |
+| The comment of a tier step or an escalation has no line `runs: ` | An older version wrote it. The round is over |
+| None of these | The session makes the card, without a second comment |
+
+**2. The case `archived` can be reached.** "Send a worker back", point 1, names it first and points to that look. "Launch a worker",
+point 1, launches no plain card when the newest comment of a round has no card.
+
+**3. A checkpoint counts once.** The comment on the issue is now:
+
+```
+checkpoint <k>: <TEXT>, replacement spawned
+
+card: <card id>
+branch: <branch>
+runs: <number of runs that the card had until then>
+```
+
+- `checkpoint` decides as `rework` does, with the same function. A comment that names this card with its present number of runs is
+  open. The command then goes on with its number, and posts no second comment, also when `--remaining` has other words.
+- In each other case, the next checkpoint begins. A comment without the line `runs: ` counts as finished.
+- The line `card: ` is there because two cards of one issue can have the same number of runs.
+- The comments of another fix worker on the same tracking issue do not hide the open one.
+- The comment on the card does not change. The limit in SKILL.md counts the comments on the issue, as before.
+
+**4. `rework` reports no queue that did not happen.** When the new card of a round 3 is `archived` or `done`, the same command writes
+nothing and exits 2. It does so with and without the comment `worker launched: `, and also when the pull request is merged. When
+the round has an open card, too, the command goes on with the open one.
+
+**5. A step that stopped holds the card.** `rework` (also with `--conflict`), `checkpoint`, `answer`, `step-up` and `escalate` look at this
+before the check of the status and before their first write. A command exits 2 and writes nothing when all of this holds:
+
+- The newest comment that counts as a round (12.110) is an `escalated: ` or a tier step.
+- It names this card with its present number of runs. So the card was not queued since then.
+- The card is in `review`, `blocked` or `triage`.
+- The comment is of another command. The same command goes on with its step.
+
+When the issue has another open worker card, the message of 12.121 comes in place of the new one. A session of a card gave the step to that
+card. For a card in `triage` that has the comment `continued on a new card: ` already, the message of 12.122 stays.
+
+`escalate` goes on with an open comment of its card also when the issue has the escalation of another card. Two fix workers have one
+tracking issue. Without this, no command would take the card.
+
+**6. A failed criterion on a card in `triage`.** When a round is left, the PM does two steps:
+
+1. Post the comment `repair round <k> of <max>: <model of the card>` with the three lines. `<k>` is 1 more than the number of the
+   rounds that count. When the comment is there with the present number of runs, post no second one.
+2. Run `cards.py answer` with the findings and `--status status:in-review`. The model of the card stays.
+
+When no round is left, the PM asks the operator, as for each other card. SKILL.md Stage C1 step 1c has the steps. `worktrees.md`
+("Rework and re-spawn") and `collaboration.md` ("An answer to a parked question", step 5) name the two steps and point to it.
+
+**Messages.** Exit 2:
+
+```
+cards.py: rework: the card <id> of repair round <k> is <archived or done>; launch the issue again or ask the operator
+cards.py: show: cards.py <step-up or escalate> stopped before its end on card <id>, so run that command again with the same arguments
+```
+
+**Exact texts.**
+
+- `headless-card.md`, "Send a worker back": `**Put three more lines into the comment of a repair round, of a tier step and of an
+  escalation:** `card: <old card id>`, `branch: <its branch>` and `runs: <number of runs of the old card>`, each on a line of its own.`
+- The same section, point 1: `When it is `archived`, a command of `cards.py` can have stopped after the archive. So first look whether
+  the newest round has its card (point 2). That look has the step for this case.`
+- "Launch a worker", point 1: `**Launch no plain card when the newest comment of a round has no card.**`
+- SKILL.md Stage C1 step 1c: `**When a criterion failed and the card is in `triage`, send the findings with `cards.py answer` and
+  `--status status:in-review`, because `cards.py rework` cannot take this card.**`
+
+**Limits.**
+
+- `rework` that stopped after its comment does not hold the card. The round counts, and the PM runs the same command again (12.110).
+- The command that stopped can refuse the card, for example after a change of the model settings. Then archive the card and launch the
+  issue again.
+- A checkpoint of the old version that stopped half-way counts as finished. The next try is a new checkpoint.
+- The comment of a checkpoint from a session of a card has no line `runs: `. So it counts as finished, too.
+
+**Tests.**
+
+- `tests/test_cards.py`:
+  - `CheckpointTest`: three stops at `reopen-review` give one comment `checkpoint 1`, and the next real checkpoint gives `checkpoint 2`.
+    A comment without the line, of another card and of an earlier run. Two fix workers on one issue.
+  - `OtherProviderRoundTest`: the whole message of point 4 for `archived` and `done`, with and without the last comment, and with an open
+    and a merged pull request. Nothing is written.
+  - `StoppedStepTest`: a stop of `step-up` and of `escalate` after the comment on the issue, for the three statuses. Each other command gives
+    the whole message and writes nothing. The same command then finishes the step, and the next `rework` has the right number. A stop at
+    each later write. A step after the last round. The comment of a session of a card, with other words in the reason. The cases that
+    hold no card. The open card of a session. The two steps of point 6.
+  - `UnreadAccessTest`: `answer` and `rework --conflict` stop when the access of an author could not be read.
+- `tests/test_skill_texts.py`: `OneLaunchTest` has the whole sentences of points 1 and 2. `TriageCardTest` has the ones of the three places
+  of point 6.
+
+`python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a step that stopped, on a real board.
 
 ### 12.125 The loop needs kanban.auto_decompose switched off
 
