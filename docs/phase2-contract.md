@@ -14361,3 +14361,7 @@ the line `findings:`, with the findings below it. The worker knows the round by 
 
 `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a round 3 with a later cross-check,
 and a refused launch on a real board.
+
+### 12.114 One launch never makes a second card, and a restart writes the missing comment
+
+Reserved for issue #253. Not built yet.
