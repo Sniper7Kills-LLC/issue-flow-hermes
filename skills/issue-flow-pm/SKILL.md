@@ -1562,7 +1562,10 @@ On the watch's verdict:
     screenshot ref on the batch PR / tracking issue. Then do Stage C2 step 6 for the tracking issue. Digest + notify (Stage E). Done.
   - **`broken` / `unreachable`** → this is a failed deploy. Follow **Deploy failed**
     below, with cause `code-regression` unless the verifier's evidence points at
-    config/secret/infra.
+    config/secret/infra. **Exception:** an `unreachable` from a refused command or tool call is
+    no failed deploy. Open no hotfix issue and offer no revert. Keep `status:deploying`, and give
+    the exact command or tool call to the operator. When it is allowed, archive the verify card
+    and run `cards.py verify` again.
 - **`failed`** / **`rolled-back`** → follow **Deploy failed** below. For a rollback,
   also capture what the platform did.
 - **`timed-out`** → a deployment was observed but never went terminal inside the watch

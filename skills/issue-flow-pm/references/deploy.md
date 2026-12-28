@@ -139,10 +139,11 @@ Every non-verified terminal outcome first gets **`status:deploy-failed`** on the
 issue (replacing `status:deploying`), then routes by cause. That label is what Phase 0
 recovery looks for when it re-adopts a deployment whose hotfix never landed. The PM
 removes it when the fix deploys and verifies.
+The one exception is an `unreachable` from a refused command or tool call, which keeps `status:deploying`: see [SKILL.md Stage D](../SKILL.md#stage-d--monitor-deployment-post-merge).
 
 | verdict | PM action |
 |---|---|
-| `succeeded` | **Verify before declaring done** — build-green ≠ working. Run the deploy verifier against the deployed URL ([below](#the-deploy-verifier-agent-browser-check): a card made with `cards.py verify` and read with `cards.py verify-verdict`). On `verified`: remove `status:deploying`, comment confirmation + screenshot. Then do SKILL.md Stage C2 step 6 for the tracking issue. On `broken`/`unreachable`: treat as a deploy failure (rows below). |
+| `succeeded` | **Verify before declaring done** — build-green ≠ working. Run the deploy verifier against the deployed URL ([below](#the-deploy-verifier-agent-browser-check): a card made with `cards.py verify` and read with `cards.py verify-verdict`). On `verified`: remove `status:deploying`, comment confirmation + screenshot. Then do SKILL.md Stage C2 step 6 for the tracking issue. On `broken`/`unreachable`: treat as a deploy failure (rows below). An `unreachable` from a refused command or tool call is no failed deploy: see [SKILL.md Stage D](../SKILL.md#stage-d--monitor-deployment-post-merge). |
 | `failed` / `rolled-back` (cause `code-regression`) | `forge.issue.status.set <n> status:deploy-failed` (removes `status:deploying`), then open a `priority:high` `type:hotfix` `status:ready` **hotfix issue** citing the failed deploy, commit, failing step, and log excerpt. Hotfixes **bypass batching**: schedule a standalone worker immediately (`ci: run`, normal PR straight to dev — the merge gate follows the batch-PR column of `prAuthority`, [session-config.md](session-config.md)). After a merge into the deploy branch, also offer a revert ([Revert offer](#revert-offer)). |
 | `failed` (cause `config`/`secret`/`quota`/`infra`) | `forge.issue.status.set <n> status:deploy-failed` (removes `status:deploying`), then route for **human input as a comment** — `needs human input: <what>` naming the cause — and surface it to the user per the feedback policy. **No second `status:` label:** `deploy-failed` stays the only one, so no park is added here for Stage A0 step 3b to destroy. The cost is that the issue is not in the Stage A step 4 `status:needs-feedback` gather; the surfacing is what reaches the user. Do not guess at infra/secret changes. Prepare no revert. |
 | `timed-out` | A deployment was observed but never reached a terminal state in the budget. Re-query once (run the status command directly). Still not terminal → surface to the user with the job id/link — never assume success. Leave `status:deploying` in place. |
@@ -446,6 +447,7 @@ When the browser does not start, the verifier itself falls back to an HTTP/conte
 with `curl` or `web_extract` and says so in `detail`. From that fallback it returns
 `verified` only when `expect` was given and found. A `broken`/`unreachable` verdict flows
 into the same routing as a deploy failure: a hotfix issue, or a comment that asks for human input.
+The exception is an `unreachable` from a refused command or tool call: see [SKILL.md Stage D](../SKILL.md#stage-d--monitor-deployment-post-merge).
 
 ## Recovery note
 
