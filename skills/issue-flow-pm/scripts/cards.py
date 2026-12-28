@@ -1010,10 +1010,13 @@ def go_on_from_triage(ctx, args, data, text, model, provider=None, note=None, la
     is missing.
     """
     task, old = data["task"], args.card
-    refuse_open_card(ctx, args, task, lambda c: is_next_card(c, old))
     branch = worker_branch(args, task)
     refuse_other_issue(args, branch)
     made = next((c for c in look(ctx, args.command).values() if is_next_card(c, old)), None)
+    if made and made["status"] in READY_STATUSES and launch_trace(ctx, args, branch, made["id"])[1]:
+        raise CardsError(f"show: card {old} is archived; card {made['id']} has gone on with its "
+                         "work", 2)
+    refuse_open_card(ctx, args, task, lambda c: is_next_card(c, old))
     if made:
         card = made["id"]
     else:
@@ -1033,8 +1036,6 @@ def go_on_from_triage(ctx, args, data, text, model, provider=None, note=None, la
             f"after:{old}", model, provider, before,
             word="answer" if args.command == "answer" else "findings")
     trace, complete = launch_trace(ctx, args, branch, card)
-    if complete and made and made["status"] in READY_STATUSES:
-        raise CardsError(f"show: card {old} is archived; card {card} has gone on with its work", 2)
     # The new card can have run since an earlier run made it. Then its worker can have opened the
     # pull request, and `status:in-review` is newer than `label`.
     if label and (not made or not complete and made["status"] in ("ready", "running")
