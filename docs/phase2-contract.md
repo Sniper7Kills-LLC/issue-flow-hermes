@@ -1946,12 +1946,14 @@ agent.
   body?}, 45000)`. While the answer is `done: false` it sends
   `host.request(RPC_WAIT, {job}, 45000)`, until `timeoutMs` has passed: then it rejects
   with an `AbortError`. A status of 400 or more rejects with
-  `Error("<status>: <JSON body>")`, the shape `ctx.rest` throws.
+  `Error("<status>: <JSON body>")`, the shape `ctx.rest` throws. While the window shows another
+  host or profile, it sends no `RPC_WAIT` and asks again after the return (12.130).
 - `host.request` uses the window's own gateway socket, so the agent Hermes is started for
   answers, whichever chat is in focus.
 - When the first `call` RPC fails with JSON-RPC error `-32601` (an older backend, or the
   plugin is switched off), nothing ran: the request goes to `ctx.rest`, and so does every
-  later request of that page load. Any other RPC failure is the error of the request. A
+  later request of that page load. Any other RPC failure is the error of the request, except a
+  `wait` that a change of the host has ended (12.130). A
   write is never sent a second time. When the window shows another host or profile since the
   RPC, a write does not go to `ctx.rest` either (12.119).
 - A host without `host.request` uses `ctx.rest` only.
@@ -12546,7 +12548,7 @@ then the owner in the row can be old.
    - When the storage does not take a change, the page remembers it until the page is closed. `Show it` takes the entry away.
    - A closed failure is closed after a reload, too: the row then has `The move stopped. Show it`.
 3. **`It runs on <M>` and the gateway.** Before, the page dropped the `gateway` of `set --owner`. Now, when it is there, the row also says
-   `Restart the gateway of this machine.`
+   `Restart the gateway of this machine.` When the page was closed before the answer, the next page says it (12.130).
 4. **`It runs here`.** Before, the page said `When it runs here, move it from <M> to this machine: name <M> first, then use Bring to this machine.`
    After the first step this machine was no owner, and the move could write over the entry here without a word.
    - Now the control `It runs here` opens the preview of `transfer` with `from: <M>`, and the dry run starts at once. It names no owner before it.
@@ -15318,6 +15320,7 @@ The store of 12.99 for the drafts is now beside the sources, in `api.sources`. I
 - what a row says after a request, for example `Answer sent to <owner>.`
 - why a row sent no move and named no owner after a change of the host (12.119) or after its page was closed (12.124)
 - each move whose request still waits for its answer (12.124)
+- the result of the last add, and of the last choice of an owner for each project (12.130)
 - the open project
 
 These forms are drafts, too, and follow the rule of 12.99 for each open form:
@@ -15613,7 +15616,7 @@ on a real board.
 Issue #267. The review of #263 found points 1 and 3. A check of #256 found point 2. This section describes the desktop half, which the Webapp shows too.
 It extends 12.116 and overrides sentences of 11.6, 12.15, 12.96 and 12.116. Each of them names this section. The reader is the operator on the
 Projects page. No text of this section holds a token.
-Section 12.124 overrides sentences of this section, where they name it.
+Sections 12.124 and 12.130 override sentences of this section, where they name them.
 
 **Cause.**
 
@@ -15679,7 +15682,8 @@ The form is one more row in the table of 12.116. It belongs to the host and prof
   second time. Before, the text began with `Working.`
 - After a failure the form has the text and the error.
 - After a success the form is empty. A page that is open says `Project <slug> was added.` and reads the list. The new project opens only when this page
-  still shows the form and no other project is open. A page that opens later reads the list and says nothing.
+  still shows the form and no other project is open. A page that opens later reads the list. Before 12.130 it said nothing. Now it shows the same
+  notice with the warnings and the sentence to restart the gateway, until `Close` (12.130).
 
 #### Tests
 
@@ -16247,7 +16251,8 @@ The row of the next page says:
   - The state file can still be from before the move. While the request runs, such a state changes nothing in the row.
   - After the request has ended, the rule of 12.96 for a lost request holds. When three answers in a row have the old state, the step `inspect` is
     failed with the message `The move did not start.` and `Continue`.
-- The choice of an owner. When its request ends, well or not, the page that is open reads the registry again.
+- The choice of an owner. When its request ends, well or not, the page that is open reads the registry again. It also shows the warnings and the
+  sentence to restart the gateway (12.130).
 
 #### A refused form says what was done
 
@@ -16348,7 +16353,7 @@ the whole sentence.
 
 Not run live at the time of writing: a change of the host, or a closed page, in the real app during one of these requests.
 
-The plugin version is `0.13.0` in `plugin.yaml` and `dashboard/manifest.json`.
+The plugin version is `0.13.0` in `plugin.yaml` and `dashboard/manifest.json` (12.130 raises it to `0.14.0`).
 
 ### 12.125 The loop needs kanban.auto_decompose switched off
 
@@ -16618,4 +16623,93 @@ Reserved for issue #297. Not built yet.
 
 ### 12.130 The result of a write is kept when its page was closed
 
-Reserved for issue #298. Not built yet.
+Issue #298, from the findings 2 and 3 of the review of #295. This section describes the desktop half, which the Webapp shows too.
+It overrides sentences of 12.15, 12.96, 12.116, 12.119 and 12.124. Each of them names this section. The reader is the operator on the Projects
+page. No text of this section holds a token.
+
+**Cause.**
+
+1. `Add project` and the control for the owner (`Confirm` of `It runs on <M>`) can end after their page was closed. The next page then read the list,
+   but the result was in the closed page only. So the warnings and the sentence to restart the gateway never showed. Section 12.119 had decided so.
+2. A request that runs for more than 20 seconds gives a job, and the page asks for the answer with `wait` (12.15). `host.request` uses the connection
+   that the window has at that moment. When the window showed another host or profile, the `wait` went there. That host does not know the job and
+   answers 410. So the form said that the answer is gone, and the answer was still on the first host.
+
+#### The result waits for the next page
+
+The store of 12.116 keeps the result of these two writes. It belongs to the host and profile of the write. The next page of this host and profile shows
+it at the place where an open page shows it, with the same text. Another host or profile does not show it.
+
+**`Add project`.** The box stands on the tab `Projects`, above the form and the list. It has these texts:
+
+- `Project <slug> was added.` with `Close`
+- `A new Discord route applies after the gateway is restarted (<command>).`, when the answer has a `gateway`
+- each warning of the answer
+
+The box stays until `Close`, also when the operator leaves the page before that. This holds for an add that ends in an open page, too. The next add
+takes the box away when its `POST /projects` goes out, whatever its end is. The new project does not open in a page that did not show the form (12.119).
+
+**The owner.** The open project has these texts, each in a line of its own:
+
+- each warning of the answer
+- `Restart the gateway of this machine.`, when the answer has a `gateway`
+
+These rules hold for the texts on the owner:
+
+- The result belongs to one project: the slug and the `key` are compared as for the open project (12.116).
+- The row in the list says `Check move details.`, as for each result of this kind.
+- The texts have no control to close them, in an open page either. They go away with the page that has shown them in the open project. A page that
+  showed only the list does not take them away.
+- The next choice of an owner for this project takes them away when its `POST` goes out, whatever its end is. A move of this project does so, too.
+
+A write that fails has no result of this kind. The error of an add is in its form (12.119). After a failed choice of an owner, the page that is open
+reads the registry again (12.124).
+
+#### The answer is asked from the host of the request
+
+This holds for each request over the RPC methods, and not only for an add. The page sends `wait` only while the app names the host and profile that the
+request went to.
+
+- When the app names another one, or none, the page sends nothing. It waits for the return, also when the page itself is closed. Then it asks again
+  when the connection is open.
+- A `wait` that is on its way during the change can end with an error of the connection. That says nothing about the job, so the page asks again
+  after the return. At the same host, such an error is the error of the request, as before.
+- The time for the request does not end while the window shows another host. After the return, the page asks at least once.
+- Until the answer is there, the form says `Sending… Creating the repository, cloning and creating the board can take a minute.`, and it sends nothing
+  a second time.
+- The host keeps an answer that nobody asked for during 900 seconds (12.15). When the answer is gone after the return, the form has its text and
+  this error, which is true then:
+
+`the answer of this request is gone (the gateway restarted, or it was fetched already); reload the page to see what it did`
+
+The first request of a write gives the job after 20 seconds at most. When the connection is closed before that, the page has no job to ask for. The
+error of the connection is then the error of the request, as before.
+
+#### Tests
+
+`DesktopHalf.test_stub_sdk_run` in `tests/test_projects_plugin.py` runs `tests/fixtures/projects/desktop/driver.mjs`. Its block "contract 12.130" has these
+cases. `check_page_state` compares their names with this table. The cases of point 1 compare the whole texts. The cases of point 2 use the RPC
+methods and count each `wait`.
+
+| Case | Point |
+|---|---|
+| `` an add with a warning and a restart ends after the page was closed `` | 1 |
+| `` an add ends after the page was closed, with only a warning, only a restart, or none `` | 1 |
+| `` the next add takes the kept result of an add away `` | 1 |
+| `` another host or profile does not show the kept result of an add `` | 1 |
+| `` the choice of an owner with a warning and a restart ends after the page was closed `` | 1 |
+| `` the choice of an owner ends after the page was closed, with only a warning, only a restart, or none `` | 1 |
+| `` the kept result of an owner waits until a page shows the project `` | 1 |
+| `` the next choice of an owner, or a move, takes the kept result of an owner away `` | 1 |
+| `` another host, another profile or another project does not show the kept result of an owner `` | 1 |
+| `` the window shows another host or profile during an add of more than 20 seconds `` | 2 |
+| `` the window goes to another host twice during an add of more than 20 seconds `` | 2 |
+| `` the answer of an add is gone after the return to its host `` | 2 |
+| `` an error of the connection at the same host ends the request as before `` | 2 |
+
+**Changed case.** `` an add that is on its way when the page is closed `` of 12.119: a page that opens after the end of the add now says
+`Project fresh was added.`, too.
+
+Not run live at the time of writing: a change of the host, or a closed page, in the real app during one of these requests.
+
+The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json`.
