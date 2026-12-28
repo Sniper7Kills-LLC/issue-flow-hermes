@@ -219,7 +219,7 @@ this version on both machines and before the first transfer (README, section "Tw
 
 ## The unattended run on thebeast (2026-12-25)
 
-One PM session worked the backlog of this repository. The contract sections 12.20 to 12.135 are built.
+One PM session worked the backlog of this repository. The contract sections 12.20 to 12.136 are built.
 
 | Batch | Contract |
 |---|---|
@@ -246,6 +246,7 @@ One PM session worked the backlog of this repository. The contract sections 12.2
 | #286 a card session and `cards.py` find the same next card, and three texts of the skill name the command that fits | 12.126, 12.127 |
 | #293 the port of upstream 0.22.0, a new launch ends an old stopped step, and the next page shows the result of a write | 12.128 to 12.130 |
 | #307 one next step for each case, three rules for the PM, and one rule for the label of a fix worker | 12.133 to 12.135 |
+| #315 the port of upstream 0.22.1 and 0.22.2 | 12.136 |
 
 The Projects plugin is version 0.7.0, and the plugin `issue-flow` at the top is 0.1.0. The oversight plugin is 0.1.0 and is not enabled.
 
