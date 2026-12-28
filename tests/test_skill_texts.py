@@ -823,6 +823,7 @@ class PmNotesTest(TextCase):
             "hermes kanban", "hermes kanban list", "cards.py", "cards.py wait", "cards.py merge",
             "cards.py launch", "cards.py rework", "gh pr merge", "gh api",
             # For the operator, outside a card.
+            "cards.py step-up", "cards.py escalate",
             'gh pr merge <pr> --squash --subject "<title> (#<pr>)" --body "[skip ci]" '
             "--match-head-commit <sha>",
             "cards.py finish --issue <n> --card <card id>", "cards.py verify", "cards.py review-card",
@@ -2925,21 +2926,47 @@ class OneLaunchTest(TextCase):
     def test_a_session_of_a_card_makes_the_card_of_a_round_without_a_second_comment(self):
         section = between(self.headless, "## Send a worker back", "## ")
         self.assert_rules(section, [
-            "**Put three more lines into the comment of a repair round:** `card: <old card id>`, `branch: <its "
-            "branch>` and `runs: <number of runs of the old card>`, each on a line of its own.",
-            "**Before you post a new round, look whether the newest round has its card.**",
+            # Contract 12.123: the lines and the look hold for the three kinds of comment.
+            "**Put three more lines into the comment of a repair round, of a tier step and of an escalation:** "
+            "`card: <old card id>`, `branch: <its branch>` and `runs: <number of runs of the old card>`, each on a "
+            "line of its own. `kanban_show` prints the runs. By these lines, `cards.py rework`, `cards.py step-up` or "
+            "`cards.py escalate` in a later session goes on with this round, also with other words in the reason, and "
+            "does not count one more.",
+            "**Before you post a new round, look whether the newest round has its card.** A session can stop after "
+            "the comment of a round and before its card. Do this look when the newest comment that counts is `repair "
+            "round <k> of <max>: ...`, `worker moved to the standard tier: ...` or `escalated: ...`. Take the first "
+            "case that fits:",
             "Read with `kanban_show` the card of each comment `worker launched: <card id>` that is newer than the "
             "comment of the round. When the body of one has the line `repairRound: <k> of <max>`, the round has its "
-            "card.",
-            "When the card in the line `card: ` has more runs than the line `runs: ` says, `cards.py rework` started "
-            "it again. The round has its card.",
-            "When the card in the line `card: ` is `archived`, `cards.py rework` stopped in round 3. Its new card can "
-            "run already, and you cannot see it. Make no card.",
+            "card. For a tier step and an escalation, look for the line `previousCard: ` with the id of the line "
+            "`card: `.",
+            "When the card in the line `card: ` has more runs than the line `runs: ` says, `cards.py` started it "
+            "again. The round has its card.",
+            "When the card in the line `card: ` is `archived`, `cards.py` stopped after the archive. Its new card can "
+            "run already, and you cannot see it. Make no card. Give the operator the same command, with the id of the "
+            "archived card, in a comment on the issue and in the result. It is `cards.py rework` for a repair round, "
+            "`cards.py step-up` for a tier step and `cards.py escalate` for an escalation.",
+            "When the comment of a tier step or of an escalation has no line `runs: `, an older version wrote it. Its "
+            "round is over.",
             "Otherwise, the round has no card yet, also when it is the last round. Post no second comment for it. "
-            "Make the card of round `<k>` with the steps 3 to 6.",
+            "Make the card of this round with the steps 3 to 6, and with the model of its row.",
         ])
         # The last round is no reason to stop, so the look stands before that rule.
         self.assertLess(section.index("**Before you post a new round"), section.index("When `<max>` rounds are used"))
+
+    def test_a_session_of_a_card_reaches_the_case_of_an_archived_card(self):
+        # Contract 12.123. Point 1 stopped for such a card, and a plain launch ran beside the new card.
+        section = between(self.headless, "## Send a worker back", "## ")
+        self.assert_rules(between(section, "1. **Read the old card", "2. "), [
+            "When it is `archived`, a command of `cards.py` can have stopped after the archive. So first look whether "
+            "the newest round has its card (point 2). That look has the step for this case. Go on only when it is "
+            "`review` or `blocked`.",
+        ])
+        self.assert_rules(between(self.headless, "1. **Look for a card first.**", "2. "), [
+            "**Launch no plain card when the newest comment of a round has no card.** Its brief does not have the "
+            "findings. So for each other card, first do the look \"whether the newest round has its card\" of [Send a "
+            "worker back](#send-a-worker-back), point 2. When the round has no card, do what that look says.",
+        ])
 
     def test_stage_b_has_the_step_for_a_session_of_a_card(self):
         self.assert_rules(between(self.skill, "## Stage B", "## "), [
@@ -4290,6 +4317,34 @@ class TriageCardTest(TextCase):
             "`unblock`. The same card runs again in the same worktree and reads the answer. For a card in `triage`, it "
             "is a new card that runs in the same worktree, and the answer is at the end of its brief. The card must be "
             "`blocked` or `triage` (exit 2 otherwise).",
+        ])
+
+    def test_a_failed_criterion_in_triage_has_one_next_step(self):
+        # Contract 12.123. `StoppedStepTest` in test_cards.py runs this way and counts the round.
+        self.assert_rules(between(self.skill, "  1c. **Independent criteria check.**", "  2. **Conflict vs"), [
+            "Never use one of the two, or `--conflict`, for a criterion that failed. There are two exceptions: a card "
+            "in `triage` and a further round that the operator allowed (the next two points).",
+            "**When a criterion failed and the card is in `triage`, send the findings with `cards.py answer` and "
+            "`--status status:in-review`, because `cards.py rework` cannot take this card.** `answer` counts as no "
+            "repair round. So when a round is left, first post the comment `repair round <k> of <max>: <model of the "
+            "card>` on the issue yourself. Put the lines `card: `, `branch: ` and `runs: ` into it, as "
+            "[headless-card.md](references/headless-card.md#send-a-worker-back) says.",
+            "When that comment with the present number of runs is there already, post no second one. When no round is "
+            "left, the next point holds.",
+            "Only a session of a card does it, because it cannot run the command "
+            "([headless-card.md](references/headless-card.md#send-a-worker-back)), and you do it for a card in "
+            "`triage` (the point on it below).",
+        ])
+        self.assert_rules(between(read("issue-flow-pm/references/worktrees.md"), "## Rework and re-spawn", "## "), [
+            "**For a failed criterion on a card in `triage`, post the comment of the repair round yourself, and then "
+            "use `cards.py answer` with the findings.** `cards.py rework` cannot take this card. SKILL.md Stage C1 "
+            "step 1c, \"Repair rounds\", has the steps.",
+        ])
+        self.assert_rules(between(read("issue-flow-pm/references/collaboration.md"),
+                                  "5. When a `blocked` card waits", "6. "), [
+            "They hold for a card in `triage`, too, with one difference: post the comment of the repair round "
+            "yourself, and then use `cards.py answer` with the findings in place of `cards.py rework` (SKILL.md C1 "
+            "step 1c, \"Repair rounds\").",
         ])
 
     def test_the_worker_knows_a_run_that_goes_on_from_an_older_card(self):

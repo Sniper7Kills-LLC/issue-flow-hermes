@@ -63,6 +63,9 @@ No script checks these steps for you. Do them in this order.
 1. **Look for a card first.** The newest comment `worker launched: <card id>` on the issue names its
    card. Read that card with `kanban_show`. When it is `ready` or `running`, create nothing.
    When it is `review` or `blocked`, do not launch: go on with "Send a worker back".
+   **Launch no plain card when the newest comment of a round has no card.** Its brief does not have the
+   findings. So for each other card, first do the look "whether the newest round has its card" of
+   [Send a worker back](#send-a-worker-back), point 2. When the round has no card, do what that look says.
 2. **Count the slots.** Read the card of each issue in work with `kanban_show`. When `concurrency`
    worker cards are `ready` or `running`, wait for one of them.
 3. **Check the brief.** It has the fields of [issue-worker.md](issue-worker.md), fewer than 8192
@@ -118,8 +121,8 @@ refuses such a card.
 For a fix worker, leave out point 1, and post `fix worker launched: <card id>`.
 
 A session of a card cannot list the cards. It finds such a card when it does the same launch or the same repair
-round again, because the same key gives the card back. The one exception is round 3 of `cards.py rework`, which has
-another key: "Send a worker back" has the step for it.
+round again, because the same key gives the card back. This holds for a tier step and an escalation, too. A card
+that `cards.py` made in place of an archived one has another key: "Send a worker back" has the step for it.
 
 ## Check a worker
 
@@ -153,8 +156,9 @@ When an answer changes a failed criterion, start no card. Run the check again on
 No tool of a card starts an old card again. So each further run of an issue is a new card in the same
 worktree. This holds for a rework, a checkpoint, an escalation, a tier step and an answer.
 
-1. **Read the old card with `kanban_show`.** Go on only when it is `review` or `blocked`. Two cards
-   must never work in one tree.
+1. **Read the old card with `kanban_show`.** When it is `archived`, a command of `cards.py` can have stopped after
+   the archive. So first look whether the newest round has its card (point 2). That look has the step for this case.
+   Go on only when it is `review` or `blocked`. Two cards must never work in one tree.
 2. **Post the reason on the issue first,** with `forge.py comment`. Later sessions count these texts:
 
    | Run | Comment on the issue | Model of the new card |
@@ -180,24 +184,31 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    worker, put the line `branch: <its branch>` into the comment, and count only the comments
    with that line.
 
-   **Put three more lines into the comment of a repair round:** `card: <old card id>`, `branch: <its branch>` and
-   `runs: <number of runs of the old card>`, each on a line of its own. `kanban_show` prints the runs. By these
-   lines, `cards.py rework` in a later session goes on with this round, and does not count one more.
+   **Put three more lines into the comment of a repair round, of a tier step and of an escalation:**
+   `card: <old card id>`, `branch: <its branch>` and `runs: <number of runs of the old card>`, each on a line of
+   its own. `kanban_show` prints the runs. By these lines, `cards.py rework`, `cards.py step-up` or
+   `cards.py escalate` in a later session goes on with this round, also with other words in the reason, and does
+   not count one more.
 
    **Before you post a new round, look whether the newest round has its card.** A session can stop after the
    comment of a round and before its card. Do this look when the newest comment that counts is
-   `repair round <k> of <max>: ...`. Take the first case that fits:
+   `repair round <k> of <max>: ...`, `worker moved to the standard tier: ...` or `escalated: ...`. Take the first
+   case that fits:
 
    - Read with `kanban_show` the card of each comment `worker launched: <card id>` that is newer than the comment
-     of the round. When the body of one has the line `repairRound: <k> of <max>`, the round has its card.
-   - When the card in the line `card: ` has more runs than the line `runs: ` says, `cards.py rework` started it
-     again. The round has its card.
-   - When the card in the line `card: ` is `archived`, `cards.py rework` stopped in round 3. Its new card can run
-     already, and you cannot see it. Make no card. Give the operator the same `cards.py rework` command, with the
-     id of the archived card, in a comment on the issue and in the result.
+     of the round. When the body of one has the line `repairRound: <k> of <max>`, the round has its card. For a
+     tier step and an escalation, look for the line `previousCard: ` with the id of the line `card: `.
+   - When the card in the line `card: ` has more runs than the line `runs: ` says, `cards.py` started it again.
+     The round has its card.
+   - When the card in the line `card: ` is `archived`, `cards.py` stopped after the archive. Its new card can run
+     already, and you cannot see it. Make no card. Give the operator the same command, with the id of the
+     archived card, in a comment on the issue and in the result. It is `cards.py rework` for a repair round,
+     `cards.py step-up` for a tier step and `cards.py escalate` for an escalation.
+   - When the comment of a tier step or of an escalation has no line `runs: `, an older version wrote it. Its
+     round is over.
    - Otherwise, the round has no card yet, also when it is the last round. Post no second comment for it. Make
-     the card of round `<k>` with the steps 3 to 6. The findings are in the comment of the round, or in the
-     comment before it.
+     the card of this round with the steps 3 to 6, and with the model of its row. The findings are in the
+     comment of the round, or in the comment before it.
 
    When `<max>` rounds are used, make no card: set `status:needs-feedback` and ask the operator.
    This holds for a repair round, a tier step and an escalation. The one exception is a further
