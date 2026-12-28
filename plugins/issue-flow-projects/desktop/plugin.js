@@ -3556,8 +3556,9 @@ function ProjectSources({ api, list, machines, channels, settings, backendWarnin
   let oldest = null, updating = false
   for (const [name, source] of sources) {
     if (source.run) {
+      if (source === settings) continue
       if (source.at !== null) updating = true
-      else if (source !== settings) states.push(span(S.quiet, name + ': loading…'))
+      else states.push(span(S.quiet, name + ': loading…'))
     } else if (source.error) {
       failed.push([name, source])
       if (source.at !== null && (!oldest || source.at < oldest.at)) oldest = source

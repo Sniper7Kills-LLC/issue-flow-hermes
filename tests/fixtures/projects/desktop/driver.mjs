@@ -4308,6 +4308,14 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     from = h.calls.length; await click('Refresh'); assert.ok(!since(h, from).includes(DIGEST), 'closed: Refresh does not')
   }
 
+  {
+    const h = await open()
+    await click('Refresh'); await serve(h, 1, ['/settings'])
+    assert.deepEqual(h.calls.filter(c => !c.done).map(c => c.path), ['/settings'])
+    assert.equal(head(), '', 'a settings read alone shows no Updating')
+    await serve(h)
+  }
+
   // ---- a failed read of the machines and of the names: Refresh tries both again ----
   {
     const h = await open([MACHINES, NAMES])

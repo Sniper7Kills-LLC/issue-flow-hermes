@@ -13018,6 +13018,7 @@ For kept answers it adds `Last checked <oldest time>.` Without a kept answer it 
 One `Retry` asks only the failed sources. Beside it, `Reasons` is closed at first. Open it by touch or with the keyboard.
 Each failed source has one line: `<name>: <reason>`. For machines it says `Machines: The list of machines could not be read. <reason>`.
 The driver checks the lines, the time and the requests, including settings.
+It holds the settings reply alone after `Refresh`. The line stays empty, without `Updating` (12.101).
 The board failure, counts, backend errors, channel names and settings cases now check the text in `Reasons`.
 
 Each client has a heading `<client> (<n>)`. A line separates projects. Text and controls wrap even at 400 pixels.
