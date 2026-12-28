@@ -12861,8 +12861,9 @@ gone when it does not wait any more, when its project has another owner, and whe
 
 **One rule for each open form.** It holds for the answer to a parked card, the channel form, the question on a remove and the comment on a spec.
 
-1. An open form is a draft. The page keeps the drafts outside of the rows. A draft belongs to one project, by its `key` (12.106), to the owner of the
-   row, and to one card or one form. It holds the text, whether a request runs, the error of the last request, the open card and the check box of a
+1. An open form is a draft. The page keeps the drafts outside of the rows, beside the sources, so they stay after a visit to another page (12.116).
+   A draft belongs to one host and profile, to one project, by its `key` (12.106; 12.116 for a null `key`), to the owner of the row, and to one card or
+   one form. It holds the text, whether a request runs, the error of the last request, the open card and the check box of a
    remove. So a row that goes away and comes back shows its form as before. The view of a spec with a draft opens again, too.
 2. While a request runs, the form says `Sending…`, and the comment on a spec says `Saving the comment…`. The operator can go on typing. The form sends
    nothing a second time before the request ends, also when the row was away.
@@ -12878,7 +12879,7 @@ gone when it does not wait any more, when its project has another owner, and whe
    When it differs before the second one, the new channel is not bound, and the sentence of point 5 stands there.
 7. `Close` of the Spec view during the request only hides the view. After a failure the text is there when the view opens again.
 
-A comment on the plan of an idea follows the points 2 and 3, too. It goes away with its view.
+The forms of the ideas and of the clients follow the points 1 to 3, too (12.116). The comment on the plan of an idea stays when its view is closed.
 
 When the row of an open form is away, the page shows the draft like the answer to a card that is gone:
 
@@ -13003,17 +13004,19 @@ Both lists use the full width of the page. No box encloses the pair.
 - No answer yet: `Asking <machine>`.
 - Failed read: `<machine> did not answer. A question there can be missing here.` with `Retry`.
   This includes a local project with no `openCards` field. The driver checks a reply without that field.
-  When the page shows the older backend warning of 12.96, it never says `Nothing needs you.`
+  When the page shows the older backend warning of 12.96, it never says `Nothing needs you.` Only then it leaves out an error of that kind (12.116).
 - No saved owner: `This machine cannot read <machine>. A question there can be missing here.`
 - No idea state yet: `Asking the idea <name>`.
 - Failed idea state: `The idea <name> did not answer. A question there can be missing here.` with `Retry`.
 - Failed list: `The ideas could not be read. A question there can be missing here.` with `Retry`.
 
 On page open and on `Refresh` of `Projects`, the page reads `GET /ideas/<slug>` once for each idea from `GET /ideas`.
+After each other read of `GET /ideas` it reads each idea that has no count (12.116).
 At most three of these reads run at once. The `Ideas` tab keeps its own reads. Their answers also update `Needs you`.
 The `Ideas` tab uses a read of `Needs you` that still runs, and starts no second one.
 A write on an idea makes each read too old that began before the end of the write. This holds for a write that failed, too.
 The answer of such a read counts nowhere, and a new read starts. It does not wait for the three reads.
+The new read starts also when no older one ran and no view shows the idea (12.116).
 The first board and idea reads start when their lists arrive, even on another tab.
 On a tab change `Needs you` reads boards and idea questions again after 30 seconds (12.99).
 The driver holds the project list until `Clients` shows. It checks the reads before and at 30 seconds.
@@ -13735,6 +13738,7 @@ a clean success, a restart, a lost report, a failed move here and an unsaved mac
 | Only a missing answer | None |
 
 **Project page.** The row, a new project and `Show project <slug>` open the project instead of the tabs and lists.
+A new project opens only when no other project is open (12.116).
 `Back to projects` precedes the larger project heading. It restores the list position and focus on the row.
 The project page hid the only control to refresh the boards. Put `Refresh` at the right end of the same line as `Back to projects`.
 It starts the same reads as `Refresh` on the list. The driver checks that only `Refresh`, not a visit, starts the reads.
@@ -13750,8 +13754,10 @@ The heading gets focus unless `Answer` opens the card and targets its field (12.
 The page could scroll past the field when the card text was already there. Do not scroll to the top for `Answer`.
 The driver checks that the first and second `Answer` bring the field into view unless the operator moves focus.
 After `Back to projects`, restore the list position first. The driver checks that the row then scrolls only to the nearest edge if necessary.
-Keep the open project by key across visits. Keep drafts, requests and move checks across a return to the list.
+Keep the open project by key across visits, for each host and profile. With a null `key` on one side, compare the slug only (12.116).
+Keep drafts, requests and move checks across a return to the list. Keep the drafts and their requests across visits, too (12.116).
 If the project leaves, show the list with `Project <name> is not in the registry any more.` and `Close`.
+The notice goes away when the list has a project with this slug again (12.116).
 Keep typed text as in 12.99. `Show all projects` goes away.
 
 Keep the order of 12.100. Limit the card body and answer field to 68 characters in width.
@@ -13800,4 +13806,138 @@ These driver cases now open a project for its controls or text:
 
 ### 12.116 Nine faults between the parts of the new Projects page
 
-Reserved for issue #256. Not built yet.
+Issue #256. The audit of batch #226 read the issues #213, #214, #215, #237 and #247 together and reproduced each fault with a copy of the driver.
+This section describes the desktop half, which the Webapp shows too. It overrides sentences of 12.99, 12.100 and 12.112. Each of them names this section.
+
+**Cause.**
+
+1. `Answer` of an idea closed the form `Plan an idea with the team` and replaced the view of another idea. Both kept their texts in the view, so the
+   texts went away. When a request of such a form failed later, no error showed.
+2. The open project lived as long as the app. The drafts of 12.99 lived in the page. After a visit elsewhere the project was open again without the
+   typed answer, without `Sending…` and without a late error. The operator could send the answer a second time.
+3. The page compared the `key` of the open project with the new list. The `key` is null while the clone is missing (12.106). When a move made the clone,
+   the page said that the project is not in the registry any more, and it hid the report of the move.
+4. Nothing removed that notice when the project was in the list again.
+5. After a write on a project, the page read the list of ideas but not the state of a new idea. `Asking the idea <name>` then stood there without a read.
+6. When the view of an idea was closed before its write ended, no part of the page read its state again. `Needs you` kept the old question.
+7. `Needs you` left out each error of an older backend, because the page has a warning for it. The warning stands on the tab `Projects` only, and not
+   for each such error. So `Nothing needs you.` and `No card runs.` could stand there after a failed read of a board.
+8. The open project did not belong to a host. On another host the page looked for it, gave the notice and closed it.
+9. The end of an add always opened the new project, also over the project in which the operator typed.
+
+#### One store for what the operator typed
+
+The store of 12.99 for the drafts is now beside the sources, in `api.sources`. It has one set for each host and profile (`connectionId` and
+`gatewayProfile`). A set stays while the app is open. Nothing is written to a disk. A set holds:
+
+- the drafts, with their text, the state of their request and their last error
+- what a row says after a request, for example `Answer sent to <owner>.`
+- the open project
+
+These forms are drafts, too, and follow the rule of 12.99 for each open form:
+
+| Form | Belongs to | What empties it, beside a request that ended well |
+|---|---|---|
+| `Plan an idea with the team` | the host and profile | `Cancel` |
+| the answers and the note for the team | the idea | the remove of the idea |
+| the comment on the plan of an idea | the idea | `Close` of the plan, the remove of the idea |
+| `Change the spec` of an idea | the idea | the remove of the idea |
+| `Edit` of a client | the client | `Cancel` |
+| `Add client` | the host and profile | nothing. `Hide the form` keeps the text. |
+
+- An idea is its slug and its `createdAt`. A new idea that gets the slug of a removed one starts with empty forms.
+- A request can end after its form, its view or the page was closed. The end goes into the store. The form that opens again shows `Sending…` while the
+  request runs, and it sends nothing a second time. After a failure it shows the error and the text. After a success the text goes away only when it is
+  still the one that was sent.
+- When a new idea was made and its form is not on the page any more, the idea comes into the list, and its view does not open.
+- On another host or profile the page shows none of these texts. On the way back they are there again.
+- A form with two requests sends the second one only to the host and profile of the first one. Else nothing is sent, and the form says after the return:
+  `The window is connected to another host or profile now, so nothing changed here.`
+
+#### The same project
+
+**The open project.** The page compares the slug and the `key`. When one side has a null `key`, it compares the slug only, as the owner check does
+(12.106). One function decides this for the open project and for the return to the list, and the notice comes only when it finds no project. So the page
+of the project stays open when a move makes the clone, and it shows the report of the move. It also stays open when the clone goes away. The page
+remembers the last `key` that it saw.
+A project with another `key` still closes the page.
+
+**A draft.** A text must never come into a form of another project. So a draft needs more than the slug:
+
+| `key` of the draft | `key` of the row | It is the same project when |
+|---|---|---|
+| there | there | the two are equal |
+| null | null | `addedAt` of the registry is equal, or missing in both |
+| one of the two is null | | both have an `addedAt`, and the two are equal |
+
+The slug is always equal, too. A draft that is not of this project stands outside of the rows with its sentence, as in 12.99.
+
+**The notice.** `Project <name> is not in the registry any more.` goes away when the list has a project with this slug again.
+
+**Another host or profile.** It has its own open project. Without one, the page shows the list and no notice. On the way back the project is open again.
+When it left the registry of its own host meanwhile, the notice says so.
+
+**An add that ends.** The new project opens only when no other project is open. Else the list has its row and the notice
+`Project <slug> was added.`, and the project, its texts and the focus stay.
+
+#### The reads of the ideas
+
+- After each good read of the list of ideas, the page reads the state of each idea that has no count. `Refresh` and `Retry` still read each idea again,
+  also when a newer read of the list takes the place of theirs. The tab `Ideas` still reads its own rows.
+- `Asking the idea <name>` stands there only while the read of this idea runs or waits for its turn.
+- An answer that comes after its row or its view was closed still counts for `Needs you`. A second read of the same idea does not start meanwhile.
+- After each write on an idea that ended, the page reads the state of the idea once, also when no view shows it. This holds for a write that failed,
+  because it can have worked. The dry run of a hand-off writes nothing, so it starts no read. The remove takes the idea out of the list.
+
+#### A failed read of a board
+
+`Needs you` and `Running` leave out the error of an older backend only while the page shows the warning of 12.96 on that backend, on the tab `Projects`.
+Then they say neither `Nothing needs you.` nor `No card runs.`, and `Running` says `Some boards are unavailable.` In each other case the error counts as
+each failed read: `<machine> did not answer. A question there can be missing here.` with `Retry`, and `Some boards are unavailable.`
+
+#### Tests
+
+`DesktopHalf.test_stub_sdk_run` in `tests/test_projects_plugin.py` runs `tests/fixtures/projects/desktop/driver.mjs`. Its block "contract 12.116" has these
+cases. `check_page_state` compares their names with this table.
+
+| Case | Point of the issue |
+|---|---|
+| `` `Answer` of an idea while the form of a new idea has text `` | 1 |
+| `` `Answer` of an idea while another idea has half-filled answers `` | 1 |
+| `` `Answer` of an idea while the plan of another idea has a comment, and an approved one has a change `` | 1 |
+| `` answers that are on their way when `Answer` opens another idea `` | 1 |
+| `` a new idea that is on its way when `Answer` opens another idea `` | 1 |
+| `` each typed text after the page was closed and opened again `` | 2 |
+| `` an answer that is on its way when the page is closed `` | 2 |
+| `` a client that is on its way when the page is closed `` | 2 |
+| `` another project gets the slug after the page was closed, between the two requests of a new channel `` | 2 |
+| `` a move makes the clone, so the `key` comes while the project is open `` | 3 |
+| `` the clone goes away and comes back, so the `key` does, too `` | 3 |
+| `` a text of a project without a `key`, and another project with its slug `` | 3 |
+| `` the notice on a project that left goes away when its slug is back `` | 4 |
+| `` an idea of another window after a write on a project `` | 5 |
+| `` a write that ends while `Refresh` reads the list of ideas `` | 5 |
+| `` the list of ideas is closed before the answer of a row `` | 5 |
+| `` the answers of an idea arrive after its view was closed `` | 6 |
+| `` the answers of an idea arrive while the list, or its view, is open again `` | 6 |
+| `` an idea is removed after its view was closed `` | 6 |
+| `` a board that gives the error of an older backend, on each tab `` | 7 |
+| `` another host or profile has its own open project and its own texts `` | 8 |
+| `` the window shows another host between two requests of one form `` | 8 |
+| `` a project is added while another one is open, or none `` | 9 |
+
+A draft never comes into a form of another project, idea, host or profile. The second case, the case on a text without a `key`, the case on a removed
+idea and the case on another host or profile check this.
+
+**Changed cases.** No case of 12.99, 12.100, 12.101, 12.106, 12.109 and 12.112 changed. These older cases changed, because the page now reads an idea again
+after a write that failed. The driver answers that read, and the texts and the controls are the same:
+
+| Case | Write that fails |
+|---|---|
+| `hand.amend` and `hand.stays` of the hand-off | `POST /ideas/{slug}/amend`. The expected calls have the read, too. |
+| the answers to the questions | `POST /ideas/{slug}/answers` |
+| `Approve the plan` | `POST /ideas/{slug}/approve` |
+| `Start the team` | `POST /ideas/{slug}/start` |
+| `Add the challenger` | `POST /ideas/{slug}/members` |
+
+The plugin version is `0.11.0` in `plugin.yaml` and `dashboard/manifest.json`.

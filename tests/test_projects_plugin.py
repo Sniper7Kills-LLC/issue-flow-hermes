@@ -1767,8 +1767,8 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.10.0")
-        self.assertIn('\nversion: "0.10.0"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.11.0")
+        self.assertIn('\nversion: "0.11.0"\n', (PLUGIN / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
         m = self.manifest
@@ -2213,6 +2213,7 @@ class DesktopHalf(unittest.TestCase):
         self.out = json.loads(r.stdout)
         self.sc = self.out["scenarios"]
         self.check_contract()
+        self.check_page_state()
         # Contract 12.99: each source went through each row of the table. The driver compares the texts.
         self.assertEqual(self.sc["sources"], [[name, [1, 2, 1, 3, 4, 5, 4, 3]] for name in (
             "list", "machines", "channel names", "board", "board, no answer of the backend", "digest")])
@@ -2265,6 +2266,12 @@ class DesktopHalf(unittest.TestCase):
         # Contract 12.106 has the cases on the identity of a project. Each name is in its section.
         section = contract.split("\n### 12.106 ", 1)[1].split("\n### ", 1)[0]
         self.assertEqual(re.findall(r"(?m)^\| `` (.+?) `` \|", section), self.sc["identity"])
+
+    def check_page_state(self):
+        """Contract 12.116: the driver asserted each case. This says that the contract names each one, and no other."""
+        contract = (ROOT / "docs" / "phase2-contract.md").read_text(encoding="utf-8")
+        section = contract.split("\n### 12.116 ", 1)[1].split("\n### ", 1)[0]
+        self.assertEqual(re.findall(r"(?m)^\| `` (.+?) `` \|", section), self.sc["pageState"])
 
     def check_version(self):
         """Contract 12.68: the notices stand between the head of the panel and the list, the line at its foot."""
