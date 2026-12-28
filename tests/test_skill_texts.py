@@ -2791,9 +2791,8 @@ class SixFaultsTest(TextCase):
             "`status:` label. An example is an issue whose acceptance ended and came back. Never set `status:ready` "
             "on it, and never launch it. Stage C1 has the next step of its card. This holds when the comment "
             "`worker launched: <card id>` of that card is on the issue: the launch reached its end. Without that "
-            "comment, check the card body (Stage B). When it has the line `repairRound: `, run the same "
-            "`cards.py rework` again with the id of the old card. Otherwise, run the same `cards.py launch` "
-            "again with the same brief.",
+            "comment, do the step of Stage B for a card without its comment, and nothing else with the card before "
+            "it.",
         ])
         # The first point that fits is done, so this one stands before the points that schedule or label.
         self.assertLess(triage.index("**It has an open card"), triage.index("**Prefer** `status:ready`"))
@@ -2923,12 +2922,18 @@ class OneLaunchTest(TextCase):
     def test_a_session_of_a_card_makes_the_card_of_a_round_without_a_second_comment(self):
         section = between(self.headless, "## Send a worker back", "## ")
         self.assert_rules(section, [
+            "**Put three more lines into the comment of a repair round:** `card: <old card id>`, `branch: <its "
+            "branch>` and `runs: <number of runs of the old card>`, each on a line of its own.",
             "**Before you post a new round, look whether the newest round has its card.**",
-            "Read the card of the newest comment `worker launched: <card id>` on the issue with `kanban_show`. When "
-            "its body has the line `repairRound: <k> of <max>`, the round has its card.",
-            "When the card in its line `card: ` has more runs than this number, the round has its card, too.",
+            "Read with `kanban_show` the card of each comment `worker launched: <card id>` that is newer than the "
+            "comment of the round. When the body of one has the line `repairRound: <k> of <max>`, the round has its "
+            "card.",
+            "When the card in the line `card: ` has more runs than the line `runs: ` says, `cards.py rework` started "
+            "it again. The round has its card.",
+            "When the card in the line `card: ` is `archived`, `cards.py rework` stopped in round 3. Its new card can "
+            "run already, and you cannot see it. Make no card.",
             "Otherwise, the round has no card yet, also when it is the last round. Post no second comment for it. "
-            "Make the card of round `<k>` with the steps 3 to 6, with the findings in the comment of the round.",
+            "Make the card of round `<k>` with the steps 3 to 6.",
         ])
         # The last round is no reason to stop, so the look stands before that rule.
         self.assertLess(section.index("**Before you post a new round"), section.index("When `<max>` rounds are used"))

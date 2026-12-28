@@ -3991,6 +3991,15 @@ class RoundTest(RoundCase):
             "repair round 1 of 3: m-std", "repair round 2 of 3: m-strong",
             "repair round 3 of 3: g-design", "worker launched: t_00000002"])
 
+    def test_goes_on_with_a_round_of_a_session_of_a_card(self):
+        # headless-card.md: the comment of the round has these lines, and the session made no card.
+        card = self.card()
+        self.comments(f"repair round 1 of 3: m-std\n\ncard: {card}\nbranch: {BRANCH}\nruns: 0\n\n"
+                      "Criterion 2 is unmet.")
+        out = self.ok(*self.argv(card))
+        self.assertEqual((out["card"], out["round"], out["model"]), (card, 1, "m-std"))
+        self.assertEqual(self.first_lines(), ["repair round 1 of 3: m-std"])
+
     def test_a_light_worker_goes_to_strong_in_round_2(self):
         self.assertEqual(self.run_rounds("m-light")[0], [
             (1, 3, "m-light", None), (2, 3, "m-strong", None), (3, 3, "g-design", "g-vendor")])

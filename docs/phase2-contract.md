@@ -14424,8 +14424,8 @@ step of Stage B:
 | Each other card | The same `cards.py launch`, with the same brief. The brief is the body of the card |
 
 Then the PM goes on with the state of the card, as before: `running` and `ready` keep their slot, `review` and `blocked` have a
-verdict to read. The first row is there because `cards.py rework` would start the old card again beside the new one: the comment
-of a round from a session of a card does not have the lines `card: ` and `runs: `, so the command would count one more round.
+verdict to read. The first row is there because `cards.py rework` with the id of the old card would start that card again beside
+the new one. Stage A step 1 points to these steps, too.
 
 **In a session of a card,** `cards.py launch` and `cards.py rework` cannot run. `headless-card.md`, "A comment of a launch that is
 missing", has the label and the comment as two steps by hand. The session finds the card with `kanban_create`, because the same
@@ -14440,15 +14440,23 @@ key gives it back.
 | `SKILL.md` Stage B | A session of a card uses `headless-card.md`, and not `cards.py rework` or `cards.py launch` |
 | `SKILL.md` Stage A0 step 2 | A pointer to `collaboration.md`, "An answer to a parked question" |
 
-A session of a card sees with `kanban_show` whether the newest round has its card. It reads the card of the newest comment
-`worker launched: <card id>`. The round has its card in one of two cases:
+A session of a card sees with `kanban_show` whether the newest round has its card. The first case that fits holds:
 
-- The body of that card has the line `repairRound: <k> of <max>` of this round.
-- The comment of the round has the line `runs: <number>`, and the card in its line `card: ` has more runs. Then `cards.py rework`
-  started the same card again.
+| What it finds | Meaning |
+|---|---|
+| A card with the line `repairRound: <k> of <max>` of this round, named by a comment `worker launched: <card id>` that is newer than the comment of the round | The round has its card |
+| The card in the line `card: ` of the comment has more runs than its line `runs: ` says | The round has its card: `cards.py rework` started the same card again |
+| The card in the line `card: ` is `archived` | `cards.py rework` stopped in round 3. Its new card has the key `if-issue:<n>:round3`, and the session cannot see it. It makes no card, and gives the operator the same `cards.py rework` command |
+| None of these | The round has no card. The session makes it without a second comment |
 
-**Limits.** When the comment of the round is there and the card is there without its own comment, the session makes the card
-again. The key counts the comments `worker launched:`, so it is the same key, and Hermes gives the same card back.
+The session reads each newer card and not only the newest one, because a card for a checkpoint or an answer can come after the
+card of the round.
+
+**The comment of a repair round from a session of a card** has the lines `card: `, `branch: ` and `runs: ` of 12.110. So when no
+card came after it, `cards.py rework` in a later session goes on with the round, and does not count one more.
+
+**Limits.** When the card of the round is there without its own comment, a session of a card makes the card again. The key counts
+the comments `worker launched:`, so it is the same key, and Hermes gives the same card back.
 
 **Tests.**
 
@@ -14458,6 +14466,7 @@ again. The key counts the comments `worker launched:`, so it is the same key, an
     is gone. Another open card, in both orders.
   - `LaunchFixTest`: a card with another key in the four statuses, and the refusal for a card of round 3. The label stays.
   - `OtherProviderRoundTest`: the same rerun for round 3, a rerun with the comment there, and a fix worker.
+  - `RoundTest`: `rework` goes on with a round whose comment is from a session of a card.
 - `tests/test_skill_texts.py` `OneLaunchTest`: whole sentences for the two points of Phase 0 step 12, for the four places and for the
   step in a session of a card.
 
