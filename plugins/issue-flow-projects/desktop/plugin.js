@@ -2834,7 +2834,7 @@ function MoveForm({ slug, project, source, take, machines, api, moves, run, clos
   const checking = phase === 'checking'
   return h('div', { ref: focus.row, tabIndex: -1, style: moveStyle },
     !source && machines.length > 1 && phase !== 'question' ? div(S.fields,
-      h(Choice, { id: 'ifp-move-' + slug, label: 'Machine', value: target, disabled: checking,
+      h(Choice, { id: 'ifp-move-' + slug, label: 'Destination machine', value: target, disabled: checking,
         onChange: id => { pick(id); reset('choose') }, options: machines.map(m => ({ value: m.id, label: m.label })) })) : null,
     h(ErrorBox, { text: error }),
     phase === 'question' ? h('div', { ref: focus.question, tabIndex: -1 },
@@ -2842,7 +2842,8 @@ function MoveForm({ slug, project, source, take, machines, api, moves, run, clos
         : `Move ${slug} to ${machineName(answer.to)}? The PM there takes over.`),
       div(S.row, btn('Confirm', () => run(answer, project)), sbtn('Cancel', () => setPhase('preview'))),
       h(MoveEffect, { answer })) :
-      div(S.row, answer ? opens('move-question', btn('Move the project', () => setPhase('question'))) : null,
+      div(S.row, answer ? opens('move-question', h(Button, { onClick: () => setPhase('question'),
+        'aria-description': 'Opens the confirmation question.' }, 'Move the project')) : null,
         sbtn(checking ? 'Checking' : phase === 'preview' ? 'Check again' : 'Show what will happen', preview, checking),
         sbtn('Close', () => close(), checking)),
     answer ? h('details', { key: phase, open: phase !== 'question' },
@@ -2957,7 +2958,8 @@ function LocalProject(props) {
       note ? span(S.quiet, note) : null,
       h(ErrorBox, { text: error })) : null,
     next: nextStepKind(p) === 'configured' ? null : h(NextStep, { project: p, pmProfile, channelNames, api, fresh, session }),
-    manage: mode === 'channel' ? null : h('details', { open: manageOpen, onToggle: e => setManageOpen(e.currentTarget.open) },
+    manage: mode === 'channel' ? null : h('details', { style: { borderTop: S.line.borderBottom, paddingTop: '8px' },
+      open: manageOpen, onToggle: e => setManageOpen(e.currentTarget.open) },
       h('summary', { style: { cursor: 'pointer' } }, 'Manage'),
       mode === 'remove' ? h('div', { ref: focus.question, tabIndex: -1 }, actions)
         : dbtn('Remove', () => { setManageOpen(true); setMode('remove') }, working, 'remove')),
@@ -3114,12 +3116,12 @@ function ParkedCard({ card, project, api, drafts, onSend, onSent, onRefused }) {
         'aria-expanded': !!detail, onClick: () => detail ? hide() : show() }, card.title),
       span(S.quiet, card.status + ' · ' + cardAge(card))),
     loading ? span(S.quiet, 'loading') : null,
-    detail ? div({ ...S.panel, gap: '8px', padding: '8px 0' },
+    detail ? div({ ...S.panel, maxWidth: '68ch', gap: '8px', padding: '8px 0' },
       div(S.text, detail.body),
       ...detail.comments.map((comment, i) => h('div', { key: i, style: S.comment },
         span(S.quiet, comment.author), div(S.text, comment.body))),
       h('label', { htmlFor: id }, 'Your answer'),
-      h('textarea', { id, ref: field, style: { ...S.input, minHeight: '72px', minWidth: 0 },
+      h('textarea', { id, ref: field, style: { ...S.input, maxWidth: '68ch', boxSizing: 'border-box', minHeight: '72px', minWidth: 0 },
         value: text, onChange: e => drafts.keep(form, { text: e.target.value }), 'aria-describedby': id + '-count', 'aria-invalid': count > 2000 || undefined }),
       div(S.row, btn('Send answer', answer, invalid || busy),
         h('span', { id: id + '-count', style: count > 2000 ? S.problem : S.quiet }, count + ' / 2000'),
@@ -3167,16 +3169,17 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
   }
   const report = remote ? board.answer : project.openCards && { cards: project.openCards }
   const parked = report ? report.cards.filter(card => card.parked) : []
+  const work = report ? report.cards.filter(card => !card.parked) : []
   const note = digest.answer
 
   const detail = (label, value, title) => value ? div(S.row, span(S.quiet, label),
     h('span', { title, style: { ...S.mono, wordBreak: 'normal' } }, value)) : null
   const channel = !remote && channelNames?.[discordChannel]
-  const metadata = div({ ...S.row, columnGap: '20px' },
+  const metadata = div(S.panel, span(S.title, 'Project details'), div({ ...S.row, columnGap: '20px' },
     detail('Repository', forge?.owner && forge.type + ' ' + forge.owner + '/' + forge.repo),
     detail('Folder', project.path), detail('Board', project.board),
     detail('Discord channel', channel ? '#' + channel : discordChannel, discordChannel || undefined),
-    remote && (board.run || !board.error) ? detail('Read at', report?.fetchedAt) : null)
+    remote && (board.run || !board.error) ? detail('Read at', report?.fetchedAt) : null))
   // Keep the forms mounted during a move so that the operator keeps each draft.
   const content = h('div', { key: 'content', style: moving ? { display: 'none' } : { ...S.panel, gap: '8px' } },
       sent ? h('div', { role: 'status' }, 'Answer sent to ' + machine + '.') : null,
@@ -3184,8 +3187,11 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
       ...parked.map(card => h(ParkedCard, { key: placeOf(project) + card.id, card, project, api, drafts, onSend: () => drafts.answered.drop(place), onSent, onRefused: readBoardAgain })),
       ...goneDrafts(drafts, project, report).map(draft =>
         h(GoneCard, { key: 'gone:' + draftKey(draft), draft, owner, close: () => drafts.close(draft) })),
-      ...(report ? report.cards.filter(card => !card.parked) : []).map(card =>
+      work.length ? span(S.title, 'Work in progress') : null,
+      ...work.map(card =>
         h('div', { key: card.id, style: S.line }, span(S.title, card.title), span(S.quiet, card.status + ' · ' + cardAge(card)))),
+      // A new card must not mount the forms again or take the focus from them.
+      h('div', { key: 'settings', style: { ...S.panel, gap: '8px' } },
       next,
       moving ? null : metadata,
       remote ? h('details', { key: 'digest', open: digestOpen, onToggle: e => toggleDigest(e.currentTarget.open) },
@@ -3198,7 +3204,7 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
       moving ? null : says,
       panels,
       remote && state?.spec ? div(S.row, sbtn('Spec', () => setSpecOpen(true), specOpen)) : null,
-      specOpen ? h(SpecView, { key: 'spec:' + (project.key || ''), project, api, onClose: () => setSpecOpen(false) }) : null)
+      specOpen ? h(SpecView, { key: 'spec:' + (project.key || ''), project, api, onClose: () => setSpecOpen(false) }) : null))
   return h('div', { ref: row, tabIndex: -1, 'data-ifp-row': slug,
     style: { ...S.panel, overflowWrap: 'anywhere', minWidth: 0, gap: '8px', padding: '12px 0', borderBottom: S.line.borderBottom } },
     navigation.current ? null : h('button', { type: 'button', style: { ...S.plain, minHeight: 44, textDecoration: 'underline' },

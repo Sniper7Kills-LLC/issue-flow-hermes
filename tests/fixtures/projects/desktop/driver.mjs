@@ -823,6 +823,28 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   if (firstPage) await reply(h, pagePath(firstPage), { path: firstPage, html: pageHtml, warnings: [] })
   return { h, n }
 }
+// A board answer replaces one card with two. The forms below the cards keep their place.
+{
+  const card = id => ({ id, title: id, status: 'running' })
+  const project = { ...REGISTRY[1], openCards: [card('old')] }
+  const h = await loaded([project])
+  await click('Refresh'); await reply(h, '/discord/channels', CHANNELS)
+  await openProject('gadgets')
+  await click('Spec'); await reply(h, showPath, SPEC)
+  await reply(h, pagePath('spec.html'), { path: 'spec.html', html: '<p>index page</p>', warnings: [] })
+  await click('Edit channel'); await fail(h, '/discord/channels', new Error('offline'))
+  const field = () => findAll('input', n => n.props.placeholder === 'channel id')[0]
+  field().props.onChange({ target: { value: '987654' } }); render()
+  rt.focus = field().path
+  const frame = findAll('iframe')[0].path
+  await reply(h, '/projects?cards=true&open=true', { projects: [{ ...project, openCards: [card('first'), card('second')] }] })
+  assert.equal(focused(), field())
+  assert.equal(field().props.value, '987654')
+  assert.equal(findAll('iframe')[0].path, frame)
+  assert.doesNotMatch(pageText(), /old running/)
+  assert.match(pageText(), /Work in progress first running · age unknown second running · age unknown/)
+  assert.match(pageText(), /Project details Repository/)
+}
 {
   // the control: only a project with a spec has it
   const s = {}
@@ -2618,7 +2640,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   await click(move)
   assert.deepEqual({ bringInRow, machineInRow: inRow(parent(byId('ifp-move-widgets'))) },
     { bringInRow: true, machineInRow: true })
-  assert.equal(findAll('label', n => n.props.htmlFor === 'ifp-move-widgets').map(textOf).join(''), 'Machine')
+  assert.equal(findAll('label', n => n.props.htmlFor === 'ifp-move-widgets').map(textOf).join(''), 'Destination machine')
   await type('ifp-move-widgets', 'lab')
   await click(show)
   const preview = ['POST', path, { to: 'lab', dryRun: true }]
@@ -2635,6 +2657,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const warning = '<img src=x> stays here.'
   await reply(h, path, { ...empty, pushed: ['one', 'two'], warnings: [warning], left: { cards: ['a', 'b'],
     dirty: [{ worktree: '/a', files: ['x', 'y'] }, { worktree: '/b', files: ['z'] }], detached: [{ worktree: '/c', commit: 'abc' }] } })
+  assert.equal(button(ask).props['aria-description'], 'Opens the confirmation question.')
   const full = ['widgets moves from this machine to lab.', 'Branches that will be pushed: one, two',
     'Cards that stay on the old board: a, b', 'They get a comment. The work goes on from the issues.',
     'Files that are not committed. They stay on the old machine:', '/a: x, y', '/b: z',
@@ -4263,7 +4286,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   }
 
   // ---- the table: each row for each source ----
-  const boardText = (n, state, read) => `gadgets Runs on lab blocked ${n} Waiting for you OPS: Choose blocked · age unknown${state} Repository github acme/gadgets Folder /src/gadgets Board if-gadgets ${read ? `Read at ${read} ` : ''}PM digest Bring to this machine`
+  const boardText = (n, state, read) => `gadgets Runs on lab blocked ${n} Waiting for you OPS: Choose blocked · age unknown${state} Project details Repository github acme/gadgets Folder /src/gadgets Board if-gadgets ${read ? `Read at ${read} ` : ''}PM digest Bring to this machine`
   const lost = new Error('It broke.')
   const sources = {
     list: { path: LIST, error: 'It broke.', has: n => pageText().includes('todo ' + n),
@@ -4667,7 +4690,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const h = await open([], {}, true); assert.ok(row().includes('blocked 1') && digestText().includes('Digest 1'))
     const swapped = alone([{ ...local(1), key: 'another' }, { ...remote, key: 'another' }])
     await click('Refresh'); await serve(h, 2, [BOARD, DIGEST], swapped)
-    assert.equal(row(), 'gadgets Runs on lab lab does not count as owner now, and no machine that answered does. No PM works on this project. To name this machine, run here: projects.py set --slug gadgets --owner local Repository github acme/gadgets Folder /src/gadgets Board if-gadgets PM digest')
+    assert.equal(row(), 'gadgets Runs on lab lab does not count as owner now, and no machine that answered does. No PM works on this project. To name this machine, run here: projects.py set --slug gadgets --owner local Project details Repository github acme/gadgets Folder /src/gadgets Board if-gadgets PM digest')
     assert.equal(head(), 'Board gadgets: loading… PM digest gadgets: loading…')
     await serve(h, 3, [], swapped); assert.ok(row().includes('blocked 3') && digestText().includes('Digest 3'))
     await click('Refresh'); await serve(h, 3, [LIST], swapped); await fail(h, LIST, lost)
