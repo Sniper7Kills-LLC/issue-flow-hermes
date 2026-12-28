@@ -15363,8 +15363,8 @@ hidden, too. So the page was empty. Now one function changes both, and they neve
 - When another tab is selected, no project is open.
 - An add or a move can end when another host, another profile or another page of the app shows. Then it changes neither the tab nor the open project.
 
-**An add that ends.** The new project opens only when the page still shows the form (12.119) and no other project is open. Else the list has its row and the notice
-`Project <slug> was added.`, and the project, its texts and the focus stay.
+**An add that ends.** The new project opens only when the page still shows the form (12.119) and no other project is open. Else the list has its row and
+the notice `Project <slug> was added.`, and the project, its texts and the focus stay.
 
 #### The reads of the ideas
 
