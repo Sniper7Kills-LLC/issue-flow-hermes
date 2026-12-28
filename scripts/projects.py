@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Registry of issue-flow projects: one clone, one Kanban board and one Discord channel each.
 
-    projects.py [--hermes-home DIR] list [--client C] [--cards] [--parked]
+    projects.py [--hermes-home DIR] list [--client C] [--cards [--open]] [--parked]
     projects.py [--hermes-home DIR] show --slug S
     projects.py [--hermes-home DIR] add --slug S --client C
                     (--path DIR | --clone URL [--dest DIR] | --create-repo [OWNER/]NAME [--visibility V]
@@ -18,7 +18,8 @@
     projects.py [--hermes-home DIR] remove --slug S [--archive-board]
     projects.py [--hermes-home DIR] channel-prompt --slug S
     projects.py [--hermes-home DIR] machines
-    projects.py [--hermes-home DIR] remote-status --slug S
+    projects.py [--hermes-home DIR] remote-status --slug S [--no-digest]
+    projects.py [--hermes-home DIR] digest --slug S
     projects.py [--hermes-home DIR] parked show --slug S --card ID | answer --slug S --card ID --text-file F
     projects.py [--hermes-home DIR] request --slug S --title T --text-file F [--from NAME]
     projects.py [--hermes-home DIR] pm-session --slug S
@@ -67,9 +68,11 @@ Before each step and at its end, a move writes its state to `<hermes home>/issue
 machine, and which of them that machine owns. Both only read. While a move runs on this machine, `set` and `remove` of
 the project are refused (contract 12.95). `list` and `machine-projects` give the `key` of each project, because two
 machines can use one slug for two projects. `remove` deletes the state of the last move (contract 12.106).
+So do the steps `take` and `release` of a later move that the other machine calls (contract 12.109).
 
 `machines` and `remote-status` (contract 12.21) only read. `remote-status` asks the owner of a project for its board
-over SSH ($ISSUE_FLOW_SSH_BIN, default `ssh`) and reads the newest PM digest from the forge with `gh`.
+over SSH ($ISSUE_FLOW_SSH_BIN, default `ssh`) and reads the newest PM digest from the forge with `gh`. With `--no-digest`
+it starts no `gh`. `digest` (contract 12.99) reads only that digest, for every owner.
 
 `parked show` and `parked answer` (contract 12.22) read and answer one parked card on the machine that owns the project.
 For another machine they make one SSH call. `parked answer` comments the card there and completes it.
@@ -757,8 +760,17 @@ def cmd_remote_status(home, args):
         out["counts"], out["cards"] = remote_cards(machine, entry.get("board"))
     except RemoteError as error:
         out.update(ok=False, error=str(error))
-    out["digest"], out["digestError"] = forge_digest(entry.get("forge"))
+    out["digest"], out["digestError"] = (None, None) if args.no_digest else forge_digest(entry.get("forge"))
     return out
+
+
+def cmd_digest(home, args):
+    """The PM digest alone, for every owner: it comes from the forge, so no other machine is asked (contract 12.99)."""
+    entry = find(load_registry(home), args.slug)
+    digest, error = forge_digest(entry.get("forge"))
+    if error:
+        raise ProjectsError(error)
+    return {"slug": entry.get("slug"), "digest": digest}
 
 
 # ---- parked cards (contract 12.22) -----------------------------------------------------------
@@ -1572,7 +1584,7 @@ def has_local_board(entry):
     return bool(entry.get("board")) and owner_of(entry) == "local"
 
 
-def with_cards(home, entries, parked=False):
+def with_cards(home, entries, parked=False, include_open=False):
     """The entries with `cards`, the counts by status. With `parked` also `parkedCards`, the blocked cards
     with a prefix, as `remote-status` shows them."""
     entries = [dict(e) for e in entries]
@@ -1581,6 +1593,8 @@ def with_cards(home, entries, parked=False):
                                 entries))
     for entry, (counts, cards) in zip(entries, results):
         entry["cards"] = counts
+        if include_open:
+            entry["openCards"] = cards
         if parked:
             entry["parkedCards"] = None if cards is None else [c for c in cards if c["parked"]]
     return entries
@@ -3899,8 +3913,9 @@ def with_state(entries):
 def cmd_list(home, args):
     entries = [dict(e, owner=owner_of(e), key=project_key(e)) for e in load_registry(home)["projects"]
                if not args.client or e.get("client") == args.client]
-    return {"projects": with_state(with_cards(home, entries, args.parked) if args.cards or args.parked
-                                   else entries)}
+    if args.cards or args.parked:
+        entries = with_cards(home, entries, args.parked, args.open)
+    return {"projects": with_state(entries)}
 
 
 def cmd_show(home, args):
@@ -4385,7 +4400,7 @@ def left_in_worktrees(path, on_origin):
         # git shows a worktree inside another one as an untracked folder.
         files = [name for name in files if os.path.join(folder, name).rstrip("/") not in folders]
         if files:
-            dirty.append({"worktree": folder, "files": files[:LEFT_FILES]})
+            dirty.append({"worktree": folder, "count": len(files), "files": files[:LEFT_FILES]})
         if len(files) > LEFT_FILES:
             warnings.append(f"{folder} has {len(files)} changed files; the list holds the first {LEFT_FILES}")
         if "detached" in tree and int(git_text(path, "rev-list", "--count", tree["HEAD"], "--not", *on_origin)):
@@ -4604,7 +4619,10 @@ def cmd_transfer_step(home, args):
     hermes = request.get("hermes") or (None if have_executable(hermes_bin()) else "~/.local/bin/hermes")
     if hermes:
         os.environ["ISSUE_FLOW_HERMES_BIN"] = os.path.expanduser(hermes) if hermes.startswith("~/") else hermes
-    return TRANSFER_STEPS[args.step](home, request)
+    out = TRANSFER_STEPS[args.step](home, request)
+    if args.step in ("take", "release"):        # the owner here is written, so an older move of this machine is over
+        out["warnings"] = [*out["warnings"], *forget_ended_move(home, request["slug"])]
+    return out
 
 
 def too_old(machine):
@@ -4740,6 +4758,8 @@ def run_move(args, slug, source, target, ends, name, last_key, enter):
 # ---- the state of a move, for the Projects page (contract 12.91) -----------------------------
 
 MOVE_STOPPED = "the move stopped in this step; run it again to continue"
+# Only these errors mean that there is no state file. `Path.exists` is also False for a file that it cannot reach.
+NO_MOVE = (FileNotFoundError, NotADirectoryError)
 MOVE_LOCK_TRIES = 20         # one second in all: `transfer-status` holds the lock for a moment when it looks
 
 
@@ -4838,8 +4858,12 @@ class MoveRecord:
 
 def read_move(home, slug):
     """The stored state of the last move of the project, or None without a file."""
-    path = move_path(home, slug)
-    return read_json_object(path, "the state of the move") if path.exists() else None
+    try:
+        return read_json_object(move_path(home, slug), "the state of the move")
+    except ProjectsError as error:
+        if isinstance(error.__context__, NO_MOVE):
+            return None
+        raise
 
 
 def local_key(home, slug):
@@ -4909,8 +4933,8 @@ def move_state(home, slug):
         except BlockingIOError:
             return stored
         # The move can have ended between the two looks. With the lock held here, no other one writes the file.
-        stored = read_move(home, slug) or stored
-        return {**stored, **stopped} if stored.get("state") == "running" else stored
+        stored = read_move(home, slug)
+        return {**stored, **stopped} if stored and stored.get("state") == "running" else stored
     finally:
         os.close(fd)
 
@@ -4964,17 +4988,45 @@ def cmd_machine_projects(home, args):
 
 
 def forget_move(home, slug):
-    """Delete the state of the last move of a removed project. Returns the warnings.
+    """Delete the state of the last move of the project. Returns the warnings.
 
-    The next project with this slug must not show it or continue it (contract 12.106).
+    After `remove`, the next project with this slug must not show it or continue it (contract 12.106).
     """
     try:
         move_path(home, slug).unlink()
-    except (FileNotFoundError, NotADirectoryError):     # there was no move
+    except NO_MOVE:
         pass
     except OSError as error:
-        return [f"the state of the last move could not be deleted: {error.strerror}"]
+        return [move_kept(error)]
     return []
+
+
+def move_kept(error):
+    return f"the state of the last move could not be deleted: {error.strerror}"
+
+
+def forget_ended_move(home, slug):
+    """Delete the state of the last move after a step that the other machine called. Returns the warnings.
+
+    The other machine moves the project now, so the page here must not continue an older move (contract 12.109).
+    A move that runs on this machine keeps its file.
+    """
+    try:
+        os.lstat(move_path(home, slug))     # without a state file, this makes no lock file
+        # A new move makes a missing lock file and takes it, so this one must make it, too.
+        fd = os.open(str(move_lock_path(home, slug)), os.O_RDONLY | os.O_CREAT, 0o600)
+    except NO_MOVE:
+        return []
+    except OSError as error:
+        return [move_kept(error)]
+    try:
+        # Shared: a move that starts now waits for the delete, as for a reader. It would be refused beside LOCK_EX.
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return forget_move(home, slug)
+    except BlockingIOError:
+        return []
+    finally:
+        os.close(fd)
 
 
 def cmd_remove(home, args):
@@ -8352,6 +8404,7 @@ def build_parser():
     p = command("list")
     p.add_argument("--client")
     p.add_argument("--cards", action="store_true")
+    p.add_argument("--open", action="store_true")
     p.add_argument("--parked", action="store_true")
     p = command("show")
     p.add_argument("--slug", required=True)
@@ -8396,6 +8449,9 @@ def build_parser():
     p.add_argument("--archive-board", action="store_true")
     command("machines")
     p = command("remote-status")
+    p.add_argument("--slug", required=True)
+    p.add_argument("--no-digest", action="store_true")
+    p = command("digest")
     p.add_argument("--slug", required=True)
     g = group("parked")
     for name in ("show", "answer"):
@@ -8547,6 +8603,7 @@ COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("sh
             ("transfer", None): cmd_transfer, ("transfer-step", None): cmd_transfer_step,
             ("transfer-status", None): cmd_transfer_status, ("machine-projects", None): cmd_machine_projects,
             ("machines", None): cmd_machines, ("remote-status", None): cmd_remote_status,
+            ("digest", None): cmd_digest,
             ("parked", "show"): cmd_parked_show, ("parked", "answer"): cmd_parked_answer,
             ("request", None): cmd_request,
             ("update", None): cmd_update, ("update-look", None): cmd_update_look, ("version", None): cmd_version,
