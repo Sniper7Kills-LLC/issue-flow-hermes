@@ -4195,5 +4195,35 @@ class TrustedTextTest(TextCase):
         ])
 
 
+class MirrorImportHoldTest(TextCase):
+    """The import of repo-mirror looks for the hold on dev before it merges (12.117)."""
+
+    @classmethod
+    def setUpClass(cls):
+        section = between(read("repo-mirror/SKILL.md"), "## Mode: import", "## Rules")
+        cls.step4 = flat(between(section, "4. ", "5. "))
+
+    def test_step_4_says_what_to_look_for_and_what_to_do(self):
+        self.assert_rules(self.step4, [
+            "4. When the target branch is dev and live is another branch, first look for a hold "
+            "on dev.",
+            "In the private repo, look for an open pull request from dev to live with the comment "
+            "`dev is on hold at <sha>: ...`.",
+            "A newer comment `dev is not on hold: ...` ends the hold.",
+            "The skill `issue-flow-pm` describes the hold in *Promotion to live*, point 4.",
+            "While dev is on hold, do not merge.",
+            "The pull request of the import stays open.",
+            "Its title starts with `HELD until #<promotion pull request> is merged: `.",
+            "When dev and live are one branch, there is nothing to look for.",
+        ])
+
+    def test_step_4_has_the_rule_before_the_merge_command(self):
+        command = self.step4.index("`gh pr merge --rebase`")
+        self.assertLess(self.step4.index("While dev is on hold, do not merge."), command)
+        self.assertLess(
+            self.step4.index("When dev and live are one branch, there is nothing to look for."),
+            command)
+
+
 if __name__ == "__main__":
     unittest.main()
