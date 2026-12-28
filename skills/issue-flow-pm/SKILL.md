@@ -1079,6 +1079,13 @@ reproduce that claim before anything else of this card. Then act on the `outcome
 worktree, branch and brief, and the answer or the findings. Its id is `card` in the output: use it from then on.
 `cards.py rework` and `cards.py checkpoint` refuse a card in `triage`, so use `cards.py answer`.
 
+**For a fix worker, each step of this skill that sets or removes a status label on the issue of the worker
+leaves the label as it is, and `cards.py answer` gets no `--status`.** A fix worker is a card whose branch
+starts with `fix/`. Its issue is the tracking issue of the batch, and that issue keeps its label. Do the
+rest of the step: post the question, the findings or the `blocker` on the tracking issue, name it in the
+digest, and ask the operator when the step says so. The one exception is Stage C2 step 3: when no change
+of code can repair the failure, the tracking issue gets `status:blocked`.
+
 - **`needs-feedback`** → `forge.issue.status.set <n> status:needs-feedback` (removes whichever single `status:` label the issue is carrying — the outcome arrives from either `status:in-progress` or `status:in-review`), post the worker's `question` as an issue comment, park per the feedback policy. The card stays `blocked` and keeps its worktree and branch: do not remove the tree ([worktrees.md](references/worktrees.md#parked-standalone-worktrees)). When the answer arrives (Stage A0 step 2, Stage A step 4), record it on the issue first, then send it to the same card when a slot is free: write the answer, or a link to it, to a file (at most 2048 characters) and run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py answer --issue <n> --card <id> --text-file <file> --status <label>`, with `--status` the status label the worker had (`status:in-review` when its PR is open, `status:in-progress` otherwise). It sets the label. For a `blocked` card, it adds the answer as a card comment and queues the card again with `unblock`. The same card runs again in the same worktree and reads the answer. For a card in `triage`, it is a new card that runs in the same worktree, and the answer is at the end of its brief. The card must be `blocked` or `triage` (exit 2 otherwise). With `accepted: false`, do none of this. Stage A step 4 says what to do then. Free the slot → Stage A/B. **Never escalate a `needs-feedback` verdict to the strong tier.** It is a product question for the operator, and a stronger model cannot answer it.
 - **`blocked`** → **first, is this your own bookkeeping?** If the `blocker` names a missing,
   empty or unresolvable `crossCheck`, the issue is not blocked — you are. Post (or repair) the
