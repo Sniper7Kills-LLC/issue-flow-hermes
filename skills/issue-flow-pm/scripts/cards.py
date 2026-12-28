@@ -1223,8 +1223,13 @@ def cmd_checkpoint(ctx, args):
     check_worker_limit(ctx, args.card)
     existing = forge_call(forge.comments, ctx.project, args.issue, ("checkpoint ",),
                           "the checkpoints")
+    # The issue of a fix worker is the tracking issue. It has the checkpoints of other fix workers,
+    # too, and they must not use up the limit of this one (contract 12.138).
+    branch = card_branch(data["task"])
+    if branch.startswith("fix/"):
+        existing = [c for c in existing if comment_mark(c, "branch") == branch]
     # A rerun after a failure part-way finds the comment of this card, and the card did not run
-    # since then (contract 12.123). The tracking issue has the checkpoints of other fix workers, too.
+    # since then (contract 12.123).
     mine = [m for m in (CHECKPOINT_RE.match(c["body"]) for c in existing if is_open_round(data, c))
             if m]
     if mine:

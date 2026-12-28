@@ -186,10 +186,13 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    | Checkpoint | `checkpoint <k>: <what remains>, replacement spawned` | the same |
    | Tier step | `worker moved to the standard tier: <reason>` | `modelStandard` |
    | Escalation | `escalated: <reason>` | `modelStrong` |
-   | Answer | the answer | the same |
-   | Blocker that is gone | what changed | the same |
+   | Answer | the answer. For a fix worker, the comment starts with `applying: <old card id>: ` | the same |
+   | Blocker that is gone | what changed. For a fix worker, the comment starts with `applying: <old card id>: ` | the same |
 
    The limits of SKILL.md Stage C1 hold. Count the earlier comments before you post.
+
+   **For a fix worker, the comment of the rows `Checkpoint` and `Round that the operator allowed` has the line
+   `branch: <its branch>`, on a line of its own.** Only such comments count for `<k>`.
 
    No command counts the repair rounds in a card, so count them yourself. The command in
    [criteria.md](criteria.md#when-a-member-comes-back-again) prints the comments. The text below that command
