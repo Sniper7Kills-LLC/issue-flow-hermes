@@ -17149,3 +17149,7 @@ list as newer than the add, the run of the driver fails, too. The last two cases
 Not run live at the time of writing: a project that is removed and added again from another window.
 
 The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json`.
+
+### 12.133 One next step for each case, and three rules for the PM
+
+Reserved for issue #308. Not built yet.
