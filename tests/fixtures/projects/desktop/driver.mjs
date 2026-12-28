@@ -318,6 +318,35 @@ const later = (ms = 31000) => { ahead += ms }
   }
 }
 
+import assert from 'node:assert/strict'
+const projectButton = slug => findButtons(n => n.props['aria-label'] === slug + ', open project')[0]
+async function openProject(slug) {
+  const row = projectButton(slug)
+  assert.ok(row, 'The list has a button for ' + slug)
+  row.props.onClick()
+  render(); await settle()
+}
+
+// A visit elsewhere keeps the project. Back restores the row (12.112).
+{
+  const h = await loaded()
+  const before = h.calls.length
+  await openProject('widgets')
+  assert.equal(h.calls.length, before)
+  assert.equal(focused().tag, 'h2')
+  assert.equal(textOf(focused()), 'widgets')
+  assert.ok(pageText().trim().startsWith('Back to projects widgets Runs on this machine'), pageText())
+  assert.ok(pageText().includes('/src/widgets'))
+  assert.doesNotMatch(pageText(), /gadgets|zed|Needs you|Running \(/)
+  assert.equal(findButtons(n => n.props.role === 'tab').length, 0)
+  remount(h); await settle()
+  assert.ok(hasButton('Back to projects'))
+  assert.equal(textOf(focused()), 'widgets')
+  await click('Back to projects')
+  assert.equal(focused(), projectButton('widgets'))
+  assert.ok(projectButton('gadgets'))
+}
+
 // loading: one request for the registry with its counts, beside the machines and the channel names (contract 12.99)
 {
   const h = makeCtx(); mountRoot(h)

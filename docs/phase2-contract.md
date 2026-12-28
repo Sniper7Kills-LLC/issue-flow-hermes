@@ -3923,9 +3923,8 @@ A run that fails can make some projects first. The count of the table is then ol
   The reason of a stopped run and "Continue" stay.
 
 On success, drop the table and read the idea again. Show the warnings of the run (12.50). For `handed-off`, show "The projects are made." Mark Projects as done.
-"Show project <slug>" opens the Projects tab and filters the list to that project.
-"Show all projects" clears the filter. If the registry lacks the project, the page says
-"Project <slug> is not in the registry. Select Show all projects."
+"Show project <slug>" opens the project page (12.112). If the registry lacks the project,
+the list says "Project <slug> is not in the registry any more."
 
 Only these two statuses show "Change the spec" with a character count and this hint:
 "The team revises the plan and asks you about what is open. Then you approve it again. The projects keep working until you update them."
@@ -12989,7 +12988,7 @@ For each project this adds `openCards` beside `cards`. It holds the objects of `
 The read for the counts gives both (12.98). When `cards` is null, `openCards` is null, also for a project on another machine.
 Without `open` the result stays the same. The number in `state.openCards` does not change.
 
-**Above all three tabs.** `Needs you (<n>)` lists each blocked `WILL:` card without its prefix, then `<project> on <machine>`.
+**Below the tabs (12.112).** `Needs you (<n>)` lists each blocked `WILL:` card without its prefix, then `<project> on <machine>`.
 `OPS:` and `AIBOX:` stay in the project. An idea that waits for answers has `<idea>: <n> questions` or `<idea>: 1 question`, then `Idea`.
 Each line has `Answer` with the name `Answer: <title>` for a screen reader. It opens the idea or the project on its tab.
 For a card it puts the focus in the answer field. The field uses the draft of 12.99 and the route of 12.22 and 12.42.
@@ -13036,7 +13035,7 @@ It holds the settings reply alone after `Refresh`. The line stays empty, without
 The board failure, counts, backend errors, channel names and settings cases now check the text in `Reasons`.
 
 Each client has a heading `<client> (<n>)`. A line separates projects. Text and controls wrap even at 400 pixels.
-Each project has these parts in order, without empty parts:
+Each project has these parts on its own page (12.112), in order, without empty parts:
 
 1. The name, `Runs on <machine>` and counts.
 2. The move and the owners (12.96, 12.106 and 12.109).
@@ -13669,4 +13668,64 @@ The version of `issue-flow-projects` does not change here.
 
 ### 12.112 The Projects page is a short list, and each project has a page of its own
 
-Reserved for issue #247. Not built yet.
+Issue #247. The list repeated the running cards and showed every path and control for every project.
+The operator had to scroll past all those details to find the next project.
+
+**Order.** The tabs come first. `Needs you (<n>)` and `Running (<n>)` follow, then the tab content.
+One line separates the two lists. Each uses the full width without a box. Empty messages stand beside their headings.
+The title wraps above the project and machine or `Idea`. The accent marks `Answer` at the right.
+Running titles use normal weight with the age at the right.
+The sources precede `Refresh` and `Add project`. Only an empty registry gives `Add project` the accent.
+The second heading and the introduction go away.
+
+**List.** Each client heading precedes one button per project. Its name for a screen reader is `<project>, open project`.
+The underlined name, `Runs on <machine>`, counts and questions form columns at 1280 pixels.
+At 400 pixels the questions stand beside the name. The machine and counts follow on separate lines.
+The tabs, row, `Answer` and `Back to projects` have visible focus and at least 44 pixels of height.
+The list uses the same reads. It shows no cards, paths, digest or project controls other than the row itself.
+Separate `<status> <n>` counts with ` · `. Before an answer show `loading…`. For an empty board show `no cards`.
+After failure show `unavailable` or prefix kept counts with `Last known: `.
+Only blocked `WILL:` cards count towards `1 question` or `<n> questions`. Omit zero.
+
+**Last line.** `moveView` gives the move text and then the owner text. Join them with one space in bold.
+For example: `Move failed. Two owners.` Omit an empty line.
+
+| Move | Text |
+|---|---|
+| Runs | `Move in progress.` |
+| Connection lost | `Move may still be running.` |
+| Failed | `Move failed.` |
+| Stopped | `Move stopped.` |
+| Lost report | `Move stopped. Report lost.` |
+| Unknown state | `Move status unknown.` |
+| Restart | `Move complete. Restart needed.` |
+| Warnings | `Move complete. Check warnings.` |
+| Both | `Move complete. Restart needed. Check warnings.` |
+| Other open notice | `Check move details.` |
+| Clean success or closed report | None |
+
+| Owner | Text |
+|---|---|
+| Both | `Two owners.` |
+| None among the answers | `No confirmed owner.` |
+| Other machine | `Owner mismatch.` |
+| Machine not saved here | `Machine unreachable.` |
+| Only a missing answer | None |
+
+**Project page.** The row, a new project and `Show project <slug>` open the project instead of the tabs and lists.
+`Back to projects` precedes the larger project heading. It restores the list position and focus on the row.
+The heading gets focus unless `Answer` opens the card and targets its field (12.100). A move disables that route.
+Keep the open project by key across visits. Keep drafts, requests and move checks across a return to the list.
+If the project leaves, show the list with `Project <name> is not in the registry any more.` and `Close`.
+Keep typed text as in 12.99. `Show all projects` goes away.
+
+Keep the order of 12.100. Limit the card body and answer field to 68 characters in width.
+Put `Work in progress` before cards that run or await review. Put `Project details` before the metadata.
+Separate `Manage` with a line. Label the choice `Destination machine`.
+Give `Move the project` the screen reader description `Opens the confirmation question.`
+Card changes keep the open specification, channel form, usage and move form with their text and focus.
+`Last checked` and `Read at` use local time: `19:19` today or `2026-12-26 19:19` otherwise. Keep command and report text intact.
+
+**Tests.** The desktop driver checks the order, both machines, the counts and each move and owner text.
+It checks navigation, focus, a changed board, kept drafts, a running move and removal. A fixed zone checks both time formats.
+The PM checks both pages at 400 and 1280 pixels.

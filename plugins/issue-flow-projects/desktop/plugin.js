@@ -3127,7 +3127,7 @@ function ParkedCard({ card, project, api, drafts, onSend, onSent, onRefused }) {
     h(ErrorBox, { text: error || refusal }))
 }
 
-function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow, says, next, controls, panels, manage, channelNames, loading }) {
+function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow, says, next, controls, panels, manage, channelNames, loading, navigation }) {
   const remoteRow = useRef(null)
   const row = localRow || remoteRow
   const { slug, owner, state, forge, discordChannel } = project
@@ -3201,7 +3201,10 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
       specOpen ? h(SpecView, { key: 'spec:' + (project.key || ''), project, api, onClose: () => setSpecOpen(false) }) : null)
   return h('div', { ref: row, tabIndex: -1, 'data-ifp-row': slug,
     style: { ...S.panel, overflowWrap: 'anywhere', minWidth: 0, gap: '8px', padding: '12px 0', borderBottom: S.line.borderBottom } },
-    div(S.row, span(S.title, slug), span(S.chip, 'Runs on ' + machine),
+    navigation.current ? null : h('button', { type: 'button', style: { ...S.plain, minHeight: 44, textDecoration: 'underline' },
+      'aria-label': slug + ', open project', ref: navigation.returnTo === project ? navigation.row : null,
+      onClick: () => navigation.open(project) }, slug),
+    div(S.row, span(S.chip, 'Runs on ' + machine),
       remote && !report ? null : h(CardCounts, { cards: remote ? report.counts : project.cards, loading })),
     h(ProjectBody, { project, api, moves, view, content }),
     moving ? metadata : manage,
@@ -3215,10 +3218,11 @@ function Project(props) {
 }
 
 function ClientProjects({ client, projects, freshSlug, ...props }) {
+  const { current } = props.navigation
   return div({ overflowWrap: 'anywhere' },
-    h('h3', { style: { ...S.title, margin: 0 } }, client + ' (' + projects.length + ')'),
-    ...projects.map(project => h(Project,
-      { ...props, key: project.slug + ':' + (project.owner || 'local'), project, fresh: project.slug === freshSlug })))
+    current ? null : h('h3', { style: { ...S.title, margin: 0 } }, client + ' (' + projects.length + ')'),
+    ...projects.map(project => h('div', { key: project.slug + ':' + (project.owner || 'local'), style: current && current !== project ? { display: 'none' } : null },
+      h(Project, { ...props, project, fresh: project.slug === freshSlug }))))
 }
 
 // ---- clients ---------------------------------------------------------------------------------
@@ -3517,7 +3521,7 @@ function SettingsPage({ api }) {
 
 // The tab and the open idea, for the life of the app page: leaving for a conversation and coming back shows the same view.
 // register() starts them again (a new app page).
-const VIEW = { tab: null, idea: '' }
+const VIEW = { tab: null, idea: '', project: null }
 const TABS = [{ key: 'projects', label: 'Projects' }, { key: 'ideas', label: 'Ideas' }, { key: 'clients', label: 'Clients' }]
 
 const RESTART = 'Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: this page still runs the old version.'
@@ -3677,6 +3681,25 @@ function ProjectsPage({ api }) {
   const clientList = useSource(api, 'clients', () => askClients(call))
   const settingsSource = useSource(api, 'settings', () => askSettings(call))
   const projects = list.answer === undefined ? null : list.answer
+  const [selection, select] = useState(VIEW.project)
+  const current = selection && projects?.find(p => p.slug === selection.slug && p.key === selection.key)
+  const heading = useRef(null), row = useRef(null), previous = useRef(null)
+  const navigation = { current, row, returnTo: previous.current, open(project) {
+    VIEW.project = { slug: project.slug, key: project.key }
+    select(VIEW.project)
+  } }
+  function backToProjects() {
+    previous.current = current
+    VIEW.project = null
+    select(null)
+  }
+  useEffect(() => {
+    if (current) heading.current?.focus()
+    else if (previous.current) {
+      row.current?.focus()
+      previous.current = null
+    }
+  }, [current?.slug, current?.key])
   // A late list must not change a tab the operator chose.
   useEffect(() => {
     if (!VIEW.tab && projects) setTab(projects.length ? 'projects' : 'ideas')
@@ -3889,10 +3912,10 @@ function ProjectsPage({ api }) {
 
   return div(
     S.root,
-    h(WorkSummary, { api, list, machines, ideas, ideasError, retryIdeas: () => loadIdeas(true), moves, answerCard, answerIdea, tab, refreshes }),
+    div(current ? { display: 'none' } : null, h(WorkSummary, { api, list, machines, ideas, ideasError, retryIdeas: () => loadIdeas(true), moves, answerCard, answerIdea, tab, refreshes })),
     h(
       'div',
-      { ref: tablist, role: 'tablist', 'aria-label': 'Projects', style: S.tabs },
+      { ref: tablist, role: 'tablist', 'aria-label': 'Projects', style: current ? { display: 'none' } : S.tabs },
       ...TABS.map(t =>
         h('button', { key: t.key, id: 'ifp-tab-' + t.key, type: 'button', role: 'tab', 'aria-selected': tab === t.key, 'aria-controls': 'ifp-panel-' + t.key, tabIndex: tab === t.key ? 0 : -1, style: tab === t.key ? S.tabOn : S.tab, onClick: () => setTab(t.key), onKeyDown: onTabKey }, t.label)
       )
@@ -3941,8 +3964,11 @@ function ProjectsPage({ api }) {
     ),
     panel(
       'projects',
+      current ? div(S.panel,
+        h('button', { type: 'button', style: { ...S.plain, alignSelf: 'flex-start', minHeight: 44 }, onClick: backToProjects }, 'Back to projects'),
+        h('h2', { ref: heading, tabIndex: -1, style: { ...S.title, fontSize: '1.4em', margin: 0, overflowWrap: 'anywhere' } }, current.slug)) : null,
       div(
-        S.box,
+        current ? { display: 'none' } : S.box,
         span(S.title, 'Projects'),
         div(
           S.row,
@@ -3954,7 +3980,7 @@ function ProjectsPage({ api }) {
         ),
         moves.oldBackend || saysOldBackend ? h(ErrorBox, { text: OLD_BACKEND }) : null
       ),
-      ...noticesOf(version).map(notice => h('div', { key: notice, role: 'status', style: S.box }, notice)),
+      ...(current ? [] : noticesOf(version)).map(notice => h('div', { key: notice, role: 'status', style: S.box }, notice)),
       added
         ? div(
             S.box,
@@ -3983,14 +4009,14 @@ function ProjectsPage({ api }) {
           : 'No project yet. Use Add project: choose a client, name the project, and say where its code comes from.')
         : null,
       // An open form of a project that is not in the registry any more has no row. Another project can have the slug now.
-      ...(projects ? drafts.all().filter(d => canBeGone(d) && !projects.some(p => isOf(d, p))) : []).map(draft =>
+      ...(projects && !current ? drafts.all().filter(d => canBeGone(d) && !projects.some(p => isOf(d, p))) : []).map(draft =>
         h('div', { key: 'gone:' + draftKey(draft), style: S.box }, span(S.quiet, draft.slug),
           h(GoneCard, { draft, another: projects.some(p => p.slug === draft.slug), close: () => drafts.close(draft) }))),
-      ...names.map(client => h(ClientProjects, { key: client, client, projects: groups.get(client), loading: loading && list.at === null, channelNames: channelInfo.names, api, pmProfile,
+      ...names.map(client => h(ClientProjects, { key: client, client, navigation, projects: groups.get(client), loading: loading && list.at === null, channelNames: channelInfo.names, api, pmProfile,
         active: tab === 'projects', stamp: refreshes, moves, drafts, freshSlug: added && added.fresh ? added.slug : '', onChanged: load })),
-      ...moves.answers.filter(r => !r.ok && !r.unasked).map(r => h('div', { key: r.machine, style: S.quiet },
+      ...moves.answers.filter(r => !current && !r.ok && !r.unasked).map(r => h('div', { key: r.machine, style: S.quiet },
         `${r.machine} did not answer, so the page cannot say whether it has the same projects.`)),
-      footOf(version) ? span(S.quiet, footOf(version)) : null
+      !current && footOf(version) ? span(S.quiet, footOf(version)) : null
     ),
     panel(
       'clients',
@@ -4031,6 +4057,7 @@ export default {
   register(ctx) {
     VIEW.tab = null
     VIEW.idea = ''
+    VIEW.project = null
     // Every request goes through here. A throw or a rejection ends as a rejected promise that the
     // page turns into text; nothing leaves the plugin as an exception.
     const viaRest = (method, path, body, timeoutMs) => {
