@@ -16649,6 +16649,8 @@ No text of the port on the merges of an unattended run, on `prAuthority` or on `
   entry of its own. The checker gives `unmet` to a criterion of the brief. `cards.py merge` reads only these entries, so it
   refuses the member. This is stricter than upstream, where only `notes` name the edit.
 - The gate of the PM reads `notes`, too. It treats such an edit as an `unmet` criterion, also when every criterion is `met`.
+- The PM can rule on a test limit (*Unattended run* point 4, kind A). A ruling that makes a limit wider goes into the issue as a
+  criterion before the check. The checker then finds the criterion that requires the edit.
 
 **Exact texts:**
 
@@ -16664,6 +16666,9 @@ No text of the port on the merges of an unattended run, on `prAuthority` or on `
   skips or weakens, and no criterion requires that edit** → treat the edit as an `unmet` criterion, also when every criterion has
   the status `met`. It is no side note. An edit that follows from a criterion is no fault.` The next point starts with `**Every
   criterion `met`, and no such edit**`. "Standalone/hotfix" says: `The rule of step 1c on weakened tests holds here, too.`
+- The same step 1c, before the brief of the checker: `**When you ruled that a limit in an existing test can be wider (*Unattended
+  run* point 4), write that ruling into the issue as a criterion before the check.** Without that criterion, the checker gives
+  `unmet` to the edit. A ruling after the verdict of the worker is no gap in the list of step 1b.`
 - `skills/issue-flow-pm/references/issue-worker.md`, the row `ready-to-merge`: `when the `notes` of a verdict name an existing test
   that the branch deletes, skips or weakens, and no criterion requires that edit, treat the edit as an `unmet` criterion, also for
   a standalone PR`
@@ -16691,8 +16696,13 @@ No text of the port on the merges of an unattended run, on `prAuthority` or on `
   migration, say that the revert does not undo it. The hotfix goes on at the same time. With no operator, the choice is an
   operator step (*Unattended run* point 4).` Step 4 ends with `A green deploy of the revert does not clear it. After the hotfix
   is `verified`, close a revert pull request that is still open ([deploy.md](references/deploy.md#after-the-choice)).`
-- The same file, Phase 0 step 12: `A comment `revert offer: #<pr>`, and that pull request is open → it waits for the operator. Name
-  it in the digest.` and `An open hotfix issue, and no comment `revert offer: ` → do the revert offer of *Deploy failed* step 3
+- The same file, Phase 0 step 12, one next step for each state of the offer: `A comment `revert offer: #<pr>`, that pull request is
+  open, and the issue has no choice of the operator → it waits for the operator. Name it in the digest.` and `A comment `revert
+  offer: #<pr>`, that pull request is open, and the issue has the choice of the operator → do not ask again. Go on with [After the
+  choice](references/deploy.md#after-the-choice).` and `A comment `revert offer: #<pr>`, and that pull request is merged, also by a
+  person → do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and watch the deploy of that merge
+  as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, or the tracking issue has the verdict of
+  that deploy.` and `An open hotfix issue, and no comment `revert offer: ` → do the revert offer of *Deploy failed* step 3
   now.`
 - `skills/issue-flow-pm/references/deploy.md`, "Revert offer": the commands, the two forms of the comment, the steps after the
   choice and "Land the reverted work again". It says: `**Never merge the revert on your own authority, with any value of
@@ -16722,7 +16732,9 @@ says that the documentation must change. A request for new or different behavior
 - The PM posts a line `rework: #<n>, <type of defect>` on the tracking issue of the batch, when a member goes back for a defect. A
   merge conflict is none.
 - After the merge, it compares the lines with the ones of the 10 batches that closed before this one. `batching.md` has the
-  commands for GitHub and Gitea.
+  commands for GitHub and Gitea. Each command reads all closed batches before it sorts them by the time of the close. On Gitea, it
+  reads each page of `type:batch` and of `type:epic`. The time of the last update decides nothing, because an old batch can have a new
+  comment. A failed call on Gitea ends the command with exit 1.
 - When a type is there again, it proposes one check in a comment that starts with `check proposal: <check>`. It adds nothing without
   approval. After a yes, the check becomes an issue for a later batch.
 - The question gets no `status:` label. The digest carries it. With no operator, it is also a card `WILL: add the check <check>`.
@@ -16737,9 +16749,11 @@ says that the documentation must change. A request for new or different behavior
 - The same file, Stage C2 step 8b: `**Stop a defect that comes back.** After the merge, compare the `rework:` lines of this batch
   with the lines of the 10 batches that closed before it. When a type of defect is there again, propose one check in a comment on
   the tracking issue of this batch, and ask the operator. Never add the check without approval.`
-- `skills/issue-flow-pm/references/batching.md`, "A type of defect that comes back": `Propose one check only: a lint rule, a hook or
-  a test. When none of them can find the defect, propose one line for `.claude/rules/quality.md`.` and `**Never add the check
-  without approval,** and never decide it yourself.`
+- `skills/issue-flow-pm/references/batching.md`, "A type of defect that comes back": `Each command reads all closed batches first, and
+  then it takes the 10 that closed last. A batch that closed long ago can have the newest comment, so the time of the last update
+  says nothing.` and `Exit 1 means that a call failed. It never means that there is no batch.` and `Propose one check only: a lint
+  rule, a hook or a test. When none of them can find the defect, propose one line for `.claude/rules/quality.md`.` and `**Never add
+  the check without approval,** and never decide it yourself.`
 
 #### 5. The comparison by hand
 
@@ -16774,8 +16788,9 @@ the tag with `git diff`:
 
 - A fix pull request of a batch has no checker card. There, only the runbook of the worker has the rule on weakened tests.
 - An epic that stays open after its merge is not among the 10 closed batches.
-- The search on Gitea reads the 50 newest issues of each label. The command follows the source of Gitea 1.25.3, and it did not run
-  on a Gitea server.
+- One search on GitHub gives at most 1000 results. With more closed batches, the command leaves out the ones that were created first.
+- The command for Gitea follows the source of Gitea 1.25.3. It ran against a program that answers as Gitea does, and it did not run on
+  a Gitea server.
 - The commands of the revert ran in a local repository with a merge commit, a squash merge and a conflict. A revert offer after a
   real failed deploy did not run at the time of writing.
 - An installed checker, worker or PM has the new rules only after the next update.
@@ -16786,7 +16801,9 @@ the tag with `git diff`:
   - `WeakenedTestsTest`: the checker, the worker, SKILL.md of the PM and `issue-worker.md`.
   - `RevertOfferTest`: SKILL.md of the PM and `deploy.md`, with the whole block of commands.
   - `DocumentedBehaviorTest`: the worker.
-  - `ReworkLineTest`: SKILL.md of the PM and `batching.md`, with the command for GitHub.
+  - `ReworkLineTest`: SKILL.md of the PM and `batching.md`. It also runs the whole command for GitHub and the one for Gitea on 131
+    closed batches, where the 10 that closed last have the oldest updates. It asserts the 10 numbers, and exit 1 of the command for
+    Gitea after an answer that is no list. The read guard (12.104) allows both commands.
 - `tests/test_upstream_sync.py` `RealLockTest`: the tag, the commit, and the notes that name #291 and #292.
 
 `python3 scripts/upstream_sync.py --check` exits 0.

@@ -4527,6 +4527,12 @@ class WeakenedTestsTest(TextCase):
             "criterion requires that edit** → treat the edit as an `unmet` criterion, also when every criterion has the "
             "status `met`. It is no side note. An edit that follows from a criterion is no fault.")
         self.assert_rules(step, [rule, "- **Every criterion `met`, and no such edit** → go on to step 2."])
+        ruling = (
+            "**When you ruled that a limit in an existing test can be wider (*Unattended run* point 4), write that ruling "
+            "into the issue as a criterion before the check.** Without that criterion, the checker gives `unmet` to the "
+            "edit. A ruling after the verdict of the worker is no gap in the list of step 1b.")
+        self.assert_rules(step, [ruling])
+        self.assertLess(step.index(ruling), step.index("Then write the checker's brief to a file"))
         self.assertLess(step.index(rule), step.index("- **Every criterion `met`, and no such edit**"))
         self.assert_rules(between(skill, "  **Standalone/hotfix (`ci: run`)", "  **When this merge into dev"), [
             "The rule of step 1c on weakened tests holds here, too.",
@@ -4577,8 +4583,14 @@ class RevertOfferTest(TextCase):
 
     def test_a_later_session_finds_the_offer(self):
         self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
-            "- A comment `revert offer: #<pr>`, and that pull request is open → it waits for the operator. Name it in "
-            "the digest.",
+            "- A comment `revert offer: #<pr>`, that pull request is open, and the issue has no choice of the operator → "
+            "it waits for the operator. Name it in the digest.",
+            "- A comment `revert offer: #<pr>`, that pull request is open, and the issue has the choice of the operator → "
+            "do not ask again. Go on with [After the choice](references/deploy.md#after-the-choice).",
+            "- A comment `revert offer: #<pr>`, and that pull request is merged, also by a person → do "
+            "[Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and watch the deploy of "
+            "that merge as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, or the "
+            "tracking issue has the verdict of that deploy.",
             "- An open hotfix issue, and no comment `revert offer: ` → do the revert offer of *Deploy failed* step 3 "
             "now.",
         ])
@@ -4669,10 +4681,85 @@ class ReworkLineTest(TextCase):
         self.assert_rules(self.section, [
             "`python3 ${HERMES_SKILL_DIR}/scripts/forge.py comments <tracking issue> --prefix \"rework: \" "
             "--prefix \"check proposal: \"`",
-            "gh issue list --state closed --search 'label:\"type:batch\",\"type:epic\" sort:updated-desc' --limit 50 "
-            "--json number,closedAt \\ --jq 'map(select(.number != <tracking issue>)) | sort_by(.closedAt) | reverse | "
-            ".[:10] | .[].number'",
+            "Each command reads all closed batches first, and then it takes the 10 that closed last. A batch that closed "
+            "long ago can have the newest comment, so the time of the last update says nothing.",
+            "Exit 1 means that a call failed. It never means that there is no batch.",
         ])
+
+    # The two programs answer as the forges do. Each takes the order and the limit of the call from its arguments.
+    FAKE_GH = """\
+import json, os, re, subprocess, sys
+args = sys.argv[1:]
+value = lambda name: args[args.index(name) + 1]
+assert args[:4] == ["issue", "list", "--state", "closed"], args
+assert 'label:"type:batch","type:epic"' in value("--search"), args
+key = {"updated": "updated_at", "created": "created_at"}[re.search(r"sort:(\\w+)-desc", value("--search"))[1]]
+found = sorted(json.load(open(os.environ["BATCHES"])), key=lambda issue: issue[key], reverse=True)
+found = [{"number": issue["number"], "closedAt": issue["closed_at"]} for issue in found[:int(value("--limit"))]]
+sys.exit(subprocess.run(["jq", "-r", value("--jq")], input=json.dumps(found), text=True).returncode)
+"""
+    FAKE_TEA = """\
+import json, os, sys
+from urllib.parse import parse_qs, urlsplit
+assert sys.argv[1] == "api" and len(sys.argv) == 3, sys.argv
+query = {name: values[0] for name, values in parse_qs(urlsplit(sys.argv[2]).query).items()}
+assert (query["state"], query["type"]) == ("closed", "issues"), query
+if query["labels"] == os.environ.get("BROKEN"):
+    print('{"message": "not found"}')  # `tea api` exits 0 here, too
+    sys.exit()
+found = [issue for issue in json.load(open(os.environ["BATCHES"])) if query["labels"] in issue["labels"]]
+found.sort(key=lambda issue: issue["created_at"], reverse=True)
+size, page = min(int(query["limit"]), 50), int(query.get("page", 1))
+print(json.dumps(found[(page - 1) * size:page * size]))
+"""
+
+    def run_search(self, number, **env):
+        """Run command `number` of point 2 on 130 closed batches. Batch 500 is the present one."""
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name, code in (("gh", self.FAKE_GH), ("tea", self.FAKE_TEA)):
+            (folder / name).write_text(f"#!{sys.executable}\n{code}", encoding="utf-8")
+            (folder / name).chmod(0o755)
+        # Batch 1 is the oldest one, and it closed last. The last batches to close have the oldest updates.
+        batches = [{"number": n, "created_at": f"2026-01-01T{n // 60:02}:{n % 60:02}:00Z",
+                    "closed_at": f"2026-03-01T{(200 - n) // 60:02}:{(200 - n) % 60:02}:00Z",
+                    "updated_at": f"2026-06-01T{n // 60:02}:{n % 60:02}:00Z",
+                    "labels": [["type:batch"], ["type:epic"], ["type:batch", "type:epic"]][n % 3]}
+                   for n in range(1, 131)]
+        batches.append({"number": 500, "created_at": "2026-05-01T00:00:00Z", "closed_at": "2026-07-01T00:00:00Z",
+                        "updated_at": "2026-07-01T00:00:00Z", "labels": ["type:batch"]})
+        (folder / "batches.json").write_text(json.dumps(batches), encoding="utf-8")
+        point = between(self.section, "2. Find the 10 batches", "3. Read the lines")
+        command = re.findall(r"^ *```bash\n(.*?)^ *```", point, re.M | re.S)[number]
+        command = command.replace("<tracking issue>", "500").replace("<file>", str(folder / "closed.txt"))
+        return subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=60,
+                              env={**os.environ, "PATH": f"{folder}:{os.environ['PATH']}",
+                                   "BATCHES": str(folder / "batches.json"), **env})
+
+    def test_the_read_guard_of_the_pm_allows_the_two_commands(self):
+        spec = importlib.util.spec_from_file_location("tracker_read_guard", ROOT / "hooks" / "tracker-read-guard.py")
+        guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guard)
+        commands = re.findall(r"^ *```bash\n(.*?)^ *```", self.section, re.M | re.S)
+        self.assertEqual(len(commands), 2)
+        for command in commands:
+            command = command.replace("<tracking issue>", "500").replace("<file>", "closed.txt")
+            with self.subTest(command=command):
+                self.assertIsNone(guard.find_read(command))
+
+    def test_the_search_on_github_finds_the_last_10_closed_batches(self):
+        run = self.run_search(0)
+        self.assertEqual((run.returncode, run.stderr), (0, ""))
+        self.assertEqual(run.stdout.split(), [str(n) for n in range(1, 11)])
+
+    def test_the_search_on_gitea_reads_each_page_of_the_two_labels(self):
+        run = self.run_search(1)
+        self.assertEqual((run.returncode, run.stderr), (0, ""))
+        self.assertEqual([line.split()[-1] for line in run.stdout.splitlines()], [str(n) for n in range(1, 11)])
+
+    def test_the_search_on_gitea_stops_at_an_answer_that_is_no_list(self):
+        run = self.run_search(1, BROKEN="type:epic")
+        self.assertEqual((run.returncode, run.stdout), (1, ""))
+        self.assertIn("not an issue list", run.stderr)
 
     def test_the_operator_decides_about_the_check(self):
         self.assert_rules(self.section, [

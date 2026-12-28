@@ -441,20 +441,34 @@ This is Stage C2 step 8b of SKILL.md.
    `python3 ${HERMES_SKILL_DIR}/scripts/forge.py comments <tracking issue> --prefix "rework: " --prefix "check proposal: "`.
    When it has no line `rework:`, stop here.
 2. Find the 10 batches that closed before it. A batch has a tracking issue with `type:batch` or
-   `type:epic`. On GitHub:
+   `type:epic`. Each command reads all closed batches first, and then it takes the 10 that closed last. A
+   batch that closed long ago can have the newest comment, so the time of the last update says nothing.
+   On GitHub, one search gives at most 1000 results:
 
    ```bash
-   gh issue list --state closed --search 'label:"type:batch","type:epic" sort:updated-desc' --limit 50 --json number,closedAt \
+   gh issue list --state closed --search 'label:"type:batch","type:epic" sort:created-desc' --limit 1000 --json number,closedAt \
      --jq 'map(select(.number != <tracking issue>)) | sort_by(.closedAt) | reverse | .[:10] | .[].number'
    ```
 
-   On Gitea, two labels in one call mean both labels. So run this command once with `type:batch` and once
-   with `type:epic`. Then take the 10 newest of the two lists, without this batch:
+   On Gitea, two labels in one call mean both labels, and one call gives one page. So the command reads each
+   page of each label. `<file>` is a new file in your own directory. The number is the last word of each line:
 
    ```bash
-   tea api '/repos/{owner}/{repo}/issues?state=closed&type=issues&labels=type:batch&limit=50' \
-     | jq -r 'sort_by(.closed_at) | reverse | .[:11] | .[] | "\(.closed_at) \(.number)"'
+   for label in type:batch type:epic; do
+     page=1
+     while :; do
+       out=$(tea api "/repos/{owner}/{repo}/issues?state=closed&type=issues&labels=$label&limit=50&page=$page" \
+         | jq -er 'if type == "array" then (length, (.[] | select(.number != <tracking issue>) | "\(.closed_at) \(.number)")) else error("not an issue list") end') \
+         || exit 1
+       [ "$(printf '%s\n' "$out" | head -n 1)" -eq 0 ] && break
+       printf '%s\n' "$out" | tail -n +2
+       page=$((page + 1))
+     done
+   done > <file>
+   sort -ru <file> | head -n 10
    ```
+
+   Exit 1 means that a call failed. It never means that there is no batch.
 3. Read the lines of each of them with the command of point 1. When a read fails, run it once more. Then
    go on without that batch, and name it in the digest.
 4. Compare the types. Two lines have the same type when one check would find both defects.
