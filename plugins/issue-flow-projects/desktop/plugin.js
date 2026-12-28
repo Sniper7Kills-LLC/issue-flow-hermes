@@ -210,8 +210,15 @@ async function readSource(source, again) {
 
 const visitSource = (source, forced) => { if (forced || !isFresh(source)) readSource(source) }
 
+// What the page keeps for one host and profile while the app is open (contract 12.116): the drafts, what a row says after a
+// request, and the open project. `draws`: the parts of the page that show a box now. A request that ends after its page was
+// left writes into the same box, so the next page shows it.
+const newBox = () => ({ values: new Map(), draws: new Set() })
+const newKept = place => ({ place, drafts: newBox(), notes: newBox(), answered: newBox(), project: null })
+
 function newSources() {
   const all = new Map()
+  const kept = new Map()
   let place = null
   function get(key) {
     if (!all.has(key)) all.set(key, { answer: undefined, at: null, time: '', error: '', run: null, old: false, stamp: 0, ended: 0, ask: null, draws: new Set() })
@@ -232,6 +239,11 @@ function newSources() {
       if (source.answer === undefined) return
       source.answer = change(source.answer)
       redraw(source)
+    },
+    // Unlike an answer, a text of the operator is still there on the way back to its host and profile.
+    kept: () => {
+      if (!kept.has(place)) kept.set(place, newKept(place))
+      return kept.get(place)
     },
     // The answers belong to one host and profile. Another one starts with none.
     place: () => place,
@@ -1808,7 +1820,7 @@ function IdeasList({ ideas, error, loading, clients, settings, formOpen, notice,
 
 // `draft`: the open form in `useDrafts`. Its `text` is the id that the operator typed or chose, or undefined before that.
 // `onSend(request)` sends it, and gives true when the request ended well.
-function ChannelEditor({ project, api, draft, onKeep, onSend, isAnother, onCancel, focus }) {
+function ChannelEditor({ project, api, draft, onKeep, onSend, refusal, onCancel, focus }) {
   const { call } = api
   const [channels, setChannels] = useState({ state: 'loading', data: null, error: '' })
   const { text, sending: busy, error } = draft
@@ -1844,7 +1856,8 @@ function ChannelEditor({ project, api, draft, onKeep, onSend, isAnother, onCance
   function createNew() {
     onSend(async () => {
       const made = await call('POST', '/discord/channels', { name: project.slug, client: project.client }, LOOKUP_MS)
-      if (isAnother()) throw new Error(ANOTHER_PROJECT) // the slug went to another project during the first request
+      const why = refusal() // the slug can go to another project during the first request, or the window to another host
+      if (why) throw new Error(why)
       return bind(made.channel.id)
     }).then(names) // also after a failure: the channel can be there already
   }
@@ -1953,7 +1966,7 @@ const KIND_TITLES = { index: 'Index', feature: 'Features', page: 'Pages', mockup
 // The page list, the rendered page in the frame, the comments of that page, and the text to give the PM.
 // The frame gets the page as a data: URL. A link inside the page posts {type: 'ifp-spec-nav', path} to its parent;
 // only a message whose source is this frame's window, with that type and a path that is in the page list, navigates.
-// `drafts`: the open forms of the page. An idea has none of its forms there, so its comment lives as long as this view.
+// `drafts`: the open forms of the page. The spec of a project on another machine is only read, so it gives none.
 function SpecView({ project, idea, api, pmProfile, session, drafts, onReloadSession, onClose }) {
   const { call } = api
   const readOnly = !idea && project.owner && project.owner !== 'local'
@@ -1966,8 +1979,8 @@ function SpecView({ project, idea, api, pmProfile, session, drafts, onReloadSess
   const [doc, setDoc] = useState({ state: 'idle', path: '', url: '', warnings: [], error: '', note: '' })
   const [sel, setSel] = useState('') // the page of the list that is chosen: the frame shows it when it is rendered
   const [section, setSection] = useState('')
-  const own = useDrafts()
-  const kept = drafts || own, form = formOf(project, 'spec')
+  const own = useDrafts(api)
+  const kept = drafts || own, form = idea ? ideaForm(project, 'spec') : formOf(project, 'spec')
   const typed = kept.get(form) || {}
   const comment = typed.text || '', saving = !!typed.sending
   const [busy, setBusy] = useState('') // '' | 'remove:<id>'
@@ -2492,15 +2505,25 @@ function ownerIn(answer, slug, key) {
 
 // One value for each project, or for each open form (`draftKey`). `get` also gives a request that began earlier the newest value.
 // Each lookup by slug is a Map: a plain object already has a member `constructor`, and that is a valid slug.
-function useBySlug() {
+// `box`: where the values are when they must stay after this part of the page is gone (contract 12.116).
+function useBySlug(box) {
   const [, draw] = useState(null)
-  const values = useRef(new Map())
+  const own = useRef(null)
+  if (!box && !own.current) own.current = newBox()
+  const { values, draws } = box || own.current
+  useEffect(() => {
+    const again = () => draw({})
+    draws.add(again)
+    again() // a value can come between the first drawing and this line
+    return () => { draws.delete(again) }
+  }, [draws])
+  const changed = () => draws.forEach(again => again())
   return {
-    get: slug => values.current.get(slug),
-    set: (slug, value) => { values.current.set(slug, value); draw({}) },
-    drop: slug => { values.current.delete(slug); draw({}) },
-    all: () => [...values.current.values()],
-    clear: () => { values.current.clear(); draw({}) }
+    get: slug => values.get(slug),
+    set: (slug, value) => { values.set(slug, value); changed() },
+    drop: slug => { values.delete(slug); changed() },
+    all: () => [...values.values()],
+    clear: () => { values.clear(); changed() }
   }
 }
 
@@ -2978,7 +3001,7 @@ function LocalProject(props) {
   const working = busy !== '' || !!draft.sending
   let actions
   if (mode === 'channel') {
-    actions = h(ChannelEditor, { project: p, api, draft, focus: clicked.current, onKeep: keep, isAnother: () => drafts.isAnother(draft),
+    actions = h(ChannelEditor, { project: p, api, draft, focus: clicked.current, onKeep: keep, refusal: () => drafts.refusal(draft),
       onSend: request => send('channel', 'Channel changed. A new or removed Discord route applies after the gateway is restarted.', request), onCancel: () => setMode('') })
   } else if (mode === 'remove') {
     actions = div(
@@ -3043,41 +3066,85 @@ const FORMS = new Map([
   ['remove', { title: 'Remove ', there: 'Remove it there.' }]
 ])
 const placeOf = ({ slug, key, owner }) => [slug, key || '', owner || 'local'].join('\n')
-const formOf = ({ slug, key, owner }, kind) => ({ slug, project: key, owner: owner || 'local', card: { id: kind, title: FORMS.get(kind).title + slug } })
-const draftKey = ({ slug, project, owner, card }) => [placeOf({ slug, key: project, owner }), card.id].join('\n')
-const isOf = (draft, project) => draft.slug === project.slug && (draft.project || '') === (project.key || '')
+const formOf = ({ slug, key, addedAt, owner }, kind) =>
+  ({ slug, project: key, addedAt, owner: owner || 'local', card: { id: kind, title: FORMS.get(kind).title + slug } })
+// A form of an idea or of a client has `of` instead of a project. A later idea can get the slug, and it has another `createdAt`.
+const ideaOf = idea => ['idea', idea.slug, idea.createdAt || ''].join('\n')
+const ideaForm = (idea, kind) => ({ of: ideaOf(idea), card: { id: kind } })
+const clientOf = slug => 'client\n' + slug
+const clientForm = slug => ({ of: clientOf(slug), card: { id: 'edit' } })
+const NEW_IDEA_FORM = { of: 'new idea', card: { id: 'new' } }
+const NEW_CLIENT_FORM = { of: 'new client', card: { id: 'new' } }
+const draftKey = ({ of, slug, project, addedAt, owner, card }) =>
+  JSON.stringify(of === undefined ? [slug, project || '', addedAt || '', owner, card.id] : [of, card.id])
+// The `key` is null while the clone is missing (contract 12.106). A text must never come into the form of another project, so the
+// slug alone is not enough here: the entry must be the same one, by its `addedAt` (contract 12.116).
+function isOf(draft, project) {
+  if (draft.slug !== project.slug) return false
+  if (draft.project && project.key) return draft.project === project.key
+  if (!draft.project && !project.key) return (draft.addedAt || '') === (project.addedAt || '')
+  return !!draft.addedAt && draft.addedAt === project.addedAt
+}
+// The open project has no text to protect. So one missing `key` is enough to take it for the same one, as for an owner (12.106).
+const isSameProject = (a, b) => a.slug === b.slug && (!a.key || !b.key || a.key === b.key)
 
-// The drafts: each open form with its `text`, `sending`, the `error` of its last request, and more fields of the form.
-// `isAnother(slug, project)`: the row of this slug has another key now. Then `send` sends nothing.
-function useDrafts(isAnother = () => false) {
-  const values = useBySlug()
-  const get = form => values.get(draftKey(form))
-  const keep = (form, change) => values.set(draftKey(form), { ...form, ...get(form), ...change })
-  // The only place that sends a form. The result is true, false after a failure, or null when nothing was sent.
+const ANOTHER_PLACE = 'The window is connected to another host or profile now, so nothing changed here.'
+const asText = value => (value === undefined || typeof value === 'string' ? value : JSON.stringify(value))
+
+// The drafts: each open form with its `text`, `sending`, the `error` of its last request, and more fields of the form. A form with
+// several fields has an object as its `text`. `kept`: the store of the host and profile (`api.sources.kept`). Without it the
+// drafts go away with this part of the page.
+// `rowOf(slug)`: the row that has this slug now. When it is of another project, `send` sends nothing.
+function useDrafts(api, kept, rowOf) {
+  const values = useBySlug(kept?.drafts)
+  // By `placeOf`: what a row says after a request, also when the row was away at that moment.
+  const notes = useBySlug(kept?.notes) // a channel was changed
+  const answered = useBySlug(kept?.answered) // an answer was sent
+  // The `key` of a project can come or go while its form is open. The draft keeps the one that it began with.
+  const get = form => values.get(draftKey(form)) || (form.of === undefined
+    ? values.all().find(d => d.of === undefined && d.owner === form.owner && d.card.id === form.card.id && isOf(d, { ...form, key: form.project })) : undefined)
+  const keep = (form, change) => {
+    const next = { ...form, ...get(form), ...change }
+    values.set(draftKey(next), next)
+  }
+  const drop = form => { const draft = get(form); if (draft) values.drop(draftKey(draft)) }
+  // False while the window shows another host or profile than the one of these drafts. A request then goes to the wrong one.
+  const isHere = () => !kept || api.sources.place() === kept.place
+  // Why this form must not send, or ''.
+  function refusal(form) {
+    if (!isHere()) return ANOTHER_PLACE
+    if (form.of !== undefined || !rowOf) return ''
+    const row = rowOf(form.slug)
+    return row && isOf(form, row) ? '' : ANOTHER_PROJECT
+  }
+  // The only place that sends a form. The result is true, false after a failure, or null when nothing was sent. A request that
+  // gives false has sent nothing.
   // The operator can type during the request. So the text goes away only when it is still the one of the request.
   async function send(form, ms, request) {
-    const draft = get(form), text = draft?.text
-    if (draft?.sending || isAnother(form.slug, form.project)) return null
+    const draft = get(form), text = asText(draft?.text)
+    if (draft?.sending || refusal(form)) return null
     keep(form, { sending: true, error: '' })
     try {
-      await request()
+      if (await request() === false) {
+        keep(form, { sending: false })
+        return null
+      }
     } catch (err) {
       keep(form, { sending: false, error: messageOf(err, ms) })
       return false
     }
-    const now = get(form).text
-    if (!now || now === text) values.drop(draftKey(form))
+    const now = asText(get(form)?.text)
+    if (!now || now === text) drop(form)
     else keep(form, { sending: false })
     return true
   }
   return {
-    get, keep, send, all: values.all,
-    isAnother: form => isAnother(form.slug, form.project),
+    get, keep, send, refusal, isHere, notes, answered,
+    ofProjects: () => values.all().filter(draft => draft.of === undefined),
     // A form whose request runs stays, so its end finds it.
-    close: form => { if (!get(form)?.sending) values.drop(draftKey(form)) },
-    // By `placeOf`: what a row says after a request, also when the row was away at that moment.
-    notes: useBySlug(), // a channel was changed
-    answered: useBySlug() // an answer was sent
+    close: form => { if (!get(form)?.sending) drop(form) },
+    // The idea or the client is gone, and its forms with it.
+    forget: of => values.all().filter(draft => draft.of === of).forEach(drop)
   }
 }
 
@@ -3088,7 +3155,7 @@ const canBeGone = draft => !draft.sending && !!(draft.text || draft.card.id !== 
 // The drafts of this project whose card is not in its row any more. `board` is its last good answer, if it has one.
 function goneDrafts(drafts, project, board) {
   const isThere = draft => draft.owner === (project.owner || 'local') && (FORMS.has(draft.card.id) || !board || board.cards.some(c => c.parked && c.id === draft.card.id))
-  return drafts.all().filter(draft => isOf(draft, project) && canBeGone(draft) && !isThere(draft))
+  return drafts.ofProjects().filter(draft => isOf(draft, project) && canBeGone(draft) && !isThere(draft))
 }
 
 // `owner`: the machine that the project runs on now, or nothing when it is not in the registry. `another`: another project has
@@ -3114,7 +3181,7 @@ function ParkedCard({ card, project, api, drafts, onSend, onSent, onRefused }) {
   const { slug } = project
   const projectId = encodeURIComponent(slug), cardId = encodeURIComponent(card.id)
   const id = 'ifp-answer-' + slug + '-' + card.id
-  const form = { slug, project: project.key, owner: project.owner || 'local', card }
+  const form = { slug, project: project.key, addedAt: project.addedAt, owner: project.owner || 'local', card }
   const { text = '', detail, sending, error: refusal } = drafts.get(form) || {}
   const busy = loading || !!sending
   const count = Array.from(text).length
@@ -3122,7 +3189,7 @@ function ParkedCard({ card, project, api, drafts, onSend, onSent, onRefused }) {
   const field = useRef(null)
   const target = drafts.target
   useEffect(() => {
-    if (target?.key !== draftKey(form)) return
+    if (target?.key !== placeOf(project) + '\n' + card.id) return
     if (detail) {
       const node = field.current
       // The detail can come late. The operator can have put the focus on another control meanwhile (contract 12.101).
@@ -3219,6 +3286,7 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
   const readBoardAgain = () => api.sources.changed(remote ? boardKey(project) : 'list')
   function onSent(id) {
     drafts.answered.set(place, true)
+    if (!drafts.isHere()) return // the sources are those of another host now
     const without = cards => cards.filter(card => card.id !== id)
     if (remote) api.sources.edit(boardKey(project), old => ({ ...old, cards: without(old.cards) }))
     else api.sources.edit('list', old => old.map(p => placeOf(p) === place && p.openCards ? { ...p, openCards: without(p.openCards) } : p))
@@ -3757,6 +3825,7 @@ function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, moves
 
 function ProjectsPage({ api }) {
   const { call } = api
+  const [kept] = useState(() => api.sources.kept())
   const [tab, setTabState] = useState(VIEW.tab || 'projects')
   const [openSlug, setOpenSlug] = useState(VIEW.idea) // the idea of the idea view; '' is the list
   const [ideasStamp, setIdeasStamp] = useState(0) // the list's Refresh: each row reads its state again
@@ -3906,7 +3975,8 @@ function ProjectsPage({ api }) {
     name: (slug, owner) => api.sources.edit('list', old => old.map(p => p.slug === slug ? { ...p, owner } : p)),
     again: () => { if (list.run) doubted.current = true; else load() }
   }, machines.answer)
-  const drafts = useDrafts(moves.isAnother)
+  // `list` and not `shownRows`: a request can ask after its page is gone, and only the source has the newest list then.
+  const drafts = useDrafts(api, kept, slug => (list.answer || []).find(p => p.slug === slug))
   api.ideaQuestions = useBySlug()
   const checkedIdeas = useRef(new Map()).current
   api.recordQuestions = (slug, count) => {
@@ -4143,7 +4213,7 @@ function ProjectsPage({ api }) {
         ? span(S.quiet, 'No project yet. Use Add project: choose a client, name the project, and say where its code comes from.')
         : null,
       // An open form of a project that is not in the registry any more has no row. Another project can have the slug now.
-      ...(projects && !current ? drafts.all().filter(d => canBeGone(d) && !projects.some(p => isOf(d, p))) : []).map(draft =>
+      ...(projects && !current ? drafts.ofProjects().filter(d => canBeGone(d) && !projects.some(p => isOf(d, p))) : []).map(draft =>
         h('div', { key: 'gone:' + draftKey(draft), style: S.box }, span(S.quiet, draft.slug),
           h(GoneCard, { draft, another: projects.some(p => p.slug === draft.slug), close: () => drafts.close(draft) }))),
       ...names.map(client => h(ClientProjects, { key: client, client, navigation, projects: groups.get(client), loading: loading && list.at === null, channelNames: channelInfo.names, api, pmProfile,
