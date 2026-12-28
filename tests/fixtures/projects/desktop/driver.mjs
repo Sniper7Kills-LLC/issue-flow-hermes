@@ -5353,8 +5353,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const NEW = '2026-12-27T00:00:00Z', OLD = 'Of the old idea', LATER = 'Of the new idea'
     const typed = () => findAll('textarea').map(n => n.props.value).filter(Boolean)
     const FORMS_OF_ONE = {
-      'the answers': [Q('one')[0], 'Send answers', '/ideas/one/answers', { answers: [{ id: 'Q1', option: null, text: LATER }], note: null }],
       'the comment': ['ifp-spec-idea-one-text', 'Add comment', '/ideas/one/spec/comments', { page: 'index', text: LATER }],
+      'the answers': [Q('one')[0], 'Send answers', '/ideas/one/answers', { answers: [{ id: 'Q1', option: null, text: LATER }], note: null }],
       'the change': ['ifp-amend', 'Send to the team', '/ideas/one/amend', { text: LATER }]
     }
     cases['another window makes a new idea with the slug of an old one, and `Answer` opens it from the old list'] = async () => {
