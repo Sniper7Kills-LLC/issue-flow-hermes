@@ -11758,7 +11758,7 @@ work to a session that does not exist.
 
 **Limits.**
 
-- The old cards of a rework stay in `review` or `blocked` until a session outside a card completes or archives them.
+- The old cards of a rework stay in `review`, `blocked` or `triage` until a session outside a card completes or archives them.
 - `cards.py merge` refuses a worker card that `kanban_create` made. The operator merges with the command of the text.
 - The PM card counts the workers itself. Nothing refuses one card too many.
 
@@ -15190,7 +15190,8 @@ A session of a card sees with `kanban_show` whether the newest round has its car
 
 The session reads each newer card and not only the newest one, because a card for a checkpoint or an answer can come after the
 card of the round. Section 12.123 extends this look to a tier step and an escalation. Since then, the line `previousCard: ` with
-the id of the line `card: ` shows the card of a round, too.
+the id of the line `card: ` shows the card of a round, too. For the case `archived`, the comment `continued on a new card: ` on the
+old card can name another command than `cards.py rework` (12.123).
 
 **The comment of a repair round from a session of a card** has the lines `card: `, `branch: ` and `runs: ` of 12.110. So when no
 card came after it, `cards.py rework` in a later session goes on with the round, and does not count one more.
@@ -15248,7 +15249,7 @@ The PM then runs the same `cards.py rework` with the id of the archived card:
 |---|---|
 | Exit 0 | The round has its one new card and the comment `worker launched: <card id>`. There is no second comment for the round |
 | Exit 2, with `cards.py: show: card <id> is archived; expected review or blocked` | The round did not stop there. Examples are round 1 or 2, whose card a person archived later, and a card that ran after the comment. The command changes nothing, and the PM goes on with the next steps of Phase 0 |
-| Exit 2, with `cards.py: rework: the card <id> of repair round <k> is <status>; launch the issue again or ask the operator` | The round has its new card, and that card is `archived` or `done` (12.123). The command changes nothing, and the PM goes on with the next steps of Phase 0 |
+| Exit 2, with `cards.py: rework: the card <id> of repair round <k> is <status>; launch the issue again or ask the operator` | The round has its new card, and that card is `archived` or `done` (12.123). The command changes nothing, and the PM does what the message says, as Phase 0 step 12 has it |
 
 The rule stands before the steps for a leftover tree, because these end with a plain launch. In a session of a card, the case
 `archived` of "Send a worker back" holds, as before (12.114). Since 12.123, point 1 of that section leads to this case.
@@ -15271,8 +15272,8 @@ cards.py: launch: issue #<n> has the open card <id> in <status>; send it the ans
 
 - SKILL.md Phase 0 step 12: `**When the newest comment that counts is `repair round <k> of <max>: ...` and its card is missing,
   run the same `cards.py rework` again with the id of the archived card, before you do a step below for its tree.**`
-- `headless-card.md`: `When it is `ready`, `running`, `review` or `blocked`, do the steps of [A comment of a launch that is
-  missing](#a-comment-of-a-launch-that-is-missing) in place of step 7.`
+- `headless-card.md`: `When it is `ready`, `running`, `review`, `blocked` or `triage`, do the steps of [A comment of a launch that is
+  missing](#a-comment-of-a-launch-that-is-missing) in place of step 7.` Section 12.123 added `triage`.
 
 **Tests.**
 
@@ -15536,7 +15537,7 @@ Three cards do not stop the command:
 |---|---|
 | The card that the command gets | It is the one to start |
 | The new card that `rework` itself made for a round 3 that stopped half-way. It has a branch of its own, the line `previousCard: <id of the old card>` and the line `repairRound: 3 of <max>` | The same command finishes that round (12.110) |
-| A card in `review` or `blocked` that the given card replaced, by its lines `previousCard: ` and the ones of the replaced cards | A session of a card cannot archive a card, so the old one stays open for good. Without this rule, no card of a session could get a further round. In `ready` or `running` it stops the command |
+| A card in `review`, `blocked` or, since 12.123, `triage` that the given card replaced, by its lines `previousCard: ` and the ones of the replaced cards | A session of a card cannot archive a card, so the old one stays open for good. Without this rule, no card of a session could get a further round. In `ready` or `running` it stops the command |
 
 In round 3, only a card with both lines, `previousCard: ` and `repairRound: 3 of <max>`, is the card of the round. A card for a
 checkpoint or an answer names the old card, too, and it is none.
@@ -15737,8 +15738,8 @@ cards.py: step-up: issue #<n> has the open card <id> in <status>; write its miss
 
 - The command looks also when the issue has no comment of the step. The session can stop at each point.
 - Without another open card, a half-done step of the old version still goes on, as in 12.118.
-- A card in `review` or `blocked` that the given card replaced does not stop the command. The exception of 12.118 for the new
-  card of round 3 is only for `rework`.
+- A card in `review`, `blocked` or `triage` (12.123) that the given card replaced does not stop the command. The exception of 12.118
+  for the new card of round 3 is only for `rework`.
 
 **Which message wins.** The look comes after each other check of the command, and before the worker limit (12.49). So these old
 messages win when the issue has another open card, too:
@@ -15803,12 +15804,12 @@ cards.py: <command>: issue #<n> has the open card <id> in <status>; write its mi
 
 The exceptions of 12.118 hold for each of the five:
 
-- A card in `review` or `blocked` that the given card replaced does not stop the command.
+- A card in `review`, `blocked` or `triage` (12.123) that the given card replaced does not stop the command.
 - A round 3 that `cards.py rework` made and that stopped half-way does not stop its own end. The same `rework` finishes it. The
   other four commands take the new card of that round. They refuse the old card because of its status, as before: round 3
   archives it before it makes the new one.
 - Since 12.122, `answer`, `escalate` and `step-up` make a new card for a card in `triage`. That card does not stop the rerun of the
-  same command. Each other card in `triage` counts as open and stops it.
+  same command. Each other card in `triage` counts as open and stops it, except one that the given card replaced.
 
 **Which message wins.** For `answer` and `checkpoint`, the look comes after the checks of the text, the status and the assignee.
 It comes before the worker limit (12.49) and before the count of the checkpoints. The order of `rework` (12.118) and the one of
@@ -15918,7 +15919,7 @@ round, as before. The same command goes on after a stop at each step:
 - The new card can have run by then. The label then stays when it is `status:in-review`, or when the new card is not in `ready` or
   `running`. It is newer than the command.
 - When nothing is missing and the new card is in `review`, `blocked` or `triage`, the command exits 2: the new card has gone on
-  with its work. For `archived` and `done`, 12.123 has another message.
+  with its work. For `archived` and `done`, 12.123 has another message. Both messages come before the count of the rounds (12.123).
 - A half-done step of an old version (12.118, point 4) goes on for a card in `triage`, too, without a second comment.
 
 **A mark counts only where the script or the brief writes it.** A mark is a line that `cards.py` reads again: `previousCard: `,
@@ -15998,7 +15999,8 @@ an older card". The new card has no prior attempt, so the worker would take it f
 - With `kanban.auto_decompose`, Hermes itself can take a card out of `triage` and change its text. This is on by default. When it
   comes before the PM, the commands see another status. This change does not touch that setting. Section 12.125 makes the loop
   need it switched off.
-- A session of a card (`headless-card.md`) and a card of a checker do not change.
+- A session of a card (`headless-card.md`) and a card of a checker do not change. Since 12.123, a session of a card goes on from a
+  card in `triage`, too.
 - The look at the open cards is a look and not a lock, as in 12.113.
 - A card can leave `triage` by another way after a command stopped on it, and come back later. The old comment of step 5 still
   counts then. Run the command that it names. When that command refuses the card, too, archive the card and launch the issue again.
@@ -16188,6 +16190,13 @@ the owner. The new text has none of them.
    was then lost, or the tier step counted without a step.
 6. The skill named `rework` for a failed criterion. It cannot take a card in `triage`, and `answer` counts no round.
 
+The checks of #277 named two more:
+
+- A session of a card had no step for a card in `triage`. One text said to make the missing card, and another one to stop. The card
+  that it replaced stayed in `triage` for good, so each command for the new card exited 2.
+- `step-up` and `escalate` counted the rounds before they looked at the new card. When that card had a later round, they exited 3,
+  and the message of point 4 never came.
+
 **1. An escalation or a tier step of a session of a card.** The comments `escalated: <reason>` and `worker moved to the standard
 tier: <reason>` of a session have the three lines of 12.110. By them, `escalate` and `step-up` go on with the step, also with other words
 in the reason. They post no second comment. A later session of a card looks whether the newest round has its card, for each of the
@@ -16197,13 +16206,18 @@ three kinds of comment. The first case that fits holds:
 |---|---|
 | A card of a newer comment `worker launched: <card id>`, open or ended. Its body has `previousCard: ` with the id of the line `card: `. For a repair round, `repairRound: <k> of <max>` is enough, too | The round has its card |
 | The card in the line `card: ` has more runs than the line `runs: ` says | `cards.py` started it again. The round has its card |
-| The card in the line `card: ` is `archived` | `cards.py` stopped after the archive. The session makes no card, and gives the operator the same command: `rework`, `step-up` or `escalate` |
+| The card in the line `card: ` is `archived` | `cards.py` stopped after the archive. The session makes no card, and gives the operator the same command. The comment `continued on a new card: cards.py <command>` on that card names it. Without this comment, it is `rework`, `step-up` or `escalate`, as the comment of the round says |
 | The comment of a tier step or an escalation has no line `runs: ` | An older version wrote it. The round is over |
 | None of these | The session makes the card, without a second comment |
 
 The line `previousCard: ` counts for a repair round because of point 6. There, the PM posts the comment of the round, and
 `cards.py answer` makes a card without the line `repairRound: `. Without this rule, the session took the third case. It then named
 `cards.py rework` with the id of the archived card, and that command exits 2.
+
+**A card in `triage` in a session of a card.** The session goes on from it with a new card, as from a `blocked` card. "Send a worker
+back", point 1, says so. "Launch a worker", points 1 and 6, "Wait for a card" and SKILL.md Phase 0 step 12 name `triage`, too. The
+session cannot archive the old card, so it stays in `triage`. In `refuse_open_card`, such a replaced card is no reason to refuse the
+newer one, as one in `review` or `blocked` (12.118). This holds for the five commands.
 
 **2. The case `archived` can be reached.** "Send a worker back", point 1, names it first and points to that look. "Launch a worker",
 point 1, launches no plain card when the newest comment of a round has no card.
@@ -16234,6 +16248,15 @@ the round has an open card, too, the command goes on with the open one.
 comes before the look for another open card, so the message is always the same one. The message `has gone on with its work` of
 12.122 is for a new card in `review`, `blocked` or `triage`. One function, `card_that_can_run`, decides this for
 the four commands.
+
+**The state of the new card decides before the count of the rounds.** `answer`, `step-up` and `escalate` look for the new card first,
+in one function, `card_after`. The new card can have had more rounds since then, so its rounds say nothing about this step. When the
+new card is there, neither the last round (exit 3) nor `was already escalated` (exit 3) comes. When only the comment `worker launched: `
+is missing, the command writes it.
+
+SKILL.md Phase 0 step 12 says what the PM does after `launch the issue again or ask the operator`. It launches the issue with
+`--base <remote>/issue/<n>-<slug>`, with the answer or the findings in the brief. When it does not know why the new card ended, it asks
+the operator.
 
 **5. A step that stopped holds the card.** `rework` (also with `--conflict`), `checkpoint`, `answer`, `step-up` and `escalate` look at this
 before the check of the status and before their first write. A command exits 2 and writes nothing when all of this holds:
@@ -16271,7 +16294,15 @@ cards.py: show: cards.py <step-up or escalate> stopped before its end on card <i
 - `headless-card.md`, "Send a worker back": `**Put three more lines into the comment of a repair round, of a tier step and of an
   escalation:** `card: <old card id>`, `branch: <its branch>` and `runs: <number of runs of the old card>`, each on a line of its own.`
 - The same section, point 1: `When it is `archived`, a command of `cards.py` can have stopped after the archive. So first look whether
-  the newest round has its card (point 2). That look has the step for this case.`
+  the newest round has its card (point 2). That look has the step for this case. Go on only when it is `review`, `blocked` or
+  `triage`. Two cards must never work in one tree. Hermes puts a card that blocks twice for the same reason into `triage`. Go on
+  from it with a new card, as from a `blocked` card.`
+- The same section, point 2: `When the archived card has the comment `continued on a new card: cards.py <command>`, it is that
+  command. Otherwise, it is `cards.py rework` for a repair round, `cards.py step-up` for a tier step and `cards.py escalate` for an
+  escalation.`
+- SKILL.md Phase 0 step 12: `**When a command that you run again in this step exits 2 with `launch the issue again or ask the
+  operator`, do that, because its new card is `done` or `archived`.** Launch the issue with `--base <remote>/issue/<n>-<slug>`, and
+  put the answer or the findings into the brief. When you do not know why the new card ended, ask the operator.`
 - "Launch a worker", point 1: `**Launch no plain card when the newest comment of a round has no card.**`
 - SKILL.md Stage C1 step 1c: `**When a criterion failed and the card is in `triage`, send the findings with `cards.py answer` and
   `--status status:in-review`, because `cards.py rework` cannot take this card.**`
@@ -16292,15 +16323,18 @@ cards.py: show: cards.py <step-up or escalate> stopped before its end on card <i
   - `OtherProviderRoundTest`: the whole message of point 4 for `archived` and `done`, with and without the last comment, and with an open
     and a merged pull request. Nothing is written.
   - `TriageTest`: the whole message of point 4 for `answer`, `step-up` and `escalate`, for `archived` and `done`, with and without the last
-    comment, and with another open card. Nothing is written.
+    comment, and with another open card. Nothing is written. The new card with more rounds since then, also after the last round and
+    with a comment of an older version: the message of each status. When only the last comment is missing, the command writes it.
+  - `SessionCardTest`: each of the five commands starts the newer card beside a replaced card in `triage`.
   - `StoppedStepTest`: a stop of `step-up` and of `escalate` after the comment on the issue, for the three statuses. Each other command gives
     the whole message and writes nothing. The same command then finishes the step, and the next `rework` has the right number. A stop at
     each later write. A step after the last round. The comment of a session of a card, with other words in the reason. The cases that
     hold no card. The open card of a session. The two steps of point 6, and then `rework` with the new card: round 2, and a
-    refusal for the archived card.
+    refusal for the archived card. A step that stopped in `triage`, and the card that a session made for it: each command takes that
+    card.
   - `UnreadAccessTest`: `answer` and `rework --conflict` stop when the access of an author could not be read.
 - `tests/test_skill_texts.py`: `OneLaunchTest` has the whole sentences of points 1 and 2. `TriageCardTest` has the ones of the three places
-  of point 6.
+  of point 6, and the one of Phase 0 step 12.
 
 `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a step that stopped, on a real board.
 
