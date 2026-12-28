@@ -765,8 +765,8 @@ def refuse_open_card(ctx, issue, task, branch, stopped_round):
         new = [c for c in previous_cards(todo.pop()) if c not in replaced]
         replaced.update(new)
         todo += [cards[c] for c in new if c in cards]
-    same = same_worker(issue, branch,
-                       task.get("workspace_path") or str(ctx.project / ".worktrees" / f"worker_{issue}"))
+    tree = task.get("workspace_path") or str(ctx.project / ".worktrees" / f"worker_{issue}")
+    same = same_worker(issue, branch, tree)
     for card in open_cards(cards, lambda c: same(c) or task["id"] in previous_cards(c)):
         if card["id"] == task["id"] \
                 or card["id"] in replaced and card["status"] in ("review", "blocked"):
