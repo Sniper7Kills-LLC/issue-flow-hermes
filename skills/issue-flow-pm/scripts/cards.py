@@ -1138,7 +1138,8 @@ def cmd_step_up(ctx, args):
     if not resumed:
         refuse_round(ctx, "tier step", args.issue, len(rounds),
                      data["task"].get("provider_override"))
-    note = None if resumed else round_text(data, f"{STEP_PREFIX}{args.reason}")
+    note = None if resumed else round_text(
+        data, f"worker moved to the standard tier: {args.reason}")
     if from_triage:
         card = go_on_from_triage(ctx, args, data, text, standard, note=note)
         return {"card": card, "issue": args.issue, "model": standard, "requeued": True,
