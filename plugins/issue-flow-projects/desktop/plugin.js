@@ -4068,14 +4068,13 @@ function ProjectsPage({ api }) {
         h('button', { type: 'button', style: { ...S.plain, alignSelf: 'flex-start', minHeight: 44 }, onClick: backToProjects }, 'Back to projects'),
         h('h2', { ref: heading, tabIndex: -1, style: { ...S.title, fontSize: '1.4em', margin: 0, overflowWrap: 'anywhere' } }, current.slug)) : null,
       div(
-        current ? { display: 'none' } : S.box,
-        span(S.title, 'Projects'),
+        current ? { display: 'none' } : { ...S.panel, gap: 8 },
         div(
           S.row,
-          span(S.quiet, 'Registry, boards and Discord channels of issue-flow. Cards by status come from each board.'),
           h(ProjectSources, { api, list, machines, channels, settings: settingsSource, backendWarning: moves.oldBackend || saysOldBackend }),
           sbtn('Refresh', () => { moves.notices.clear(); setRefreshes(n => n + 1); loadRest(true) }, loading),
-          btn(adding ? 'Hide the form' : 'Add project', () => setAdding(!adding))
+          !adding && projects?.length === 0 ? btn('Add project', () => setAdding(true))
+            : sbtn(adding ? 'Hide the form' : 'Add project', () => setAdding(!adding))
         ),
         moves.oldBackend || saysOldBackend ? h(ErrorBox, { text: OLD_BACKEND }) : null
       ),

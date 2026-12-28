@@ -12758,7 +12758,7 @@ The way back must stay, because a new version of Hermes can change the table.
   a start of `hermes`. Hermes ships no such file.
 - The read does not see a secret source outside these files that sets one of the three names.
 
-**Texts.** The sentence at the top of the Projects tab is:
+**Texts.** Section 12.112 removes this introduction from the Projects tab:
 
 ```
 Registry, boards and Discord channels of issue-flow. Cards by status come from each board.
@@ -12794,7 +12794,7 @@ env -i HOME="$HOME" PATH="$PATH" python3 scripts/projects.py --hermes-home "$HOM
 - `BoardDisplayHere`: `list --cards`, `list --parked` and `show` start no `hermes` process. `running_cards` and `open_cards` run the command. The kanban
   home of each kind of Hermes home.
 - `BoardFileThere`: the read is in the one SSH call.
-- `tests/test_projects_plugin.py` `DesktopHalf`: the sentence at the top of the Projects tab.
+- `tests/test_projects_plugin.py` `DesktopHalf`: the sources replace the introduction on the Projects tab (12.112).
 
 ### 12.99 The Projects page shows the last answer at once
 
@@ -13672,7 +13672,8 @@ Issue #247. The list repeated the running cards and showed every path and contro
 The operator had to scroll past all those details to find the next project.
 
 **Order.** The tabs come first. `Needs you (<n>)` and `Running (<n>)` follow, then the tab content.
-One line separates the two lists. Each uses the full width without a box. Empty messages stand beside their headings.
+One line separates the two lists. Each uses the full width without a box.
+`Nothing needs you.` and `No card runs.` stand beside their headings.
 The title wraps above the project and machine or `Idea`. The accent marks `Answer` at the right.
 Running titles use normal weight with the age at the right.
 The sources precede `Refresh` and `Add project`. Only an empty registry gives `Add project` the accent.
