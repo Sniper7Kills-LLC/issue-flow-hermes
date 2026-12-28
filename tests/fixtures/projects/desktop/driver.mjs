@@ -4457,6 +4457,18 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const running = () => flat(textOf(byId('ifp-running')))
     assert.equal(running(), 'Running (0) No card runs.')
     const run = title => ({ id: title, title, status: 'running', startedAt: time / 1000 - 120 })
+    for (const cards of [[], [run('Build')]]) {
+      const h = await open([BOARD], { [LIST]: { projects: [{ ...local(1), openCards: cards }, remote] } })
+      const known = cards.length ? 'Running (1) Build widgets on this machine 2 min' : 'Running (0)'
+      assert.equal(running(), known + ' Checking boards…')
+      await fail(h, BOARD, new Error('offline'))
+      assert.equal(running(), known + ' Some boards are unavailable.')
+      await click('Retry'); await serve(h)
+      assert.equal(running(), cards.length ? known : 'Running (0) No card runs.')
+      await click('Refresh')
+      assert.equal(running(), known + ' Checking boards…')
+      await serve(h)
+    }
     await open([], { [LIST]: { projects: [{ ...local(1), openCards: [run('Build')] }, remote] },
       [BOARD]: { ...answerOf(BOARD, 1, {}), cards: [card, ...['A', 'B', 'C', 'D', 'E'].map(run)] } })
     assert.equal(running(), 'Running (6) Build widgets on this machine 2 min A gadgets on lab 2 min B gadgets on lab 2 min C gadgets on lab 2 min D gadgets on lab 2 min 1 more')

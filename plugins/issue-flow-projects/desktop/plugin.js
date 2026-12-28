@@ -3676,7 +3676,9 @@ function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, moves
     }
   }, JSON.stringify([tab, ...remote.map(boardKey)]))
   const questions = [], running = [], waiting = new Set(), failed = new Map(), missing = new Set()
+  let checkingBoards = !!list.run
   function check(machine, source) {
+    if (source.run) checkingBoards = true
     if (source.error.includes(OLD_BACKEND)) return
     if (source.error && !source.run) {
       if (!failed.has(machine)) failed.set(machine, [])
@@ -3732,12 +3734,14 @@ function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, moves
     ...[...failed].map(([name, sources]) => h('div', { key: 'fail:' + name, style: S.row },
       span(S.problem, name + ' did not answer. A question there can be missing here.'), sbtn('Retry', () => sources.forEach(s => readSource(s))))),
     ...[...missing].map(name => h('span', { key: 'missing:' + name, style: S.problem }, 'This machine cannot read ' + name + '. A question there can be missing here.')))
+  const boardNotice = oldBackend || failed.size || missing.size ? span(S.problem, 'Some boards are unavailable.')
+    : checkingBoards || waiting.size ? span(S.quiet, 'Checking boards…') : null
   return div({ ...S.panel, gap: 8 }, needs, h('div', { id: 'ifp-running', style: {
     ...summary, borderTop: '1px solid var(--ui-stroke-secondary)', paddingTop: 8 } },
-    div(S.row, span(S.title, 'Running (' + running.length + ')'), !running.length ? span(S.quiet, 'No card runs.') : null),
+    div(S.row, span(S.title, 'Running (' + running.length + ')'), !running.length && !boardNotice ? span(S.quiet, 'No card runs.') : null),
     ...running.slice(0, 5).map(({ card, where }) => h('div', { key: where + ':' + card.id, style: entry },
       div(S.row, span(null, card.title), span(S.quiet, where)), span(S.quiet, cardAge(card)))),
-    running.length > 5 ? span(S.quiet, (running.length - 5) + ' more') : null))
+    running.length > 5 ? span(S.quiet, (running.length - 5) + ' more') : null, boardNotice))
 }
 
 function ProjectsPage({ api }) {

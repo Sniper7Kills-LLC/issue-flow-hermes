@@ -13021,7 +13021,8 @@ The ownership case now expects the board request on `Ideas` and no second reques
 The digest and the owners keep their rules for `Projects`.
 
 `Running (<n>)` lists the title, `<project> on <machine>` and age of up to five cards in `running`, then `<n> more` for the rest.
-An empty list says `No card runs.` Here and below, `<machine>` is `this machine` or the name of the other machine.
+After all boards answer, an empty list says `No card runs.` Section 12.112 covers incomplete reads.
+Here and below, `<machine>` is `this machine` or the name of the other machine.
 
 **Projects.** The tabs are `Projects`, `Ideas`, `Clients`. The page opens on `Projects` unless the registry has no project. Then it opens on `Ideas`.
 The head ends with `Refresh` and `Add project`. One line before them shows `Updating` once for all sources of 12.99.
@@ -13676,6 +13677,11 @@ The operator had to scroll past all those details to find the next project.
 **Order.** The tabs come first. `Needs you (<n>)` and `Running (<n>)` follow, then the tab content.
 One line separates the two lists. Each uses the full width without a box.
 `Nothing needs you.` and `No card runs.` stand beside their headings.
+An empty list cannot show that no card runs until all boards answer.
+While a board read runs, `Running` says `Checking boards…`.
+If a board fails or the machine is missing, `Running` says `Some boards are unavailable.` instead.
+The line follows any known cards. The driver checks both texts with and without a known card.
+It checks `No card runs.` after a successful retry.
 The title wraps above the project and machine or `Idea`. The accent marks `Answer` at the right.
 Running titles use normal weight with the age at the right.
 The sources precede `Refresh` and `Add project`. Only an empty registry gives `Add project` the accent.
