@@ -16544,6 +16544,10 @@ this step before each other case. The command can have made its new card already
 **4. The newest text wins for the worker.** The rules on the last block (12.122) hold only for the first run of a card. When a first
 run ended without a verdict and the PM wrote no comment, the worker does the work of that block.
 
+There is one exception. A worker of a repair round can ask a question before its findings are done. The answer is then the newest
+comment, and it does not repeat the findings. So the work is what the earlier run did not finish, with this answer. Findings of the
+last block that are still open stay a part of it. Without this, a worker could skip them, and a round would be lost.
+
 **5. A wrong `--issue` writes nothing.** The four commands call the function of `rework`, `refuse_other_issue`, directly after they read
 the card. So the message comes in each status, with exit 1:
 
@@ -16560,6 +16564,9 @@ cards.py: answer: card <id> is a fix worker, so its tracking issue keeps its lab
 
 The message comes before the check of the status of the card. The messages of a command that stopped (12.122, 12.123) win over it.
 
+The same holds for a session of a card, which sets the label itself. `headless-card.md`, "Send a worker back", sets a label in
+point 2, when no round is left, and in point 6. Both points say that the label is for a member only.
+
 **Exact texts.**
 
 - `headless-card.md`, "Send a worker back", point 3: `**Put these lines into a new block at the end of the brief, and start the block
@@ -16572,6 +16579,10 @@ The message comes before the check of the status of the card. The messages of a 
   comments count.`
 - The runbook of the worker: `**When this card has an earlier run of its own, the newest comment of the PM on the card is the work,
   and the last block of the brief is history.** The rules on the last block hold only for the first run of a card.`
+- The same place, for the exception: `**One exception: when the newest comment answers a question of yours, the work is what the
+  earlier run did not finish, with this answer.** Findings of the last block that are still open stay a part of it.`
+- `headless-card.md`, "Send a worker back", points 2 and 6: `**Set a status label for a member only.** A fix worker keeps the label
+  of its tracking issue.`
 - SKILL.md Stage C1 step 1c: `**Use `--status status:in-review` for a member only.** For a fix worker, leave it out, because its
   tracking issue keeps its label.` The point on a further round says: `For a fix worker, set no label and leave out `--status`.`
 
@@ -16591,7 +16602,8 @@ The message comes before the check of the status of the card. The messages of a 
   - The whole message of point 5 for `review`, `blocked` and `triage`, and the one of point 6 for `blocked` and `triage`. Each with a branch of
     the card and with the line `branch: `. The board and the issue do not change.
 - `tests/test_cards.py` `TriageTest`: an answer to a fix worker goes without `--status`, and the label stays.
-- `tests/test_skill_texts.py` `NextCardTest`: the whole sentences of points 1, 3, 4 and 6, and the place of points 3 and 4.
+- `tests/test_skill_texts.py` `NextCardTest`: the whole sentences of points 1, 3, 4 and 6, and the place of points 3 and 4. One
+  test has the exception of point 4, and one has the label in points 2 and 6 of "Send a worker back".
 
 `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a second new card of a session, on a
 real board.

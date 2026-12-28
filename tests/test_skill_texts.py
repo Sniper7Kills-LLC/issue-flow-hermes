@@ -4462,6 +4462,23 @@ class NextCardTest(TextCase):
         text = flat(self.worker)
         self.assertLess(text.index(rule), text.index("**When your brief has more than one block"))
 
+    def test_an_answer_to_a_question_keeps_the_open_findings(self):
+        exception = (
+            "**One exception: when the newest comment answers a question of yours, the work is what the earlier run did "
+            "not finish, with this answer.** Findings of the last block that are still open stay a part of it.")
+        text = flat(self.worker)
+        self.assert_rules(text, [exception])
+        self.assertLess(text.index("the last block of the brief is history.**"), text.index(exception))
+        self.assertLess(text.index(exception), text.index("**When your brief has more than one block"))
+
+    def test_a_session_of_a_card_leaves_the_label_of_a_tracking_issue_alone(self):
+        rule = "**Set a status label for a member only.** A fix worker keeps the label of its tracking issue."
+        section = between(self.headless, "## Send a worker back", "## ")
+        for start, end in (("2. **Post the reason", "3. **Write the new brief.**"),
+                           ("6. **Write the trace.**", "For a fix worker, the key is")):
+            with self.subTest(start=start):
+                self.assert_rules(between(section, start, end), [rule])
+
     def test_the_label_of_a_tracking_issue_stays(self):
         step = between(read("issue-flow-pm/SKILL.md"), "  1c. **Independent criteria check.**", "  2. **Conflict vs")
         self.assert_rules(step, [

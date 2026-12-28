@@ -70,6 +70,8 @@ open a second PR. Decide which kind of run you are in.
 **When this card has an earlier run of its own, the newest comment of the PM on the card is the work, and the last
 block of the brief is history.** The rules on the last block hold only for the first run of a card. When the card
 has no comment of the PM, that first run ended too early: do its work.
+**One exception: when the newest comment answers a question of yours, the work is what the earlier run did not
+finish, with this answer.** Findings of the last block that are still open stay a part of it.
 
 **When your brief has more than one block that starts with `This is not a first run.`, only the last block says
 which kind of run this is.** With `repairRound:` in that block, it is a repair round on a new card. With

@@ -228,7 +228,8 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
      comment of the round, or in the comment before it.
 
    When `<max>` rounds are used, make no card: set `status:needs-feedback` and ask the operator.
-   This holds for a repair round, a tier step and an escalation. The one exception is a further
+   **Set a status label for a member only.** A fix worker keeps the label of its tracking issue.
+   This limit holds for a repair round, a tier step and an escalation. The one exception is a further
    round that the operator allowed. Quote that permission on the issue first. Then make the card
    with the row "Round that the operator allowed". Post no comment `repair round` for it.
 3. **Write the new brief.** Take the brief of the old card, with the same `base` and `crossCheck`.
@@ -281,8 +282,9 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    blocker that is gone, also set the status label that the worker had. When the old card is in
    `review`, that is `status:in-review`. For a rework after a new acceptance, and for a round that the
    operator allowed, set `status:in-review`. An answer that keeps a failed criterion starts a repair
-   round: use the row of that round, and set `status:in-review`. Then add a comment to the old card
-   with `kanban_comment`:
+   round: use the row of that round, and set `status:in-review`.
+   **Set a status label for a member only.** A fix worker keeps the label of its tracking issue.
+   Then add a comment to the old card with `kanban_comment`:
    `replaced by <new card id>; do not run this card again`.
 
 For a fix worker, the key is `if-fix:<n>:<slug>:<k>`, and the comment is
