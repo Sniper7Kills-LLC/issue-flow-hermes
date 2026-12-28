@@ -16607,3 +16607,7 @@ point 2, when no round is left, and in point 6. Both points say that the label i
 
 `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a second new card of a session, on a
 real board.
+
+### 12.128 Upstream: port issue-flow 0.22.0
+
+Reserved for issue #289. Not built yet.
