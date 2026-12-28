@@ -4893,6 +4893,15 @@ class SessionCardTest(RoundCase):
         self.session_card(branch=self.FIX, workspace_path="/elsewhere")
         self.assert_open(self.argv(card), "t_new", "ready")
 
+    def test_rework_keeps_the_tracking_label_for_a_fix_worker_of_a_session_after_its_last_round(self):
+        # The card has no branch_name, so only the line `branch: ` of its brief says it is a fix worker.
+        self.use_fix_tree()
+        self.comments(*[self.round_comment(i, "t_o", self.FIX) for i in (1, 2, 3)])
+        card = self.session_card(status="review", branch=self.FIX, k=3, workspace_path=str(self.tree))
+        self.assert_refused(self.argv(card), (
+            "rework: #19 has had 3 of 3 repair rounds; keep the label of the tracking issue and "
+            "ask the operator"), 3)
+
     def test_the_card_that_a_session_replaced_does_not_stop_the_newer_one(self):
         # A session cannot archive a card, so the replaced ones stay in the status that they had.
         for first, second in (("blocked", "review"), ("triage", "review"), ("review", "triage")):
