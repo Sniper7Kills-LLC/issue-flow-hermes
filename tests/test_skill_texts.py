@@ -2899,10 +2899,12 @@ class OneLaunchTest(TextCase):
             "**First look at each open worker card for its comment `worker launched: <card id>` on the issue** "
             "(`fix worker launched: <card id>` for a fix worker).",
             "When the comment is missing, do the step of Stage B for the card before you do anything else with it.",
-            "A card without a branch comes from a session of a card, and Stage B has a step of its own for it.",
-            "For a card whose body has the line `repairRound: `, run the same `cards.py rework` again with the id of "
-            "the old card. For each other card, run the same `cards.py launch` again with the same brief. The brief "
-            "is the body of the card.",
+            # Contract 12.120: `cards.py rework` refuses a card without a branch and points to this step.
+            "**When the `branch_name` of the card is null, write the missing comment yourself, also for a card whose "
+            "body has the line `repairRound: `.** A session of a card made that card, and Stage B names the steps for "
+            "the comment. Run a command again only for a card that has a branch. When the body of that card has the "
+            "line `repairRound: `, run the same `cards.py rework` again with the id of the old card. Otherwise, run "
+            "the same `cards.py launch` again with the same brief. The brief is the body of the card.",
         ])
 
     def test_after_the_comment_the_state_of_the_card_decides(self):
@@ -2969,6 +2971,18 @@ class OneLaunchTest(TextCase):
             "When it is `ready`, `running`, `review` or `blocked`, do the steps of [A comment of a launch that is "
             "missing](#a-comment-of-a-launch-that-is-missing) in place of step 7. A new card is `ready`, too, and "
             "these steps fit it. Then go on with that card.",
+        ])
+
+    def test_the_new_card_of_a_session_names_the_old_card_and_its_branch(self):
+        # Contract 12.118. `SessionCardTest` in test_cards.py has cards with these two lines.
+        section = between(self.headless, "## Send a worker back", "## ")
+        self.assert_rules(between(section, "3. **Write the new brief.**", "4. "), [
+            "Add the pull request as `#<pr>`, and the findings, the answer or what remains.",
+            "**The body of each new card has the lines `previousCard: <old card id>` and `branch: <its branch>`.** "
+            "Each stands on a line of its own, above the line `findings:` or `escalation:`. When the brief has the "
+            "field `branch:` already, that field is the line. By the first line, `cards.py rework` in a later "
+            "session finds this card, and starts no second worker beside it. By the second line, `cards.py` knows "
+            "the branch, because `kanban_create` gives the card none.",
         ])
 
     def test_a_restart_finishes_a_round_that_stopped_after_the_archive(self):
