@@ -238,7 +238,7 @@ Facts verified against the real CLI on 2026-12-01 (Hermes v0.23.5):
 | Command | Steps, in order | stdout JSON |
 |---|---|---|
 | `step-up --issue N --card ID --reason TEXT [--findings-file F] [--remote origin]` | For a `light` worker that is `blocked` for a technical reason. It counts as one repair round, and after the last round it exits 3 (12.110). 1. `modelLight` and `modelStandard` must be set, else exit 1. 2. Card status must be `review`, `blocked` or `triage`, else exit 2. For `triage`, a new card takes the place of the steps 5 to 7 (12.122). Refuse a `blocked` card that nothing can be assigned to (12.27). 3. The card's `model_override` must equal `modelLight`, else exit 2. In a rerun after a failure part-way (12.110), it can be `modelStandard`. Another open worker card of the issue: exit 2, no change (12.120). 4. Issue comment `worker moved to the standard tier: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <modelStandard>`. 6. Card comment `tier step: <TEXT>` and the findings when given (2048 limit; the message names the room for the file, 12.27). 7. `reopen-review` or `unblock` (with a PR URL in a comment, `assign` first, 12.27), reason `tier step`. No label change. This is not the escalation and writes no `escalated: ` comment. | `{"card", "issue", "model", "requeued": true}` |
-| `answer --issue N --card ID --text-file F [--status status:in-progress\|status:in-review] [--remote origin]` | For a card the worker blocked with `needs-feedback` or `blocked`. 1. Refuse a text with a full PR URL (12.27). 2. Card status must be `blocked` or `triage`, else exit 2. For `triage`, a new card takes the place of the steps 4 and 5 (12.122). Refuse a card that nothing can be assigned to (12.27). 3. Refuse text over 2048 characters. Another open worker card of the issue: exit 2, no change (12.121). 4. Card comment: the text. 5. `unblock ID --reason answered`; with a PR URL in a comment, `assign` first (12.27). 6. With `--status`: `status-set N <status>`. | `{"card", "issue", "requeued": true, "status"}` |
+| `answer --issue N --card ID --text-file F [--status status:in-progress\|status:in-review] [--remote origin]` | For a card the worker blocked with `needs-feedback` or `blocked`. 1. Refuse a text with a full PR URL (12.27). 2. Card status must be `blocked` or `triage`, else exit 2. For `triage`, a new card takes the place of the steps 4 and 5 (12.122). Refuse a card that nothing can be assigned to (12.27). 3. Refuse text over 2048 characters. Another open worker card of the issue: exit 2, no change (12.121). 4. Card comment: the text, below a line `answer:` when it looks like a mark (12.122). 5. `unblock ID --reason answered`; with a PR URL in a comment, `assign` first (12.27). 6. With `--status`: `status-set N <status>`. | `{"card", "issue", "requeued": true, "status"}` |
 | `block-reason --card ID` | Read only. Card status must be `blocked` or `triage` (12.122), else exit 2. Prints the block reason; when it parses as a JSON object, also as `verdict`. | `{"card", "reason", "verdict": <object or null>}` |
 | `launch ... --fix` | A fix worker on the integration branch (PM skill Stage C2 step 3). Same as `launch`, with: `--issue` is the tracking issue; an open card counts only on the same branch or in the same worktree (12.113); branch `fix/<N>-<S>`; worktree task `fix_<N>_<S>`; idempotency key `if-fix:<N>:<S>`; title default `fix #<N> <S>`; no `status-set`; issue comment `fix worker launched: <card id>`, once. | as `launch` |
 | `verify --issue T --sha SHA --url URL --brief-file F [--tier standard\|strong \| --model M]` | The deploy verifier card. 1. Refuse a brief over 8192 characters, an empty or unfilled one (12.27) and tier `light`. 2. Create the card: assignee `if-verifier`, no `--workspace` flag (Hermes gives it a scratch directory), `--skill issue-flow-verifier`, `--idempotency-key if-verify:<T>:<SHA>`, title `verify #<T> @<first 7 of SHA>`. The URL is passed only inside the brief; the script checks that the brief contains it. No forge write. | `{"card", "issue", "sha", "url", "model"}` |
@@ -14525,7 +14525,8 @@ runs: <number of runs that the card had until then>
 no second comment and makes no second card. This holds for `rework`, `escalate` and `step-up`:
 
 - The newest comment that counts is open when it names this card and the card has no new run: `runs:` is still its number of
-  runs. Then the card did not start, and the command goes on with that round. In each other case, the next round begins.
+  runs. Then the card did not start, and the command goes on with that round. In each other case, the next round begins. Since
+  12.122, the first line of each kind counts: `card: `, `branch: ` and `runs: `.
 - For `escalate`, that comment is the one escalation of the issue. The comment of another card is never open, also not with the
   same reason. So an older tier step with the same reason counts.
 - No comment on the card decides. Hermes writes the comment `UNBLOCK: <reason>` before it unblocks the card
@@ -14557,7 +14558,7 @@ card in `triage`, too.
    pullRequest: #<pr>
    previousCard: <old card id>
    findings:
-   <the findings file>
+     <the findings file, with two spaces before each line (12.122)>
    ```
 3. The worktree is on the branch. It has no change that is not committed, and the branch has no commit that is not on the
    remote. The worker limit holds (12.49).
@@ -15054,7 +15055,8 @@ GitHub answered `Must have push access to view collaborator permission.` with HT
 #### 5. Round 3 keeps the cross-check
 
 The newest card comment that starts with `crossCheck: ` takes the place of the line `crossCheck:` in the new brief. Only its
-first line counts. When the old brief has no such line, the line comes after the old brief. The limit of 8192 characters holds
+first line counts. When the old brief has no such line, the line comes after the old brief. Since 12.122, it comes above the first
+text of a person, when the old brief has one, and a line in such a text does not count. The limit of 8192 characters holds
 for the changed brief. In a session of a card, `headless-card.md` has the same rule.
 
 #### 6. A repair round in a session of a card
@@ -15533,9 +15535,8 @@ new card, whatever the reason of the run is.
 **3. The line `branch: <branch>`.** The same point asks for it. The field `branch:` of a brief is this line.
 
 - `cards.py` reads it only when the card has no branch of its own. It takes the first word after `branch:`.
-- It takes the first such line. It stops at a line that starts with `findings:`, `escalation:`, `answer:` or `tier step:` (the last two:
-  12.122), because the findings can
-  quote a line of another brief.
+- It takes the first such line. It leaves out the text of a person, because the findings can quote a line of another brief. Section
+  12.122 says where such a text starts and ends.
 - `launch`, `rework`, `escalate` and `step-up` use it: for the count, for the line `branch: ` of the comment of a round, for the
   look at the open cards and for round 3. Since 12.121, `answer` and `checkpoint` use it for that look, too. The new card of
   round 3 has a branch of its own.
@@ -15850,7 +15851,7 @@ nothing.
    `triage` counts as open.
 2. The new brief is the old one and the lines below. It has at most 8192 characters. The newest card comment that starts with
    `crossCheck: ` takes the place of the line `crossCheck:`, as in round 3. An answer that starts with `crossCheck: ` counts as the
-   newest one.
+   newest one. The PM gives the URL this way (SKILL.md Stage C1), so this is the one text of a person that can be a mark.
 3. The worktree is on the branch. It has no change that is not committed, and the branch has no commit that is not on the remote.
    The worker limit holds (12.49). A branch that the worker did not push yet is right, when it has no commit of its own.
 4. `step-up` and `escalate` post their comment on the issue, with the lines of 12.110. `answer` posts none.
@@ -15875,7 +15876,7 @@ pullRequest: #<pr>
 - `<the text>` of `answer` is the line `answer:` and the answer below it.
 - `<the text>` of `step-up` and `escalate` is the card comment of 8.1 and 5: `tier step: <reason>` or `escalation: <reason>`, and the
   findings after an empty line.
-- `card_branch` (12.118, point 3) stops at the lines that start with `answer:` and `tier step:`, too.
+- Each line of `<the text>` but its first one has two spaces before it. An empty line stays empty.
 
 The steps 2, 3, 6 and 7 are the ones of round 3. Both ways use one function, `replace_card`. `answer`, `step-up` and `escalate` have
 `--remote` for it, with `origin` as the default.
@@ -15899,6 +15900,27 @@ round, as before. The same command goes on after a stop at each step:
 - When nothing is missing and the new card has ended its run, the command exits 2.
 - A half-done step of an old version (12.118, point 4) goes on for a card in `triage`, too, without a second comment.
 
+**A mark counts only where the script or the brief writes it.** A mark is a line that `cards.py` reads again: `previousCard: `,
+`repairRound: `, `branch:`, `crossCheck:`, `card: `, `runs: ` and the comment of step 5. The answer, the findings and the reason are
+texts of a person. Such a text can quote a mark, and the quote never counts:
+
+- **In a new brief,** also in the one of round 3, the text has two spaces before each line. `cards.py` reads a mark only at the start
+  of a line.
+- **In an older brief, and in one of a session of a card,** the text has no such spaces. So the lines below `findings:`,
+  `escalation:`, `tier step:` or `answer:` are no marks. The next block of the script ends such a text. It starts with `This is not a
+  first run. Continue the branch`, and its second line is `repairRound: ` or `previousCard: `.
+- **In the issue comment of a round,** each further line of the reason has the two spaces. The first line of each kind counts. A
+  session of a card writes the findings below these lines.
+- **On the old card,** the comment of step 5 counts only when it was read from the board. An answer with the same words does not take
+  its place. When a `blocked` or `review` card gets an answer or findings that start with `continued on a new card: cards.py `, the
+  card comment is `answer:` or `findings:`, and the text below it with the two spaces. This holds for findings that start with
+  `crossCheck: `, too.
+
+**A command that stopped keeps the card.** The comment of step 5 names its command. When the old card is in `triage` or `archived`,
+that command has its end with the comment of step 9. Before that, `rework`, `checkpoint` and each other command of point 2 exit 2,
+write nothing and name it. Else the first command would later find the card of the second one, and its own text would be lost. When
+the card has two such comments, the first one counts.
+
 **4. `rework` and `checkpoint`** still exit 2 for a card in `triage`, and the message names the way.
 
 **Messages.** Exit 2:
@@ -15908,9 +15930,11 @@ cards.py: show: card <id> is triage; a second block for the same reason put it t
 cards.py: show: card <old id> is archived; card <new id> has gone on with its work
 cards.py: show: card <id> is <status>; expected blocked or triage
 cards.py: show: card <id> is <status>; expected review or blocked or triage
+cards.py: show: card <id> is <triage or archived>; cards.py <command> stopped before its end, so run that command again with the same arguments
 ```
 
-The third one is of `answer` and `block-reason`, the fourth one of `step-up` and `escalate`. `requeue` gives the first one, too. `rework`
+The third one is of `answer` and `block-reason`, the fourth one of `step-up` and `escalate`. The last one names the command that stopped.
+`requeue` gives the first one, too. `rework`
 and `checkpoint` keep their text for each other status.
 
 Exit 1. The messages of round 3 (12.110) start with the name of the command. For `answer`, one of them names the answer:
@@ -15930,13 +15954,18 @@ cards.py: <command>: the branch issue/12-x is not on origin and not in this repo
 
 - Phase 0 step 12: `**Look at the old card first: the one that the last line `previousCard: ` of the card body names, or the newest
   archived worker card of an issue without an open card. When the old card has the comment `continued on a new card: cards.py
-  <command>`, and the issue has no newer comment `worker launched: <card id>`, run that command again with the id of the old card.
-  Do no other step for the missing comment or the missing card.**` This comes before the look for the line `repairRound: `, because
-  the new brief can have that line from the old one. Stage B points to it.
+  <command>`, and the issue has no newer comment `worker launched: <card id>` or `fix worker launched: <card id>`, run that command
+  again with the id of the old card. Do no other step for the missing comment or the missing card.**` This comes before the look for
+  the line `repairRound: `, because the new brief can have that line from the old one. Stage B points to it.
 - Stage C, "Reading a worker notification": `**Hermes puts a card that blocks twice for the same reason into `triage`. Read it and act
   on it as on a `blocked` card.**`
 - Stage C1: `**Each sentence below on a `blocked` worker card holds for a card in `triage`, too, with one difference: `cards.py answer`,
-  `step-up` and `escalate` archive it and go on with a new card.**`
+  `step-up` and `escalate` archive it and go on with a new card.**` The point `needs-feedback` says which card runs after an answer:
+  `The same card runs again in the same worktree and reads the answer. For a card in `triage`, it is a new card that runs in the same
+  worktree, and the answer is at the end of its brief.`
+- The runbook of the worker: `**When your brief has more than one block that starts with `This is not a first run.`, only the last
+  block says which kind of run this is.**` The new brief of a card of round 3 keeps `repairRound:` and `findings:`. So without this
+  rule, the points "Repair round on a new card" and "Run that goes on from an older card" both fit.
 
 Stage A step 1 names `triage`, too: such an issue gets no new launch. The runbook of the worker has the point "Run that goes on from
 an older card". The new card has no prior attempt, so the worker would take it for a first run without this point.
@@ -15947,6 +15976,8 @@ an older card". The new card has no prior attempt, so the worker would take it f
   comes before the PM, the commands see another status. This change does not touch that setting.
 - A session of a card (`headless-card.md`) and a card of a checker do not change.
 - The look at the open cards is a look and not a lock, as in 12.113.
+- A card can leave `triage` by another way after a command stopped on it, and come back later. The old comment of step 5 still
+  counts then. Run the command that it names. When that command refuses the card, too, archive the card and launch the issue again.
 
 **Tests.**
 
@@ -15957,7 +15988,13 @@ an older card". The new card has no prior attempt, so the worker would take it f
     output. With and without an open pull request, and with a branch that was never pushed. A stop after each write and the same
     command again: one new card, one archived card and one comment of each kind. The refusals write nothing. The count of the
     rounds. The new card comes into `triage` again. The whole message of `rework` and `checkpoint`.
-  - `OtherProviderRoundTest` stays as it is.
+  - `TriageTest`, for the marks: each mark in the answer, in the findings and in the reason, with a rerun after the new card. An
+    answer with the words of step 5 and a stop before and after the archive. Such a text on a `blocked` and a `review` card. A
+    quote of `runs: ` in the comment of a round. A brief without the two spaces.
+  - `TriageTest`, for a command that stopped in `triage`, after the archive and before its last comment: each other command gives the
+    whole message and writes nothing. Then the first one finishes its work.
+  - `OtherProviderRoundTest`: the new brief of round 3 with the two spaces, and each mark in the findings with a rerun. A
+    `crossCheck: ` never goes into the text of a person.
 - `tests/test_skill_texts.py` `TriageCardTest`: the whole sentences of point 5.
 
 The false `hermes` refuses `unblock` for a card in `triage`, as the real one. `python3 scripts/upstream_sync.py --check` exits 0. Not run

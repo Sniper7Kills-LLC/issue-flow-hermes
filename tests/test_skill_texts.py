@@ -4286,8 +4286,8 @@ class TriageCardTest(TextCase):
             "same worktree, branch and brief, and the answer or the findings. Its id is `card` in the output: use it "
             "from then on. `cards.py rework` and `cards.py checkpoint` refuse a card in `triage`, so use "
             "`cards.py answer`.",
-            "For a `blocked` card, it adds the answer as a card comment, queues the card again with `unblock`, and sets "
-            "the label. The same card runs again in the same worktree and reads the answer. For a card in `triage`, it "
+            "It sets the label. For a `blocked` card, it adds the answer as a card comment and queues the card again with "
+            "`unblock`. The same card runs again in the same worktree and reads the answer. For a card in `triage`, it "
             "is a new card that runs in the same worktree, and the answer is at the end of its brief. The card must be "
             "`blocked` or `triage` (exit 2 otherwise).",
         ])
