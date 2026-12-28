@@ -3165,7 +3165,8 @@ the file that it names. A tracker comment or a card is never one. The five point
    searches.
    Without the right, each point of kind A that the skill gives to the operator stays parked.
    No gate changes.
-5. The PM reads the file of the run instructions again at each digest.
+5. The PM reads the file of the run instructions again at each digest. Since 12.133, it reads the new comments of its own
+   `flow:status` issue then, too.
 
 **PM: other places.**
 
@@ -12857,7 +12858,7 @@ could not be done in its order. "Worker" is `skills/issue-flow-worker/SKILL.md`.
 | S, "The filing gate" | "a documentation commit on the integration branch at a **sub-merge** gate, pushed before the batch PR's CI trigger" | One long sentence is now a list. "At a **sub-merge** gate and in C2 before step 1, it is a documentation commit on the integration branch." |
 | S, Stage C2 step 4 | "none of the two direct pushes that the Hard rules allow" | "none of the direct pushes that the Hard rules allow" |
 | S, Stage C2 step 3 | "Its brief also names `branch: fix/<tracking issue>-ci-fix`" | "The brief of the fix worker also names" the same. Leftover 4 stands before it |
-| S, Phase 0 step 12 | "open and unworked → schedule it; never opened → open it now; merged and deployed green → clear the label and comment" | Two points of the list: "An open hotfix issue that nobody works on → schedule it." and "The hotfix is merged and its deploy is green → do *Deploy failed* step 4." Leftover 6 has the case "never opened" |
+| S, Phase 0 step 12 | "open and unworked → schedule it; never opened → open it now; merged and deployed green → clear the label and comment" | Two points of the list: "An open hotfix issue that nobody works on → schedule it." and "The hotfix is merged and its deploy is green → do *Deploy failed* step 4." Leftover 6 has the case "never opened". Section 12.133 adds to the second point |
 | S, Phase 0 step 12 | "*Deploy failed* step 4 has the steps." | The second point names the step |
 | S, "Hard rules" | "Never merge with red checks or unresolved threads." | The same, with the exception of leftover 7 |
 | `references/forge.md`, "Safety" | "A red check is a fix worker, never a flag." | The same, and a sentence on a CI that never ran |
@@ -14635,6 +14636,12 @@ cards.py: escalation: #12 has had 2 of 2 repair rounds; set status:needs-feedbac
 cards.py: tier step: #12 has had 2 of 2 repair rounds; set status:needs-feedback and ask the operator
 ```
 
+For a card whose branch starts with `fix/`, the message ends in another way, because the issue is the tracking issue (12.133):
+
+```
+cards.py: rework: #12 has had 3 of 3 repair rounds; keep the label of the tracking issue and ask the operator
+```
+
 Exit 1:
 
 ```
@@ -14963,7 +14970,7 @@ stands above it. `<what>` is one of these:
 | A card in `review` or `blocked`, a failed criterion, the answer keeps the criterion | With a round left, use `cards.py rework`. Otherwise, ask the operator. If the operator allows one more round, use `cards.py checkpoint` from `review` or `cards.py answer` with `--status status:in-review` from `blocked` or `triage` (12.126). |
 | The same, and the answer changes the criterion | no worker; the check runs again on the same commit |
 | A card in `review`, each other answer, or a blocker that is gone | `cards.py checkpoint`, then `status:in-review` |
-| A card in `blocked`, each other answer, or a blocker that is gone | `cards.py answer`, with the label that the worker had |
+| A card in `blocked`, each other answer, or a blocker that is gone | `cards.py answer`, with the label that the worker had. A fix worker: without `--status` (12.133) |
 | No open card, an answer or a blocker that is gone | `status:ready` |
 | An open card, and its comment `worker launched: <card id>` is on the issue | never launch again |
 | An open card without this comment, made by `cards.py launch` | the same launch again, with the same brief |
@@ -14984,7 +14991,7 @@ For a card in `review`, the label is `status:in-review` in each case.
 
 | The issue has | Next step when the blocker is gone |
 |---|---|
-| A card in `blocked` | `cards.py answer` with what changed, and the status label that the worker had |
+| A card in `blocked` | `cards.py answer` with what changed, and the status label that the worker had. A fix worker: without `--status` (12.133) |
 | A card in `review` | `cards.py checkpoint` with what changed, then `status:in-review` |
 | No open card | `status:ready`, as before |
 
@@ -16700,7 +16707,7 @@ No text of the port on the merges of an unattended run, on `prAuthority` or on `
   operator step (*Unattended run* point 4).` Step 4 ends with `A green deploy of the revert does not clear it. After the hotfix
   is `verified`, close a revert pull request that is still open ([deploy.md](references/deploy.md#after-the-choice)).`
 - The same file, Phase 0 step 12, one next step for each state of the offer: `A comment `revert offer: #<pr>`, that pull request is
-  open, and the issue has no choice of the operator → it waits for the operator. Name it in the digest.` and `A comment `revert
+  open, and the issue has no choice of the operator → it waits for the operator. Name it in the digest.` (since 12.133, only while the deploy of the hotfix is not `verified`) and `A comment `revert
   offer: #<pr>`, that pull request is open, and the issue has the choice of the operator → do not ask again. Go on with [After the
   choice](references/deploy.md#after-the-choice).` and `A comment `revert offer: #<pr>`, and that pull request is merged, also by a
   person → do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and watch the deploy of that merge
@@ -17034,7 +17041,10 @@ the owner. The new text has none of them.
     squash leaves the revert out of the history of dev. The next promotion then removes the reverted work again, with no message.
     The rule also holds with one branch, where a squash loses nothing.`
   - Before the merge: `git merge-base --is-ancestor <commit of the revert> <head of the hotfix>`.
-  - After the merge: `git fetch <remote> <dev> && git merge-base --is-ancestor <commit of the revert> <remote>/<dev>`.
+  - After the merge, since 12.133 as two commands: `git fetch <remote> <dev>`, which must exit 0 first, and then
+    `git merge-base --is-ancestor <commit of the revert> <remote>/<dev>`.
+  - `git merge-base` answers with exit 0 or exit 1. Each other exit code is no answer, and an unknown commit gives 128. Section
+    12.133 has the next step.
   - `**Write the reverted work into the hotfix issue as an acceptance criterion, before the check:**` with the criterion `The branch
     brings the work of the reverted merge <sha> back. The edits of tests in that merge belong to this criterion.`
 - `skills/issue-flow-pm/SKILL.md`, Stage C1, "Standalone/hotfix": `**The one exception to `--squash` is a hotfix that brings reverted
@@ -17152,4 +17162,73 @@ The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json`.
 
 ### 12.133 One next step for each case, and three rules for the PM
 
-Reserved for issue #308. Not built yet.
+Issue #308, from the pending repairs of the status issue #20 and the findings of the PM run of 2026-12-28. This section extends
+12.87, 12.103, 12.110, 12.126 and 12.131. It changes `cards.py`, SKILL.md of the PM, `headless-card.md`, `issue-worker.md`,
+`collaboration.md`, `worktrees.md` and `deploy.md`. No plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
+the owner. The new text has none of them.
+
+**Causes.**
+
+1. After the last repair round, the message told each caller to set `status:needs-feedback` on the issue. For a fix worker, that
+   is the tracking issue, and it keeps the label of the batch.
+2. "Send a worker back" made a tree again from `issue/<n>-<slug>`. A fix worker has the branch `fix/<n>-<slug>`.
+3. The row *escalation* said that each `escalated: ` comment ends `cards.py escalate`. A stopped escalation goes on.
+4. Four places gave `cards.py answer` the label of the worker. The command refuses `--status` for a fix worker.
+5. A failed deploy with a `verified` hotfix and an open revert pull request fitted two lines of Phase 0 step 12.
+6. `git merge-base --is-ancestor` had a step for exit 0 and exit 1 only. An unknown commit gives 128. A failed `git fetch` in one
+   line with it could give its own exit code.
+7. A person can merge a hotfix that brings reverted work back. Then nobody ran the check after the merge.
+8. An order of the operator stood in the status issue for three hours.
+9. A card that could go on waited nine minutes for a scan.
+10. A script of the PM can read tracker text in another way. The guard sees only the name of the script.
+
+**Behaviour and exact texts.**
+
+- `cards.py`: for a card whose branch starts with `fix/`, `rework`, `escalate` and `step-up` exit 3 after the last repair round with
+  `#<n> has had <k> of <max> repair rounds; keep the label of the tracking issue and ask the operator`. They write nothing. The
+  start of the message (`rework: `, `escalation: `, `tier step: `) stays. For each other card, the message ends with
+  `set status:needs-feedback and ask the operator`, as before.
+- `headless-card.md`, "Send a worker back", point 4: `For a fix worker, the base is `<remote>/fix/<n>-<slug>`.`
+- `issue-worker.md`, row *escalation*: `When the escalation of that comment stopped before its end, the same command goes on. Only
+  for a finished escalation, it exits 3 with `was already escalated`, and the issue then goes to `status:blocked` with the findings
+  instead.`
+- `collaboration.md`, "An answer to a parked question": `**A fix worker gets `cards.py answer` without `--status`, and you set no
+  label for it,** in each step below. Its issue is the tracking issue, and that issue keeps its label.`
+- `collaboration.md`, "Corrections reach work in flight": `a fix worker gets `cards.py answer` without `--status`, and you set no
+  label for it`.
+- `worktrees.md`, row "answer after `blocked`": `A fix worker gets it without `--status`, and you set no label for it`.
+- `worktrees.md`, "Parked standalone worktrees": `A fix worker gets `cards.py answer` without `--status`, and you set no label for
+  it, also after `cards.py checkpoint`.`
+- SKILL.md, Phase 0 step 12: `The hotfix is merged and its deploy is green (`verified`) → do *Deploy failed* step 4. It closes a
+  revert pull request that is still open, and then this is the one next step.` The line `it waits for the operator` holds only
+  when `the deploy of the hotfix is not `verified``.
+- `deploy.md`, "Land the reverted work again", point 3: `After the merge, first run `git fetch <remote> <dev>`. It must exit 0.
+  Until it does, promote nothing.` Then comes the command `git merge-base --is-ancestor <commit of the revert> <remote>/<dev>`.
+- The same section, for point 1 and point 3: `**For each other exit code of `git merge-base`, git gave no answer.** An unknown
+  commit gives 128. Then run `git fetch <remote>`, take the full commit from the forge, and run the same command again. Until it
+  exits 0 or 1, merge nothing (point 1) and promote nothing (point 3).`
+- SKILL.md, Stage A0 step 3: `For a hotfix that brings reverted work back, first do point 3 of [Land the reverted work
+  again](references/deploy.md#land-the-reverted-work-again).`
+- SKILL.md, *Unattended run* point 5: `Read the new comments of your own `flow:status` issue then, too.`
+- SKILL.md, Stage B step 2: `**First start each worker that can go on, and then start a scan, a suite or another long command.**
+  Run the long command in the background, and handle the other cards meanwhile.`
+- SKILL.md, Stage A0 step 1: `**A script that you write for yourself, such as one that waits, reads tracker text with
+  `trusted_text.py`, too.** The guard sees only the name of such a script, and not the commands in it.`
+
+**Limits.**
+
+- The three rules of the PM are text only. No script checks them.
+- An installed PM has the new rules only after the next update.
+
+**Tests.**
+
+- `tests/test_cards.py`: `RoundOfOtherCommandsTest` asserts the whole messages of `rework`, `escalate` and `step-up` for a fix
+  worker at its last round, and that they write nothing. `OtherProviderRoundTest` asserts the message of `rework` for a fix worker
+  whose round 3 ended. The tests of an issue branch assert the old message, as before.
+- `tests/test_skill_texts.py` `NextStepPerCaseTest`: one whole sentence or clause for each changed text of the skill.
+- `tests/test_skill_texts.py` `LandAgainTest`: it runs the commands of `deploy.md` in a temporary repository, with the merge commit
+  and with the squash. With an unknown commit, the two checks exit 128.
+
+`python3 scripts/upstream_sync.py --check` exits 0.

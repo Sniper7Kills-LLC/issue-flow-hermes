@@ -274,7 +274,8 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    the findings below it. The worker knows a repair round by these two lines. In the block of each other run,
    leave out the line `repairRound: `.
 4. **Keep the worktree and the branch.** Remove nothing, and do not reset the branch. When the tree is
-   gone, make it again with `--base <remote>/issue/<n>-<slug>`.
+   gone, make it again with `--base <remote>/issue/<n>-<slug>`. For a fix worker, the base is
+   `<remote>/fix/<n>-<slug>`.
 5. **Create the card as for a launch, with a new key:** `if-issue:<n>:<k>`. `<k>` is 1 more than the
    number of comments `worker launched:` on the issue.
 6. **Write the trace.** Post `worker launched: <new card id>` on the issue. For an answer, or a

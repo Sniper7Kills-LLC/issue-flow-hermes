@@ -164,7 +164,7 @@ same card again:
 | checkpoint | `cards.py checkpoint` | the same | the same | empty, plus earlier attempts and the `checkpoint <k>:` comment |
 | escalation | `cards.py escalate` | the same | the same | empty, on the `strong` model, plus the `escalation:` comment |
 | tier step | `cards.py step-up` | the same | the same | empty, on the `standard` model, plus the `tier step:` comment |
-| answer after `blocked` [except for a failed criterion](collaboration.md#an-answer-to-a-parked-question) | `cards.py answer` with the label the worker had | the same | the same | empty, plus the answer |
+| answer after `blocked` [except for a failed criterion](collaboration.md#an-answer-to-a-parked-question) | `cards.py answer` with the label the worker had. A fix worker gets it without `--status`, and you set no label for it | the same | the same | empty, plus the answer |
 
 Every run is a fresh process with an empty context. That is what a `checkpoint` asks for,
 and the comment thread carries what a rework needs.
@@ -243,6 +243,7 @@ For a failed criterion that the answer keeps, use `cards.py rework`
 ([collaboration.md](collaboration.md#an-answer-to-a-parked-question)). Only the operator can allow another round after the last one.
 For each other answer or a blocker that is gone, follow the same reference. From `blocked`, use
 `cards.py answer` with the label the worker had. From `review`, use `cards.py checkpoint`, then set `status:in-review`.
+A fix worker gets `cards.py answer` without `--status`, and you set no label for it, also after `cards.py checkpoint`.
 
 A parked card that nobody will answer this session holds one tree on disk. List the parked
 issues in the digest. When the operator drops such an issue, archive its card
