@@ -14139,3 +14139,7 @@ the owner. The new text has none of them.
 ### 12.113 Six faults between the new rules and the scripts
 
 Reserved for issue #250. Not built yet.
+
+### 12.114 One launch never makes a second card, and a restart writes the missing comment
+
+Reserved for issue #253. Not built yet.
