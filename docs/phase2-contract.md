@@ -60,7 +60,8 @@ Modelled on `scripts/upstream_sync.py` of the Codex port
 4. No eval import command.
 
 Lock header: `repository`, `tag = "issue-flow--v0.21.0"`,
-`commit = "39f2261b11cc1a5c6cf75ee1310bc2419767644f"`.
+`commit = "39f2261b11cc1a5c6cf75ee1310bc2419767644f"`. Since section 12.128, it is `tag = "issue-flow--v0.22.0"`,
+`commit = "2d4c5ead7f913fa1383d9273283c7abbd6c2c275"`.
 
 Initial entries. `U/` stands for `issue-flow/` in the upstream repository.
 
@@ -13627,8 +13628,8 @@ profile call it at `${HERMES_SKILL_DIR}/../issue-flow-pm/scripts/`. Without the 
 #### Differences from upstream
 
 The source is https://github.com/Sniper7Kills-LLC/claude-plugins, branch `dev` at `8da94551918790936e29a15285e2923c335c092d`: the commits 4d3c439,
-273ce98 (its part of the script) and c47a59c. It was not released. So the header of `upstream.lock` keeps its release, and the notes of the two entries
-name this commit.
+273ce98 (its part of the script) and c47a59c. It was not released then. So the header of `upstream.lock` kept its release, and the notes of the
+two entries name this commit. The release 0.22.0 has the script without a change (section 12.128).
 
 | Difference | Reason |
 |---|---|
@@ -13642,7 +13643,7 @@ name this commit.
 | `operator-answers.md` prints the number of an issue that fits, not its line | The same |
 | `project-review` and `project-inherit` name the script, too | They read issues in the PM profile |
 | The guard on direct reads is not here | It is section 12.104 (#221) |
-| No separate confirmation of `autonomous` on a public repository | Upstream added it in the same commit. The issue does not ask for it, and it changes no read |
+| No separate confirmation of `autonomous` on a public repository | Upstream added it in the same commit. The issue does not ask for it, and it changes no read. Issue #292 holds it |
 | `tests/test_trusted_text.py` has no class `EvalTrackers` | The class tests the trackers below `evals/` of upstream. This repository does not have them |
 | `tests/test_trusted_text.py` has the class `Story` | It shows the whole output for the life of one issue |
 | `tests/test_trusted_text.py` has the class `Faults` | It tests the errors, which differ from upstream |
@@ -13805,7 +13806,8 @@ The step by hand has the matcher `terminal` and `fail_closed: false`. The closin
 #### Differences from upstream
 
 The source is `issue-flow/hooks/guard-tracker-read.py` of https://github.com/Sniper7Kills-LLC/claude-plugins, branch `dev` at
-`8da94551918790936e29a15285e2923c335c092d`. It was not released, so the notes in `upstream.lock` name this commit.
+`8da94551918790936e29a15285e2923c335c092d`. It was not released then, so the notes in `upstream.lock` name this commit. Section 12.128 compares
+it with the release 0.22.0.
 
 | Difference | Reason |
 |---|---|
@@ -16616,7 +16618,195 @@ real board.
 
 ### 12.128 Upstream: port issue-flow 0.22.0
 
-Reserved for issue #289. Not built yet.
+Issue #289. This section extends 2, 5, 8.1, 12.26, 12.87, 12.97, 12.103, 12.104 and 12.110. It changes texts of the skills and
+`upstream.lock`. `gitea-ci-watch.sh` has the new comment of upstream. No other script and no plugin changes, and the plugin version
+does not change.
+
+**Readers:** each PM, each worker and each checker that has these skills; must not see: a name of a machine, a person, a
+customer, a channel or a project of the owner. The new text has none of them.
+
+**Cause.** Upstream released issue-flow 0.22.0 on 2026-12-27: tag `issue-flow--v0.22.0`, commit
+`2d4c5ead7f913fa1383d9273283c7abbd6c2c275`. The port was on 0.21.0. Four rules of the release were missing here:
+
+1. A branch could delete, skip or weaken an existing test, and no gate looked for it.
+2. After a failed deploy with a fault in the code, the operator had only the hotfix.
+3. A worker changed the code when an issue reported as a defect what the documentation describes.
+4. The same type of defect could come back in batch after batch, and nobody saw it.
+
+**Left out by the decision of the operator of 2026-12-28:**
+
+- **#291:** the limit on the merges of an unattended run, its guard and the block `unattended` of `.issue-flow.json`.
+- **#292:** the separate yes for `autonomous` on a public repository.
+
+No text of the port on the merges of an unattended run, on `prAuthority` or on `autonomous` changes.
+
+#### 1. Weakened tests
+
+- The checker names each existing test that the branch deletes, skips or weakens. A test is weakened when it asserts less than at
+  the base.
+- An edit that follows from a criterion is no fault. A changed whole message text is an example.
+- An edit that no criterion requires is `unmet`. The verdict has one entry for each criterion of the brief, so the edit has no
+  entry of its own. The checker gives `unmet` to a criterion of the brief. `cards.py merge` reads only these entries, so it
+  refuses the member. This is stricter than upstream, where only `notes` name the edit.
+- The gate of the PM reads `notes`, too. It treats such an edit as an `unmet` criterion, also when every criterion is `met`.
+- The PM can rule on a test limit (*Unattended run* point 4, kind A). A ruling that makes a limit wider goes into the issue as a
+  criterion before the check. The checker then finds the criterion that requires the edit.
+
+**Exact texts:**
+
+- `skills/issue-flow-checker/SKILL.md`, "Procedure", step 5: `**Look for weakened tests.** In the diff, find each existing test
+  that the branch deletes, skips or weakens. A test is weakened when it asserts less than at the base.` and `**Name each such
+  edit in `notes`,** with the criterion that requires it, or with `no criterion requires it`.` and `**An edit that no criterion
+  requires is `unmet`.** Give `unmet` to each criterion that the edited test belongs to. When you cannot tell which one that is,
+  it is each criterion that the branch delivers code for.`
+- `skills/issue-flow-worker/SKILL.md`, runbook step 1: `**Do not weaken an existing test.** Delete, skip or weaken an existing
+  test only when an acceptance criterion requires the edit.` and `When you cannot finish the issue without such an edit, return
+  `needs-feedback` and name the test.`
+- `skills/issue-flow-pm/SKILL.md`, Stage C1 step 1c: `**The `notes` of a verdict name an existing test that the branch deletes,
+  skips or weakens, and no criterion requires that edit** → treat the edit as an `unmet` criterion, also when every criterion has
+  the status `met`. It is no side note. An edit that follows from a criterion is no fault.` The next point starts with `**Every
+  criterion `met`, and no such edit**`. "Standalone/hotfix" says: `The rule of step 1c on weakened tests holds here, too.`
+- The same step 1c, before the brief of the checker: `**When you ruled that a limit in an existing test can be wider (*Unattended
+  run* point 4), write that ruling into the issue as a criterion before the check.** Without that criterion, the checker gives
+  `unmet` to the edit. A ruling after the verdict of the worker is no gap in the list of step 1b.`
+- `skills/issue-flow-pm/references/issue-worker.md`, the row `ready-to-merge`: `when the `notes` of a verdict name an existing test
+  that the branch deletes, skips or weakens, and no criterion requires that edit, treat the edit as an `unmet` criterion, also for
+  a standalone PR`
+
+#### 2. The revert offer
+
+- It comes after the hotfix issue, and only for a fault in the code that a merge into the deploy branch brought in. For
+  `config`, `secret`, `quota` and `infra` there is no revert. Without a deploy target nothing changes.
+- The PM makes the revert of that merge as a pull request. It asks the operator to choose in one comment on the tracking issue. The
+  hotfix goes on at the same time.
+- The PM never merges the revert on its own authority. After the choice, the gate of the batch-PR column holds, too.
+- The comment starts with `revert offer: #<revert pull request> or the hotfix #<hotfix issue>`, or with
+  `revert offer: none, because <reason>`. A later session finds the offer by it (Phase 0 step 12).
+- With no operator, the choice is an operator step: the card `OPS: choose the revert #<pr> or the hotfix #<n>`.
+- The corrections of upstream (`d84a0c4`, `56e3c1d`) are in it. The local branch goes away after the push and after a conflict.
+  Before a second attempt, the rest of the first one goes away, the remote branch included. Neither `status:deploying` nor
+  `status:awaiting-review` replaces `status:deploy-failed`.
+
+**Exact texts:**
+
+- `skills/issue-flow-pm/SKILL.md`, "Deploy failed", step 3: `**Then offer a revert, when a merge into the deploy branch caused the
+  failure.** Prepare the revert of that merge as a pull request into the deploy branch
+  ([deploy.md](references/deploy.md#revert-offer)). Never merge it on your own authority, with any `prAuthority`. In one comment
+  on the tracking issue, name the hotfix issue and the revert pull request, and ask the operator to choose. When the merge holds a
+  migration, say that the revert does not undo it. The hotfix goes on at the same time. With no operator, the choice is an
+  operator step (*Unattended run* point 4).` Step 4 ends with `A green deploy of the revert does not clear it. After the hotfix
+  is `verified`, close a revert pull request that is still open ([deploy.md](references/deploy.md#after-the-choice)).`
+- The same file, Phase 0 step 12, one next step for each state of the offer: `A comment `revert offer: #<pr>`, that pull request is
+  open, and the issue has no choice of the operator → it waits for the operator. Name it in the digest.` and `A comment `revert
+  offer: #<pr>`, that pull request is open, and the issue has the choice of the operator → do not ask again. Go on with [After the
+  choice](references/deploy.md#after-the-choice).` and `A comment `revert offer: #<pr>`, and that pull request is merged, also by a
+  person → do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and watch the deploy of that merge
+  as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, or the tracking issue has the verdict of
+  that deploy.` and `An open hotfix issue, and no comment `revert offer: ` → do the revert offer of *Deploy failed* step 3
+  now.`
+- `skills/issue-flow-pm/references/deploy.md`, "Revert offer": the commands, the two forms of the comment, the steps after the
+  choice and "Land the reverted work again". It says: `**Never merge the revert on your own authority, with any value of
+  `prAuthority`.** The operator chooses it first.` and `**Set neither `status:deploying` nor `status:awaiting-review`,** also at the
+  gate of `batch-review`. Each one removes `status:deploy-failed`.`
+
+| Difference from upstream | Reason |
+|---|---|
+| The exception for the revert is not in `session-config.md`, section `prAuthority` | #291 holds the text there. `deploy.md` and SKILL.md have the rule |
+| No `gh pr revert` | One way for both forges gives one name of the branch, which the later steps need |
+| No revert of a hotfix or of a revert | The deploy was broken before that merge, so such a revert repairs nothing |
+| The revert pull request gets no checker card | It has no criteria, and a revert removes tests |
+| The merge of the revert is a squash merge | It has one commit, and the hotfix then reverts it without `-m 1` |
+
+#### 3. Documented behavior is not a defect
+
+The worker returns `needs-feedback` before a code change. The rule ends when the issue, the plan or an answer says that the
+documentation must change. So the next run of the card does not ask again.
+
+**Exact text** of `skills/issue-flow-worker/SKILL.md`, runbook step 1: `**Documented behavior is not a defect.** When an issue
+reports as a defect what the documentation of the project describes, return `needs-feedback` before any code change. Quote that
+sentence of the documentation in `question`, with its `file:line`. The rule does not hold when the issue, the plan or an answer
+says that the documentation must change. A request for new or different behavior is no such report.`
+
+#### 4. A type of defect that comes back
+
+- The PM posts a line `rework: #<n>, <type of defect>` on the tracking issue of the batch, when a member goes back for a defect. A
+  merge conflict is none.
+- After the merge, it compares the lines with the ones of the 10 batches that closed before this one. `batching.md` has the
+  commands for GitHub and Gitea. Each command reads all closed batches before it sorts them by the time of the close. On Gitea, it
+  reads each page of `type:batch` and of `type:epic`. The time of the last update decides nothing, because an old batch can have a new
+  comment. A failed call on Gitea ends the command with exit 1.
+- When a type is there again, it proposes one check in a comment that starts with `check proposal: <check>`. It adds nothing without
+  approval. After a yes, the check becomes an issue for a later batch.
+- The question gets no `status:` label. The digest carries it. With no operator, it is also a card `WILL: add the check <check>`.
+- A type that has a proposal already gets no second one. Upstream does not say this. Without it, a declined check comes back
+  after each batch.
+
+**Exact texts:**
+
+- `skills/issue-flow-pm/SKILL.md`, Stage C1, "Anything that goes back to the worker": `**When a batch member goes back for a
+  defect, also post one line on the tracking issue of the batch: `rework: #<n>, <type of defect>`.** A merge conflict is no
+  defect.`
+- The same file, Stage C2 step 8b: `**Stop a defect that comes back.** After the merge, compare the `rework:` lines of this batch
+  with the lines of the 10 batches that closed before it. When a type of defect is there again, propose one check in a comment on
+  the tracking issue of this batch, and ask the operator. Never add the check without approval.`
+- `skills/issue-flow-pm/references/batching.md`, "A type of defect that comes back": `Each command reads all closed batches first, and
+  then it takes the 10 that closed last. A batch that closed long ago can have the newest comment, so the time of the last update
+  says nothing.` and `Exit 1 means that a call failed. It never means that there is no batch.` and `Propose one check only: a lint
+  rule, a hook or a test. When none of them can find the defect, propose one line for `.claude/rules/quality.md`.` and `**Never add
+  the check without approval,** and never decide it yourself.`
+
+#### 5. The comparison by hand
+
+These files came from `8da94551918790936e29a15285e2923c335c092d`, before the release. Each one was compared from that commit to
+the tag with `git diff`:
+
+| Upstream file | Difference | Taken |
+|---|---|---|
+| `issue-flow/scripts/trusted_text.py` | None | Nothing to take |
+| `scripts/test-trusted-text.py` | None | Nothing to take |
+| `issue-flow/hooks/guard-tracker-read.py` | `find_read` is split. The new `simple_commands` gives each command of a shell text, and `find_read` uses it. The same commands are refused | Not needed. Only the new guard on merges uses `simple_commands`, and that guard is #291 |
+| `scripts/test-guard-tracker-read.py` | None | Nothing to take |
+
+#### 6. The other changes of the release
+
+| Upstream change | Here |
+|---|---|
+| Trusted text and the read guard, in `forge.md`, `collaboration.md`, SKILL.md, `issue-worker.md`, `project-review`, `spec-to-issues` and `repo-mirror` | The port has it: 12.103 and 12.104 |
+| `forge.repo.visibility`, and the rule on `autonomous` in `session-config.md` | Left out: #292 |
+| The section "Unattended runs" of `session-config.md`, the unattended parts of SKILL.md, `preflight.py` and `guard-unattended-merge.py` | Left out: #291 |
+| SKILL.md Phase 0: the branch model is read from `notes` of `.issue-flow.json` and recorded there | Left out: #291. An unattended run needs it, because it cannot ask |
+| `gitea-ci-watch.sh`: another comment | Taken. The file is verbatim |
+| `worktrees.md`, the rule on children in the foreground, `plugin.json`, `hooks.json`, `pricing.json` and the README of upstream | Not needed: Claude Code only |
+| `evals/rule-inventory.json` | Only the hash. The file is `deferred` |
+
+`upstream.lock` names the new tag and its commit, with the hash of each upstream file at the tag. The new entry
+`issue-flow/hooks/guard-unattended-merge.py` is `dropped`. The notes of this entry, of SKILL.md of the PM, of `preflight.py` and of
+`session-config.md` name #291. The one of `session-config.md` names #292, too. README.md and the example in `session-config.md` name
+0.22.0.
+
+**Limits.**
+
+- A fix pull request of a batch has no checker card. There, only the runbook of the worker has the rule on weakened tests.
+- An epic that stays open after its merge is not among the 10 closed batches.
+- One search on GitHub gives at most 1000 results. With more closed batches, the command leaves out the ones that were created first.
+- The command for Gitea follows the source of Gitea 1.25.3. It ran against a program that answers as Gitea does, and it did not run on
+  a Gitea server.
+- The commands of the revert ran in a local repository with a merge commit, a squash merge and a conflict. A revert offer after a
+  real failed deploy did not run at the time of writing.
+- An installed checker, worker or PM has the new rules only after the next update.
+
+**Tests.**
+
+- `tests/test_skill_texts.py`, whole sentences in each file that points 1 to 4 name:
+  - `WeakenedTestsTest`: the checker, the worker, SKILL.md of the PM and `issue-worker.md`.
+  - `RevertOfferTest`: SKILL.md of the PM and `deploy.md`, with the whole block of commands.
+  - `DocumentedBehaviorTest`: the worker.
+  - `ReworkLineTest`: SKILL.md of the PM and `batching.md`. It also runs the whole command for GitHub and the one for Gitea on 131
+    closed batches, where the 10 that closed last have the oldest updates. It asserts the 10 numbers, and exit 1 of the command for
+    Gitea after an answer that is no list. The read guard (12.104) allows both commands.
+- `tests/test_upstream_sync.py` `RealLockTest`: the tag, the commit, and the notes that name #291 and #292.
+
+`python3 scripts/upstream_sync.py --check` exits 0.
 
 ### 12.129 A new launch ends an old stopped step, and a card without a branch has a way out
 

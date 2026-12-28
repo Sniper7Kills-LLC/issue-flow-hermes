@@ -545,6 +545,18 @@ This section runs on every run of the card, continuation runs included. The brie
    commit after the first slice that passes its test, and push after it. A run that ends
    early then loses no finished work.
 
+   **Documented behavior is not a defect.** When an issue reports as a defect what the
+   documentation of the project describes, return `needs-feedback` before any code change. Quote
+   that sentence of the documentation in `question`, with its `file:line`. The rule does not hold
+   when the issue, the plan or an answer says that the documentation must change. A request for
+   new or different behavior is no such report.
+
+   **Do not weaken an existing test.** Delete, skip or weaken an existing test only when an
+   acceptance criterion requires the edit. An example is the new text of a message that a
+   criterion changes. Name each such edit and its criterion in the `evidence` of that criterion.
+   The checker looks for these edits, and an edit that no criterion requires is `unmet`. When you
+   cannot finish the issue without such an edit, return `needs-feedback` and name the test.
+
    **Build vertically, not horizontally.** When the issue crosses layers (data → service
    → API → UI), build one thin end-to-end slice first — a stubbed endpoint, the minimal
    consumer, the wiring between them — and then deepen it: the migration, the real logic,

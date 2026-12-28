@@ -9,7 +9,7 @@ This repository is the port of `issue-flow` to [Hermes Agent](https://hermes-age
 
 - Upstream: the Claude Code plugin `issue-flow` in
   [Sniper7Kills-LLC/claude-plugins](https://github.com/Sniper7Kills-LLC/claude-plugins)
-  (this port tracks version 0.21.0).
+  (this port tracks version 0.22.0).
 - Codex port: [Crank-Git/issue-flow-codex](https://github.com/Crank-Git/issue-flow-codex).
 
 The three harnesses share one protocol on the forge (GitHub or Gitea): the same labels,
