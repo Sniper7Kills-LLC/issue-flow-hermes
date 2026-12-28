@@ -4252,6 +4252,20 @@ class OtherProviderRoundTest(RoundCase):
         git(self.project, "worktree", "remove", str(self.tree))
         self.assert_one_round(old)
 
+    def test_launch_refuses_the_exact_brief_of_round_3_before_its_last_comment(self):
+        old = self.card()
+        first = self.ok(*self.argv(old))
+        self.comments(*self.traces()[:3])
+        self.brief.write_text(self.task(first["card"])["body"])
+        writes = self.hermes_writes(), self.gh_writes()
+        self.assert_refused(
+            ["launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
+             "--brief-file", str(self.brief)],
+            "launch: issue #19 has the open card t_00000002 in ready; send it the answer, "
+            "or archive it first", code=2)
+        self.assertEqual((self.hermes_writes(), self.gh_writes()), writes)
+        self.assertEqual(self.assert_one_round(old), first)
+
     def test_a_rerun_after_the_card_was_made_only_writes_the_trace(self):
         old = self.card()
         first = self.ok(*self.argv(old))

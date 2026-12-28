@@ -461,6 +461,9 @@ def is_partial_launch(ctx, n, card, branch, brief, trace):
     """
     if card.get("branch_name") != branch or card.get("body") != brief.removeprefix("\ufeff"):
         return False
+    # Round 3 uses another key even when the PM supplies its exact brief.
+    if any(line.startswith("repairRound: ") for line in card["body"].splitlines()):
+        return False
     return not any(c["body"].strip() == trace for c in forge_call(
         forge.comments, ctx.project, n, (trace,), f'the comment "{trace}"'))
 

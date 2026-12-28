@@ -14280,9 +14280,11 @@ cards.py: launch: issue #<n> has the open card <id> in <status>; send it the ans
 - A card belongs to the issue when its branch starts with `issue/<n>-`, or when it works in `.worktrees/worker_<n>`. So the
   card of round 3 and a card that a session of a card made count, too. For `--fix`, it is a card on the same branch or in the
   same worktree, because one tracking issue can have more than one fix worker.
-- **A launch that failed part-way goes on.** Its last step is the trace `worker launched: <id>`. So a card passes when it has
-  the branch and the brief of this launch, and its trace is not on the issue. The board does not print the key of a card
-  (`hermes_cli/kanban_output.py`, `_TASK_DICT_FIELDS`), so the script compares these two.
+- **A line that starts with `repairRound: ` in the card body rules out a partial launch.** Round 3 uses another key.
+  Even with the same brief and no trace, `launch` refuses the open card. Only `rework` with the old id finishes the round.
+- **A launch that failed part-way goes on.** Its last step is the trace `worker launched: <id>`. For a card without that
+  line, the branch and the brief must match and the trace must be absent. The board does not print the key of a card
+  (`hermes_cli/kanban_output.py`, `_TASK_DICT_FIELDS`).
 - A complete launch that runs a second time is refused. Before, it gave the same output again.
 - The look comes after the check of the brief and of the model, and before the worker limit (12.49). It lists the board. So
   in a session of a card, `launch` now stops before it makes a worktree (12.89).
@@ -14352,6 +14354,7 @@ the line `findings:`, with the findings below it. The worker knows the round by 
   - `LaunchTest`: the refusal for each open status, for a card of round 3, for a card without a branch and for another slug. A
     rerun after each failed step passes. `LaunchFixTest` has both for a fix worker.
   - `OtherProviderRoundTest`: the whole new brief with the newest `crossCheck: `, with and without the line in the old brief.
+    Before the last comment of round 3, `launch` with the same brief exits 2 without a write. `rework` finishes the round.
 - `tests/test_skill_texts.py` `SixFaultsTest`: whole sentences for the points 2, 3, 4 and 6, and no text with the old next step.
   Point 2 has a test for an answer, one for a blocker that is gone, and one for triage. Point 3 has a test for each kind of
   review.
