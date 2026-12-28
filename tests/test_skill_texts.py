@@ -2428,6 +2428,7 @@ class PmInACardTest(TextCase):
             ("Tier step", "`worker moved to the standard tier: <reason>`", "`modelStandard`"),
             ("Escalation", "`escalated: <reason>`", "`modelStrong`"),
             ("Answer", "the answer", "the same"),
+            ("Blocker that is gone", "what changed", "the same"),
         ])
 
     def test_the_traces_and_keys_are_the_ones_of_cards_py(self):
@@ -2756,7 +2757,7 @@ class SixFaultsTest(TextCase):
             "What changed is then the answer.",
         ])
         self.assert_rules(self.reference("headless-card.md"), [
-            "| Answer, or a blocker that is gone | the answer, or what changed | the same |",
+            "| Blocker that is gone | what changed | the same |",
         ])
 
     def test_point_2_triage_does_not_schedule_an_issue_with_a_parked_card(self):

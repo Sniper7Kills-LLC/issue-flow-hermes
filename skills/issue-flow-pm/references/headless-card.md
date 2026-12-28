@@ -143,7 +143,8 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    | Checkpoint | `checkpoint <k>: <what remains>, replacement spawned` | the same |
    | Tier step | `worker moved to the standard tier: <reason>` | `modelStandard` |
    | Escalation | `escalated: <reason>` | `modelStrong` |
-   | Answer, or a blocker that is gone | the answer, or what changed | the same |
+   | Answer | the answer | the same |
+   | Blocker that is gone | what changed | the same |
 
    The limits of SKILL.md Stage C1 hold. Count the earlier comments before you post.
 
