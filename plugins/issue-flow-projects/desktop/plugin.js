@@ -2383,20 +2383,23 @@ function moveView({ slug, owner, move, hidden, released, answers, machines, noti
 
 const REPLACED = new Map([['client', 'client'], ['discordChannel', 'Discord channel'], ['notifyTarget', 'notify target']])
 
-function MoveEffect({ answer }) {
+function MoveEffect({ answer, confirm, cancel }) {
   const { dirty } = answer.left
   const files = dirty.reduce((n, tree) => n + (tree.count ?? tree.files.length), 0)
   // Older machines list at most LEFT_FILES names without a count.
   const lowerBound = dirty.some(tree => tree.count == null && tree.files.length === 50)
   const values = answer.replaces?.length
   const target = machineName(answer.to)
+  const warning = files || values ? 'ifp-move-effects-' + answer.slug : undefined
   return div(S.group,
+    warning ? h('div', { id: warning, style: S.group },
+      files ? div(null, files === 1 ? '1 file that is not committed stays on the old machine.'
+        : `${lowerBound ? 'At least ' : ''}${files} files that are not committed stay on the old machine.`) : null,
+      values ? div(null, values === 1 ? `1 value on ${target} changes.` : `${values} values on ${target} change.`) : null) : null,
     div(null, answer.to === 'local'
       ? `The PM of this machine takes over. ${answer.from} then only shows the project.`
       : `The PM on ${target} takes over. This machine then only shows the project.`),
-    files ? div(null, files === 1 ? '1 file that is not committed stays on the old machine.'
-      : `${lowerBound ? 'At least ' : ''}${files} files that are not committed stay on the old machine.`) : null,
-    values ? div(null, values === 1 ? `1 value on ${target} changes.` : `${values} values on ${target} change.`) : null)
+    div(S.row, h(Button, { onClick: confirm, 'aria-describedby': warning }, 'Confirm'), sbtn('Cancel', cancel)))
 }
 
 function MovePreview({ answer }) {
@@ -2881,9 +2884,8 @@ function MoveForm({ slug, project, source, take, machines, api, moves, run, clos
     h(ErrorBox, { text: error }),
     phase === 'question' ? h('div', { ref: focus.question, tabIndex: -1 },
       div(S.title, take ? `Take ${slug} from ${source}? Only this machine then counts as owner.`
-        : `Move ${slug} to ${machineName(answer.to)}? The PM there takes over.`),
-      div(S.row, btn('Confirm', () => run(answer, project)), sbtn('Cancel', () => setPhase('preview'))),
-      h(MoveEffect, { answer })) :
+        : `Move ${slug} to ${machineName(answer.to)}?`),
+      h(MoveEffect, { answer, confirm: () => run(answer, project), cancel: () => setPhase('preview') })) :
       div(S.row, answer ? opens('move-question', h(Button, { onClick: () => setPhase('question'),
         'aria-description': 'Opens the confirmation question.' }, 'Move the project')) : null,
         sbtn(checking ? 'Checking' : phase === 'preview' ? 'Check again' : 'Show what will happen', preview, checking),

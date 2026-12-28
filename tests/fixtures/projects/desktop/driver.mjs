@@ -2771,7 +2771,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   assert.equal(flat(details()).trim(), ['What will happen', ...full].join(' '))
   await click(ask)
   assert.ok(!details().props.open)
-  assert.ok(pageText().includes('Move widgets to lab? The PM there takes over. Confirm Cancel The PM on lab takes over. This machine then only shows the project. 3 files that are not committed stay on the old machine. What will happen'))
+  const stays = '3 files that are not committed stay on the old machine.'
+  assert.ok(pageText().includes(`Move widgets to lab? ${stays} The PM on lab takes over. This machine then only shows the project. Confirm Cancel What will happen`))
+  assert.equal(flat(byId(button('Confirm').props['aria-describedby'])).trim(), stays)
   assert.equal(flat(details()).trim(), ['What will happen', ...full].join(' '))
   await click('Cancel')
   assert.ok(details().props.open)
@@ -2781,7 +2783,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   ;[full[0], 'No branch has to be pushed.', note].forEach(line)
   assert.deepEqual(lines().filter(t => full.includes(t)), [full[0], note])
   await click(ask)
-  line('Move widgets to lab? The PM there takes over.')
+  line('Move widgets to lab?')
+  assert.equal(button('Confirm').props['aria-describedby'], undefined)
   const before = h.calls.length
   await click('Cancel')
   assert.equal(h.calls.length, before)
@@ -2880,7 +2883,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   await click(bring); await click(show)
   const reverse = { from: 'lab', to: 'local' }
   await reply(back, path, { ...empty, ...reverse }); await click(ask)
-  line('Move widgets to this machine? The PM there takes over.')
+  line('Move widgets to this machine?')
   await twice('Confirm'); await finish(back, none, { ...result, ...reverse })
   assert.deepEqual(posts(back), [true, false].map(dryRun => ['POST', path, { from: 'lab', dryRun }]))
   await success(back, 'lab', 'this machine', 'local')
@@ -3850,7 +3853,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       'On this machine, the notify target changes from no value to discord:1.']) assert.ok(lines().includes(text), text)
     await click('Move the project')
     assert.ok(lines().includes('Take widgets from lab? Only this machine then counts as owner.'))
-    assert.ok(pageText().includes('Confirm Cancel The PM of this machine takes over. lab then only shows the project. 1 file that is not committed stays on the old machine. 3 values on this machine change. What will happen'))
+    const changes = '1 file that is not committed stays on the old machine. 3 values on this machine change.'
+    assert.ok(pageText().includes(`Only this machine then counts as owner. ${changes} The PM of this machine takes over. lab then only shows the project. Confirm Cancel What will happen`))
+    assert.equal(flat(byId(button('Confirm').props['aria-describedby'])).trim(), changes)
     await click('Cancel'); await click('Move the project'); await twice('Confirm'); await serve(h, world)
     assert.deepEqual(posts(h), [true, true, false].map(dryRun => [path, { from: 'lab', dryRun }]))
     world.move = file(in_, 'release', 'done'); world.owns.lab = false
@@ -3866,7 +3871,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.equal(findAll('img').length, 0)
     await click('Check again'); await settlePost(h, { ...preview, replaces: [{ field: 'client', old: null, new: 'acme' }] })
     await click('Move the project')
-    assert.ok(pageText().includes('This machine then only shows the project. 1 value on lab changes. What will happen'))
+    assert.ok(pageText().includes('1 value on lab changes. The PM on lab takes over. This machine then only shows the project. Confirm Cancel What will happen'))
   }
   {
     const effects = []

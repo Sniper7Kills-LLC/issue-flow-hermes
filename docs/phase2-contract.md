@@ -12130,7 +12130,7 @@ For another owner it offers neither. It says `This machine cannot reach <machine
 - Each warning.
 - `The new machine gets a new board. A file such as .env is not copied.`
 
-`Move the project` asks `Move <slug> to <machine>? The PM there takes over.`
+`Move the project` asks `Move <slug> to <machine>?` (12.112).
 `Cancel` sends nothing. `Confirm` sends `dryRun: false` once, even on a double click.
 
 **Move.** Even after a reload, the row disables other controls during a move.
@@ -13049,7 +13049,7 @@ Each project has these parts on its own page (12.112), in order, without empty p
 7. `Spec`, `Usage`, `Edit channel` and the move control of 12.96.
 8. `Manage`, closed at first, with `Remove` and its question (12.101).
 
-**Move.** The question and controls come first. The effect comes next:
+**Move.** Section 12.112 sets the order of the question, effects and controls. Keep these texts:
 
 - `The PM on <machine> takes over. This machine then only shows the project.`
 - On return: `The PM of this machine takes over. <machine> then only shows the project.`
@@ -13754,6 +13754,11 @@ Keep the order of 12.100. Limit the card body and answer field to 68 characters 
 Put `Work in progress` before cards that run or await review. Put `Project details` before the metadata.
 Separate `Manage` with a line. Label the choice `Destination machine`.
 Give `Move the project` the screen reader description `Opens the confirmation question.`
+The controls used to precede the warning about files. The question also repeated the PM change.
+Ask `Move <slug> to <machine>?` or keep the question for `Take`.
+Show the files that stay behind and the values that change. Use these lines from 12.100 as the description of `Confirm`.
+Then show the PM change from 12.100 once. Put `Confirm` and `Cancel` before `What will happen`.
+The driver checks this order in both directions and the description of `Confirm`.
 Card changes keep the open specification, channel form, usage and move form with their text and focus.
 `Last checked` and `Read at` use local time: `19:19` today or `2026-12-26 19:19` otherwise. Keep command and report text intact.
 
