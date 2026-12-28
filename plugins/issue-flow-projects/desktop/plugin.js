@@ -1384,12 +1384,15 @@ function useIdeaState(idea, api, active, stamp) {
   const asked = useRef(0)
 
   function load() {
-    const mine = ++asked.current
+    const mine = ++asked.current, writes = api.ideaWrites.get(idea.slug)
+    // A write ended after this read began, so the answer can show the state from before it.
+    const isOld = () => api.ideaWrites.get(idea.slug) !== writes
     setInfo(old => ({ ...old, state: 'loading', error: '' }))
-    const request = api.pendingIdeas.get(idea.slug) || call('GET', '/ideas/' + encodeURIComponent(idea.slug), undefined, LOOKUP_MS)
+    const request = api.pendingIdeas.get(idea.slug)?.answer || call('GET', '/ideas/' + encodeURIComponent(idea.slug), undefined, LOOKUP_MS)
     request.then(
       data => {
         if (!alive.current || mine !== asked.current) return
+        if (isOld()) return load()
         // The idea left the stage in which it can be approved: the next plan is shown anew (contract 12.58).
         if (data && data.idea && data.process && data.process.stage !== 'plan') shownPlans.delete(planKey(data.idea))
         api.recordQuestions(idea.slug, questionCount(data))
@@ -1397,6 +1400,7 @@ function useIdeaState(idea, api, active, stamp) {
       },
       err => {
         if (!alive.current || mine !== asked.current) return
+        if (isOld()) return load()
         api.recordQuestions(idea.slug, null)
         setInfo(old => ({ ...old, state: 'failed', error: messageOf(err, LOOKUP_MS) }))
       }
@@ -2948,22 +2952,23 @@ function LocalProject(props) {
   }
 
   return h(ProjectRow, { ...props, row: focus.row,
+    says: busy === 'usage' || note || error ? div(null,
+      busy === 'usage' ? span(S.quiet, 'Loading usage. This can take up to a minute.') : null,
+      note ? span(S.quiet, note) : null,
+      h(ErrorBox, { text: error })) : null,
     next: nextStepKind(p) === 'configured' ? null : h(NextStep, { project: p, pmProfile, channelNames, api, fresh, session }),
     manage: mode === 'channel' ? null : h('details', { open: manageOpen, onToggle: e => setManageOpen(e.currentTarget.open) },
       h('summary', { style: { cursor: 'pointer' } }, 'Manage'),
       mode === 'remove' ? h('div', { ref: focus.question, tabIndex: -1 }, actions)
         : dbtn('Remove', () => { setManageOpen(true); setMode('remove') }, working, 'remove')),
-    controls: div(null,
-      mode === 'remove' ? null : actions,
-      busy === 'usage' ? span(S.quiet, 'Loading usage. This can take up to a minute.') : null,
-      note ? span(S.quiet, note) : null,
-      h(ErrorBox, { text: error }),
+    controls: mode === 'remove' ? null : actions,
+    panels: specOpen || usage ? div(null,
       specOpen ? h(SpecView, { key: p.key || '', project: p, api, pmProfile, session, drafts, onReloadSession: () => {
         if (wantsPm) loadPm()
         // The state of the plan comes with the list, and it decides on "Approve the spec" (contract 12.52).
         if (p.state && p.state.planning) onChanged()
       }, onClose: () => { drafts.close(spec); setSpecOpen(false) } }) : null,
-      usage ? h(UsagePanel, { slug: p.slug, report: usage, onClose: () => setUsage(null) }) : null)
+      usage ? h(UsagePanel, { slug: p.slug, report: usage, onClose: () => setUsage(null) }) : null) : null
   })
 }
 
@@ -3069,7 +3074,9 @@ function ParkedCard({ card, project, api, drafts, onSend, onSent, onRefused }) {
   useEffect(() => {
     if (target?.key !== draftKey(form)) return
     if (detail) {
-      field.current?.focus()
+      const node = field.current
+      // The detail can come late. The operator can have put the focus on another control meanwhile (contract 12.101).
+      if (node && (mayFocus(node) || node.ownerDocument.activeElement === target.from)) node.focus()
       drafts.aim(null)
     } else if (!asking.current) show()
   }, [target, detail])
@@ -3120,7 +3127,7 @@ function ParkedCard({ card, project, api, drafts, onSend, onSent, onRefused }) {
     h(ErrorBox, { text: error || refusal }))
 }
 
-function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow, next, controls, manage, channelNames, loading }) {
+function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow, says, next, controls, panels, manage, channelNames, loading }) {
   const remoteRow = useRef(null)
   const row = localRow || remoteRow
   const { slug, owner, state, forge, discordChannel } = project
@@ -3188,6 +3195,8 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
         digestOpen && note ? div(S.text, note.text) : null,
         digestOpen && note === null ? span(S.quiet, 'This repository has no PM digest.') : null) : null,
       controls,
+      moving ? null : says,
+      panels,
       remote && state?.spec ? div(S.row, sbtn('Spec', () => setSpecOpen(true), specOpen)) : null,
       specOpen ? h(SpecView, { key: 'spec:' + (project.key || ''), project, api, onClose: () => setSpecOpen(false) }) : null)
   return h('div', { ref: row, tabIndex: -1, 'data-ifp-row': slug,
@@ -3195,7 +3204,8 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
     div(S.row, span(S.title, slug), span(S.chip, 'Runs on ' + machine),
       remote && !report ? null : h(CardCounts, { cards: remote ? report.counts : project.cards, loading })),
     h(ProjectBody, { project, api, moves, view, content }),
-    moving ? metadata : manage)
+    moving ? metadata : manage,
+    moving ? says : null)
 }
 
 function Project(props) {
@@ -3560,7 +3570,8 @@ function ProjectSources({ api, list, machines, channels, settings, backendWarnin
       else states.push(span(S.quiet, name + ': loading…'))
     } else if (source.error) {
       failed.push([name, source])
-      if (source.at !== null && (!oldest || source.at < oldest.at)) oldest = source
+      // `time` and not `at`: a board shows its `fetchedAt`, and its answer can come later than a newer one.
+      if (source.at !== null && (!oldest || Date.parse(source.time) < Date.parse(oldest.time))) oldest = source
     }
   }
   const line = h('div', { id: 'ifp-sources', style: S.row }, ...states,
@@ -3757,35 +3768,58 @@ function ProjectsPage({ api }) {
     else checkedIdeas.set(slug, now())
     api.ideaQuestions.set(slug, count)
   }
+  // A read in `pending` is { answer, start }. `start` is null when the read has begun.
   const queue = useRef({ pending: new Map(), waiting: [], running: 0 }).current
   api.pendingIdeas = queue.pending
-  api.askIdea = slug => {
+  api.ideaWrites = useRef(new Map()).current // slug -> how many writes have ended
+  const startNext = () => { if (queue.running < 3) queue.waiting.shift()?.start() }
+  // `atOnce`: do not wait for the other reads.
+  api.askIdea = (slug, atOnce = false) => {
     if (queue.pending.has(slug)) return
     api.ideaQuestions.drop(slug)
-    const request = new Promise((resolve, reject) => {
-      queue.waiting.push(() => {
+    const read = {}
+    read.answer = new Promise((resolve, reject) => {
+      read.start = () => {
+        read.start = null
         queue.running++
         call('GET', '/ideas/' + encodeURIComponent(slug), undefined, LOOKUP_MS).then(resolve, reject)
-      })
+      }
     })
-    queue.pending.set(slug, request)
+    queue.pending.set(slug, read)
     function finish(count) {
-      queue.pending.delete(slug)
       queue.running--
+      const counts = queue.pending.get(slug) === read // a write can have put a newer read in its place
+      if (counts) queue.pending.delete(slug)
       if (!alive.current) return
-      api.recordQuestions(slug, count)
-      queue.waiting.shift()?.()
+      if (counts) api.recordQuestions(slug, count)
+      startNext()
     }
-    request.then(data => finish(questionCount(data)), () => finish(null))
-    if (queue.running < 3) queue.waiting.shift()()
+    read.answer.then(data => finish(questionCount(data)), () => finish(null))
+    if (atOnce) return read.start()
+    queue.waiting.push(read)
+    startNext()
+  }
+  // A write ended, well or not. A read that began before it does not count, and a new one starts at once (contract 12.100).
+  api.ideaWritten = slug => {
+    api.ideaWrites.set(slug, (api.ideaWrites.get(slug) || 0) + 1)
+    const read = queue.pending.get(slug)
+    if (!read) return
+    if (read.start) {
+      queue.waiting = queue.waiting.filter(other => other !== read)
+      read.start()
+    } else {
+      queue.pending.delete(slug)
+      api.askIdea(slug, true)
+    }
   }
   const [target, aim] = useState(null)
   drafts.target = target
   drafts.aim = aim
   function answerCard(key) {
+    const from = tablist.current?.ownerDocument?.activeElement // `Answer`, in a browser that gives the focus to a clicked button
     setSelected('')
     setTab('projects')
-    aim({ key })
+    aim({ key, from })
   }
   function answerIdea(slug) {
     setPlanning(false)
@@ -4040,7 +4074,12 @@ export default {
       if (answer.status >= 400) throw new Error(answer.status + ': ' + JSON.stringify(answer.body === undefined ? null : answer.body))
       return answer.body
     }
-    const call = (method, path, body, timeoutMs) => (rpc ? viaRpc(method, path, body, timeoutMs) : viaRest(method, path, body, timeoutMs))
+    const call = (method, path, body, timeoutMs) => {
+      const answer = rpc ? viaRpc(method, path, body, timeoutMs) : viaRest(method, path, body, timeoutMs)
+      // Each write on an idea is a POST, except its remove. The view that sent it can be closed before the write ends.
+      const slug = method === 'POST' && /^\/ideas\/([^/]+)\//.exec(path)?.[1]
+      return slug ? answer.finally(() => api.ideaWritten(decodeURIComponent(slug))) : answer
+    }
     const copy = text => {
       try {
         return Promise.resolve(ctx.os.writeClipboard(text)).then(ok => !!ok, () => false)
@@ -4153,7 +4192,8 @@ export default {
     }
     const api = { call, copy, openChat, openPm, canOpenChat, listen, win, closedMoves, sources: newSources(), delay: (fn, ms) => ctx.setTimeout(fn, ms),
       // The focus (contract 12.101): `focusTab` is set by the page; `wanted` is the slug of the row that gets the focus next.
-      focusTab: () => {}, wanted: null }
+      focusTab: () => {}, wanted: null,
+      ideaWritten: () => {} } // set by the page (contract 12.100)
     ctx.registerMany([
       { id: 'page', area: ROUTES_AREA, data: { path: PAGE_PATH }, render: () => h(Page, { api }) },
       { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PAGE_PATH, label: 'Projects', codicon: 'project' } }

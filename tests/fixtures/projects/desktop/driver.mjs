@@ -4394,6 +4394,100 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.equal(needs(), 'Needs you (1) Decide widgets on this machine Answer')
   }
 
+  // 12.100: late answers and a move. Each case mounts its own page, so one failure does not hide the next one.
+  {
+    const late = {}
+    for (const [note, moved] of [['the focus stays on Answer', false], ['the operator moves the focus to Refresh', true]]) {
+      late['a late card, and ' + note] = async () => {
+        const h = await open([], { [BOARD]: { ...answerOf(BOARD, 1, {}), cards: [{ ...card, parked: 'WILL', title: 'WILL: Check' }] } })
+        rt.focus = button('Answer').path; await click('Answer')
+        if (moved) rt.focus = button('Refresh').path
+        await reply(h, show, { body: 'Check?', comments: [] })
+        assert.ok(has(field)); assert.equal(focused(), moved ? button('Refresh') : byId(field))
+        // The page does not come back to that card later.
+        rt.focus = button('Refresh').path; await type(field, 'Yes'); await settle(); assert.equal(focused(), button('Refresh'))
+      }
+    }
+    late['the oldest time is the oldest one that the page shows'] = async () => {
+      const h = await open([NAMES, BOARD]), read = said(), slow = answerOf(BOARD, 1, {})
+      time += 5000; await serve(h, 1, [BOARD])
+      time += 5000; await reply(h, BOARD, slow); assert.ok(row().includes('Read at ' + read))
+      time += 40000; await click('Refresh'); await serve(h, 1, [NAMES, BOARD])
+      await fail(h, NAMES, lost); await fail(h, BOARD, lost)
+      assert.equal(head(), `No answer: Channel names, Board gadgets. Last checked ${read}. Retry`)
+    }
+    late['a move leaves the note, the error and the state of the usage'] = async () => {
+      const USAGE = '/projects/widgets/usage', LOADING = 'Loading usage. This can take up to a minute.'
+      const NOTE = 'Channel changed. A new or removed Discord route applies after the gateway is restarted.'
+      const running = { [MOVES[0]]: { slug: 'widgets', from: 'local', to: 'lab', state: 'running', step: 'push', message: null, result: null } }
+      const h = await open()
+      const texts = () => { const all = flat(textOf(findAll('div', n => n.props['data-ifp-row'] === 'widgets')[0])); return [LOADING, NOTE, 'It broke.'].map(text => all.split(text).length - 1) }
+      await click('Edit channel'); await serve(h); await click('Unbind the channel'); await reply(h, '/projects/widgets', { project: local(1) }); await serve(h)
+      await click('Usage'); assert.deepEqual(texts(), [1, 1, 0])
+      await click('Refresh'); await serve(h, 1, [USAGE], running)
+      assert.ok(!hasButton('Usage') && !hasButton('Edit channel')); assert.deepEqual(texts(), [1, 1, 0], 'during the move')
+      await fail(h, USAGE, lost); assert.deepEqual(texts(), [0, 1, 1], 'an error during the move')
+      const [poll] = h.polls; h.polls.delete(poll); poll(); await settle(); await serve(h)
+      assert.ok(hasButton('Usage')); assert.deepEqual(texts(), [0, 1, 1], 'after the move')
+    }
+    // An idea: `before` is its state before the write, and `after` the one after it.
+    const road = idea('road', 'acme', { name: 'Road' }), ROAD = '/ideas/road'
+    const before = { idea: road, process: { stage: 'clarifications', action: 'answer', openQuestions: 1 } }
+    const after = { idea: road, process: { stage: 'idea', action: 'wait', openQuestions: 0 } }
+    const reads = h => h.calls.filter(c => c.path === ROAD)
+    const ASKS = 'Needs you (1) Road: 1 question Idea Answer', NOTHING = 'Needs you (0) Nothing needs you.'
+    const restart = async () => { await click('Restart the room'); await click('Confirm restart') }
+    const finish = async (call, value) => { call.done = true; call.resolve(value); await settle() }
+    const refuse = h => fail(h, ROAD + '/restart', new Error('504: {"detail":"projects.py did not finish in 200 seconds"}'))
+    for (const oldFirst of [true, false]) {
+      late['a write during the read of the summary, and the ' + (oldFirst ? 'old' : 'new') + ' answer comes first'] = async () => {
+        const h = await open([ROAD], { '/ideas': { ideas: [road] } })
+        await click('Ideas'); await click('Open'); assert.equal(reads(h).length, 1, 'the view shares the read')
+        await restart(); await reply(h, ROAD + '/restart', { stage: 'idea' })
+        assert.equal(reads(h).length, 2, 'one new read')
+        const [old, fresh] = reads(h)
+        if (oldFirst) { await finish(old, before); assert.equal(needs(), 'Needs you (0) Asking the idea Road') }
+        await finish(fresh, after); assert.equal(needs(), NOTHING)
+        if (!oldFirst) await finish(old, before)
+        assert.equal(needs(), NOTHING); assert.ok(pageText().includes('The team is working.'))
+        assert.equal(reads(h).length, 2)
+      }
+    }
+    late['a write that ends after its view is closed'] = async () => {
+      const h = await open([], { '/ideas': { ideas: [road] }, [ROAD]: before }); assert.equal(needs(), ASKS)
+      await click('Ideas'); await serve(h, 1, [], { [ROAD]: before }); await click('Answer 1 question'); await serve(h, 1, [ROAD + '/questions'], { [ROAD]: before })
+      const from = reads(h).length
+      await restart(); await click('All ideas'); assert.equal(reads(h).length, from + 1, 'the row reads')
+      await reply(h, ROAD + '/restart', { stage: 'idea' })
+      await finish(reads(h)[from], before); assert.equal(reads(h).length, from + 2, 'the row reads again')
+      await finish(reads(h)[from + 1], after)
+      assert.equal(needs(), NOTHING); assert.ok(flat(textOf(rowEl('road'))).includes('The team is working.'))
+    }
+    // A write without an answer can have worked.
+    late['a write that fails during the read of the summary'] = async () => {
+      const h = await open([ROAD], { '/ideas': { ideas: [road] } })
+      await click('Ideas'); await click('Open'); await restart(); await refuse(h)
+      assert.equal(reads(h).length, 2); await finish(reads(h)[0], before); await finish(reads(h)[1], after)
+      assert.equal(needs(), NOTHING); assert.ok(pageText().includes('The team is working.')); assert.equal(reads(h).length, 2)
+    }
+    // Three reads run. The read after a write does not wait for them, and the limit holds for the others.
+    late['a write while its idea waits for its turn'] = async () => {
+      const ideas = [...['a', 'b', 'c'].map(name => idea(name, 'acme', { name })), road, idea('last', 'acme', { name: 'last' })]
+      const held = ideas.map(i => '/ideas/' + i.slug), h = await open(held, { '/ideas': { ideas } })
+      const asked = () => h.calls.filter(c => held.includes(c.path)).map(c => c.path)
+      assert.deepEqual(asked(), held.slice(0, 3))
+      await click('Ideas'); await click('Open', 3); await restart(); await reply(h, ROAD + '/restart', { stage: 'idea' })
+      assert.deepEqual(asked(), held.slice(0, 4))
+      await finish(reads(h)[0], after); assert.ok(pageText().includes('The team is working.')); assert.deepEqual(asked(), held.slice(0, 4))
+      await reply(h, held[0], after); assert.deepEqual(asked(), held)
+    }
+    const failures = []
+    for (const [name, run] of Object.entries(late)) {
+      try { await run() } catch (error) { failures.push(name + ': ' + error.stack) }
+    }
+    assert.ok(!failures.length, failures.join('\n'))
+  }
+
   // ---- what the operator typed ----
   const answering = async (text = 'My answer') => {
     const h = await open()

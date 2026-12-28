@@ -2733,7 +2733,7 @@ the tab asks again, and what the row shows during a read and after a failed one.
   `GET /projects/{slug}/digest` (12.99). It opens in place with its text, `updatedAt` and a link with
   the label `Open issue`. If the digest cannot be read, the source line shows the error (12.100).
 
-If `ok` is false, the title of the board name gives `<owner> did not answer: <error>`.
+If `ok` is false, `Reasons` in the head of the tab has the line `Board <project>: <owner> did not answer: <error>` (12.100).
 The source line gives the oldest time of the kept answers. `Retry` repeats the failed requests (12.100).
 
 Open a parked card to ask `GET /projects/{slug}/parked/{card}` (12.22). The page shows
@@ -12993,6 +12993,8 @@ Without `open` the result stays the same. The number in `state.openCards` does n
 `OPS:` and `AIBOX:` stay in the project. An idea that waits for answers has `<idea>: <n> questions` or `<idea>: 1 question`, then `Idea`.
 Each line has `Answer` with the name `Answer: <title>` for a screen reader. It opens the idea or the project on its tab.
 For a card it puts the focus in the answer field. The field uses the draft of 12.99 and the route of 12.22 and 12.42.
+The text of the card can come late. The field then gets the focus only when the focus is still on `Answer`, or nowhere (12.101).
+When the operator has moved the focus to another control, it stays there.
 After an answer the line goes away without a reload.
 Both lists use the full width of the page. No box encloses the pair.
 
@@ -13008,6 +13010,9 @@ Both lists use the full width of the page. No box encloses the pair.
 
 On page open and on `Refresh` of `Projects`, the page reads `GET /ideas/<slug>` once for each idea from `GET /ideas`.
 At most three of these reads run at once. The `Ideas` tab keeps its own reads. Their answers also update `Needs you`.
+The `Ideas` tab uses a read of `Needs you` that still runs, and starts no second one.
+A write on an idea makes each read too old that began before the end of the write. This holds for a write that failed, too.
+The answer of such a read counts nowhere, and a new read starts. It does not wait for the three reads.
 The first board and idea reads start when their lists arrive, even on another tab.
 On a tab change `Needs you` reads boards and idea questions again after 30 seconds (12.99).
 The driver holds the project list until `Clients` shows. It checks the reads before and at 30 seconds.
@@ -13023,6 +13028,7 @@ For failed reads it gives the names and one `Retry` for all. The names are `Proj
 `Board <project>` and `PM digest <project>` for an open digest. The first read shows `<name>: loading…`.
 The line includes `Settings` only on failure. It says `No answer: <name>, <name>.`
 For kept answers it adds `Last checked <oldest time>.` Without a kept answer it gives no time.
+The page compares the times that it shows. For a board that is `fetchedAt`, and not the time when its answer came.
 One `Retry` asks only the failed sources. Beside it, `Reasons` is closed at first. Open it by touch or with the keyboard.
 Each failed source has one line: `<name>: <reason>`. For machines it says `Machines: The list of machines could not be read. <reason>`.
 The driver checks the lines, the time and the requests, including settings.
@@ -13055,6 +13061,7 @@ Each project has these parts in order, without empty parts:
 After a failure or stop, the sentence of 12.96 and `Continue` come before the steps. `Message` opens the whole command message.
 While the move runs, a failed status read shows its detail at once, outside `Message`.
 `Repository`, `Folder`, `Board` and `Discord channel` stay visible. The answer fields stay hidden.
+On this machine the text on a changed channel, `Loading usage. This can take up to a minute.` and its error stay visible, too.
 `Needs you` still counts each question. It shows `A move of this project runs.` instead of `Answer` until the move ends.
 The driver checks the refusal in row 4 and the project details and question on a return to `Projects` during a move.
 
@@ -13066,6 +13073,13 @@ It opens each question, checks focus, sends one local answer and checks the list
 It checks the empty lists, six running cards, an unknown owner, pending and failed reads, and each retry.
 It checks four ideas before a visit to `Ideas`, the limit of three reads and `Refresh`.
 It compares the parts of both projects and a project with empty parts. It checks the oldest time and one retry for several failures.
+The cases of `late` in the driver check these points:
+
+- The text of a card comes late: the focus is still on `Answer`, or the operator has moved it to `Refresh`.
+- The answer of a board comes after a newer answer. `Last checked` gives the `fetchedAt` of the board.
+- During a move the project shows the text on a changed channel, `Loading usage. This can take up to a minute.` and an error.
+- A write on an idea ends while a read runs. The old answer comes first, or the new one. The write fails, or its view is closed.
+- A write ends while the read of its idea waits for its turn. The read starts at once, and the limit holds for the other ideas.
 
 **Changed cases.** These changes apply to the driver and its checks in `DesktopHalf`:
 

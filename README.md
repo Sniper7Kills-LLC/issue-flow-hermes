@@ -528,7 +528,7 @@ entry and its Discord binding: the repository, the clone and the Discord channel
 The page keeps the last answer of each read and shows it at once. It never empties a row to read it again:
 
 - **Updating** means that the answer on the page is the last one, and a new read runs.
-- **No answer:** names the sources that failed, including settings. Point at each name to see the reason.
+- **No answer:** names the sources that failed, including settings. Open **Reasons** to see why each one failed.
   If the page kept an answer, **Last checked** gives the oldest time of those answers.
   Its **Retry** reads only those sources again.
 - **Refresh** reads everything. A return to the tab reads only what is 30 seconds old or older.
