@@ -2612,8 +2612,8 @@ function useMoves(api, load, alive, registry, machines, kept) {
   const reading = useRef(new Map()) // slug -> the newest read that runs
   const [released, setReleased] = useState(new Map())
   // { slug, key, addedAt, list, stamp, texts, seen }: what the last choice of an owner said (contract 12.130), for one entry of
-  // the registry (12.140). `list` and `stamp`: the source and its count at the end of the write. It has no control to close it, so it goes
-  // away with the page that has shown it in the open project. `seen`: this page has.
+  // the registry (12.140). `list` and `stamp`: the source and its count at the end of the write. It has no control to close it, so
+  // it goes away with the page that has shown it in the open project. `seen`: this page has.
   const named = useBySlug(kept.named)
   useEffect(() => () => named.all().forEach(note => { if (note.seen) named.drop(note.slug) }), [])
   const list = useRef(null)
