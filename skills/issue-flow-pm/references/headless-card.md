@@ -165,8 +165,7 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    the id of the old card, the pull request as `#<pr>`, and the findings, the answer or what remains.
 
    For a repair round, the brief has the line `repairRound: <k> of <max>` and the line `findings:`, with
-   the findings below it. The worker knows a repair round by these two lines. Write them for no other
-   run.
+   the findings below it. The worker knows a repair round by these two lines.
 
    For an escalation, put the findings into the field `escalation:`. Add this sentence:
    `This is not a first run. Continue the branch and its pull request.`

@@ -14268,7 +14268,7 @@ for the changed brief. In a session of a card, `headless-card.md` has the same r
 #### 6. A repair round in a session of a card
 
 `headless-card.md`, "Send a worker back", point 3: the brief of a repair round has the line `repairRound: <k> of <max>` and
-the line `findings:`. No other run has them.
+the line `findings:`, with the findings below it. The worker knows the round by these two lines.
 
 **Limits.**
 
