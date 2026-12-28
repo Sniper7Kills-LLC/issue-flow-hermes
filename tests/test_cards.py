@@ -5325,7 +5325,7 @@ class TriageTest(TriageCase):
     def test_a_card_that_went_on_already_is_refused(self):
         for argv, *_ in self.cases():
             self.ok(*argv)
-            for status in ("review", "blocked", "triage", "done", "archived"):
+            for status in ("review", "blocked", "triage"):
                 with self.subTest(status=status):
                     self.came_back(self.NEW, status)
                     self.assert_refused(argv, (
@@ -5333,16 +5333,19 @@ class TriageTest(TriageCase):
                         "work"), 2)
 
     def test_a_rerun_reports_no_queue_for_a_new_card_that_cannot_run(self):
-        # Contract 12.123. Only the last comment is missing, and nothing queues such a card.
+        # Contract 12.123. Nothing queues such a card, whatever comments the issue has.
         for argv, _, _, note, _, _ in self.cases():
             self.ok(*argv)
-            self.comments(*note, labels=["status:needs-feedback"])
-            for status in ("archived", "done"):
-                with self.subTest(command=argv[0], status=status):
-                    self.set_task(self.NEW, status=status)
-                    self.assert_refused(argv, (
-                        f"{argv[0]}: the card {self.NEW} that goes on for card {self.OLD} is "
-                        f"{status}; launch the issue again or ask the operator"), 2)
+            for bodies in ([*note, self.TRACE], note):
+                for status in ("archived", "done"):
+                    for other in ("done", "running"):
+                        with self.subTest(command=argv[0], bodies=bodies, status=status, other=other):
+                            self.comments(*bodies, labels=["status:needs-feedback"])
+                            self.set_task(self.NEW, status=status)
+                            self.card(cid="t_other", status=other)
+                            self.assert_refused(argv, (
+                                f"{argv[0]}: the card {self.NEW} that goes on for card {self.OLD} "
+                                f"is {status}; launch the issue again or ask the operator"), 2)
 
     def test_an_archived_card_without_the_mark_of_the_command_is_refused(self):
         for argv, *_ in self.cases():
@@ -5472,7 +5475,8 @@ class TriageTest(TriageCase):
         self.assertEqual(self.task("t_00000003")["body"], first + self.brief_of(
             f"answer:\n  {self.FINDINGS}\n").removeprefix(self.BODY).replace(self.OLD, self.NEW))
         self.assert_refused(argv, (
-            f"show: card {self.OLD} is archived; card {self.NEW} has gone on with its work"), 2)
+            f"answer: the card {self.NEW} that goes on for card {self.OLD} is archived; launch the "
+            "issue again or ask the operator"), 2)
 
     def test_the_counts_stay(self):
         cases = self.cases()
@@ -5721,7 +5725,19 @@ class StoppedStepTest(TriageCase):
         self.comments(comment)
         self.assertEqual(self.ok(*argv)["card"], self.NEW)
         self.assertEqual(self.traces(), [comment, self.TRACE])
-        self.assertEqual(self.next_round(self.NEW)["round"], 2)
+        # headless-card.md: only the line `previousCard: ` shows that this round has its card.
+        lines = self.task(self.NEW)["body"].splitlines()
+        self.assertIn(f"previousCard: {self.OLD}", lines)
+        self.assertEqual([line for line in lines if line.startswith("repairRound: ")], [])
+        self.came_back(self.NEW)
+        # So the next round starts from the new card. The archived one cannot start it.
+        self.assert_refused(self.argv(self.OLD), (
+            f"show: card {self.OLD} is archived; expected review or blocked"), 2)
+        self.assertEqual(self.ok(*self.argv(self.NEW)), {
+            "card": self.NEW, "issue": 19, "requeued": True, "round": 2, "of": 3,
+            "model": "m-strong", "provider": None})
+        self.assertEqual(self.traces(), [comment, self.TRACE, (
+            f"repair round 2 of 3: m-strong\n\ncard: {self.NEW}\nbranch: {BRANCH}\nruns: 1")])
 
 
 class UnreadAccessTest(RoundCase):

@@ -1151,12 +1151,15 @@ def go_on_from_triage(ctx, args, data, text, model, provider=None, note=None, la
     branch = worker_branch(args, task)
     refuse_other_issue(args, branch)
     made = next_card(ctx, args)
-    if made and made["status"] in READY_STATUSES and launch_trace(ctx, args, branch, made["id"])[1]:
-        raise CardsError(f"show: card {old} is archived; card {made['id']} has gone on with its "
-                         "work", 2)
+    if made:
+        # `done` and `archived` come first, so the message does not depend on the last comment (12.123).
+        card_that_can_run(args.command, [made], f"that goes on for card {old}")
+        if made["status"] in READY_STATUSES and launch_trace(ctx, args, branch, made["id"])[1]:
+            raise CardsError(f"show: card {old} is archived; card {made['id']} has gone on with its "
+                             "work", 2)
     refuse_open_card(ctx, args, task, lambda c: is_next_card(c, old))
     if made:
-        card = card_that_can_run(args.command, [made], f"that goes on for card {old}")["id"]
+        card = made["id"]
     else:
         pr = forge_call(forge.pr_of_branch, ctx.project, branch)
         has_pr = pr is not None and pr["state"] == "OPEN"

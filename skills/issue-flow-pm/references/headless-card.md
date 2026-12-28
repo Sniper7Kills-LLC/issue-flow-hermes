@@ -196,8 +196,9 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    case that fits:
 
    - Read with `kanban_show` the card of each comment `worker launched: <card id>` that is newer than the comment
-     of the round. When the body of one has the line `repairRound: <k> of <max>`, the round has its card. For a
-     tier step and an escalation, look for the line `previousCard: ` with the id of the line `card: `.
+     of the round. The round has its card when one of these cards, open or ended, has the line `previousCard: `
+     with the id of the line `card: ` in its body. This holds for the three kinds of comment. For a repair round,
+     the line `repairRound: <k> of <max>` is enough, too.
    - When the card in the line `card: ` has more runs than the line `runs: ` says, `cards.py` started it again.
      The round has its card.
    - When the card in the line `card: ` is `archived`, `cards.py` stopped after the archive. Its new card can run
