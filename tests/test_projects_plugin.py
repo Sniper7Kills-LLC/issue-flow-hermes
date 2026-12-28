@@ -2209,7 +2209,7 @@ class DesktopHalf(unittest.TestCase):
         r = subprocess.run([NODE, str(tmp / "driver.mjs"), str(tmp / "plugin.mjs"), json.dumps(VERSION_ANSWERS)],
                            capture_output=True, text=True,
                            cwd=str(tmp), timeout=120)
-        self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+        self.assertEqual(r.returncode, 0, r.stderr[-9000:])  # the driver names each case that fails
         self.out = json.loads(r.stdout)
         self.sc = self.out["scenarios"]
         self.check_contract()

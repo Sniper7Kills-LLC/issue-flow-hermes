@@ -5772,7 +5772,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       return { h, call, sent, value: answerOf(read, 1, other) }
     }
     // What the row says after the return. The write has not started, so no move runs and no preview is open.
-    const returned = (kind, note) => {
+    const returned = (kind, note = kind) => {
       const { slug, offers } = READ_FIRST[kind]
       assert.equal(isOpen(), slug, note); assert.deepEqual(notices().filter(text => text === PLACE), [PLACE], note)
       assert.deepEqual([hasButton(offers), hasButton('Confirm'), pageText().includes('What will happen'), pageText().includes('Check both machines: running')], [true, false, false, false], note)
