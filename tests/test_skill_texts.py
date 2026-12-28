@@ -2787,7 +2787,8 @@ class SixFaultsTest(TextCase):
     def test_point_2_triage_does_not_schedule_an_issue_with_a_parked_card(self):
         triage = between(between(self.skill, "## Stage A — ", "## "), "1. `forge.issue.list`", "2. **Epics")
         self.assert_rules(triage, [
-            "**It has an open card in `blocked` or `review`:** it is no new work, also with `status:ready` or with no "
+            "**It has an open card in `blocked`, `triage` or `review`:** it is no new work, also with `status:ready` or "
+            "with no "
             "`status:` label. An example is an issue whose acceptance ended and came back. Never set `status:ready` "
             "on it, and never launch it. Stage C1 has the next step of its card. This holds when the comment "
             "`worker launched: <card id>` of that card is on the issue: the launch reached its end. Without that "
@@ -2910,8 +2911,8 @@ class OneLaunchTest(TextCase):
     def test_after_the_comment_the_state_of_the_card_decides(self):
         self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
             "It starts no second card and changes no status of a card. Then go on with the state of the card:** A "
-            "card in `running` or `ready` is still in flight: leave it and count its slot. A card in `review` or "
-            "`blocked` holds a verdict that may not be gated yet:",
+            "card in `running` or `ready` is still in flight: leave it and count its slot. A card in `review`, "
+            "`blocked` or `triage` holds a verdict that may not be gated yet:",
         ])
 
     def test_worktrees_md_sends_a_card_without_its_comment_to_stage_b(self):
@@ -4237,6 +4238,80 @@ class MirrorImportHoldTest(TextCase):
         self.assertLess(
             self.step4.index("When dev and live are one branch, there is nothing to look for."),
             command)
+
+
+class TriageCardTest(TextCase):
+    """The texts for a worker card that blocked twice for one reason (12.122)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+
+    def test_a_restart_finishes_a_command_that_stopped(self):
+        recovery = between(self.skill, "12. **State recovery.**", "13. ")
+        rule = (
+            "**Look at the old card first: the one that the last line `previousCard: ` of the card body names, or the "
+            "newest archived worker card of an issue without an open card. When the old card has the comment `continued "
+            "on a new card: cards.py <command>`, and the issue has no newer comment `worker launched: <card id>` or "
+            "`fix worker launched: <card id>`, run "
+            "that command again with the id of the old card. Do no other step for the missing comment or the missing "
+            "card.** Give it the same arguments: the issue has the answer, the findings and the reason. The command "
+            "makes no second card.")
+        self.assert_rules(recovery, [
+            rule, "A card in `review`, `blocked` or `triage` holds a verdict that may not be gated yet: read it per"])
+        # The body of the new card can have the line `repairRound: ` of the old one.
+        self.assertLess(flat(recovery).index(rule), flat(recovery).index("**When the `branch_name` of the card is null"))
+
+    def test_stage_b_points_to_that_step(self):
+        self.assert_rules(between(self.skill, "## Stage B", "## "), [
+            "Without that comment, look first whether its old card has the comment `continued on a new card: cards.py "
+            "<command>`: then do only the step of Phase 0 step 12 for it.",
+        ])
+
+    def test_stage_c_reads_a_card_in_triage(self):
+        self.assert_rules(between(self.skill, "### Reading a worker notification", "### C1"), [
+            "`block_loop_detected` (a second block for the same reason: the card is in `triage`)",
+            "`reason` `card`: a named card is in `review`, `blocked`, `triage`, `done` or `archived`;",
+            "Its `ready` is true when that status is `review`, `blocked`, `triage`, `done` or `archived`.",
+            "3. **A worker card in `review`, `blocked` or `triage`, or a checker card in `done`, with verdict JSON** → "
+            "read it with",
+            "**Hermes puts a card that blocks twice for the same reason into `triage`. Read it and act on it as on a "
+            "`blocked` card.**",
+        ])
+
+    def test_stage_c1_names_the_commands_and_the_new_card(self):
+        self.assert_rules(between(self.skill, "### C1", "### C2"), [
+            "**Each sentence below on a `blocked` worker card holds for a card in `triage`, too, with one difference: "
+            "`cards.py answer`, `step-up` and `escalate` archive it and go on with a new card.** The new card has the "
+            "same worktree, branch and brief, and the answer or the findings. Its id is `card` in the output: use it "
+            "from then on. `cards.py rework` and `cards.py checkpoint` refuse a card in `triage`, so use "
+            "`cards.py answer`.",
+            "It sets the label. For a `blocked` card, it adds the answer as a card comment and queues the card again with "
+            "`unblock`. The same card runs again in the same worktree and reads the answer. For a card in `triage`, it "
+            "is a new card that runs in the same worktree, and the answer is at the end of its brief. The card must be "
+            "`blocked` or `triage` (exit 2 otherwise).",
+        ])
+
+    def test_the_worker_knows_a_run_that_goes_on_from_an_older_card(self):
+        self.assert_rules(read("issue-flow-worker/SKILL.md"), [
+            "- **First run.** No prior attempts, no comments, and no `repairRound:` and no `previousCard:` in the brief.",
+            "- **Run that goes on from an older card.** Your brief has the line `previousCard:` and ends with "
+            "`answer:`, `tier step:` or `escalation:`.",
+            "The text at the end of the brief takes the place of the newest comment. Read the card of the last line "
+            "`previousCard:` with `kanban_show`: it has the earlier attempts, questions and answers.",
+        ])
+
+    def test_the_last_block_of_the_brief_decides_the_kind_of_the_run(self):
+        # The new brief of a card of round 3 keeps the lines `repairRound:` and `findings:`.
+        text = read("issue-flow-worker/SKILL.md")
+        rule = (
+            "**When your brief has more than one block that starts with `This is not a first run.`, only the last "
+            "block says which kind of run this is.** With `repairRound:` in that block, it is a repair round on a new "
+            "card. With `answer:`, `tier step:` or `escalation:` at its end, it is a run that goes on from an older "
+            "card. Its next steps win over the ones of an earlier block. The findings and the answers of the earlier "
+            "blocks still hold: fix each finding that the branch does not meet yet.")
+        self.assert_rules(text, [rule])
+        self.assertLess(flat(text).index(rule), flat(text).index("- **First run.**"))
 
 
 if __name__ == "__main__":

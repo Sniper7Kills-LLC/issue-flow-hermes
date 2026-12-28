@@ -96,6 +96,9 @@ elif cmd == "reopen-review":
     comment(card, "CHANGES REQUESTED: " + opt("--reason"))
     card["task"]["status"] = "ready"
 elif cmd == "unblock":
+    if card["task"]["status"] not in ("blocked", "scheduled"):  # As the real one, also for `triage`.
+        print("cannot unblock " + rest[0], file=sys.stderr)
+        sys.exit(1)
     comment(card, "UNBLOCK: " + opt("--reason"))
     card["task"]["status"] = "ready"
 elif cmd == "assign":
