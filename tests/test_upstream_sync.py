@@ -379,11 +379,22 @@ class RealLockTest(unittest.TestCase):
         with (ROOT / "upstream.lock").open("rb") as handle:
             cls.lock = tomllib.load(handle)
 
-    def test_lock_names_v0_22_0(self):
+    def test_lock_names_v0_22_2(self):
         self.assertEqual(self.lock["repository"],
                          "https://github.com/Sniper7Kills-LLC/claude-plugins")
-        self.assertEqual(self.lock["tag"], "issue-flow--v0.22.0")
-        self.assertEqual(self.lock["commit"], "2d4c5ead7f913fa1383d9273283c7abbd6c2c275")
+        self.assertEqual(self.lock["tag"], "issue-flow--v0.22.2")
+        self.assertEqual(self.lock["commit"], "94fc108e7fe5d9c05918e0f6f80b9dad0d909da3")
+
+    def test_the_guard_on_permission_prompts_is_dropped_with_the_reason(self):
+        entries = [e for e in self.lock["file"] if e["path"] == "issue-flow/hooks/guard-prompt.py"]
+        self.assertEqual(entries, [{
+            "path": "issue-flow/hooks/guard-prompt.py",
+            "mode": "dropped",
+            "upstream_sha256": "7f144839b45837f728133811716adb27c3241f03d3cb1df919bf03385dda6d87",
+            "notes": ("Claude Code hook that refuses a permission prompt of a background agent. Hermes refuses "
+                      "such a command in a headless run by itself, and no prompt waits."),
+            "upstream_path": "issue-flow/hooks/guard-prompt.py",
+        }])
 
     def test_the_notes_name_the_issues_of_the_parts_that_are_left_out(self):
         notes = {e["path"]: e["notes"] for e in self.lock["file"]}
