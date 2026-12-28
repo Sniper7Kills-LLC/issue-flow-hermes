@@ -4487,6 +4487,205 @@ class NextCardTest(TextCase):
         ])
 
 
+class WeakenedTestsTest(TextCase):
+    """An edit of an existing test that no criterion requires is `unmet` (12.128)."""
+
+    def test_the_checker_names_each_edit_and_gives_the_status(self):
+        skill = read("issue-flow-checker/SKILL.md")
+        self.assert_rules(between(skill, "5. **Look for weakened tests.**", "6. **Give the status.**"), [
+            "5. **Look for weakened tests.** In the diff, find each existing test that the branch deletes, skips or "
+            "weakens. A test is weakened when it asserts less than at the base.",
+            "A test that only moves or gets another name is not weakened.",
+            "**Name each such edit in `notes`,** with the criterion that requires it, or with `no criterion requires "
+            "it`.",
+            "**An edit that follows from a criterion is no fault.** An example is the new text of a message that a "
+            "criterion changes.",
+            "**An edit that no criterion requires is `unmet`.** Give `unmet` to each criterion that the edited test "
+            "belongs to. When you cannot tell which one that is, it is each criterion that the branch delivers code "
+            "for.",
+        ])
+        self.assert_rules(between(skill, "6. **Give the status.**", "Evidence is concrete"), [
+            "An edit of a test that no criterion requires makes a criterion `unmet`, too (step 5).",
+        ])
+
+    def test_the_worker_edits_an_existing_test_only_for_a_criterion(self):
+        step = between(read("issue-flow-worker/SKILL.md"), "1. **Research & implement**", "2. **Open a PR")
+        self.assert_rules(step, [
+            "**Do not weaken an existing test.** Delete, skip or weaken an existing test only when an acceptance "
+            "criterion requires the edit.",
+            "Name each such edit and its criterion in the `evidence` of that criterion.",
+            "The checker looks for these edits, and an edit that no criterion requires is `unmet`.",
+            "When you cannot finish the issue without such an edit, return `needs-feedback` and name the test.",
+        ])
+
+    def test_the_gate_of_the_pm_has_the_same_rule(self):
+        skill = read("issue-flow-pm/SKILL.md")
+        step = flat(between(skill, "  1c. **Independent criteria check.**", "  2. **Conflict vs"))
+        rule = (
+            "- **The `notes` of a verdict name an existing test that the branch deletes, skips or weakens, and no "
+            "criterion requires that edit** → treat the edit as an `unmet` criterion, also when every criterion has the "
+            "status `met`. It is no side note. An edit that follows from a criterion is no fault.")
+        self.assert_rules(step, [rule, "- **Every criterion `met`, and no such edit** → go on to step 2."])
+        self.assertLess(step.index(rule), step.index("- **Every criterion `met`, and no such edit**"))
+        self.assert_rules(between(skill, "  **Standalone/hotfix (`ci: run`)", "  **When this merge into dev"), [
+            "The rule of step 1c on weakened tests holds here, too.",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/issue-worker.md"), [
+            "when the `notes` of a verdict name an existing test that the branch deletes, skips or weakens, and no "
+            "criterion requires that edit, treat the edit as an `unmet` criterion, also for a standalone PR",
+        ])
+
+
+class DocumentedBehaviorTest(TextCase):
+    """A worker asks before it changes what the documentation describes (12.128)."""
+
+    def test_the_worker_asks_before_a_code_change(self):
+        step = between(read("issue-flow-worker/SKILL.md"), "1. **Research & implement**", "2. **Open a PR")
+        self.assert_rules(step, [
+            "**Documented behavior is not a defect.** When an issue reports as a defect what the documentation of the "
+            "project describes, return `needs-feedback` before any code change. Quote that sentence of the "
+            "documentation in `question`, with its `file:line`.",
+            "The rule does not hold when the issue, the plan or an answer says that the documentation must change.",
+            "A request for new or different behavior is no such report.",
+        ])
+
+
+class RevertOfferTest(TextCase):
+    """After a failed deploy with a fault in the code, the operator can choose a revert (12.128)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+        cls.deploy = read("issue-flow-pm/references/deploy.md")
+        cls.offer = between(cls.deploy, "## Revert offer", "## Starting a deploy")
+
+    def test_the_pm_prepares_it_and_never_merges_it_alone(self):
+        failed = between(self.skill, "### Deploy failed", "## Stage E")
+        self.assert_rules(failed, [
+            "**Then offer a revert, when a merge into the deploy branch caused the failure.** Prepare the revert of "
+            "that merge as a pull request into the deploy branch ([deploy.md](references/deploy.md#revert-offer)). "
+            "Never merge it on your own authority, with any `prAuthority`.",
+            "In one comment on the tracking issue, name the hotfix issue and the revert pull request, and ask the "
+            "operator to choose. When the merge holds a migration, say that the revert does not undo it. The hotfix "
+            "goes on at the same time.",
+            "With no operator, the choice is an operator step (*Unattended run* point 4).",
+            "**`config` / `secret` / `quota` / `infra`** (not a code fix) → prepare no revert. This needs human input.",
+            "A green deploy of the revert does not clear it.",
+        ])
+
+    def test_a_later_session_finds_the_offer(self):
+        self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
+            "- A comment `revert offer: #<pr>`, and that pull request is open → it waits for the operator. Name it in "
+            "the digest.",
+            "- An open hotfix issue, and no comment `revert offer: ` → do the revert offer of *Deploy failed* step 3 "
+            "now.",
+        ])
+
+    def test_the_table_of_the_reaction_names_it(self):
+        self.assert_rules(between(self.deploy, "## PM reaction", "## Revert offer"), [
+            "After a merge into the deploy branch, also offer a revert ([Revert offer](#revert-offer)). |",
+            "Do not guess at infra/secret changes. Prepare no revert. |",
+        ])
+
+    def test_the_commands_leave_no_local_branch(self):
+        self.assert_rules(self.offer, [
+            "```bash git fetch <remote> <deploy-branch> "
+            "git worktree add -b revert/<n>-<slug> .worktrees/revert-<n> <remote>/<deploy-branch> "
+            "git -C .worktrees/revert-<n> revert -m 1 --no-edit <sha> # a squash merge has one parent: no -m 1 "
+            "git -C .worktrees/revert-<n> push <remote> revert/<n>-<slug> "
+            "git worktree remove .worktrees/revert-<n> "
+            "git branch -D revert/<n>-<slug> # the remote has it; this frees the local name only ```",
+            "Before a second attempt, remove what the first one left: the worktree, the local branch, the pull request "
+            "and the remote branch (`git push <remote> --delete revert/<n>-<slug>`).",
+            "**The revert has a conflict** → run `git -C .worktrees/revert-<n> revert --abort`, remove the worktree, "
+            "delete the local branch, and open no pull request.",
+        ])
+
+    def test_the_offer_has_one_form_of_the_comment(self):
+        self.assert_rules(self.offer, [
+            "`revert offer: #<revert pull request> or the hotfix #<hotfix issue>`",
+            "`revert offer: none, because <reason>`",
+            "**Prepare no revert of a hotfix or of a revert.** The deploy was broken before that merge, too.",
+            "**Never merge the revert on your own authority, with any value of `prAuthority`.** The operator chooses "
+            "it first.",
+        ])
+
+    def test_the_label_of_the_failed_deploy_stays(self):
+        self.assert_rules(between(self.offer, "### After the choice", "### Land the reverted"), [
+            "**Set neither `status:deploying` nor `status:awaiting-review`,** also at the gate of `batch-review`. Each "
+            "one removes `status:deploy-failed`.",
+            "On `verified`, comment it on the tracking issue. Keep the label, and leave the issue open.",
+            "**The hotfix** → close the revert pull request and delete its branch.",
+            "**No answer, and the deploy of the hotfix is `verified`** → close the revert pull request in the same way.",
+        ])
+
+    def test_the_hotfix_brings_the_reverted_work_back(self):
+        self.assert_rules(self.offer[self.offer.index("### Land the reverted work again"):], [
+            "Git counts the reverted commits as merged, so a second merge of their branch does not bring the changes "
+            "back",
+            "run `git revert <commit of the revert on the deploy branch>`",
+            "Write this into the hotfix issue.",
+        ])
+
+
+class ReworkLineTest(TextCase):
+    """A type of defect that comes back leads to one proposed check (12.128)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+        cls.section = between(read("issue-flow-pm/references/batching.md"),
+                              "## A type of defect that comes back", "## ")
+
+    def test_the_pm_writes_the_line_at_each_return_for_a_defect(self):
+        self.assert_rules(between(self.skill, "  **Anything that goes back to the worker**", "  **Escalation to"), [
+            "**When a batch member goes back for a defect, also post one line on the tracking issue of the batch: "
+            "`rework: #<n>, <type of defect>`.** A merge conflict is no defect. "
+            "[batching.md](references/batching.md#a-type-of-defect-that-comes-back) has the steps.",
+        ])
+        self.assert_rules(self.section, [
+            "`rework: #12, a missing input file gives a traceback`",
+            "Write it in words that also fit another issue.",
+            "`forge.py comment <tracking issue> --body-file <file> --once`",
+        ])
+
+    def test_the_comparison_comes_after_the_merge(self):
+        gate = between(self.skill, "### C2 —", "### Promotion to live")
+        step = "8b. **Stop a defect that comes back.**"
+        self.assert_rules(between(gate, step, "9. "), [
+            "After the merge, compare the `rework:` lines of this batch with the lines of the 10 batches that closed "
+            "before it. When a type of defect is there again, propose one check in a comment on the tracking issue of "
+            "this batch, and ask the operator. Never add the check without approval.",
+        ])
+        self.assertLess(gate.index("5. **Before each merge into dev"), gate.index(step))
+        self.assert_rules(read("issue-flow-pm/references/batching.md"), [
+            "9. Compare the `rework:` lines ([below](#a-type-of-defect-that-comes-back)). Then the digest (terminal + "
+            "status issue + push notification), then Stage D.",
+        ])
+
+    def test_the_section_has_the_commands(self):
+        self.assert_rules(self.section, [
+            "`python3 ${HERMES_SKILL_DIR}/scripts/forge.py comments <tracking issue> --prefix \"rework: \" "
+            "--prefix \"check proposal: \"`",
+            "gh issue list --state closed --search 'label:\"type:batch\",\"type:epic\" sort:updated-desc' --limit 50 "
+            "--json number,closedAt \\ --jq 'map(select(.number != <tracking issue>)) | sort_by(.closedAt) | reverse | "
+            ".[:10] | .[].number'",
+        ])
+
+    def test_the_operator_decides_about_the_check(self):
+        self.assert_rules(self.section, [
+            "Propose one check only: a lint rule, a hook or a test. When none of them can find the defect, propose one "
+            "line for `.claude/rules/quality.md`.",
+            "The first line of the comment is `check proposal: <check>`.",
+            "Quote the two `rework:` lines, and ask the operator for approval.",
+            "**Never add the check without approval,** and never decide it yourself.",
+            "This question gets no `status:` label, because its work is merged. The digest carries it until the operator "
+            "answers.",
+            "**After a yes,** create an issue for a later batch.",
+            "**After a no,** write the answer on the tracking issue, and add nothing.",
+        ])
+
+
 class AutoDecomposeTest(TextCase):
     """The loop needs `kanban.auto_decompose: false` (12.125)."""
 
