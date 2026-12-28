@@ -15817,3 +15817,7 @@ card of a session, on a real board.
 ### 12.122 A worker card that blocks twice for one reason can go on
 
 Reserved for issue #276. Not built yet.
+
+### 12.124 A move that starts always shows, and a refused form says what was done
+
+Reserved for issue #278. Not built yet.
