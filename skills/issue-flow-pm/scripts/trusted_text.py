@@ -300,7 +300,7 @@ class Reader:
             if self.forge == "gitea" and self.permissions[login] not in WRITE["gitea"]:
                 self.own_permission(login)
             if no_account:
-                self.unread.pop(login)
+                self.unread.pop(login, None)
         return self.permissions[login]
 
     def own_permission(self, login):
