@@ -244,7 +244,7 @@ even when the author is a collaborator.
 Do these steps also when a blocker is gone and the issue has an open card (SKILL.md, Stage A
 step 3). What changed is then the answer.
 
-**A fix worker gets `cards.py answer` without `--status`, and you set no label for it,** in each step below.
+**For a fix worker, set no label in any step below, and give `cards.py answer` no `--status`.**
 Its issue is the tracking issue, and that issue keeps its label.
 
 1. With `accepted: false`, do only the steps of

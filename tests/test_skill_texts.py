@@ -4669,8 +4669,7 @@ class NextStepPerCaseTest(TextCase):
         collaboration, worktrees = self.references["collaboration"], self.references["worktrees"]
         for place, sentence in [
             (between(collaboration, "### An answer to a parked question", "### "),
-             "**A fix worker gets `cards.py answer` without `--status`, and you set no label for it,** in each "
-             "step below."),
+             "**For a fix worker, set no label in any step below, and give `cards.py answer` no `--status`.**"),
             (between(collaboration, "### Corrections reach work in flight", "#"),
              "(its card is `blocked`: `cards.py answer` with `--status` set to the label the worker had — SKILL.md "
              "C1, `needs-feedback`; a fix worker gets `cards.py answer` without `--status`, and you set no label "
@@ -4681,6 +4680,28 @@ class NextStepPerCaseTest(TextCase):
             (between(worktrees, "### Parked standalone worktrees", "## "),
              "For a fix worker, run `cards.py answer` without `--status`. Set no label for it, also after "
              "`cards.py checkpoint`."),
+        ]:
+            with self.subTest(sentence=sentence):
+                self.assert_rules(place, [sentence])
+
+    def test_five_places_give_a_fix_worker_no_label_after_the_last_round(self):
+        worker = self.references["issue-worker"]
+        step = "set no label: post the findings or the `blocker` on the tracking issue, and ask the operator."
+        for place, sentence in [
+            (between(self.skill, "  **Third, is the blocker technical?**", "- **`checkpoint`** →"),
+             f"not escalate: set `status:needs-feedback` and ask the operator. For a fix worker, {step}"),
+            (between(self.skill, "  **Escalation to the strong tier.**", "  **A `light` worker goes to"),
+             "**For a fix worker, each step of this section that sets `status:blocked` or `status:needs-feedback` "
+             "sets no label: post the findings or the `blocker` on the tracking issue, and ask the operator.** This "
+             "holds for both messages of exit 3."),
+            (between(worker, "| `blocked` |", "| *escalation* |"),
+             "When no repair round is left, set `status:needs-feedback` and ask the operator instead. For a fix "
+             f"worker, {step}"),
+            (between(worker, "| *escalation* |", "| *(no verdict)* |"),
+             f"For a fix worker, after each of the two messages of exit 3, {step}"),
+            (between(worker, "2. Write the same findings to a file", "3. A fresh run"),
+             "After the last round it exits 3. Then set `status:needs-feedback` and ask the operator. For a fix "
+             f"worker, {step}"),
         ]:
             with self.subTest(sentence=sentence):
                 self.assert_rules(place, [sentence])

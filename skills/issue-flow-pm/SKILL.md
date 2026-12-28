@@ -1098,7 +1098,8 @@ worktree, branch and brief, and the answer or the findings. Its id is `card` in 
   cannot make the tests pass, or it has no way forward in the code of the issue. Then
   escalate the issue to the strong tier (see "Escalation to the strong tier" below; a
   `light` card goes to `standard` first) and do not label it. When no repair round is left, do
-  not escalate: set `status:needs-feedback` and ask the operator. A blocker
+  not escalate: set `status:needs-feedback` and ask the operator. For a fix worker, set no
+  label: post the findings or the `blocker` on the tracking issue, and ask the operator. A blocker
   outside the worker's reach is not technical: a permission refusal, a missing env file, a
   base that is red without the change, an external service. A standalone pull request whose CI
   never ran is not blocked: go on with "Standalone/hotfix" below. Otherwise
@@ -1242,7 +1243,7 @@ worktree, branch and brief, and the answer or the findings. Its id is `card` in 
 
   **Escalation to the strong tier.** The worker runs on the tier its plan named. When it cannot finish its issue, it gets one attempt on the `strong` tier, on the same card and branch. There is one trigger, and no other: **the worker returns `blocked` for a technical reason** (the `blocked` bullet above).
 
-  `needs-feedback` never escalates, and neither does `checkpoint`. A failed check does not escalate either: it starts a repair round (step 1c). Each escalation and each tier step counts as one repair round of the issue. **After the last round, set `status:needs-feedback` and ask the operator, as step 1c says.** This holds for each case below. `cards.py escalate` and `cards.py step-up` then exit 3 and name this step.
+  `needs-feedback` never escalates, and neither does `checkpoint`. A failed check does not escalate either: it starts a repair round (step 1c). Each escalation and each tier step counts as one repair round of the issue. **After the last round, set `status:needs-feedback` and ask the operator, as step 1c says.** This holds for each case below. `cards.py escalate` and `cards.py step-up` then exit 3 and name this step. **For a fix worker, each step of this section that sets `status:blocked` or `status:needs-feedback` sets no label: post the findings or the `blocker` on the tracking issue, and ask the operator.** This holds for both messages of exit 3.
 
   **A `light` worker goes to `standard` first.** When the trigger fires on a card that runs on the `light` tier (`model_override` in `hermes kanban --board <slug> show <card> --json` is `modelLight`), do not escalate. Post the findings or the `blocker` on the issue. Then write the findings (at most 2048 characters) to a file and run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py step-up --issue <n> --card <id> --reason "<reason>" --findings-file <file>`. It posts `worker moved to the standard tier: <reason>` on the issue, sets the card's model to `modelStandard`, adds a `tier step:` card comment with the findings, and queues the card again from `review` or `blocked`. This step is not the escalation: it posts no `escalated:` comment. Keep the label and the slot. Exit 2 means the card is not a `light`-tier card in `review` or `blocked`. Exit 1 on a missing `modelLight` or `modelStandard` → ask the operator to set it in `.issue-flow.hermes.json`. The `standard` run is gated like any other, and a trigger on it escalates.
 

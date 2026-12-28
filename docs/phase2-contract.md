@@ -3298,8 +3298,8 @@ the third return of a member, section 12.97 can have one more step before the ne
 | State | Next step |
 |---|---|
 | Failed check, a repair round is left | The next repair round (12.110) |
-| Failed check, no repair round is left | `status:needs-feedback`, and the question to the operator (12.110) |
-| `blocked` for a technical reason, no repair round is left | `status:needs-feedback`, and the question to the operator (12.110). This row wins over the rows below |
+| Failed check, no repair round is left | `status:needs-feedback`, and the question to the operator (12.110). A fix worker: no label (12.133) |
+| `blocked` for a technical reason, no repair round is left | `status:needs-feedback`, and the question to the operator (12.110). This row wins over the rows below. A fix worker: no label (12.133) |
 | `blocked` for a technical reason, card on `light` | `cards.py step-up` |
 | `blocked` for a technical reason, card on `standard` | `cards.py escalate` |
 | `blocked` for a technical reason, card on `strong` or on another provider, or after the escalation | `status:blocked` |
@@ -14595,13 +14595,16 @@ no model. It works after the last round, too. The reason of the new start is `me
 PM cannot allow a further round. When the operator allows one, the PM quotes the permission on the issue. Then it starts the
 round with `cards.py checkpoint` and sets `status:in-review`. For a `blocked` card, it uses `cards.py answer --status
 status:in-review`. In a session of a card, it makes a new card with the comment `checkpoint <k>: ...` (`headless-card.md`).
+For a fix worker, the PM sets no label: it posts the findings or the `blocker` on the tracking issue and asks the operator
+(12.133).
 
 **`escalate` and `step-up`** stay for a worker that returns `blocked` for a technical reason. Each counts as one round, and each
 exits 3 after the last round. `escalate` refuses a card on another provider, because it sets a model of the main provider.
 
 Exit 3 of `escalate` has two messages. `issue <n> was already escalated` leads to `status:blocked`. The message on the rounds
 leads to `status:needs-feedback`. When both are true, the command gives the message on the rounds. So after the last round, the
-next step is always the question to the operator.
+next step is always the question to the operator. For a fix worker, both messages lead to the same step: no label, the findings
+or the `blocker` on the tracking issue, and the question to the operator (12.133).
 
 **One check for a change of texts only.** `cards.py merge` without `--check2`, with `secondCheck` in the configuration, reads the
 changed files between the base branch and the head. It accepts one green check when all of this holds:
@@ -17183,6 +17186,8 @@ the owner. The new text has none of them.
 8. An order of the operator stood in the status issue for three hours.
 9. A card that could go on waited nine minutes for a scan.
 10. A script of the PM can read tracker text in another way. The guard sees only the name of the script.
+11. Five places gave a fix worker a status label after its last repair round or after exit 3. The message of point 1 says to keep
+    the label of the tracking issue.
 
 **Behaviour and exact texts.**
 
@@ -17194,8 +17199,9 @@ the owner. The new text has none of them.
 - `issue-worker.md`, row *escalation*: `When the escalation of that comment stopped before its end, the same command goes on. Only
   for a finished escalation, it exits 3 with `was already escalated`, and the issue then goes to `status:blocked` with the findings
   instead.`
-- `collaboration.md`, "An answer to a parked question": `**A fix worker gets `cards.py answer` without `--status`, and you set no
-  label for it,** in each step below. Its issue is the tracking issue, and that issue keeps its label.`
+- `collaboration.md`, "An answer to a parked question": `**For a fix worker, set no label in any step below, and give
+  `cards.py answer` no `--status`.**` Its next sentence is `Its issue is the tracking issue, and that issue keeps its label.`
+  The command of each step stays.
 - `collaboration.md`, "Corrections reach work in flight": `a fix worker gets `cards.py answer` without `--status`, and you set no
   label for it`.
 - `worktrees.md`, row "answer after `blocked`": `A fix worker gets it without `--status`, and you set no label for it`.
@@ -17216,6 +17222,19 @@ the owner. The new text has none of them.
   Run the long command in the background, and handle the other cards meanwhile.`
 - SKILL.md, Stage A0 step 1: `**A script that you write for yourself, such as one that waits, reads tracker text with
   `trusted_text.py`, too.** The guard sees only the name of such a script, and not the commands in it.`
+
+**After the last round and after exit 3, for a fix worker.** Five places of the skill gave a fix worker the label
+`status:needs-feedback` or `status:blocked` there, against the new message. For a fix worker, the PM sets no label, posts the
+findings or the `blocker` on the tracking issue, and asks the operator. This holds for both messages of exit 3.
+
+- SKILL.md, Stage C1, the bullet `blocked`, and `issue-worker.md`, row `blocked`: `For a fix worker, set no label: post the
+  findings or the `blocker` on the tracking issue, and ask the operator.`
+- `issue-worker.md`, "Rework", point 2: the same sentence, after `Then set `status:needs-feedback` and ask the operator.`
+- `issue-worker.md`, row *escalation*: `For a fix worker, after each of the two messages of exit 3, set no label: post the
+  findings or the `blocker` on the tracking issue, and ask the operator.`
+- SKILL.md, "Escalation to the strong tier", one sentence for the whole section: `**For a fix worker, each step of this section
+  that sets `status:blocked` or `status:needs-feedback` sets no label: post the findings or the `blocker` on the tracking issue,
+  and ask the operator.** This holds for both messages of exit 3.`
 
 **Limits.**
 
