@@ -3265,7 +3265,8 @@ form changes, and the demand stays. Another demand is a product question.
    returns the old card of the same commit until then. When the new text demands more than the
    old one, the same checks run again, also one that said `met` (12.110).
 
-   When it demands less, a verdict that met the stricter text stays (12.87).
+   When it demands less, a verdict that met the stricter text stays (12.87). When the number of the criteria changes, both checks run
+   again, also when the new text demands less (12.131).
 2. In three cases only, the PM makes a criterion narrower after a verdict:
    - No worker can build it as written.
    - It would break something.
@@ -11374,7 +11375,7 @@ Stage A0 step 3b and Stage E, "Stop", needed no change for the five subjects.
 | `issue-worker.md`, row `ready-to-merge` | "any `unmet` or `unclear` criterion → back to the worker" | The same, for a criterion that is exact and that the checker could run |
 | S, Stage C1 step 1c | "A criterion is made narrower after a verdict only when it cannot be built as written, or when it would break something." | Three cases. The third is a criterion that is wider than the rule of the issue that it tests |
 | S, Stage C1 step 1c | "Never narrow a criterion that states a behavior that the code just does not have." | "When the rule demands a behavior that the code just does not have, never narrow the criterion." |
-| S, Stage C1 step 1c | "When the new text demands more than the old one, run both checks again." | The same, and: "When it demands less, a verdict that met the stricter text stays." Section 12.110 later replaced "both checks" with "the same checks" |
+| S, Stage C1 step 1c | "When the new text demands more than the old one, run both checks again." | The same, and: "When it demands less, a verdict that met the stricter text stays." Section 12.110 later replaced "both checks" with "the same checks". Section 12.131 adds the case of another number of criteria |
 | S, Stage C1 step 1c, "A red base", and point 6 of the list in 12.29 | "the fix of the base merges first. Then the members merge the new base before their checks." | The fix merges first. It does not wait for a member that calls what the fix changes. Each waiting member then merges the new base. Its checks run at its new head. A member that is in its checks does the same |
 | S, Stage C1 step 4 | "a "hold this" posted a minute ago outranks your gate — then merge the member with one command" | The look at the other members stands before the merge |
 | S, Stage C2 step 1 | "So the trigger is not a one-time step at the top of C2: **re-run it after every later push to the integration branch**" | "While the batch has an open member (C1 step 4b), push no new trigger. **In a repository with CI, a complete batch needs a trigger: push one. After each later push, push one again.**" The sentence on the SHA of the gate is shorter. Section 12.97 puts the quick tests before each later trigger, here and in `batching.md` |
@@ -16683,6 +16684,8 @@ No text of the port on the merges of an unattended run, on `prAuthority` or on `
 - The comment starts with `revert offer: #<revert pull request> or the hotfix #<hotfix issue>`, or with
   `revert offer: none, because <reason>`. A later session finds the offer by it (Phase 0 step 12).
 - With no operator, the choice is an operator step: the card `OPS: choose the revert #<pr> or the hotfix #<n>`.
+- The hotfix that brings the reverted work back gets a merge commit into dev, and never a squash. Its issue has the reverted work as a
+  criterion. Section 12.131 has both rules.
 - The corrections of upstream (`d84a0c4`, `56e3c1d`) are in it. The local branch goes away after the push and after a conflict.
   Before a second attempt, the rest of the first one goes away, the remote branch included. Neither `status:deploying` nor
   `status:awaiting-review` replaces `status:deploy-failed`.
@@ -16991,7 +16994,83 @@ The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (1
 
 ### 12.131 Reverted work is not lost at the next promotion
 
-Reserved for issue #301. Not built yet.
+Issue #301, from the findings 1, 2 and 3 of the audit of batch #293. This section extends 12.87, 12.110 and 12.128. It changes `deploy.md`,
+`issue-worker.md` and SKILL.md of the PM. No script and no plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
+the owner. The new text has none of them.
+
+**Causes.** The first two came with 12.128:
+
+1. A project can have dev and live as two branches. A promotion fails, and its revert lands on live. The hotfix takes live in and
+   reverts the revert. It then went into dev with a squash, so dev did not have the revert as an ancestor. At the next promotion, git
+   compares both sides with the old dev. Only live changed the work there: it removed it. So git removes the work from the
+   result, with no message. Dev itself has the work, so nothing on dev shows the fault.
+2. The diff of such a hotfix can show the whole old batch, with its edits of tests. No criterion of the hotfix required these
+   edits. So the checker gave `unmet` for each one (12.128, point 1).
+3. The PM can add a ruling as a new criterion after a verdict. The text said that a verdict stays when the new text demands less.
+   Then the two verdicts have a different number of criteria, and `cards.py merge` refuses them.
+
+**Behaviour.**
+
+1. The pull request of a hotfix that brings reverted work back is merged with a merge commit, and never with a squash.
+   - Before the merge, the commit of the revert is an ancestor of the head of the hotfix. After the merge, it is an ancestor of dev. The
+     same git command shows both, with exit code 0.
+   - Exit 1 before the merge: the PM does not merge, and sends the branch back.
+   - Exit 1 after the merge: the PM promotes nothing. Steps 1 and 2 of the hotfix on a new branch from dev repair it. That pull
+     request gets a merge commit, too.
+   - The merge has the flags of a batch PR: the subject, an empty body and the tested head. The branch stays.
+   - The rule also holds with dev and live as one branch. A squash loses nothing there, and one rule for both is simpler.
+   - Each other standalone PR keeps its `--squash`.
+2. The PM writes the reverted work into the hotfix issue as an acceptance criterion, with the commit of the reverted merge. The edits
+   of tests in that merge belong to this criterion.
+3. When the number of the criteria changes after a verdict, both checks run again, also when the new text demands less.
+
+**Exact texts:**
+
+- `skills/issue-flow-pm/references/deploy.md`, "Land the reverted work again":
+  - Step 1 of the hotfix has its command: `git merge <remote>/<deploy-branch>`.
+  - `**Merge the pull request of such a hotfix with a merge commit, and never with a squash.** With dev and live as two branches, a
+    squash leaves the revert out of the history of dev. The next promotion then removes the reverted work again, with no message.
+    The rule also holds with one branch, where a squash loses nothing.`
+  - Before the merge: `git merge-base --is-ancestor <commit of the revert> <head of the hotfix>`.
+  - After the merge: `git fetch <remote> <dev> && git merge-base --is-ancestor <commit of the revert> <remote>/<dev>`.
+  - `**Write the reverted work into the hotfix issue as an acceptance criterion, before the check:**` with the criterion `The branch
+    brings the work of the reverted merge <sha> back. The edits of tests in that merge belong to this criterion.`
+- `skills/issue-flow-pm/SKILL.md`, Stage C1, "Standalone/hotfix": `**The one exception to `--squash` is a hotfix that brings reverted
+  work back: merge it with a merge commit, and do the two checks of
+  [deploy.md](references/deploy.md#land-the-reverted-work-again).**` The sentence on the criteria check there now starts with `Before
+  the merge`, because the check comes before each of the two merges.
+- The same file, Stage C2 step 5: `**A hotfix that brings reverted work back gets `--merge` and never `--squash`, because the next
+  promotion loses the work after a squash** ([deploy.md](references/deploy.md#land-the-reverted-work-again)).`
+- The same step, "Write the merge message": `the same flags with `--squash` for a standalone (never for a hotfix that brings reverted work
+  back)`.
+- `skills/issue-flow-pm/references/issue-worker.md`, row `ready-to-merge`: `merge `--squash` without `--delete-branch` (a hotfix that
+  brings reverted work back gets `--merge` and never `--squash`: [deploy.md](deploy.md#land-the-reverted-work-again))`. A PM that
+  reads only this row must see the exception, too.
+- SKILL.md, Stage C1 step 1c: `**When the number of the criteria changes, run both checks again, also when the new text demands
+  less.** An example is a ruling that you add as a new criterion. `cards.py merge` refuses two verdicts with a different number of
+  criteria.`
+
+**Limits.**
+
+- The command before the merge shows that the hotfix took the revert in. It does not show that the hotfix reverted it. The criterion of
+  point 2 covers that.
+- An installed PM has the new rules only after the next update.
+- Not run live at the time of writing: a promotion after a real revert on a forge. The tests use `git merge --no-ff` and
+  `git merge --squash` for the two merges of the forge.
+
+**Tests.** `tests/test_skill_texts.py` `LandAgainTest`:
+
+- One test runs the whole way in a temporary repository, with the commands of `deploy.md`: a promotion, its revert on live, the
+  hotfix, its merge into dev and the next promotion. With the merge commit, the work is in the result, and the check after the merge
+  exits 0. With a squash, the work is lost, and that check exits 1.
+- The repair after a squash: the next promotion has the work.
+- A hotfix that did not take the revert in: the check before the merge exits 1.
+- Whole sentences or clauses for the seven texts: the merge commit and the criterion in `deploy.md`, the four places in SKILL.md,
+  and the row in `issue-worker.md`.
+
+`python3 scripts/upstream_sync.py --check` exits 0.
 
 ### 12.132 The result of an add belongs to its project and not to a slug
 
