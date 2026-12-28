@@ -5332,6 +5332,18 @@ class TriageTest(TriageCase):
                         f"show: card {self.OLD} is archived; card {self.NEW} has gone on with its "
                         "work"), 2)
 
+    def test_a_rerun_reports_no_queue_for_a_new_card_that_cannot_run(self):
+        # Contract 12.123. Only the last comment is missing, and nothing queues such a card.
+        for argv, _, _, note, _, _ in self.cases():
+            self.ok(*argv)
+            self.comments(*note, labels=["status:needs-feedback"])
+            for status in ("archived", "done"):
+                with self.subTest(command=argv[0], status=status):
+                    self.set_task(self.NEW, status=status)
+                    self.assert_refused(argv, (
+                        f"{argv[0]}: the card {self.NEW} that goes on for card {self.OLD} is "
+                        f"{status}; launch the issue again or ask the operator"), 2)
+
     def test_an_archived_card_without_the_mark_of_the_command_is_refused(self):
         for argv, *_ in self.cases():
             expected = "blocked or triage" if argv[0] == "answer" else "review or blocked or triage"

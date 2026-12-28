@@ -15912,7 +15912,8 @@ round, as before. The same command goes on after a stop at each step:
 - An `archived` card is accepted only when it has the comment of step 5 with the same command. No other mark tells it from a card
   that a person archived.
 - The new card is the one with a branch of its own whose last line `previousCard: ` names the old card. When it is there, the
-  command makes no second one. It writes only the label and the comment of step 9.
+  command makes no second one. It writes only the label and the comment of step 9. Since 12.123, it exits 2 and writes nothing when
+  that comment is missing and the new card is `archived` or `done`.
 - The new card can have run by then. The label then stays when it is `status:in-review`, or when the new card is not in `ready` or
   `running`. It is newer than the command.
 - When nothing is missing and the new card has ended its run, the command exits 2.
@@ -16178,7 +16179,8 @@ the owner. The new text has none of them.
 3. `checkpoint` took its own comment on the card as the sign that this checkpoint was over. Three stops at `reopen-review` gave
    three checkpoints, and the card never ran. The limit of three checkpoints in SKILL.md then parked the issue.
 4. The new card of a round 3 was `archived` or `done`, and its comment `worker launched: ` was missing. `rework` then wrote that
-   comment and printed `"requeued": true`, but no card was in the queue.
+   comment and printed `"requeued": true`, but no card was in the queue. `answer`, `step-up` and `escalate` did the same with the
+   new card for a card in `triage`.
 5. `step-up` and `escalate` post their comment on the issue first. When one stopped there, `answer` started the card. The escalation
    was then lost, or the tier step counted without a step.
 6. The skill named `rework` for a failed criterion. It cannot take a card in `triage`, and `answer` counts no round.
@@ -16216,9 +16218,14 @@ runs: <number of runs that the card had until then>
 - The comments of another fix worker on the same tracking issue do not hide the open one.
 - The comment on the card does not change. The limit in SKILL.md counts the comments on the issue, as before.
 
-**4. `rework` reports no queue that did not happen.** When the new card of a round 3 is `archived` or `done`, the same command writes
+**4. No command reports a queue that did not happen.** When the new card of a round 3 is `archived` or `done`, the same command writes
 nothing and exits 2. It does so with and without the comment `worker launched: `, and also when the pull request is merged. When
 the round has an open card, too, the command goes on with the open one.
+
+`answer`, `step-up` and `escalate` do the same for the new card that they made for a card in `triage` (12.122). When that card is
+`archived` or `done` and its comment `worker launched: ` is missing, the same command writes nothing and exits 2. With the
+comment, the message of 12.122 stays: the new card has gone on with the work. One function, `card_that_can_run`, decides this for
+the four commands.
 
 **5. A step that stopped holds the card.** `rework` (also with `--conflict`), `checkpoint`, `answer`, `step-up` and `escalate` look at this
 before the check of the status and before their first write. A command exits 2 and writes nothing when all of this holds:
@@ -16247,6 +16254,7 @@ When no round is left, the PM asks the operator, as for each other card. SKILL.m
 
 ```
 cards.py: rework: the card <id> of repair round <k> is <archived or done>; launch the issue again or ask the operator
+cards.py: <answer, step-up or escalate>: the card <id> that goes on for card <old id> is <archived or done>; launch the issue again or ask the operator
 cards.py: show: cards.py <step-up or escalate> stopped before its end on card <id>, so run that command again with the same arguments
 ```
 
@@ -16275,6 +16283,7 @@ cards.py: show: cards.py <step-up or escalate> stopped before its end on card <i
     A comment without the line, of another card and of an earlier run. Two fix workers on one issue.
   - `OtherProviderRoundTest`: the whole message of point 4 for `archived` and `done`, with and without the last comment, and with an open
     and a merged pull request. Nothing is written.
+  - `TriageTest`: the whole message of point 4 for `answer`, `step-up` and `escalate`, for `archived` and `done`. Nothing is written.
   - `StoppedStepTest`: a stop of `step-up` and of `escalate` after the comment on the issue, for the three statuses. Each other command gives
     the whole message and writes nothing. The same command then finishes the step, and the next `rework` has the right number. A stop at
     each later write. A step after the last round. The comment of a session of a card, with other words in the reason. The cases that

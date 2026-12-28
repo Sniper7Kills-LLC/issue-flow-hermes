@@ -861,6 +861,20 @@ def next_card(ctx, args):
     return next((c for c in look(ctx, args.command).values() if is_next_card(c, args.card)), None)
 
 
+def card_that_can_run(command, made, what):
+    """Return the first card of `made` that can still run, or None when `made` is empty.
+
+    `made` has the new cards of an earlier run of `command`, and `what` names their work. Fail with
+    exit code 2 when each of them is `done` or `archived`: nothing can queue such a card, so a
+    rerun must not report a queue (contract 12.123).
+    """
+    found = next((c for c in made if c["status"] not in ("done", "archived")), None)
+    if made and not found:
+        raise CardsError(f"{command}: the card {made[-1]['id']} {what} is {made[-1]['status']}; "
+                         "launch the issue again or ask the operator", 2)
+    return found
+
+
 def refuse_open_card(ctx, args, task, own=lambda card: False):
     """Fail with exit code 2 when another open worker card has this work (contract 12.118, 12.121).
 
@@ -1090,12 +1104,8 @@ def other_provider_round(ctx, args, data, k, limit, findings, resumed):
     # A rerun must not make a second card, also when the first one is archived by now.
     found = [c for c in look(ctx, "rework").values()
              if is_round_card(c, args.card, k)] if resumed else []
-    made = next((c for c in found if c["status"] not in ("done", "archived")), None)
-    if found and not made:
-        # Nothing can queue this card again. Its pull request can be merged by now, so this look
-        # stands before the one at the pull request (contract 12.123).
-        raise CardsError(f"rework: the card {found[-1]['id']} of repair round {k} is "
-                         f"{found[-1]['status']}; launch the issue again or ask the operator", 2)
+    # The pull request of a finished card can be merged by now, so this look comes before that one.
+    made = card_that_can_run("rework", found, f"of repair round {k}")
     pr = forge_call(forge.pr_of_branch, ctx.project, branch)
     if pr is None or pr["state"] != "OPEN":
         fail("rework", f"branch {branch} has no open pull request")
@@ -1146,7 +1156,7 @@ def go_on_from_triage(ctx, args, data, text, model, provider=None, note=None, la
                          "work", 2)
     refuse_open_card(ctx, args, task, lambda c: is_next_card(c, old))
     if made:
-        card = made["id"]
+        card = card_that_can_run(args.command, [made], f"that goes on for card {old}")["id"]
     else:
         pr = forge_call(forge.pr_of_branch, ctx.project, branch)
         has_pr = pr is not None and pr["state"] == "OPEN"
