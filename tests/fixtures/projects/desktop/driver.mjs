@@ -6215,7 +6215,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       for (const works of [true, false]) {
         const h = await closedAdd(); await back(h, [], withFresh); assert.deepEqual(addBoxes(), [ADD_BOX])
         await typeAdd(); await type('ifp-slug', 'newer'); await type('ifp-folder', '/src/newer'); await click('Add project'); assert.deepEqual(addBoxes(), [])
-        leave(); await end(posts(h, '/projects').at(-1), works ? { project: w('newer', 'acme'), warnings: [] } : LOST); await back(h, [], withFresh)
+        leave(); await end(posts(h, '/projects').at(-1), works ? { project: w('newer', 'acme'), warnings: [] } : LOST); await back(h, [], works ? alone([local(1), remote, FRESH, { ...FRESH, ...w('newer', 'acme') }]) : withFresh)
         assert.deepEqual([addBoxes(), pageText().includes('Project newer was added.')], [[], works])
       }
     }
@@ -6362,7 +6362,117 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       })
     }
 
-    for (const [section, scenario, all] of [['12.116', 'pageState', cases], ['12.119', 'otherHost', others], ['12.124', 'moveShows', starts], ['12.130', 'keptResult', results]]) {
+    // ---- contract 12.132: the result of an add belongs to its project. The contract names each case ----
+    const belongs = {}
+    // As the backend: each entry has `addedAt`, and only the list has the `key`.
+    const ADDED_AT = '2026-12-27T10:00:00Z', ADDED_LATER = '2026-12-27T11:00:00Z'
+    const entry = (more = {}) => ({ ...FRESH, addedAt: ADDED_AT, ...more })
+    const { key: noKey, ...POSTED } = entry()
+    const ADD_ANSWER = { ...ADD_RESULT, project: POSTED, created: { repo: true } }
+    const listOf = (...rows) => alone([local(1), remote, ...rows])
+    const OTHERS = { 'another clone': entry({ key: 'another', addedAt: ADDED_LATER }), 'the same clone': entry({ addedAt: ADDED_LATER }),
+      'no clone': entry({ key: null, addedAt: ADDED_LATER }), 'another clone in the same second': entry({ key: 'another' }) }
+    // A new repository, so the next step of the project begins with the text for an empty one.
+    const sentAdd = async () => {
+      const h = await open(); await click('Add project'); await type('ifp-client', 'acme'); await type('ifp-slug', 'fresh')
+      await serve(h, 1, [], { '/github/owners': OWNERS }); await click('Add project'); return h
+    }
+    const endAdd = h => end(posts(h, '/projects').at(-1), ADD_ANSWER)
+    const refresh = async (h, rows, held = []) => { await click('Refresh'); await serve(h, 1, held, listOf(...rows)) }
+    const FOR_EMPTY = 'Load the skill project-planner', FOR_CODE = 'Load the skill project-inherit'
+    const nextStep = () => [FOR_EMPTY, FOR_CODE].filter(text => pageText().includes(text))
+    // The box, and each of its texts anywhere on the page.
+    const addSays = () => [addBoxes(), ['Project fresh was added.', ADD_WARNING, RESTART].filter(text => pageText().includes(text))]
+    const NO_RESULT = [[], []]
+    const checkOther = async note => {
+      assert.deepEqual(addSays(), NO_RESULT, note); await visitProject('fresh', () => assert.deepEqual([addSays(), nextStep()], [NO_RESULT, [FOR_CODE]], note))
+    }
+    belongs['another project gets the slug of the added one'] = async () => {
+      for (const [name, other] of Object.entries(OTHERS)) {
+        for (const closed of [false, true]) {
+          for (const goneFirst of [false, true]) {
+            const note = [name, closed, goneFirst].join(', ')
+            const h = await sentAdd(); await endAdd(h); await serve(h, 1, [], listOf(entry()))
+            assert.deepEqual([isOpen(), addBoxes(), nextStep()], ['fresh', [ADD_BOX], [FOR_EMPTY]], note); await click('Back to projects')
+            if (goneFirst) { await refresh(h, []); assert.deepEqual(addSays(), NO_RESULT, note) }
+            if (closed) { leave(); time += 31000; await back(h, [], listOf(other)) } else await refresh(h, [other])
+            await checkOther(note)
+            leave(); time += 31000; await back(h, [], listOf(other)); await checkOther(note + ', next page')
+            // It is gone for good, also when a list has the old entry again.
+            await refresh(h, [entry()]); await checkOther(note + ', the old entry')
+          }
+        }
+      }
+    }
+    belongs['another project gets the slug while the added one is open'] = async () => {
+      // The same clone has the same `key`, so the project stays open (12.116).
+      for (const [name, stays] of [['the same clone', true], ['no clone', true], ['another clone', false]]) {
+        const h = await sentAdd(); await endAdd(h); await serve(h, 1, [], listOf(entry())); assert.deepEqual(nextStep(), [FOR_EMPTY])
+        await refresh(h, [OTHERS[name]]); assert.equal(isOpen(), stays ? 'fresh' : null, name)
+        if (stays) { assert.deepEqual([addSays(), nextStep()], [NO_RESULT, [FOR_CODE]], name); await click('Back to projects') }
+        await checkOther(name)
+      }
+    }
+    belongs['the first list after an add has another project with the slug'] = async () => {
+      const other = OTHERS['another clone']
+      for (const closed of [false, true]) {
+        const h = await sentAdd(); if (closed) leave()
+        await endAdd(h); if (closed) await back(h, [], listOf(other)); else { await serve(h, 1, [], listOf(other)); await click('Back to projects') }
+        await checkOther('closed: ' + closed)
+      }
+      // The list without the counts is a list, too.
+      const h = await sentAdd(); await endAdd(h); await end(reads(h, LIST).at(-1), LOST); await serve(h, 1, [], { ...listOf(other), [QUICK]: listOf(other)[LIST] })
+      await click('Back to projects'); await checkOther('without the counts')
+      for (const [atom, there, here] of PLACES) {
+        const h = await sentAdd(); await hostTo(h, atom, there); await endAdd(h); await hostTo(h, atom, here, listOf(other)); await checkOther(there); atom.set(here)
+      }
+    }
+    belongs['a list that is older than the add does not take its result away'] = async () => {
+      for (const older of [[], [entry({ key: 'before', addedAt: '2026-12-01T00:00:00Z' })]]) {
+        const h = await sentAdd(); await refresh(h, older, [LIST]); const late = reads(h, LIST).at(-1); assert.ok(!late.done)
+        await endAdd(h); assert.deepEqual(addBoxes(), [ADD_BOX]); await end(late, listOf(...older)[LIST]); assert.deepEqual(addBoxes(), [ADD_BOX], 'a read from before the add')
+        await serve(h, 1, [LIST]); assert.deepEqual(addBoxes(), [ADD_BOX], 'the old list')
+        leave(); await back(h, [LIST]); assert.deepEqual(addBoxes(), [ADD_BOX], 'the old list in the next page')
+        await end(reads(h, LIST).at(-1), LOST); await end(reads(h, QUICK).at(-1), LOST); assert.deepEqual(addBoxes(), [ADD_BOX], 'a failed read')
+        await refresh(h, [entry()]); assert.deepEqual(addBoxes(), [ADD_BOX]); await visitProject('fresh', () => assert.deepEqual([addBoxes(), nextStep()], [[ADD_BOX], [FOR_EMPTY]]))
+      }
+    }
+    belongs['the result of an add stays until `Close`, also when the `key` comes and goes'] = async () => {
+      const h = await sentAdd(); await endAdd(h); await serve(h, 1, [], listOf(entry({ key: null }))); assert.deepEqual([isOpen(), addBoxes(), nextStep()], ['fresh', [ADD_BOX], [FOR_EMPTY]])
+      await click('Back to projects')
+      for (const key of ['key-fresh', null, 'key-fresh']) {
+        await refresh(h, [entry({ key })]); assert.deepEqual(addBoxes(), [ADD_BOX], key)
+        leave(); time += 31000; await back(h, [], listOf(entry({ key }))); assert.deepEqual(addBoxes(), [ADD_BOX], key)
+        await visitProject('fresh', () => assert.deepEqual([addBoxes(), nextStep()], [[ADD_BOX], [FOR_EMPTY]], key))
+      }
+      await visitProject('widgets', () => assert.deepEqual(addSays(), NO_RESULT, 'not in another project'))
+      await click('Close'); assert.deepEqual(addSays(), NO_RESULT); leave(); await back(h, [], listOf(entry())); assert.deepEqual(addSays(), NO_RESULT)
+    }
+    // Each choice is the one that is not the default at that moment. So a lost choice shows.
+    const CHOICES = { 'Repository has code': [false, FOR_CODE], 'Repository is empty': [true, FOR_EMPTY] }
+    belongs['the choice in `Next step` stays when the `key` comes and goes'] = async () => {
+      for (const [choice, [closeFirst, text]] of Object.entries(CHOICES)) {
+        const h = await sentAdd(); await endAdd(h); await serve(h, 1, [], listOf(entry({ key: null }))); assert.deepEqual(nextStep(), [FOR_EMPTY])
+        if (closeFirst) { await click('Close'); await click('Back to projects'); leave(); time += 31000; await back(h, [], listOf(entry({ key: null }))); await openProject('fresh'); assert.deepEqual(nextStep(), [FOR_CODE]) }
+        await click(choice); assert.deepEqual(nextStep(), [text], choice)
+        for (const key of ['key-fresh', null, 'key-fresh']) { await refresh(h, [entry({ key })]); assert.deepEqual([isOpen(), nextStep()], ['fresh', [text]], choice + ', ' + key) }
+        await click('Back to projects')
+      }
+    }
+    belongs['another project with the slug starts with the default choice'] = async () => {
+      for (const [name, other] of Object.entries(OTHERS)) {
+        // With a null `key` before the other project, the page still knows the `key` of the old one.
+        for (const last of ['key-fresh', null]) {
+          const h = await sentAdd(); await endAdd(h); await serve(h, 1, [], listOf(entry({ key: null })))
+          await click('Repository has code'); await refresh(h, [entry({ key: 'key-fresh' })]); await click('Repository is empty')
+          await refresh(h, [entry({ key: last })]); assert.deepEqual(nextStep(), [FOR_EMPTY]); await click('Back to projects')
+          await refresh(h, [other]); await checkOther(name + ', ' + last)
+        }
+      }
+    }
+
+    for (const [section, scenario, all] of [['12.116', 'pageState', cases], ['12.119', 'otherHost', others], ['12.124', 'moveShows', starts], ['12.130', 'keptResult', results],
+      ['12.132', 'addIdentity', belongs]]) {
       const failures = []
       for (const [name, run] of Object.entries(all)) {
         try { await run() } catch (error) { failures.push(name + ': ' + String(error.message).slice(0, 300) + (/driver\.mjs:[56]\d+:\d+/.exec(error.stack) || [''])[0]) }

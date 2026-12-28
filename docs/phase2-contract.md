@@ -15323,7 +15323,7 @@ The store of 12.99 for the drafts is now beside the sources, in `api.sources`. I
 - what a row says after a request, for example `Answer sent to <owner>.`
 - why a row sent no move and named no owner after a change of the host (12.119) or after its page was closed (12.124)
 - each move whose request still waits for its answer (12.124)
-- the result of the last add, and of the last choice of an owner for each project (12.130)
+- the result of the last add, and of the last choice of an owner for each project (12.130, 12.132)
 - the open project
 
 These forms are drafts, too, and follow the rule of 12.99 for each open form:
@@ -15686,7 +15686,7 @@ The form is one more row in the table of 12.116. It belongs to the host and prof
 - After a failure the form has the text and the error.
 - After a success the form is empty. A page that is open says `Project <slug> was added.` and reads the list. The new project opens only when this page
   still shows the form and no other project is open. A page that opens later reads the list. Before 12.130 it said nothing. Now it shows the same
-  notice with the warnings and the sentence to restart the gateway, until `Close` (12.130).
+  notice with the warnings and the sentence to restart the gateway, until `Close` (12.130) or until the project is gone (12.132).
 
 #### Tests
 
@@ -16902,6 +16902,7 @@ real board.
 Issue #298, from the findings 2 and 3 of the review of #295. This section describes the desktop half, which the Webapp shows too.
 It overrides sentences of 12.15, 12.96, 12.116, 12.119 and 12.124. Each of them names this section. The reader is the operator on the Projects
 page. No text of this section holds a token.
+Section 12.132 extends the rules for the result of an add.
 
 **Cause.**
 
@@ -16923,7 +16924,8 @@ it at the place where an open page shows it, with the same text. Another host or
 - each warning of the answer
 
 The box stays until `Close`, also when the operator leaves the page before that. This holds for an add that ends in an open page, too. The next add
-takes the box away when its `POST /projects` goes out, whatever its end is. The new project does not open in a page that did not show the form (12.119).
+takes the box away when its `POST /projects` goes out, whatever its end is. The box belongs to its project. It goes away for good when a newer list
+does not have this project (12.132). The new project does not open in a page that did not show the form (12.119).
 
 **The owner.** The open project has these texts, each in a line of its own:
 
@@ -16988,7 +16990,7 @@ methods and count each `wait`.
 
 Not run live at the time of writing: a change of the host, or a closed page, in the real app during one of these requests.
 
-The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json`.
+The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`).
 
 ### 12.131 Reverted work is not lost at the next promotion
 
@@ -17072,4 +17074,78 @@ the owner. The new text has none of them.
 
 ### 12.132 The result of an add belongs to its project and not to a slug
 
-Reserved for issue #302. Not built yet.
+Issue #302, from finding 4 of the audit of batch #293 and a note of the second check of #298. This section describes the desktop half, which the
+Webapp shows too. It overrides sentences of 12.116, 12.119 and 12.130. Each of them names this section. The reader is the operator on the Projects
+page. No text of this section holds a token.
+
+**Cause.** Since 12.130, the result of the last add stays until `Close`. The page compared it with a project by the slug only. The operator adds a
+project and does not click `Close`. Then the project is removed, and another window or the command line adds another one with the same slug. The page
+showed the old warnings and the sentence to restart the gateway for the new project. After an add with `A new GitHub repository`, the next step of the
+new project also began with the text for an empty repository.
+
+#### The identity of the added project
+
+The result holds the slug, the `key` and the `addedAt` of the added project. A project of the list is the added one when both of these are true:
+
+- The slug and the `key` are equal, compared as for the open project (12.116). With a null `key` on one side, only the slug counts here.
+- `addedAt` is equal, or missing in both.
+
+`addedAt` is necessary for two reasons. The answer of `POST /projects` has no `key`. And the same clone can be removed and added again. It has the same
+`key` then, but the result of the first add says nothing about the second one.
+
+The result takes the `key` from the first list that has the project with one, as a draft does (12.116). A `key` that comes later or goes away does not
+change the project.
+
+**A limit.** `addedAt` has whole seconds, and the answer of the add has no `key`. Suppose that the project is removed, and another clone gets its slug in
+the same second as the add. When the page has not read the list before that, it takes the other clone for the added project. It then shows the old
+result there. This stays as it is: a removal and an add take longer than one second, and only a text would be wrong.
+
+#### Where the result shows
+
+- The box of 12.130 shows above the list, and in the open project only when that is the added one. Its texts are the same.
+- `Next step` begins with `Repository is empty` only for the added project, after an add with `A new GitHub repository`.
+
+#### The choice in `Next step`
+
+The choice between `Repository is empty` and `Repository has code` belongs to the project, too. The page compares the projects as above.
+
+- The choice stays when the `key` of the project comes later or goes away. The page keeps the last `key` that a list gave.
+- `Next step` starts again when another project gets the slug. The other project starts with the default, which is `Repository has code`.
+
+#### When the result goes away
+
+`Close` and the next add take it away, as in 12.130. A list takes it away, too, when it is newer than the add and does not have the added project. The
+project is then gone, or another one has its slug. The result leaves the store of 12.116, so it does not come back. A later page does not show it, also
+when a later list has the old entry again.
+
+A list that is older than the add takes nothing away, because it cannot have the project yet:
+
+- The page notes the state of the list when the add ends. This list never counts.
+- A read that runs at that moment does not count either. The page starts a new one (12.99).
+- A failed read gives no list, so the result stays. The list without the card counts is a list.
+- When the add ends while the window shows another host or profile, the first list after the return is newer.
+
+#### Tests
+
+`DesktopHalf.test_stub_sdk_run` in `tests/test_projects_plugin.py` runs `tests/fixtures/projects/desktop/driver.mjs`. Its block "contract 12.132" has these
+cases. `check_page_state` compares their names with this table. The cases compare the whole box, and they look for each of its texts on the page. Their
+answer of `POST /projects` has no `key`, as the one of the backend.
+
+| Case | It checks |
+|---|---|
+| `` another project gets the slug of the added one `` | Another clone, the same clone again, a missing clone, and another clone in the same second, after the page has read the list. The page is open, or it was closed and opened again. No text and no next step of the old project shows, also in the page after that. |
+| `` another project gets the slug while the added one is open `` | The box goes away and `Next step` starts again, also when the project stays open. |
+| `` the first list after an add has another project with the slug `` | The page is open, closed, or on another host or profile when the add ends. The list has the card counts or not. |
+| `` a list that is older than the add does not take its result away `` | A read from before the add, the old list in the same page and in the next one, and a failed read. |
+| `` the result of an add stays until `Close`, also when the `key` comes and goes `` | A normal add, also after the page was closed and opened again. |
+| `` the choice in `Next step` stays when the `key` comes and goes `` | Each of the two choices, when it is not the default. The `key` comes, goes away and comes again. |
+| `` another project with the slug starts with the default choice `` | The operator chose `Repository is empty`. Then each other project of the first case gets the slug, also after a list with a null `key`. |
+
+The first three cases fail on the code before this section. The next two describe what stays as it was. When the page takes each
+list as newer than the add, the run of the driver fails, too. The last two cases fail when each change of the `key` starts `Next step` again.
+
+**Changed case.** `` the next add takes the kept result of an add away `` of 12.130: the list after the second add now has the second project.
+
+Not run live at the time of writing: a project that is removed and added again from another window.
+
+The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json`.

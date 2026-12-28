@@ -1767,8 +1767,8 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.14.0")
-        self.assertIn('\nversion: "0.14.0"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.15.0")
+        self.assertIn('\nversion: "0.15.0"\n', (PLUGIN / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
         m = self.manifest
@@ -2268,9 +2268,10 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^\| `` (.+?) `` \|", section), self.sc["identity"])
 
     def check_page_state(self):
-        """Contract 12.116, 12.119, 12.124 and 12.130: the driver asserted each case. This says that the contract names each one, and no other."""
+        """Contract 12.116, 12.119, 12.124, 12.130 and 12.132: the driver asserted each case. This says that the contract names each one, and no other."""
         contract = (ROOT / "docs" / "phase2-contract.md").read_text(encoding="utf-8")
-        for number, scenario in (("12.116", "pageState"), ("12.119", "otherHost"), ("12.124", "moveShows"), ("12.130", "keptResult")):
+        for number, scenario in (("12.116", "pageState"), ("12.119", "otherHost"), ("12.124", "moveShows"), ("12.130", "keptResult"),
+                                 ("12.132", "addIdentity")):
             section = contract.split(f"\n### {number} ", 1)[1].split("\n### ", 1)[0]
             self.assertEqual(re.findall(r"(?m)^\| `` (.+?) `` \|", section), self.sc[scenario], number)
 
