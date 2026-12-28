@@ -2971,6 +2971,18 @@ class OneLaunchTest(TextCase):
             "these steps fit it. Then go on with that card.",
         ])
 
+    def test_the_new_card_of_a_session_names_the_old_card_and_its_branch(self):
+        # Contract 12.118. `SessionCardTest` in test_cards.py has cards with these two lines.
+        section = between(self.headless, "## Send a worker back", "## ")
+        self.assert_rules(between(section, "3. **Write the new brief.**", "4. "), [
+            "Add the pull request as `#<pr>`, and the findings, the answer or what remains.",
+            "**The body of each new card has the lines `previousCard: <old card id>` and `branch: <its branch>`.** "
+            "Each stands on a line of its own, above the line `findings:` or `escalation:`. When the brief has the "
+            "field `branch:` already, that field is the line. By the first line, `cards.py rework` in a later "
+            "session finds this card, and starts no second worker beside it. By the second line, `cards.py` knows "
+            "the branch, because `kanban_create` gives the card none.",
+        ])
+
     def test_a_restart_finishes_a_round_that_stopped_after_the_archive(self):
         # Contract 12.115. `OtherProviderRoundTest` in test_cards.py runs the command in this state.
         recovery = flat(between(self.skill, "12. **State recovery.**", "13. "))
