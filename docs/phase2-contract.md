@@ -14580,3 +14580,7 @@ exits 0.
 ### 12.118 Three gaps between a card session and cards.py, and two rests
 
 Reserved for issue #266. Not built yet.
+
+### 12.119 A write of the page never goes to another host, and Add project keeps its text
+
+Reserved for issue #267. Not built yet.
