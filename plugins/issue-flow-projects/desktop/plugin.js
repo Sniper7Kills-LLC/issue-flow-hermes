@@ -3695,7 +3695,7 @@ function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, moves
   const summary = { ...S.panel, gap: 6, overflowWrap: 'anywhere' }
   const entry = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'center', gap: 12 }
   function question(key, title, label, where, onClick) {
-    questions.push(h('div', { key, style: onClick ? entry : S.row },
+    questions.push(h('div', { key, style: onClick ? entry : { ...entry, gridTemplateColumns: 'minmax(0, 1fr)' } },
       div({ ...S.panel, gap: 2 }, span(S.title, label), span(S.quiet, where)),
       onClick ? h('button', { type: 'button', style: { ...S.danger, minHeight: 44, cursor: 'pointer' }, 'aria-label': 'Answer: ' + title, onClick }, 'Answer')
         : span(S.quiet, 'A move of this project runs.')))
@@ -4041,6 +4041,7 @@ function ProjectsPage({ api }) {
       .ifp-project > :nth-child(2) { grid-area: machine; }
       .ifp-project > :nth-child(3) { grid-area: counts; }
       @media (max-width: 760px) {
+        .ifp-page button { min-height: 44px; }
         .ifp-project { grid-template: "name questions" auto "machine machine" auto "counts counts" auto / 1fr auto; }
       }`),
     h(
@@ -4102,9 +4103,8 @@ function ProjectsPage({ api }) {
         h('h2', { ref: heading, tabIndex: -1, style: { ...S.title, fontSize: '1.4em', margin: 0, overflowWrap: 'anywhere' } }, current.slug)) : null,
       div(
         current ? { display: 'none' } : { ...S.panel, gap: 8 },
-        div(
-          S.row,
-          h(ProjectSources, { api, list, machines, channels, settings: settingsSource, backendWarning: moves.oldBackend || saysOldBackend }),
+        h(ProjectSources, { api, list, machines, channels, settings: settingsSource, backendWarning: moves.oldBackend || saysOldBackend }),
+        div(S.row,
           refreshProjects,
           !adding && projects?.length === 0 ? btn('Add project', () => setAdding(true))
             : sbtn(adding ? 'Hide the form' : 'Add project', () => setAdding(!adding))

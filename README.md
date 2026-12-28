@@ -498,12 +498,15 @@ In the desktop app and the Webapp, the tabs come first. **Needs you** and **Runn
 Choose **Answer** to open an idea or the answer field on a project's page. A blocked card with `WILL:` needs you.
 Cards with `OPS:` or `AIBOX:` stay in their project. If a read fails, a question can be missing. Choose **Retry**.
 **Running** shows the first five cards and their ages. Open the project to see the rest.
+While boards load or some are unavailable, the list shows the cards it knows about and a notice.
 
 The tabs are **Projects**, **Ideas** and **Clients**. The page opens on **Projects** unless you have no projects.
 Then it opens on **Ideas**. Each client has a short list of projects. Each row shows the machine and card counts.
 It also shows how many questions wait for you and any notice about a move or an owner.
 
 Choose the row to open that project. When you add a project, its page opens automatically.
+Choose **Refresh** on either page to read the sources again. If the board or PM digest fails, open **Reasons** for the error.
+Choose **Retry** beside the error to read only that source again.
 Check the move, the cards and the next step before the project details and controls.
 Choose **Back to projects** to return to the same row. The page keeps your drafts and checks any move that still runs.
 To remove a project, open **Manage**, choose **Remove** and check the question.

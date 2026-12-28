@@ -4410,6 +4410,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       if (['ifp-needs', 'ifp-running', 'ifp-sources'].includes(n.props.id)) order.push(n.props.id)
     })
     assert.deepEqual(order, ['Projects', 'Ideas', 'Clients', 'ifp-needs', 'ifp-running', 'ifp-sources'])
+    const styles = []
+    walkAll(tree, n => { if (n.tag === 'style') styles.push(...n.kids) })
+    assert.match(styles.join(' '), /@media \(max-width: 760px\)\s*\{\s*\.ifp-page button \{ min-height: 44px; \}/)
     for (const b of findButtons(b => b.props.role === 'tab' || textOf(b) === 'Answer')) {
       assert.ok(b.props.style.minHeight >= 44, textOf(b))
     }
@@ -4674,9 +4677,15 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   {
     // While a move runs, each return asks the machines for the owners. The three seconds of 12.92 read the move.
     const running = { [MOVES[0]]: { slug: 'widgets', from: 'local', to: 'lab', state: 'running', step: 'push', message: null, result: null } }
-    const here = { ...local(1), openCards: [{ ...card, parked: 'WILL', title: 'WILL: Decide' }] }
+    const title = 'Decide' + 'x'.repeat(70)
+    const here = { ...local(1), openCards: [{ ...card, parked: 'WILL', title: 'WILL: ' + title }] }
     const h = await open([], { ...running, [LIST]: { projects: [here, remote] } })
-    assert.equal(needs(), 'Needs you (1) Decide widgets on this machine A move of this project runs.')
+    assert.equal(needs(), `Needs you (1) ${title} widgets on this machine A move of this project runs.`)
+    const [question] = findAll('div', n => n.kids.some(k => textOf(k) === 'A move of this project runs.'))
+    assert.equal(question.props.style.gridTemplateColumns, 'minmax(0, 1fr)')
+    const refresh = button('Refresh')
+    const [actions] = findAll('div', n => n.kids.includes(refresh))
+    assert.deepEqual(actions.kids.map(textOf), ['Refresh', 'Add project'])
     await openProject('widgets')
     const details = ['Repository', 'Folder', 'Board', 'Discord channel']
     const hidden = findAll('div', n => n.props.style?.display === 'none').map(textOf).join(' ')
@@ -4689,7 +4698,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     h.polls.delete(poll); poll(); await settle()
     await serve(h, 2, [], { [LIST]: { projects: [here, remote] },
       [MOVES[0]]: { ...running[MOVES[0]], state: 'failed', at: said(), message: 'Stopped.' } })
-    assert.equal(needs(), 'Needs you (1) Decide widgets on this machine Answer')
+    assert.equal(needs(), `Needs you (1) ${title} widgets on this machine Answer`)
   }
 
   // 12.100: late answers and a move. Each case mounts its own page, so one failure does not hide the next one.

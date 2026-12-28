@@ -13684,7 +13684,11 @@ The line follows any known cards. The driver checks both texts with and without 
 It checks `No card runs.` after a successful retry.
 The title wraps above the project and machine or `Idea`. The accent marks `Answer` at the right.
 Running titles use normal weight with the age at the right.
-The sources precede `Refresh` and `Add project`. Only an empty registry gives `Add project` the accent.
+A long title could extend past the right edge during a move. Without `Answer`, the title wraps above the move notice.
+`Refresh` and `Add project` start a new row at the left edge below the sources. Only an empty registry gives `Add project` the accent.
+Small buttons were hard to tap. At widths up to 760 pixels, buttons are at least 44 pixels high.
+This includes `Send answer`, `Confirm`, `Continue`, `Cancel`, `Close`, `Retry` and `Refresh`.
+The driver checks the phone rule, the width of the title column during a move and the row of controls.
 The second heading and the introduction go away.
 
 **List.** Each client heading precedes one button per project. Its name for a screen reader is `<project>, open project`.
