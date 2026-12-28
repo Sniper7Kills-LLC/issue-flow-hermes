@@ -2267,6 +2267,15 @@ const ANOTHER_PROJECT = 'This is another project now, so nothing changed here.'
 const moveStyle = { ...S.box, minWidth: 0, maxWidth: 'min(65ch, 75vw)', overflowWrap: 'anywhere' }
 const plainStyle = { maxWidth: moveStyle.maxWidth, overflowWrap: 'anywhere' }
 
+const MOVE_LINE = {
+  running: 'Move in progress.', disconnected: 'Move may still be running.',
+  failed: 'Move failed.', stopped: 'Move stopped.', lost: 'Move stopped. Report lost.',
+  unknown: 'Move status unknown.', notice: 'Check move details.',
+  restart: 'Move complete. Restart needed.', warnings: 'Move complete. Check warnings.',
+  restartWarnings: 'Move complete. Restart needed. Check warnings.',
+  two: 'Two owners.', none: 'No confirmed owner.', mismatch: 'Owner mismatch.', unreachable: 'Machine unreachable.'
+}
+
 // What a row says and offers about its machines: the table of contract 12.96, and the only place that decides it.
 //   owner      the owner in the row
 //   move       the last move as the page knows it (useMoves), or undefined
@@ -2274,26 +2283,36 @@ const plainStyle = { maxWidth: moveStyle.maxWidth, overflowWrap: 'anywhere' }
 //   released   the other machine of a move that this page saw end in release, until that machine denies the owner
 //   answers    machine -> whether it counts as owner. A silent machine is not in the map
 //   machines   the saved machines, or null when the page has no list
+//   notice     a separate message about the move or the choice of owner
 // `report` is the panel. Each of `says` is a sentence; `on` and `here` name the machine of its two controls.
-function moveView({ slug, owner, move, hidden, released, answers, machines }) {
-  const view = { report: null, reopen: false, usual: '', says: [] }
+function moveView({ slug, owner, move, hidden, released, answers, machines, notice }) {
+  const view = { report: null, reopen: false, usual: '', says: [], moveState: notice ? 'notice' : '', ownerState: '' }
   const local = owner === 'local'
   const saved = id => (machines || []).some(m => m.id === id)
   const say = (text, controls) => { view.says.push({ text, ...controls }) }
   if (!local && machines && !saved(owner)) {
+    view.ownerState = 'unreachable'
     say(`This machine cannot reach ${owner}, so the move must start there.`)
     return view
   }
   const { state, step, from, to } = move || {}
   if (state === 'running') {
+    view.moveState = move.lost ? 'disconnected' : 'running'
     view.report = { kind: 'running' }
     return view
   }
   if (state === 'done' && move.result && to === owner && !hidden) {
+    const { gateway, warnings } = move.result
+    const restart = gateway?.source || gateway?.target
+    if (warnings?.length) view.moveState = restart ? 'restartWarnings' : 'warnings'
+    else if (restart) view.moveState = 'restart'
     view.report = { kind: 'done' }
     return view
   }
-  if (state === 'unknown') say('The state of the last move is not known.')
+  if (state === 'unknown') {
+    view.moveState = 'unknown'
+    say('The state of the last move is not known.')
+  }
   const ended = hasEnded(move)
   const owners = [...answers].filter(([id, owned]) => owned && id !== owner).map(([id]) => id)
   const twins = (controls = () => ({})) => owners.forEach(id =>
@@ -2313,14 +2332,17 @@ function moveView({ slug, owner, move, hidden, released, answers, machines }) {
     const both = late && answers.get(other) !== false
     if (ended && hidden) view.reopen = true
     if (ended && !hidden) {
+      view.moveState = state
       const alone = owners.length ? '' : `${other} does not count as owner now, so only this machine does.`
       view.report = { kind: 'ended', text: both ? TWO_OWNERS : late ? alone : texts.get(step) }
     }
+    const unconfirmedRelease = ended && released === other && !answers.has(other)
+    if (both || unconfirmedRelease || owners.length) view.ownerState = 'two'
     if (both) {
       if (hidden) say(TWO_OWNERS)
       return view
     }
-    if (ended && released === other && !answers.has(other)) say(TWO_OWNERS)
+    if (unconfirmedRelease) say(TWO_OWNERS)
     twins(id => saved(id) ? { on: id, here: id } : {})
     if (!view.report && machines && machines.length) view.usual = 'Move to another machine'
     return view
@@ -2331,16 +2353,19 @@ function moveView({ slug, owner, move, hidden, released, answers, machines }) {
     const denied = answers.get(owner) === false
     if (hidden) view.reopen = true
     else {
+      view.moveState = state
       view.report = { kind: 'ended', denied, text: texts.get(step) }
       if (!denied) return view
     }
   }
   // The process ended after it wrote the owner here and before it wrote its result.
   if (state === 'stopped' && step === 'release' && to === owner && !hidden) {
+    view.moveState = 'lost'
     view.report = { kind: 'lost' }
     return view
   }
   if (answers.get(owner) === false) {
+    view.ownerState = owners.length ? 'mismatch' : 'none'
     owners.forEach(id => say(`${owner} does not count as owner now. ${id} does.`, saved(id) ? { on: id } : {}))
     if (!owners.length) {
       say(`${owner} does not count as owner now, and no machine that answered does. No PM works on this project.`)
@@ -2349,6 +2374,7 @@ function moveView({ slug, owner, move, hidden, released, answers, machines }) {
     return view
   }
   if (answers.get(owner) && owners.length) {
+    view.ownerState = 'two'
     twins()
     say('First use Bring to this machine. Then this page can name one owner.')
   }
@@ -2744,7 +2770,8 @@ function useMoves(api, load, alive, registry, machines) {
     // Without the state of the last move, the page does not know which answers are too old. So no answer counts.
     const known = !!move && move.state !== 'unknown'
     const counted = answers.filter(a => known && a.asked > (move.since || 0)).map(a => [a.machine, ownerIn(a, slug, key)]).filter(([, owns]) => owns !== null)
-    return moveView({ slug, owner: owner || 'local', move, hidden: closed.get(slug), released: released.get(slug), answers: new Map(counted), machines: list.current })
+    return moveView({ slug, owner: owner || 'local', move, hidden: closed.get(slug), released: released.get(slug),
+      answers: new Map(counted), machines: list.current, notice: notices.get(slug) || notes.get(slug)?.length })
   }
   // The row appears, or its tab does, or `forced`: the operator clicked `Refresh`. The rule is that of `askAll`.
   const visit = (slug, forced) => { if (forced || !(reading.current.has(slug) || isRecent(readAt.current.get(slug)))) read(slug) }
@@ -3152,6 +3179,7 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
   const remote = owner && owner !== 'local'
   const machine = remote ? owner : 'this machine'
   const view = moves.viewOf(project)
+  const line = [MOVE_LINE[view.moveState], MOVE_LINE[view.ownerState]].filter(Boolean).join(' ')
   const moving = !!view.report && view.report.kind === 'running'
   const board = useSource(api, boardKey(project), () => askBoard(api, slug, owner))
   const digest = useSource(api, digestKey(project), () => askDigest(api.call, slug))
@@ -3232,7 +3260,8 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
       span({ ...S.title, textDecoration: 'underline' }, slug),
       span(S.quiet, 'Runs on ' + machine),
       span(null, rowCounts(remote ? report?.counts : project.cards, remote ? board : navigation.list)),
-      questions ? span({ ...S.title, textAlign: 'right', gridArea: 'questions' }, questions === 1 ? '1 question' : questions + ' questions') : null),
+      questions ? span({ ...S.title, textAlign: 'right', gridArea: 'questions' }, questions === 1 ? '1 question' : questions + ' questions') : null,
+      line ? h('strong', { style: { gridColumn: '1 / -1' } }, line) : null),
     // Keep the forms mounted while the operator visits the list.
     div(navigation.current ? { ...S.panel, gap: '8px' } : { display: 'none' },
       div(S.row, span(S.chip, 'Runs on ' + machine),

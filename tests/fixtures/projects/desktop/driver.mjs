@@ -3147,6 +3147,38 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const doneOut = file(out_, 'release', 'done'), doneIn = file(in_, 'release', 'done')
   const states = ['failed', 'stopped']
 
+  // 12.112: the list gives one short line for the same report and owner answers.
+  const shortLine = async expected => {
+    await click('Back to projects')
+    const row = projectButton('widgets')
+    assert.deepEqual(row.kids.filter(k => k?.tag === 'strong').map(textOf), expected ? [expected] : [])
+    await openProject('widgets')
+  }
+  const complete = more => worldOf('local', { ...doneIn, result: { ...doneIn.result, ...more } })
+  for (const [world, expected] of [
+    [worldOf('local', file(out_, 'push', 'running')), 'Move in progress.'],
+    [worldOf('local', file(out_, 'push', 'failed')), 'Move failed.'],
+    [worldOf('local', file(out_, 'push', 'failed'), { lab: true }), 'Move failed. Two owners.'],
+    [worldOf('local', file(out_, 'push', 'stopped')), 'Move stopped.'],
+    [worldOf('lab', file(out_, 'release', 'stopped')), 'Move stopped. Report lost.'],
+    [worldOf('local', offline()), 'Move status unknown.'],
+    [complete({ warnings: [] }), 'Move complete. Restart needed.'],
+    [complete({ gateway: {} }), 'Move complete. Check warnings.'],
+    [complete({}), 'Move complete. Restart needed. Check warnings.'],
+    [complete({ gateway: {}, warnings: [] }), ''],
+    [worldOf('local', none, { lab: true }), 'Two owners.'],
+    [worldOf('lab', none, { lab: false }), 'No confirmed owner.'],
+    [worldOf('lab', none, { lab: false, box: true }), 'Owner mismatch.'],
+    [worldOf('desk'), 'Machine unreachable.'],
+    [worldOf('lab', none, { lab: null }), '']
+  ]) {
+    await open(world)
+    await shortLine(expected)
+  }
+  await open(complete({}))
+  await click(CLOSE); await shortLine('')
+  await open(worldOf('local', file(out_, 'release', 'failed'), { lab: true }))
+  await click(CLOSE); await shortLine('Two owners.')
   await plain('1', worldOf('local'), [], [MOVE])
   await plain('1', worldOf('local', none, { lab: false, box: null }), [], [MOVE])
   await plain('1', worldOf('local', doneIn, { lab: false }), [], [MOVE], closedAt(doneIn))
@@ -3159,6 +3191,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.ok(!hasButton('Edit channel') && !hasButton('Remove'))
     lost.move = offline(); await poll(h, lost); rows.push('4')
     is([at('push', 'running'), MINUTES, LOST], [], '4')
+    await shortLine('Move may still be running.')
     lost.move = refusal('Status refused.'); await poll(h, lost)
     assert.ok(lines().includes('Status refused.'))
     assert.equal(findAll('summary', n => textOf(n) === 'Message').length, 0)
@@ -3450,6 +3483,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       const h = await open(world)
       world.move = offline(); await confirmMove(h, world)
       assert.deepEqual(sent(h), []); is([UNSENT], [MOVE]); assert.equal(h.polls.size, 0)
+      await shortLine('Check move details.')
       world.move = none; await refresh(h, world); is([], [MOVE])
       await confirmMove(h, world); assert.deepEqual(sent(h), [{ to: 'lab', dryRun: false }])
     },
@@ -4860,7 +4894,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const h = await open([], {}, true); await visitProject('gadgets', () => assert.ok(row().includes('blocked 1') && digestText().includes('Digest 1')))
     const swapped = alone([{ ...local(1), key: 'another' }, { ...remote, key: 'another' }])
     await click('Refresh'); await serve(h, 2, [BOARD, DIGEST], swapped)
-    assert.equal(textOf(projectButton('gadgets')).trim(), 'gadgets Runs on lab loading…')
+    assert.equal(textOf(projectButton('gadgets')).trim(), 'gadgets Runs on lab loading… No confirmed owner.')
     await openProject('gadgets')
     assert.equal(row(), 'Runs on lab lab does not count as owner now, and no machine that answered does. No PM works on this project. To name this machine, run here: projects.py set --slug gadgets --owner local Project details Repository github acme/gadgets Folder /src/gadgets Board if-gadgets PM digest')
     await click('Back to projects')
