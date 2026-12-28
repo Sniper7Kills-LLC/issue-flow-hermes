@@ -2838,7 +2838,9 @@ class DesktopHalf(unittest.TestCase):
             self.assertIn(text, hand["stays"]["text"])
         self.assertEqual(hand["stays"]["amend"], "Keep this text.")
         self.assertFalse(hand["stays"]["disabled"])
-        self.assertEqual(hand["stays"]["calls"], [preview, ["POST", "/ideas/stock/amend", {"text": "Keep this text."}, 200000]])
+        # Contract 12.116: a write that failed can have worked, so the page reads the idea again for `Needs you`.
+        read = ["GET", "/ideas/stock", None, 130000]
+        self.assertEqual(hand["stays"]["calls"], [preview, ["POST", "/ideas/stock/amend", {"text": "Keep this text."}, 200000], read])
         self.assertTrue(hand["replaced"]["create"])
         for text in (stopped, "Push failed.", "Plan not readable."):
             self.assertNotIn(text, hand["replaced"]["text"])
@@ -2873,7 +2875,7 @@ class DesktopHalf(unittest.TestCase):
             self.assertIn("Change the spec", case["failed"][1])
             self.assertIn("The team revises the plan and asks you about what is open. Then you approve it again. "
                           "The projects keep working until you update them.", case["failed"][1])
-            self.assertEqual(case["calls"], [amend, amend, ["GET", "/ideas/stock", None, 130000]])
+            self.assertEqual(case["calls"], [amend, read, amend, read])
             self.assertEqual(case["after"], [True, False])
         t = self.sc["ideaProcess"]
         stages = ["Idea", "Clarifications", "Review", "Plan", "Projects", "Issue-flow launch"]

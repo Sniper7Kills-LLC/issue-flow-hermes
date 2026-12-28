@@ -1734,6 +1734,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       t.busy = buttonDisabled('Add the challenger'); t.noNoteYet = !pageText().includes('The challenger joined the room.')
       await fail(h, '/ideas/inv/members', new Error('409: {"detail":"the team is still working"}'))
       t.error = pageText().includes('the team is still working'); t.enabledAgain = !buttonDisabled('Add the challenger'); t.stillShown = hasButton('Add the challenger')
+      await reply(h, '/ideas/inv', entry(without)) // the read after the write that failed (12.116)
       const m = h.calls.length
       await click('Add the challenger')
       await reply(h, '/ideas/inv/members', { slug: 'inv', members: withIt.members, added: ['if-challenger'], removed: [], changed: true, contextChanged: true })
@@ -2163,6 +2164,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await click(send)
     await fail(h, '/ideas/stock/amend', new Error('Team busy.'))
     const failed = [val('ifp-amend'), pageText()]
+    await reply(h, '/ideas/stock', entry(i, i === made ? finished : ready)) // the read after the write that failed (12.116)
     await click(send)
     await reply(h, '/ideas/stock/amend', {})
     await reply(h, '/ideas/stock', entry({ ...i, status: 'planning' }, proc({ stage: 'plan', action: 'wait', waitingOn: 'team' })))
@@ -2242,6 +2244,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     t.second = await click('Send answers').then(() => 'clicked', e => String(e.message).slice(0, 30))
     await fail(h, '/ideas/inv/answers', new Error('409: {"detail":"projects.py: the team is still working"}'))
     t.fail = { text: pageText().includes('the team is still working'), kept: findAll('input', x => x.props.type === 'radio').filter(x => x.props.checked).map(x => x.props.id), textKept: val('ifp-q-inv-Q13-text'), noteKept: val('ifp-q-inv-note'), enabled: !buttonDisabled('Send answers'), noSent: !pageText().includes('Sent.') }
+    await reply(h, '/ideas/inv', entry(i, proc({ openQuestions: 4, blockingOpen: 2 }))) // the read after the write that failed (12.116)
     // a failed request leaves the radio group usable; clear one answer, send again without a note
     await click('Clear this answer', 2); // Q13 is the second of Tenancy: order Q12, Q13, Q14, Q20 -> answered Q12, Q13, Q20 -> clear buttons for Q12, Q13, Q20
     await type('ifp-q-inv-note', '   ')
@@ -2326,6 +2329,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     t.busy = buttonDisabled('Yes, approve the plan') && buttonDisabled('Cancel')
     await fail(h, '/ideas/inv/approve', new Error('409: {"detail":"projects.py: the team is still working"}'))
     t.error = pageText().includes('the team is still working'); t.stillAsking = hasButton('Yes, approve the plan')
+    await reply(h, '/ideas/inv', entry(i, proc({ stage: 'plan', openQuestions: 0, blockingOpen: 0, action: 'approve' }))) // the read after the write that failed (12.116)
     m = h.calls.length; await click('Yes, approve the plan'); await reply(h, '/ideas/inv/approve', { slug: 'inv', commit: 'abc', seq: 4 })
     t.reload = summary(h, m + 1).map(c => c[1]); t.sent = pageText().includes('Approved.')
     await reply(h, '/ideas/inv', entry(i, proc({ stage: 'approved', openQuestions: 0, blockingOpen: 0, action: 'hand-off' })))
@@ -2463,6 +2467,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     t.busy = buttonDisabled('Start the team'); t.second = await click('Start the team').then(() => 'clicked', e => String(e.message).slice(0, 40))
     await fail(h, '/ideas/inv/start', new Error('409: {"detail":"projects.py: the team is still working"}'))
     t.error = pageText().includes('the team is still working'); t.enabled = !buttonDisabled('Start the team'); t.noSent = !pageText().includes('Started.')
+    await reply(h, '/ideas/inv', entryI()) // the read after the write that failed (12.116)
     m = h.calls.length
     await click('Start the team'); await reply(h, '/ideas/inv/start', { slug: 'inv', commit: 'abc', seq: 7 })
     t.sent = pageText().includes('Started. The team reads idea.md and collects its questions.')
