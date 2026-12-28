@@ -16331,7 +16331,7 @@ cards.py: show: cards.py <step-up or escalate> stopped before its end on card <i
     each later write. A step after the last round. The comment of a session of a card, with other words in the reason. The cases that
     hold no card. The open card of a session. The two steps of point 6, and then `rework` with the new card: round 2, and a
     refusal for the archived card. A step that stopped in `triage`, and the card that a session made for it: each command takes that
-    card.
+    card, and only a second `escalate` exits 3.
   - `UnreadAccessTest`: `answer` and `rework --conflict` stop when the access of an author could not be read.
 - `tests/test_skill_texts.py`: `OneLaunchTest` has the whole sentences of points 1 and 2. `TriageCardTest` has the ones of the three places
   of point 6, and the one of Phase 0 step 12.
