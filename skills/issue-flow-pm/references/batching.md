@@ -478,7 +478,9 @@ This is Stage C2 step 8b of SKILL.md.
 ### Propose one check
 
 Propose one check only: a lint rule, a hook or a test. When none of them can find the defect, propose one
-line for `.claude/rules/quality.md`.
+line for `.claude/rules/quality.md`. When the project does not have that file, the proposal and the issue
+say that the new file must also hold the default rules of the `project-planner` skill
+(`references/scaffold.md`), because a project file replaces the default list of the reviewers.
 
 - Write the proposal as a comment on the tracking issue of this batch. The first line of the comment is
   `check proposal: <check>`.

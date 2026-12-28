@@ -89,6 +89,7 @@ Put every scratch file there, except the screenshot. Do not delete the directory
   verdict, `kanban_complete`.
 - On a run longer than one hour, call `kanban_heartbeat` at least once an hour.
 - Don't claim `verified` if you couldn't actually load the page — use `unreachable`.
+- When a refused command or tool call prevents the check, `detail` says so and names the exact command or tool call.
 
 ## Return contract (your verdict is the `kanban_complete` call — return ONLY this object)
 
