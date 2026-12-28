@@ -13715,6 +13715,8 @@ For example: `Move failed. Two owners.` Omit an empty line.
 
 **Project page.** The row, a new project and `Show project <slug>` open the project instead of the tabs and lists.
 `Back to projects` precedes the larger project heading. It restores the list position and focus on the row.
+The project page hid the only control to refresh the boards. Put `Refresh` at the right end of the same line as `Back to projects`.
+It starts the same reads as `Refresh` on the list. The driver checks that only `Refresh`, not a visit, starts the reads.
 The heading gets focus unless `Answer` opens the card and targets its field (12.100). A move disables that route.
 Keep the open project by key across visits. Keep drafts, requests and move checks across a return to the list.
 If the project leaves, show the list with `Project <name> is not in the registry any more.` and `Close`.

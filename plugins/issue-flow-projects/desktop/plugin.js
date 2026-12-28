@@ -4002,6 +4002,11 @@ function ProjectsPage({ api }) {
   }
   const panel = (key, ...kids) => h('div', { key, id: 'ifp-panel-' + key, role: 'tabpanel', 'aria-labelledby': 'ifp-tab-' + key, style: tab === key ? S.panel : { ...S.panel, display: 'none' } }, ...kids)
 
+  const refreshProjects = sbtn('Refresh', () => {
+    moves.notices.clear()
+    setRefreshes(n => n + 1)
+    loadRest(true)
+  }, loading)
   return h('div', { style: S.root, ref: scroller, className: 'ifp-page' },
     h('style', { style: { display: 'none' } }, `
       .ifp-page button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
@@ -4065,14 +4070,16 @@ function ProjectsPage({ api }) {
     panel(
       'projects',
       current ? div(S.panel,
-        h('button', { type: 'button', style: { ...S.plain, alignSelf: 'flex-start', minHeight: 44 }, onClick: backToProjects }, 'Back to projects'),
+        div({ ...S.row, justifyContent: 'space-between' },
+          h('button', { type: 'button', style: { ...S.plain, minHeight: 44 }, onClick: backToProjects }, 'Back to projects'),
+          refreshProjects),
         h('h2', { ref: heading, tabIndex: -1, style: { ...S.title, fontSize: '1.4em', margin: 0, overflowWrap: 'anywhere' } }, current.slug)) : null,
       div(
         current ? { display: 'none' } : { ...S.panel, gap: 8 },
         div(
           S.row,
           h(ProjectSources, { api, list, machines, channels, settings: settingsSource, backendWarning: moves.oldBackend || saysOldBackend }),
-          sbtn('Refresh', () => { moves.notices.clear(); setRefreshes(n => n + 1); loadRest(true) }, loading),
+          refreshProjects,
           !adding && projects?.length === 0 ? btn('Add project', () => setAdding(true))
             : sbtn(adding ? 'Hide the form' : 'Add project', () => setAdding(!adding))
         ),
