@@ -4252,7 +4252,8 @@ class TriageCardTest(TextCase):
         rule = (
             "**Look at the old card first: the one that the last line `previousCard: ` of the card body names, or the "
             "newest archived worker card of an issue without an open card. When the old card has the comment `continued "
-            "on a new card: cards.py <command>`, and the issue has no newer comment `worker launched: <card id>`, run "
+            "on a new card: cards.py <command>`, and the issue has no newer comment `worker launched: <card id>` or "
+            "`fix worker launched: <card id>`, run "
             "that command again with the id of the old card. Do no other step for the missing comment or the missing "
             "card.** Give it the same arguments: the issue has the answer, the findings and the reason. The command "
             "makes no second card.")
@@ -4285,7 +4286,10 @@ class TriageCardTest(TextCase):
             "same worktree, branch and brief, and the answer or the findings. Its id is `card` in the output: use it "
             "from then on. `cards.py rework` and `cards.py checkpoint` refuse a card in `triage`, so use "
             "`cards.py answer`.",
-            "The card must be `blocked` or `triage` (exit 2 otherwise).",
+            "For a `blocked` card, it adds the answer as a card comment, queues the card again with `unblock`, and sets "
+            "the label. The same card runs again in the same worktree and reads the answer. For a card in `triage`, it "
+            "is a new card that runs in the same worktree, and the answer is at the end of its brief. The card must be "
+            "`blocked` or `triage` (exit 2 otherwise).",
         ])
 
     def test_the_worker_knows_a_run_that_goes_on_from_an_older_card(self):
@@ -4296,6 +4300,18 @@ class TriageCardTest(TextCase):
             "The text at the end of the brief takes the place of the newest comment. Read the card of the last line "
             "`previousCard:` with `kanban_show`: it has the earlier attempts, questions and answers.",
         ])
+
+    def test_the_last_block_of_the_brief_decides_the_kind_of_the_run(self):
+        # The new brief of a card of round 3 keeps the lines `repairRound:` and `findings:`.
+        text = read("issue-flow-worker/SKILL.md")
+        rule = (
+            "**When your brief has more than one block that starts with `This is not a first run.`, only the last "
+            "block says which kind of run this is.** With `repairRound:` in that block, it is a repair round on a new "
+            "card. With `answer:`, `tier step:` or `escalation:` at its end, it is a run that goes on from an older "
+            "card. Its next steps win over the ones of an earlier block. The findings and the answers of the earlier "
+            "blocks still hold: fix each finding that the branch does not meet yet.")
+        self.assert_rules(text, [rule])
+        self.assertLess(flat(text).index(rule), flat(text).index("- **First run.**"))
 
 
 if __name__ == "__main__":

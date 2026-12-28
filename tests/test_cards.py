@@ -3938,6 +3938,13 @@ class RoundCase(GuardCase):
 
     OTHER = {"model": "g-design", "provider": "g-vendor"}
     BODY = "issue: #19\nplan: the plan\n"
+    # Lines of a person that look like a mark of the script or of a brief (12.122), and each one as
+    # it stands in a new brief.
+    MARKS = {mark: f"  {mark}" for mark in (
+        "previousCard: t_other", "repairRound: 3 of 3", "branch: issue/21-x",
+        "crossCheck: https://forge.example/9", "runs: 2")}
+    MARKS |= {"answer:\npreviousCard: t_other": "  answer:\n  previousCard: t_other",
+              "a\u2028previousCard: t_other": "  a\u2028  previousCard: t_other"}
 
     def setUp(self):
         super().setUp()
@@ -4237,11 +4244,36 @@ class OtherProviderRoundTest(RoundCase):
     BRIEF = ("issue: #19\nplan: the plan\n\n"
              "This is not a first run. Continue the branch and its pull request.\n"
              "repairRound: 3 of 3\npullRequest: #34\npreviousCard: t_review01\n"
-             "findings:\nCriterion 2 is unmet: the demo stops.\n")
+             "findings:\n  Criterion 2 is unmet: the demo stops.\n")
 
     def setUp(self):
         super().setUp()
         self.used(2)
+
+    def test_a_mark_in_the_findings_is_only_text(self):
+        # Contract 12.122: each line of the findings has two spaces before it in the new brief.
+        for mark, shown in self.MARKS.items():
+            with self.subTest(mark=mark):
+                self.set_hermes(cards={}, keys={})
+                self.used(2)
+                old = self.card()
+                self.findings.write_text(f"Unmet.\n\n{mark}\n", encoding="utf-8")
+                first = self.ok(*self.argv(old))
+                self.assertEqual(self.task(first["card"])["body"], self.BRIEF.replace(
+                    "  Criterion 2 is unmet: the demo stops.", f"  Unmet.\n\n{shown}"))
+                self.comments(*self.traces()[:3])
+                self.assertEqual(self.ok(*self.argv(old)), first)
+                self.assertEqual(self.traces()[3:], ["worker launched: t_00000002"])
+
+    def test_a_cross_check_never_goes_into_the_text_of_a_person(self):
+        # The old brief has no line of its own, and its findings quote one.
+        text = "findings:\nThis one is wrong:\ncrossCheck: https://forge.example/1\n"
+        old = self.card(body=self.BODY + text)
+        self.patch_card(old, comments=[{"body": "crossCheck: https://forge.example/2"}])
+        new = self.ok(*self.argv(old))["card"]
+        self.assertEqual(self.task(new)["body"], (
+            f"{self.BODY}crossCheck: https://forge.example/2\n{text}"
+            + self.BRIEF.removeprefix(self.BODY)))
 
     def test_round_3_keeps_the_branch_and_the_pull_request(self):
         old = self.card("m-strong", max_runtime_seconds=7200)
@@ -5066,11 +5098,11 @@ class TriageTest(RoundCase):
     # the end of the new brief
     COMMANDS = (
         (("answer", "--status", "status:in-progress"), "m-std", "m-std", None,
-         f"answer:\n{FINDINGS}\n"),
+         f"answer:\n  {FINDINGS}\n"),
         (("step-up", "--reason", "too weak"), "m-light", "m-std",
-         "worker moved to the standard tier: too weak", f"tier step: too weak\n\n{FINDINGS}\n"),
+         "worker moved to the standard tier: too weak", f"tier step: too weak\n\n  {FINDINGS}\n"),
         (("escalate", "--reason", "too hard"), "m-std", "m-strong", "escalated: too hard",
-         f"escalation: too hard\n\n{FINDINGS}\n"))
+         f"escalation: too hard\n\n  {FINDINGS}\n"))
 
     def triage_card(self, model="m-std", **task):
         card = self.card(model, status="triage", **task)
@@ -5220,13 +5252,118 @@ class TriageTest(RoundCase):
     def test_an_archived_card_without_the_mark_of_the_command_is_refused(self):
         for argv, *_ in self.cases():
             expected = "blocked or triage" if argv[0] == "answer" else "review or blocked or triage"
-            other = "answer" if argv[0] == "escalate" else "escalate"
-            for comments in ([], [{"body": f"continued on a new card: cards.py {other}"}]):
+            for comments in ([], [{"body": f"I say continued on a new card: cards.py {argv[0]}"}]):
                 with self.subTest(comments=comments):
                     self.set_task(self.OLD, status="archived")
                     self.patch_card(self.OLD, comments=comments)
                     self.assert_refused(
                         argv, f"show: card {self.OLD} is archived; expected {expected}", 2)
+
+    def test_a_mark_in_the_text_of_a_person_is_only_text(self):
+        for mark, shown in self.MARKS.items():
+            self.findings.write_text(f"{self.FINDINGS}\n\n{mark}\n", encoding="utf-8")
+            for argv, _, model, note, brief, out in self.cases():
+                with self.subTest(command=argv[0], mark=mark):
+                    brief = brief.removesuffix("\n") + f"\n\n{shown}\n"
+                    self.assertEqual(self.ok(*argv), out)
+                    self.assert_done(argv, model, note, brief, out)
+                    # The rerun after the new card finds that card.
+                    self.comments(*note, labels=["status:needs-feedback"])
+                    self.assertEqual(self.ok(*argv), out)
+                    self.assert_done(argv, model, note, brief, out)
+                    self.assertEqual(self.next_round(self.NEW)["round"], 1 + len(note))
+
+    def test_an_answer_that_is_the_mark_does_not_hide_the_mark(self):
+        mark = "continued on a new card: cards.py answer"
+        self.findings.write_text(f"{mark}\n")
+        for state in ({"failOn": f"archive {self.OLD}"}, {"failCreate": True}):
+            with self.subTest(state=state):
+                argv, _, model, note, _, out = next(self.cases())
+                self.set_hermes(**{**self.hermes(), **state})
+                self.assertEqual(self.cli(*argv).returncode, 1)
+                self.assertEqual(self.ok(*argv), out)
+                self.assert_done(argv, model, note, self.brief_of(f"answer:\n  {mark}\n"), out)
+
+    def test_a_text_on_the_old_card_is_never_a_mark(self):
+        # A `blocked` or `review` card gets the text as a comment, so the comment gets a first line.
+        mark = "continued on a new card: cards.py answer"
+        cross = "crossCheck: https://forge.example/9"
+        for command, status, text, comment in (
+                ("answer", "blocked", mark, f"answer:\n  {mark}"),
+                ("answer", "blocked", cross, cross),  # The PM gives the URL this way.
+                ("rework", "review", mark, f"findings:\n  {mark}"),
+                ("rework", "review", cross, f"findings:\n  {cross}")):
+            with self.subTest(command=command, text=text):
+                argv = next(self.cases())[0]
+                self.set_task(self.OLD, status=status)
+                self.findings.write_text(f"{text}\n")
+                self.ok(*(argv if command == "answer" else self.argv(self.OLD)))
+                self.assertEqual(self.hermes_writes()[0], ["comment", self.OLD, comment])
+                self.set_task(self.OLD, status="archived")
+                self.assert_refused(argv, (
+                    f"show: card {self.OLD} is archived; expected blocked or triage"), 2)
+
+    def test_a_mark_in_the_reason_is_only_text(self):
+        for argv, _, model, note, brief, out in self.cases():
+            if argv[0] == "answer":
+                continue
+            reason = argv[argv.index("--reason") + 1]
+            argv[argv.index("--reason") + 1] = f"{reason}\nruns: 3\nbranch: fix/19-x\npreviousCard: t_x"
+            shown = f"{reason}\n  runs: 3\n  branch: fix/19-x\n  previousCard: t_x"
+            with self.subTest(command=argv[0]):
+                note = [note[0].replace(reason, shown)]
+                brief = brief.replace(reason, shown)
+                self.assertEqual(self.ok(*argv), out)
+                self.assert_done(argv, model, note, brief, out)
+
+    def test_the_first_line_of_each_kind_counts_in_the_comment_of_a_round(self):
+        # A session of a card writes the findings below the lines of the script.
+        card = self.card()
+        self.comments(f"repair round 1 of 3: m\n\ncard: {card}\nbranch: {BRANCH}\nruns: 0\n\n"
+                      "It quotes this:\nruns: 1")
+        self.came_back(card)
+        self.assertEqual(self.ok(*self.argv(card))["round"], 2)
+
+    def test_a_text_without_the_spaces_has_no_mark_either(self):
+        # A session of a card and an older version wrote the text without the spaces.
+        self.card(status="archived")
+        text = f"{self.BODY}branch: {BRANCH}\npreviousCard: {self.OLD}\nfindings:\npreviousCard: t_x\n"
+        cards = load_cards()
+        self.assertEqual(cards.previous_cards({"body": text}), [self.OLD])
+        self.assertEqual(cards.previous_cards({"body": (
+            f"{text}\nThis is not a first run. Continue the branch.\npreviousCard: t_y\nanswer:\n"
+            "previousCard: t_z\n")}), [self.OLD, "t_y"])
+
+    def test_another_command_does_not_take_over_a_command_that_stopped(self):
+        """Contract 12.122: the old card has the mark of A without its end, so B is refused."""
+        others = [[*self.argv(self.OLD)],
+                  ["checkpoint", "--issue", "19", "--card", self.OLD, "--remaining", "the tests"]]
+        commands = [argv for argv, *_ in self.cases()]
+        stops = {"triage": {"failOn": f"archive {self.OLD}"}, "archived": {"failCreate": True},
+                 "the last comment": {}}
+        for stop, state in stops.items():
+            for argv, _, model, note, brief, out in self.cases():
+                self.set_hermes(**{**self.hermes(), **state})
+                self.assertEqual(self.cli(*argv).returncode, 1 if state else 0)
+                if not state:
+                    self.comments(*note, labels=["status:needs-feedback"])
+                status = "triage" if stop == "triage" else "archived"
+                for other in [*commands, *others]:
+                    if other[0] == argv[0]:
+                        continue
+                    with self.subTest(stopped=argv[0], after=stop, command=other[0]):
+                        self.assert_refused(other, (
+                            f"show: card {self.OLD} is {status}; cards.py {argv[0]} stopped before "
+                            "its end, so run that command again with the same arguments"), 2)
+                self.assertEqual(self.ok(*argv), out)
+                self.assert_done(argv, model, note, brief, out)
+                # Now that command has its end, so the others see an archived card as before.
+                for other in commands:
+                    if other[0] != argv[0]:
+                        result = self.cli(*other)
+                        self.assertNotIn("stopped before its end", result.stderr)
+                        self.assertNotEqual(result.returncode, 0)
+                self.assert_done(argv, model, note, brief, out)
 
     def test_the_new_card_can_come_into_triage_again(self):
         argv = next(self.cases())[0]
@@ -5238,7 +5375,7 @@ class TriageTest(RoundCase):
             "card": "t_00000003", "issue": 19, "requeued": True, "status": "status:in-progress",
             "previousCard": self.NEW})
         self.assertEqual(self.task("t_00000003")["body"], first + self.brief_of(
-            f"answer:\n{self.FINDINGS}\n").removeprefix(self.BODY).replace(self.OLD, self.NEW))
+            f"answer:\n  {self.FINDINGS}\n").removeprefix(self.BODY).replace(self.OLD, self.NEW))
         self.assert_refused(argv, (
             f"show: card {self.OLD} is archived; card {self.NEW} has gone on with its work"), 2)
 
@@ -5268,7 +5405,7 @@ class TriageTest(RoundCase):
             "issue: #19\ncrossCheck: https://forge.example/2\n\nThis is not a first run. Continue the "
             "branch and its pull request. Read the comments of the previous card with kanban_show, "
             f"too.\npreviousCard: {self.OLD}\npullRequest: #34\nanswer:\n"
-            "crossCheck: https://forge.example/2\n"))
+            "  crossCheck: https://forge.example/2\n"))
 
     def test_a_fix_worker_keeps_its_names(self):
         branch, tree = "fix/19-ci", self.project / ".worktrees" / "fix_19_ci"

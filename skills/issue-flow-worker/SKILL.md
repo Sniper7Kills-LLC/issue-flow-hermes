@@ -65,7 +65,13 @@ call `kanban_show` once.
 
 A run that finds **Prior attempts** or a comment thread in its context is not a first run.
 The branch and the PR already exist. Never reset the branch, never force-push it, and never
-open a second PR. Decide which kind of run you are in:
+open a second PR. Decide which kind of run you are in.
+
+**When your brief has more than one block that starts with `This is not a first run.`, only the last block says
+which kind of run this is.** With `repairRound:` in that block, it is a repair round on a new card. With
+`answer:`, `tier step:` or `escalation:` at its end, it is a run that goes on from an older card. Its next steps
+win over the ones of an earlier block. The findings and the answers of the earlier blocks still hold: fix each
+finding that the branch does not meet yet.
 
 - **First run.** No prior attempts, no comments, and no `repairRound:` and no `previousCard:` in the brief. Do the
   **First action**, then the runbook from step 1.
