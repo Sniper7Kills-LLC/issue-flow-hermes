@@ -30,6 +30,16 @@ PLUGIN = Path(__file__).resolve().parent.parent / "plugins" / "issue-flow-channe
 SKIP = {"action": "skip", "reason": "issue-flow: a thread was made for the mention"}
 CHANNEL, SERVER, MESSAGE, THREAD = "1300", "1000", 7001, 9001
 BOT, PERSON, ANNA, ROLE, OTHER_CHANNEL = 500000000000000001, 200000000000000002, 200000000000000003, 60000000000006, 1400
+BOT_ROLE, OTHER_BOT = 60000000000007, 500000000000000009
+
+
+def role(number, name, bot=None):
+    """A role of discord.py. `tags` is None for most roles. The role that Discord manages for a bot has its id there."""
+    return Fake(id=number, name=name, tags=None if bot is None else Fake(bot_id=bot))
+
+
+EDITORS = role(ROLE, "editors")
+OWN_ROLE = role(BOT_ROLE, "Hermes", bot=BOT)
 Platform = enum.Enum("Platform", {"DISCORD": "discord", "TELEGRAM": "telegram"})
 DISCORD = Platform.DISCORD
 TOKEN = "the-token-of-the-bot"
@@ -63,13 +73,14 @@ class Message:
     """A message of discord.py. `calls` has each call that makes a thread."""
 
     def __init__(self, content="build the login page", names=(BOT,), kind="default", bot=False, webhook=None, error=None,
-                 server=True):
+                 server=True, roles=(EDITORS,)):
         # Hermes takes the mention of the bot out of `content` before the hook runs.
         self.content, self.type, self.webhook_id = content, Fake(name=kind), webhook
         self.id, self.author = MESSAGE, Fake(id=PERSON, bot=bot, display_name="Olga")
         self.guild = Fake(id=int(SERVER), me=Fake(id=BOT, display_name="Hermes")) if server else None
         self.mentions = [Fake(id=number, display_name={BOT: "Hermes", ANNA: "Anna B"}[number]) for number in names]
-        self.role_mentions = [Fake(id=ROLE, name="editors")]
+        # discord.py puts only a role that the cache of the server has into this list. `@everyone` is not in it.
+        self.role_mentions = list(roles)
         self.mention_everyone = "@everyone" in content
         self.calls, self.error = [], error
 
@@ -195,7 +206,7 @@ class Registration(Base):
 
     def test_names_its_version_and_its_hooks(self):
         self.assertEqual(
-            'name: issue-flow-channels\nversion: "0.2.0"\n'
+            'name: issue-flow-channels\nversion: "0.3.0"\n'
             'description: "In a Discord channel of an issue-flow project, a message that names the bot starts a thread, '
             'and each new chat is filed under the Hermes project. It belongs in the PM profile."\n'
             'provides_hooks:\n  - pre_gateway_dispatch\n  - on_session_start\n',
@@ -236,6 +247,27 @@ class AMention(Base):
         self.assert_thread(self.event())
 
 
+class AMentionOfTheRoleOfTheBot(Base):
+    def message(self, content=f"<@&{BOT_ROLE}> build the login page", **change):
+        return Message(content, **{"names": (), "roles": (OWN_ROLE,), **change})
+
+    def test_makes_one_thread_and_the_message_is_answered_there_once(self):
+        answered = self.assert_thread(self.event(self.message()))
+        self.assertEqual((str(THREAD), "thread", CHANNEL),
+                         (answered.source.chat_id, answered.source.chat_type, answered.source.parent_chat_id))
+
+    def test_makes_one_thread_for_a_message_with_both_mentions(self):
+        self.assert_thread(self.event(self.message(f"<@{BOT}> <@&{BOT_ROLE}> build the login page", names=(BOT,))))
+
+    def test_leaves_its_mention_out_of_the_thread_name(self):
+        content = f"<@&{BOT_ROLE}> ask <@&{ROLE}> about <@&{BOT_ROLE}> the login page"
+        self.assert_thread(self.event(self.message(content, roles=(OWN_ROLE, EDITORS))),
+                           "ask @editors about the login page")
+
+    def test_names_the_thread_conversation_when_only_the_mention_is_there(self):
+        self.assert_thread(self.event(self.message(f"<@&{BOT_ROLE}>")), "Conversation")
+
+
 class NoThread(Base):
     def test_no_mention(self):
         self.assert_as_today(self.event(Message(names=())))
@@ -267,7 +299,33 @@ class NoThread(Base):
         self.assert_as_today(self.event(Message(f"<@&{ROLE}> hello", names=())))
 
     def test_a_mention_of_everyone(self):
-        self.assert_as_today(self.event(Message("@everyone hello", names=())))
+        self.assert_as_today(self.event(Message("@everyone hello", names=(), roles=())))
+        self.assert_as_today(self.event(Message("@here hello", names=(), roles=())))
+
+    def test_a_role_with_the_name_of_the_bot(self):
+        same_name = role(61, "Hermes")
+        self.assert_as_today(self.event(Message("<@&61> hello", names=(), roles=(same_name,))))
+
+    def test_the_role_of_another_bot(self):
+        other = role(62, "Hermes", bot=OTHER_BOT)
+        self.assert_as_today(self.event(Message("<@&62> hello", names=(), roles=(other,))))
+
+    def test_a_role_that_the_cache_of_the_server_does_not_have(self):
+        self.assert_as_today(self.event(Message(f"<@&{BOT_ROLE}> hello", names=(), roles=())))
+
+    def test_a_reply_with_a_mention_of_the_role_of_the_bot(self):
+        self.assert_as_today(self.event(Message(f"<@&{BOT_ROLE}> hello", names=(), roles=(OWN_ROLE,), kind="reply")))
+
+    def test_a_message_in_a_thread_with_a_mention_of_the_role_of_the_bot(self):
+        self.assert_as_today(self.event(Message(f"<@&{BOT_ROLE}> hello", names=(), roles=(OWN_ROLE,)),
+                                        chat_type="thread", chat_id=str(THREAD), thread_id=str(THREAD),
+                                        parent_chat_id=CHANNEL))
+
+    def test_a_slash_command_with_a_mention_of_the_role_of_the_bot(self):
+        self.assert_as_today(self.event(Message(f"/new <@&{BOT_ROLE}>", names=(), roles=(OWN_ROLE,))))
+
+    def test_a_bot_that_mentions_the_role_of_the_bot(self):
+        self.assert_as_today(self.event(Message(f"<@&{BOT_ROLE}> hello", names=(), roles=(OWN_ROLE,), bot=True)))
 
     def test_a_channel_without_a_project(self):
         self.assert_as_today(self.event(chat_id="1301"))

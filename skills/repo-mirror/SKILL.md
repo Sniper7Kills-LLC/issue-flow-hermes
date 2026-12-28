@@ -163,7 +163,11 @@ Work in the scratch directory. Change nothing on GitHub.
    target first or they drop off; they show on the moved issue a few seconds after the
    transfer.
 10. **PRs.** They cannot be transferred or deleted by the owner. List PRs whose **body
-    quotes spec text** (not just a `docs/specs/` link — a dead path leaks nothing) — the
+    quotes spec text** (not just a `docs/specs/` link — a dead path leaks nothing). Search with
+    `gh pr list --state all --search "<phrase> in:body" --json number`, and do not print a body.
+    To read one, use
+    `python3 ${HERMES_SKILL_DIR}/../issue-flow-pm/scripts/trusted_text.py <n> --repo <owner>/<repo> --forge github`
+    only. The
     user may edit those, and GitHub keeps the edit history, which the owner can delete
     revision by revision. List PRs whose **diff touches excluded paths**: their
     `refs/pull/*` keep the old commits reachable, and only GitHub Support can remove
@@ -283,7 +287,8 @@ A PR opened on the public mirror:
    the merger the author, demotes the contributor to a `Co-authored-by` trailer, and
    replaces the commit message — the trailer goes with it.
 5. After the mirror syncs, comment on the public PR with the mirror commit that carries
-   the change, thank the author, and close it (`gh pr close <n> -R <public> -c "..."`).
+   the change, thank the author, and close it:
+   `gh pr close <n> -R <public> -c "..." 2> /dev/null`. `gh` prints the title on stderr.
 
 ## Rules
 

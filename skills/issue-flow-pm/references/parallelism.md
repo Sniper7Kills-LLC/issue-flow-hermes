@@ -65,7 +65,8 @@ python3 ${HERMES_SKILL_DIR}/scripts/cards.py launch --issue <number> --slug <slu
 ```
 
 Rework, checkpoint and escalation are new runs of the **same card** in the same worktree, so
-a second attempt cannot reset away the first attempt's commits. In a session of a card, each
+a second attempt cannot reset away the first attempt's commits. Repair round 3 is a new card on the
+same branch, which `cards.py rework` makes. In a session of a card, each
 further run is a new card in the same worktree
 ([headless-card.md](headless-card.md#send-a-worker-back)). A new card for an issue
 whose card is gone passes the issue's **own published branch** as the base
@@ -97,7 +98,7 @@ finds the conflict at the sub-merge gate (Stage C1 steps 1c and 2) and does not 
 by hand. The conflict is resolved **once, against a stable integration branch** — no CI
 re-runs, and no rebase of the sibling PRs. Do **not** steer the schedule to dodge file
 overlap; isolation and one rework of the later member is the design. (A mechanical conflict
-goes back to the worker of the member on the same card, with `cards.py rework`. A semantic
+goes back to the worker of the member on the same card, with `cards.py rework --conflict`. A semantic
 conflict — two intents on the same logic — is a decision and goes to
 `status:needs-feedback`. When overlap is *known and heavy*, prefer
 putting both issues in the same batch sequenced, so the second builds on the first.)
