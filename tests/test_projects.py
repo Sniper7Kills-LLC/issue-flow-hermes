@@ -1370,6 +1370,101 @@ class RemoteBase(OwnerBase):
                      "counts": {}, "cards": [], "digest": None, "digestError": None}, **changes)
 
 
+class LaterMoveOfTheOtherMachine(Base):
+    """Contract 12.109, with two homes. Each one is a machine that calls the other one through the fake `ssh`."""
+
+    def setUp(self):
+        super().setUp()
+        (FIX / "ssh").chmod(0o755)
+        self.ssh_log, path = self.tmp / "ssh.log", self.tmp / "remote-bin"
+        path.mkdir()
+        (path / "python3").symlink_to(sys.executable)
+        (path / "git").symlink_to(shutil.which("git"))
+        self.env.update(ISSUE_FLOW_SSH_BIN=str(FIX / "ssh"), FAKE_SSH_LOG=str(self.ssh_log), FAKE_SSH_PATH=str(path))
+        self.env.pop("FAKE_SSH_MODE", None)
+        self.origin = self.make_bare()
+        for name, other in (("laptop", "thebeast"), ("thebeast", "laptop")):
+            home = self.tmp / name
+            (home / "profiles" / "if-pm").mkdir(parents=True)
+            (home / "issue-flow").mkdir()
+            shutil.copy(SCRIPT, home / "issue-flow" / "projects.py")
+            (home / "gateway-connections.json").write_text(json.dumps({"version": 2, "connections": [
+                {"id": other, "kind": "ssh", "label": other, "host": f"{other}.example",
+                 "remoteHermesPath": str(FIX / "hermes")}]}))
+            self.on(name, "settings", "set", "--key", "dataDir", "--value", str(self.tmp / f"{name}-src"))
+        self.on("laptop", "add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin))
+
+    def run_on(self, name, *args):
+        """Run a command on one of the two machines. Its `ssh` reaches the other one."""
+        other = "thebeast" if name == "laptop" else "laptop"
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "--hermes-home", str(self.tmp / name), *args],
+            capture_output=True, text=True, cwd=str(self.tmp),
+            env=dict(self.env, FAKE_HERMES_STATE=str(self.tmp / f"{name}.json"), FAKE_HERMES_LOG=str(self.tmp / f"{name}.log"),
+                     FAKE_SSH_HOME=str(self.tmp / other), FAKE_SSH_STATE=str(self.tmp / f"{other}.json"),
+                     FAKE_SSH_HERMES_LOG=str(self.tmp / f"{other}.log")))
+
+    def on(self, name, *args):
+        r = self.run_on(name, *args)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        return json.loads(r.stdout)
+
+    def status(self, name):
+        return self.on(name, "transfer-status", "--slug", "widgets")
+
+    def owners(self):
+        """The owner of the project in the registry of each machine."""
+        return [json.loads((self.tmp / name / "issue-flow" / "projects.json").read_text())["projects"][0]["owner"]
+                for name in ("laptop", "thebeast")]
+
+    def photo(self):
+        """The bytes of each file of both machines and of `origin`."""
+        roots = [self.tmp / name for name in ("laptop", "thebeast", "laptop-src", "thebeast-src")] + [self.origin]
+        files = [path for root in roots for path in root.rglob("*") if path.is_file()]
+        files += [self.tmp / "laptop.json", self.tmp / "thebeast.json", self.ssh_log]
+        return {str(path): path.read_bytes() for path in files}
+
+    def fails_in_take(self):
+        """laptop moves the project to thebeast, and the step `take` fails there. Gives the state on laptop."""
+        state = self.tmp / "thebeast.json"
+        before = json.loads(state.read_text()) if state.exists() else {}
+        state.write_text(json.dumps({**before, "fail": ["boards create"]}))
+        r = self.run_on("laptop", "transfer", "--slug", "widgets", "--to", "thebeast")
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        state.write_text(json.dumps({**json.loads(state.read_text()), "fail": []}))
+        stored = self.status("laptop")
+        self.assertEqual((stored["state"], stored["step"], stored["from"], stored["to"]), ("failed", "take", "local", "thebeast"))
+        self.assertEqual(r.stderr, f"projects.py: {stored['message']}\n")
+        return stored
+
+    def test_a_later_move_of_the_other_machine_ends_the_older_failure(self):
+        run = self.fails_in_take()["run"]
+        self.on("thebeast", "transfer", "--slug", "widgets", "--from", "laptop", "--as", "thebeast")
+        self.assertEqual(self.owners(), ["thebeast", "local"])
+        self.assertEqual(self.status("laptop"), {"slug": "widgets", "state": "none"})
+        self.on("thebeast", "transfer", "--slug", "widgets", "--to", "laptop")
+        self.assertEqual(self.owners(), ["local", "laptop"])
+        self.assertEqual(self.status("laptop"), {"slug": "widgets", "state": "none"})
+        # The machine that called both moves keeps the state of the last one.
+        stored = self.status("thebeast")
+        self.assertEqual((stored["state"], stored["from"], stored["to"]), ("done", "local", "laptop"))
+
+        before = self.photo()
+        r = self.run_on("laptop", "transfer", "--slug", "widgets", "--to", "thebeast", "--continue", "--run", run)
+        self.assertEqual((r.returncode, r.stdout, r.stderr),
+                         (1, "", "projects.py: another move of widgets ran in the meantime, so nothing was moved\n"))
+        self.assertEqual(self.photo(), before)
+        self.assertEqual(self.owners(), ["local", "laptop"])
+
+    def test_a_failure_without_a_later_move_keeps_its_state_and_goes_on(self):
+        stored = self.fails_in_take()
+        self.assertEqual(self.status("laptop"), stored)
+        out = self.on("laptop", "transfer", "--slug", "widgets", "--to", "thebeast", "--continue", "--run", stored["run"])
+        self.assertEqual((out["from"], out["to"]), ("local", "thebeast"))
+        self.assertEqual(self.owners(), ["thebeast", "local"])
+        self.assertEqual(self.status("laptop")["state"], "done")
+
+
 class Machines(RemoteBase):
     def test_prints_id_label_and_host_of_each_usable_ssh_entry(self):
         self.machines({"id": "local", "kind": "local", "label": "This device"}, self.BOX,
@@ -1584,6 +1679,54 @@ class RemoteDigest(RemoteBase):
             self.assertEqual((out["ok"], out["digest"], out["digestError"]),
                              (True, None, f"no digest: the forge is {text}"))
             self.assertFalse(self.gh_log.exists())
+
+
+class DigestAlone(RemoteBase):
+    """Contract 12.99: the board without its digest, and the digest without the board."""
+
+    DIGEST = {"text": "new", "url": "https://github.com/acme/widgets/issues/2", "updatedAt": "2026-12-02T00:00:00Z"}
+
+    def setUp(self):
+        super().setUp()
+        self.env["FAKE_GH_ISSUES"] = json.dumps({"acme/widgets": [
+            dict(self.DIGEST, body=f"{BEGIN}\nnew\n{END}"),
+            {"url": "u", "updatedAt": "2026-12-01T00:00:00Z", "body": f"{BEGIN}\nold\n{END}"}]})
+        self.gh_log.unlink(missing_ok=True)
+
+    def test_no_digest_starts_no_gh(self):
+        out = self.ok("remote-status", "--slug", "widgets", "--no-digest")
+        self.assertEqual(out, self.expected(out["fetchedAt"]))
+        self.assertFalse(self.gh_log.exists())
+        self.assertEqual(len(self.ssh_calls()), 1)
+
+    def test_no_digest_starts_no_gh_when_the_machine_does_not_answer(self):
+        self.env.update(FAKE_SSH_MODE="fail", FAKE_SSH_STDERR="Connection refused")
+        out = self.ok("remote-status", "--slug", "widgets", "--no-digest")
+        self.assertEqual(out, self.expected(out["fetchedAt"], ok=False, error="Connection refused", counts=None))
+        self.assertFalse(self.gh_log.exists())
+
+    def test_without_the_option_the_output_is_as_before(self):
+        out = self.status()
+        self.assertEqual(out, self.expected(out["fetchedAt"], digest=self.DIGEST))
+        self.assertEqual(len(self.gh_log.read_text().splitlines()), 1)
+
+    def test_digest_prints_the_same_object_and_opens_no_connection(self):
+        for owner in ("thebeast", "local"):
+            self.set_entry(owner=owner)
+            self.assertEqual(self.ok("digest", "--slug", "widgets"), {"slug": "widgets", "digest": self.DIGEST})
+        self.assertEqual(self.ssh_calls(), [])
+
+    def test_digest_is_null_without_such_an_issue(self):
+        self.env["FAKE_GH_ISSUES"] = json.dumps({"acme/widgets": []})
+        self.assertEqual(self.ok("digest", "--slug", "widgets"), {"slug": "widgets", "digest": None})
+
+    def test_digest_fails_with_the_reason(self):
+        self.env["FAKE_GH_FAIL"] = "1"
+        r = self.cli("digest", "--slug", "widgets")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", "projects.py: no digest: gh failed: gh: boom\n"))
+        self.set_entry(forge={"type": "gitea", "owner": "acme", "repo": "widgets"})
+        r = self.cli("digest", "--slug", "widgets")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", "projects.py: no digest: the forge is gitea\n"))
 
 
 class RemoteFailures(RemoteBase):
@@ -1914,6 +2057,11 @@ class BoardDisplayHere(Base):
         (folder / "board.json").write_text("{}")
         self.module = load_module()
 
+    def test_list_open_reads_the_file_without_a_process(self):
+        project, = self.ok("list", "--cards", "--open")["projects"]
+        self.assertEqual((project["cards"], project["openCards"]), (BOARD_COUNTS, BOARD_SHOWN))
+        self.assertEqual(self.calls(), [])
+
     def test_list_cards_and_show_start_no_hermes_process(self):
         listed = self.ok("list", "--parked")["projects"][0]
         self.assertEqual((listed["cards"], listed["parkedCards"]), (BOARD_COUNTS, [BOARD_SHOWN[2]]))
@@ -1987,6 +2135,18 @@ class OwnedElsewhereCards(RemoteBase):
         self.assertEqual((out["cards"], out["state"]["openCards"]), (None, None))
         self.assertEqual(self.boards_read(), [])
         self.assertEqual(self.ok("show", "--slug", "mine")["project"]["cards"], {"ready": 1})
+        self.assertEqual(self.ssh_calls(), [])
+
+    def test_list_open_adds_only_the_cards_of_this_machine(self):
+        self.fake_state(cards={"if-mine": [card(1, "blocked", 10, "WILL: Choose"), card(2, "running", 20)]})
+        expected = self.ok("list", "--cards")
+        for project in expected["projects"]:
+            self.assertNotIn("openCards", project)
+            project["openCards"] = None if project["slug"] == "widgets" else [
+                shown(2, "running", 20), shown(1, "blocked", 10, "WILL: Choose", "WILL")]
+        self.log.unlink()
+        self.assertEqual(self.ok("list", "--cards", "--open"), expected)
+        self.assertEqual(self.boards_read(), ["if-mine"])
         self.assertEqual(self.ssh_calls(), [])
 
     def test_list_parked_gives_the_parked_cards_of_the_projects_of_this_machine(self):

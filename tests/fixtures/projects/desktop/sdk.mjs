@@ -2,7 +2,7 @@
 // website/docs/developer-guide/desktop-plugin-sdk.md lists (the families written with a `*` there are
 // left out), so an import of any other name stops the plugin at link time. Values are plain markers.
 // `host` records the members a plugin touches in globalThis.__hostTouched and the calls in globalThis.__host
-// (see driver.mjs). It has exactly `newChat`, `composer.setDraft`, `openSession`, `notify`, `navigate` and, only while
+// (see driver.mjs). It has exactly `state` (three atoms), `newChat`, `composer.setDraft`, `openSession`, `notify`, `navigate` and, only while
 // globalThis.__host.rpc is true, `request` (contract 12.15: "Host API", host.request(method, params?, timeoutMs?), the
 // gateway JSON-RPC door; every call is kept pending in globalThis.__host.requests for the driver): the members
 // this plugin may use are the ones the reference shows with their signatures ("Composer draft API", "Host API").
@@ -17,7 +17,14 @@ const composer = new Proxy({
     return log.draftAnswers.length ? log.draftAnswers.shift() : true
   }
 }, { get: (t, k) => touch('composer.' + String(k), t[k]) })
+// `host.state`: atoms as the reference gives them (`get`, and `listen` of nanostores). A case sets one with `set`.
+const makeAtom = value => {
+  const listeners = new Set()
+  return { get: () => value, listen: f => { listeners.add(f); return () => listeners.delete(f) }, set: next => { value = next; listeners.forEach(f => f(value)) } }
+}
+const state = { connectionId: makeAtom('local'), gatewayProfile: makeAtom('default'), gateway: makeAtom('open') }
 export const host = new Proxy({
+  state,
   newChat: async profile => {
     const log = globalThis.__host
     if (log.newChatFails) throw new Error('no chat surface')
@@ -114,7 +121,11 @@ export const cn = (...a) => a.filter(Boolean).join(' ')
 export const icons = {}
 export const haptic = () => {}
 export const useI18n = () => ({})
-export const useValue = () => undefined
+export const useValue = atom => {
+  const [, draw] = globalThis.__rt.useState(null)
+  globalThis.__rt.useEffect(() => atom.listen(() => draw({})), [atom])
+  return atom.get()
+}
 export const atom = () => ({})
 export const computed = () => ({})
 export const useQuery = () => ({})
