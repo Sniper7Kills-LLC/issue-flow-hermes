@@ -155,7 +155,8 @@ Batch independent calls into one request. Chain shell steps with `&&`. A check i
      output, or the file that has no change. An edit of a test that no criterion requires
      makes a criterion `unmet`, too (step 5).
    - `unclear`: you cannot observe it from the worktree (it needs a deployed environment,
-     a secret or a service), or the criterion reads two ways. Say which.
+     a secret or a service), or the criterion reads two ways. Say which. When a refused
+     command prevents the check, the evidence names the exact command.
 
 Evidence is concrete: a test name, a command and the line of its output, a `file:line`.
 "Implemented" or "looks correct" is not evidence. Quote output verbatim.

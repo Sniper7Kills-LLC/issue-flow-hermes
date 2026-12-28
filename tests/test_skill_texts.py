@@ -5263,5 +5263,95 @@ class ParkedFixWorkerTest(TextCase):
             self.assertIn("the deploy of the hotfix is not `verified` → ", line)
 
 
+class RefusedCommandTest(TextCase):
+    """A refused command or tool call is no defect of the product (12.136)."""
+
+    STAGE_D = "[SKILL.md Stage D](../SKILL.md#stage-d--monitor-deployment-post-merge)"
+
+    def test_the_verifier_names_the_refused_command_in_the_detail(self):
+        self.assert_rules(between(read("issue-flow-verifier/SKILL.md"), "## Hard limits", "## Return contract"), [
+            "When a refused command or tool call prevents the check, `detail` says so and names the exact "
+            "command or tool call.",
+        ])
+
+    def test_the_pm_treats_that_verdict_as_no_failed_deploy(self):
+        stage = between(read("issue-flow-pm/SKILL.md"), "## Stage D ", "### Deploy failed")
+        bullet = [b for b in blocks(stage) if "**`broken` / `unreachable`**" in b]
+        self.assertEqual(len(bullet), 1)
+        self.assert_rules(bullet[0], [
+            "**Exception:** an `unreachable` from a refused command or tool call is no failed deploy. Open no "
+            "hotfix issue and offer no revert. Keep `status:deploying`, and give the exact command or tool call "
+            "to the operator. When it is allowed, archive the verify card and run `cards.py verify` again.",
+        ])
+
+    def test_the_table_of_the_verdicts_names_the_exception(self):
+        row = [line for line in read("issue-flow-pm/references/deploy.md").splitlines()
+               if line.startswith("| `succeeded` |")]
+        self.assertEqual(len(row), 1)
+        self.assert_rules(row[0], [
+            f"An `unreachable` from a refused command or tool call is no failed deploy: see {self.STAGE_D}.",
+        ])
+
+    def test_the_verifier_section_of_the_deploy_reference_names_the_exception(self):
+        section = between(read("issue-flow-pm/references/deploy.md"), "## The deploy-verifier agent",
+                          "## Recovery note")
+        self.assert_rules(section, [
+            "A `broken`/`unreachable` verdict flows into the same routing as a deploy failure: a hotfix issue, "
+            "or a comment that asks for human input.",
+            f"The exception is an `unreachable` from a refused command or tool call: see {self.STAGE_D}.",
+        ])
+
+    def test_the_reaction_of_the_pm_keeps_the_label_of_a_refused_check(self):
+        section = between(read("issue-flow-pm/references/deploy.md"), "## PM reaction (Stage D)", "| verdict |")
+        self.assert_rules(section, [
+            "The one exception is an `unreachable` from a refused command or tool call, which keeps "
+            f"`status:deploying`: see {self.STAGE_D}.",
+        ])
+
+    def test_the_label_reference_keeps_the_label_of_a_refused_check(self):
+        self.assert_rules(read("issue-flow-pm/references/labels.md"), [
+            "The one exception is an `unreachable` from a refused command or tool call, which keeps "
+            "`status:deploying`.",
+        ])
+
+    def test_a_refused_check_of_the_verifier_is_never_broken(self):
+        self.assert_rules(read("issue-flow-verifier/SKILL.md"), [
+            "When a refused command or tool call prevents the check, the outcome is `unreachable` and never "
+            "`broken`.",
+        ])
+
+    def test_a_blocked_explorer_from_a_refused_command_is_no_finding(self):
+        self.assert_rules(between(read("project-review/SKILL.md"), "# Phase 2", "# Phase 3"), [
+            "A `blocked` from a refused command or tool call is no finding. Give the exact command or tool call "
+            "to the operator, and run that explorer again after it is allowed.",
+        ])
+
+    def test_a_proposal_for_a_missing_quality_file_names_the_default_rules(self):
+        self.assert_rules(between(read("issue-flow-pm/references/batching.md"), "### Propose one check", "## "), [
+            "When the project does not have that file, the proposal and the issue say that the new file must also "
+            "hold the default rules of the `project-planner` skill (`references/scaffold.md`), because a project "
+            "file replaces the default list of the reviewers.",
+        ])
+
+    def test_the_checker_names_the_refused_command_in_the_evidence(self):
+        procedure = between(read("issue-flow-checker/SKILL.md"), "## Procedure", "## Return contract")
+        self.assert_rules(procedure, [
+            "When a refused command prevents the check, the evidence names the exact command.",
+        ])
+        # The rule that names the command in `notes` stays.
+        self.assert_rules(read("issue-flow-checker/SKILL.md"), [
+            "Name the command in `notes`. A criterion that you then cannot observe is `unclear`.",
+        ])
+
+    def test_the_scaffold_says_what_a_command_off_the_allow_list_does(self):
+        self.assert_rules(read("project-planner/references/scaffold.md"), [
+            "issue-flow's workers run as background subagents: they cannot answer a permission prompt, so a "
+            "command that isn't allow-listed is refused, and the issue stops as `blocked`.",
+        ])
+
+    def test_the_example_of_the_session_config_names_the_version_of_the_port(self):
+        self.assert_rules(read("issue-flow-pm/references/session-config.md"), ['"pluginVersion": "0.22.2",'])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -78,7 +78,8 @@ When the issue has an open card, neither an answer nor a blocker that is gone le
 
 `status:deploying` and `status:deploy-failed` sit on the **tracking issue** (epic or
 `type:batch`) during Stage D, never on a member. `deploying` → `deploy-failed` on any
-non-verified terminal deployment; `deploy-failed` is cleared when the hotfix deploys and
+non-verified terminal deployment. The one exception is an `unreachable` from a refused command or tool call, which keeps `status:deploying`.
+`deploy-failed` is cleared when the hotfix deploys and
 verifies. Phase 0 recovery re-adopts any issue left in `deploy-failed`. The tracking issue stays
 open during Stage D ([batching.md](batching.md#when-a-tracking-issue-closes)). A standalone issue
 has no tracking issue: it closes at its merge, and carries these two labels itself.

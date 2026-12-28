@@ -60,8 +60,8 @@ Modelled on `scripts/upstream_sync.py` of the Codex port
 4. No eval import command.
 
 Lock header: `repository`, `tag = "issue-flow--v0.21.0"`,
-`commit = "39f2261b11cc1a5c6cf75ee1310bc2419767644f"`. Since section 12.128, it is `tag = "issue-flow--v0.22.0"`,
-`commit = "2d4c5ead7f913fa1383d9273283c7abbd6c2c275"`.
+`commit = "39f2261b11cc1a5c6cf75ee1310bc2419767644f"`. Since section 12.136, it is `tag = "issue-flow--v0.22.2"`,
+`commit = "94fc108e7fe5d9c05918e0f6f80b9dad0d909da3"`.
 
 Initial entries. `U/` stands for `issue-flow/` in the upstream repository.
 
@@ -11414,7 +11414,7 @@ Stage A0 step 3b and Stage E, "Stop", needed no change for the five subjects.
 | S, Phase 0 step 7 | "**the PM runs the project's full suite itself on the integration branch before merging any batch**" | A child runs the full suite in a detached worktree of the integration branch. "When no child is left, run the suite there yourself." |
 | S, "Hard rules", the rule on an empty repository | "say so loudly and run the project's suite yourself on the integration branch before merging a batch" | The same as in Phase 0 step 7 |
 | S, Stage C2 step 3 | "and that is the gate. Say in the digest which of the two happened." | Between the two: "When no child is left, run the suite there yourself." |
-| S, "Hard rules", the last rule on a deploy, and `deploy.md`, "The deploy-verifier agent (browser check)" | "A failed deploy spins up a hotfix issue (standalone, CI on) or a `needs-feedback`/`blocked` label". In `deploy.md`: "flows into the same hotfix / needs-feedback routing as a deploy failure" | It leads to a hotfix issue or to a comment that asks for human input. The issue keeps `status:deploy-failed`, as "Deploy failed" says |
+| S, "Hard rules", the last rule on a deploy, and `deploy.md`, "The deploy-verifier agent (browser check)" | "A failed deploy spins up a hotfix issue (standalone, CI on) or a `needs-feedback`/`blocked` label". In `deploy.md`: "flows into the same hotfix / needs-feedback routing as a deploy failure" | It leads to a hotfix issue or to a comment that asks for human input. The issue keeps `status:deploy-failed`, as "Deploy failed" says. Since section 12.136, an `unreachable` from a refused command or tool call is excepted |
 | S, Stage A step 2 | "The epic closes when its children do." | "The epic closes when its children do, except as Stage C2 step 6 says." |
 | `session-config.md`, "prGranularity — batch vs per-issue" | "Epics still exist as trackers and still close when their children do." | "Epics still exist as trackers, and an epic still closes when its last child does." The exception of row 40 follows, with the place of the step in Stage C1 |
 | S, Stage A0 step 1, and `collaboration.md`, section 3 | "Skip only the comments that you or your scripts wrote." | "On the status issue, skip none. Everywhere else, skip only the comments that you or your scripts wrote." |
@@ -16796,7 +16796,7 @@ the tag with `git diff`:
 `upstream.lock` names the new tag and its commit, with the hash of each upstream file at the tag. The new entry
 `issue-flow/hooks/guard-unattended-merge.py` is `dropped`. The notes of this entry, of SKILL.md of the PM, of `preflight.py` and of
 `session-config.md` name #291. The one of `session-config.md` names #292, too. README.md and the example in `session-config.md` name
-0.22.0.
+0.22.0. Since section 12.136, they name 0.22.2.
 
 **Limits.**
 
@@ -17366,4 +17366,101 @@ mark back.
 
 ### 12.136 Port of upstream issue-flow 0.22.1 and 0.22.2
 
-Reserved for issue #316. Not built yet.
+Issue #316. This section extends 12.128. It changes texts of the skills, `upstream.lock`, `README.md` and the example version in
+`session-config.md`. No script, no hook and no plugin changes, and the plugin version does not change.
+
+**Readers:** each user of these skills; must not see: a name of a machine, a person, a customer, a channel or a project of the
+owner. The new text has none of them.
+
+**Cause.** Upstream released issue-flow 0.22.1 and 0.22.2 on 2026-12-28. The port was on `issue-flow--v0.22.0` (12.128). Both are
+patch releases, and the port had three of the gaps that they close:
+
+1. The check of a deploy, and a project review, read a refused command or tool call as a fault of the product.
+2. A proposed new `.claude/rules/quality.md` replaced the default rules of the reviewers, and nobody said so.
+3. The evidence of an `unclear` criterion did not have to name the refused command.
+
+The operator has a standing order to keep this repository current. #291 and #292 stay deferred, and nothing here touches them.
+
+#### 1. What upstream changed, and what the port needs
+
+| Upstream | Port |
+|---|---|
+| A refused permission is a settings gap at the check of a deploy: `unreachable` from a refused tool call is no failed deploy | Needed (points 2 and 3 below) |
+| An explorer that is `blocked` by a refused permission is no finding of a project review | Needed (point 4) |
+| A proposed line for `.claude/rules/quality.md` says that a new file must also hold the default rules, because a project file replaces the default list | Needed (point 5) |
+| The evidence of an `unclear` criterion names the exact refused command | Needed in part: the runbook of the checker put the command into `notes` only (point 6) |
+| A criterion that is `unclear` because of a refused permission starts no rework | The port has another way: SKILL.md Stage C1 step 1c, "The checker could not run something". The PM runs it at the same commit, and the check runs again. No repair round starts |
+| `hooks/guard-prompt.py`, its test, `hooks.json`, the texts on it, and `guard-spawn.py` | Not needed: Hermes refuses such a command in a headless run by itself, and no prompt waits |
+
+#### 2. The verdict of the deploy verifier
+
+**Exact text** of `skills/issue-flow-verifier/SKILL.md`, "Hard limits": `When a refused command or tool call prevents the check,
+`detail` says so and names the exact command or tool call.`
+
+#### 3. The PM and that verdict
+
+In an unattended run, the step for the operator is an `OPS:` card (SKILL.md, *Unattended run* point 4). This section adds no
+second rule for it. `cards.py verify` returns the old card until that card is archived, so the archive comes first.
+
+**Exact texts:**
+
+- `skills/issue-flow-pm/SKILL.md`, Stage D, at `broken` / `unreachable`: `**Exception:** an `unreachable` from a refused command
+  or tool call is no failed deploy. Open no hotfix issue and offer no revert. Keep `status:deploying`, and give the exact command
+  or tool call to the operator. When it is allowed, archive the verify card and run `cards.py verify` again.`
+- `skills/issue-flow-pm/references/deploy.md`, the table row `succeeded`: `An `unreachable` from a refused command or tool call is
+  no failed deploy: see [SKILL.md Stage D](../SKILL.md#stage-d--monitor-deployment-post-merge).`
+- The same file, "The deploy-verifier agent (browser check)", after the sentence on the routing of a failed deploy: `The exception
+  is an `unreachable` from a refused command or tool call: see [SKILL.md Stage
+  D](../SKILL.md#stage-d--monitor-deployment-post-merge).`
+
+#### 4. An explorer that is blocked
+
+**Exact text** of `skills/project-review/SKILL.md`, Phase 2: `A `blocked` from a refused command or tool call is no finding. Give
+the exact command or tool call to the operator, and run that explorer again after it is allowed.`
+
+#### 5. A new quality file
+
+**Exact text** of `skills/issue-flow-pm/references/batching.md`, "Propose one check": `When the project does not have that file,
+the proposal and the issue say that the new file must also hold the default rules of the `project-planner` skill
+(`references/scaffold.md`), because a project file replaces the default list of the reviewers.`
+
+#### 6. The evidence of the checker
+
+**Exact text** of `skills/issue-flow-checker/SKILL.md`, "Procedure", at `unclear`: `When a refused command prevents the check, the
+evidence names the exact command.` The rule that names the command in `notes` stays.
+
+#### 7. The pin and the other texts
+
+- `upstream.lock` names the tag `issue-flow--v0.22.2` and the commit of that tag, `94fc108e7fe5d9c05918e0f6f80b9dad0d909da3`. It
+  is the merge of the promotion. The release commit `9f425265eef14552e71f47a3d9eb2d8adcde186c` has the same files.
+- The lock has the hash of each tracked upstream file at the tag. The new entry `issue-flow/hooks/guard-prompt.py` is `dropped`.
+  Its notes are: `Claude Code hook that refuses a permission prompt of a background agent. Hermes refuses such a command in a
+  headless run by itself, and no prompt waits.`
+- No `verbatim` file changed in upstream.
+- **Exact text** of `skills/project-planner/references/scaffold.md`, "settings.json", as upstream has it: `issue-flow's workers
+  run as background subagents: they cannot answer a permission prompt, so a command that isn't allow-listed is refused, and the
+  issue stops as `blocked`.` It is in the part on Claude Code.
+- `README.md` and the example `pluginVersion` in `session-config.md` name 0.22.2.
+
+#### 8. Older texts on a deploy that is not verified
+
+Two texts gave each deploy that is not verified the label `status:deploy-failed`, and so contradicted point 3. A check that a
+refused command or tool call prevents could also end in `broken`, and the exception of the PM then did not fit.
+
+**Exact texts:**
+
+- `skills/issue-flow-pm/references/deploy.md`, "PM reaction (Stage D)": `The one exception is an `unreachable` from a refused
+  command or tool call, which keeps `status:deploying`: see [SKILL.md Stage
+  D](../SKILL.md#stage-d--monitor-deployment-post-merge).`
+- `skills/issue-flow-pm/references/labels.md`, at `deploying` → `deploy-failed`: `The one exception is an `unreachable` from a
+  refused command or tool call, which keeps `status:deploying`.`
+- `skills/issue-flow-verifier/SKILL.md`, at the fallback without a browser: `When a refused command or tool call prevents the
+  check, the outcome is `unreachable` and never `broken`.`
+
+**Tests.**
+
+- `tests/test_skill_texts.py` `RefusedCommandTest`: one whole sentence for each changed text of a skill.
+- `tests/test_upstream_sync.py` `RealLockTest`: the tag, the commit and the whole entry of `guard-prompt.py`.
+- `python3 scripts/upstream_sync.py --check` exits 0.
+
+**Limits.** No test runs a verifier or an explorer with a refused command. The rules are texts of the skills.

@@ -201,7 +201,9 @@ The PM does not sit and wait — between explorer completions, process verdicts 
 in hand (Phase 3 dedup/filing can start immediately). An explorer returning `blocked`
 (app down, login impossible) is itself a high-severity finding; check the sandbox is
 still up before launching the next explorer. A sign-in that this machine cannot do is not
-such a finding: apply the rule of Phase 0 step 3.
+such a finding: apply the rule of Phase 0 step 3. A `blocked` from a refused command or tool
+call is no finding. Give the exact command or tool call to the operator, and run that explorer
+again after it is allowed.
 
 # Phase 3 — Gather & file (PM only — this is the gate)
 
