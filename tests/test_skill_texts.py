@@ -5280,8 +5280,8 @@ class RefusedCommandTest(TextCase):
         self.assertEqual(len(bullet), 1)
         self.assert_rules(bullet[0], [
             "**Exception:** an `unreachable` from a refused command or tool call is no failed deploy. Open no "
-            "hotfix issue and offer no revert. Keep `status:deploying`, and give the exact command or tool call "
-            "to the operator. When it is allowed, archive the verify card and run `cards.py verify` again.",
+            "hotfix issue and offer no revert. Keep `status:deploying`.",
+            "When it is allowed, archive the verify card and run `cards.py verify` again.",
         ])
 
     def test_the_table_of_the_verdicts_names_the_exception(self):
@@ -5351,6 +5351,83 @@ class RefusedCommandTest(TextCase):
 
     def test_the_example_of_the_session_config_names_the_version_of_the_port(self):
         self.assert_rules(read("issue-flow-pm/references/session-config.md"), ['"pluginVersion": "0.22.2",'])
+
+
+class RefusedCheckComesBackTest(TextCase):
+    """A check that a refused command or tool call stopped has one way back (12.139)."""
+
+    def test_the_old_explorer_card_is_archived_before_the_second_run(self):
+        self.assert_rules(between(read("project-review/SKILL.md"), "# Phase 2", "# Phase 3"), [
+            "Archive the old explorer card first (`hermes kanban --board <slug> archive <card>`), because "
+            "`cards.py review-card` does not start a finished card again.",
+        ])
+
+    def test_the_summary_names_the_flows_that_the_refused_command_stopped(self):
+        report = between(read("project-review/SKILL.md"), "# Phase 5", "# Hard rules")
+        self.assert_rules(report, [
+            "When a flow of the scope has no walk at the end of the run because of a refused command or tool "
+            "call, the body of the summary issue has this line, below the outcomes:",
+            "`Flows that nobody walked: <flow> (#<issue>, #<issue>); <flow> (#<issue>).`",
+            "It names the issues of each flow.",
+            "Below it stands the exact refused command or tool call.",
+            "A value that is a secret is written as `<secret>`.",
+            "The digest has both, too.",
+        ])
+
+    def test_the_next_review_takes_the_issues_of_those_flows(self):
+        step = between(read("project-review/SKILL.md"), "4. **Scope", "5. **Labels.**")
+        self.assert_rules(step, [
+            "When the last review has a line `Flows that nobody walked: `, take the issues of that line into "
+            "the scope, too, also when they closed before that review.",
+            "The marker of that run still counts as the last review.",
+            "Skip each run whose summary issue starts with `Not a full review:`, and the markers of its "
+            "findings.",
+            "The `Flows that nobody walked: ` line of such a run needs no issue numbers.",
+        ])
+
+    def test_the_pm_posts_one_comment_for_a_refused_deploy_check(self):
+        stage = between(read("issue-flow-pm/SKILL.md"), "## Stage D ", "### Deploy failed")
+        bullet = [b for b in blocks(stage) if "**`broken` / `unreachable`**" in b]
+        self.assertEqual(len(bullet), 1)
+        self.assert_rules(bullet[0], [
+            "Keep `status:deploying`. Before you give the command to the operator, post one comment on the "
+            "tracking issue. Its first line is `deploy check refused: <verify card id>`. Below it stands the "
+            "exact command or tool call. A value that is a secret is written as `<secret>`. Post the comment "
+            "once for one card. Then give the exact command or tool call to the operator.",
+        ])
+
+    def test_phase_0_has_one_next_step_before_and_after_the_permission(self):
+        phase = between(read("issue-flow-pm/SKILL.md"), "   - Recently merged batch PRs",
+                        "   - Tracking issues labeled")
+        self.assert_rules(phase, [
+            "- The newest comment on the check of this deploy is `deploy check refused: <card id>` → do not "
+            "read the verdict of that card again. When the operator allowed the command (a comment, or the "
+            "`OPS:` card is `done`), archive that card and run `cards.py verify` again. When he did not yet, "
+            "name it in the digest, and ask nothing again.",
+        ])
+
+    def test_the_recovery_note_points_to_phase_0(self):
+        # The note is the last section of the file.
+        section = read("issue-flow-pm/references/deploy.md").split("\n## Recovery note\n")[1]
+        self.assert_rules(section, [
+            "A deploy with a comment `deploy check refused: <card id>` is none of these either, and SKILL.md "
+            "Phase 0 step 12 has its step.",
+        ])
+
+    def test_the_row_of_the_failed_label_names_the_exception(self):
+        row = [line for line in read("issue-flow-pm/references/labels.md").splitlines()
+               if line.startswith("| `status:deploy-failed` |")]
+        self.assertEqual(len(row), 1)
+        self.assert_rules(row[0], [
+            "Not for an `unreachable` from a refused command or tool call, which keeps `status:deploying`.",
+        ])
+
+    def test_the_preview_check_of_the_worker_names_the_exception(self):
+        self.assert_rules(between(read("issue-flow-worker/SKILL.md"), "4. **Address every PR thread",
+                                  "5. **Verify.**"), [
+            "When a refused command or tool call prevents the check, it is no fault of the code: change "
+            "nothing for it, and name the exact command or tool call in `notesForPM`.",
+        ])
 
 
 if __name__ == "__main__":
