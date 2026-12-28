@@ -219,7 +219,7 @@ this version on both machines and before the first transfer (README, section "Tw
 
 ## The unattended run on thebeast (2026-12-25)
 
-One PM session worked the backlog of this repository. The contract sections 12.20 to 12.86 and 12.88 to 12.90 are built. 12.87 (#180) is parked.
+One PM session worked the backlog of this repository. The contract sections 12.20 to 12.96, 12.98, 12.102 and 12.106 are built.
 
 | Batch | Contract |
 |---|---|
@@ -239,14 +239,15 @@ One PM session worked the backlog of this repository. The contract sections 12.2
 | #159 the chat in use, an uninstall and the operator's skills, a fixed text for a channel, the notes of PM sessions, a changed skill is kept | 12.77, 12.78, 12.80 to 12.82 |
 | #181 the branch in use on the page, a PM that runs in a card | 12.86, 12.89 |
 | #151 a mention in a project channel starts a thread, the chats are filed, a topic and a pinned message, the installer brings the plugin, the open points of a failed run | 12.76, 12.79, 12.83 to 12.85, 12.88, 12.90 |
+| #192 the page moves a project to another machine and tells the truth in each state of a move, nothing is written into the channel of another project, the card counts come from the board file, and the PM has the rules of the runs of 2026-12-26 | 12.87, 12.91 to 12.96, 12.98, 12.102, 12.106 |
 
-The Projects plugin is version 0.6.1, and the plugin `issue-flow` at the top is 0.1.0. The oversight plugin is 0.1.0 and is not enabled.
+The Projects plugin is version 0.7.0, and the plugin `issue-flow` at the top is 0.1.0. The oversight plugin is 0.1.0 and is not enabled.
 
 Seen live in this run: two checks on two vendors for each member, rework rounds, the escalation, a
 worker question that the PM answered, fix workers, and the design worker. These cards ran with the
 installed skills of 2517b26, not with the texts of this run.
 
-Not run live: everything that sections 12.20 to 12.90 add. Sections 12.66, 12.69 and 12.70 have runs with the real Hermes in a temporary home.
+Not run live: everything that sections 12.20 to 12.106 add, with two exceptions. On 2026-12-27, one machine updated to d2e0e96, and the plugin `issue-flow-channels` (12.79, 12.83, 12.84) made a thread, filed two chats and wrote the topics there. Sections 12.66, 12.69 and 12.70 have runs with the real Hermes in a temporary home.
 In this run a check that started late could read the counts of an earlier check (12.53). The tests use a fake `ssh`, a fake `gh`
 with bare repositories, and the page with a stand-in for the SDK. `RealHermesConfig` cannot run on
 thebeast.
