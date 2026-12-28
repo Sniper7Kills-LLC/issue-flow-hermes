@@ -528,7 +528,7 @@ Then switch the page on:
 
 After an update of the plugin, press **Rescan** again and restart the gateway.
 
-![The Projects page in the Hermes Webapp, with its sidebar entry](docs/images/projects-in-app.png)
+![The Projects page: what needs you, what runs, and one row for each project](docs/images/projects-in-app.png)
 
 #### Find a question or a running card
 
