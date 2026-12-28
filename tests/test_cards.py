@@ -320,6 +320,36 @@ class LaunchTest(CardsTest):
         self.brief.write_text("do other work\n")
         self.assert_open("t_00000001", "ready")
 
+    def test_line_ends_at_the_end_make_no_other_brief(self):
+        # contract 12.115: a PM that writes the brief again from the card can lose or add them.
+        argv = ["launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
+                "--brief-file", str(self.brief), "--tier", "standard"]
+        first = self.ok(*argv)
+        ends = ("", "\n", "\n\n", "\r\n")
+        for body in ends:
+            for brief in ends:
+                with self.subTest(body=body, brief=brief):
+                    self.set_task_body("t_00000001", f"do the\nwork{body}")
+                    self.brief.write_bytes(f"do the\nwork{brief}".encode())
+                    self.set_gh(labels=["status:ready"], comments=[])
+                    self.assertEqual(self.assert_only_the_comment(
+                        argv, "worker launched: t_00000001", ["status:in-progress"]), first)
+
+    def test_each_other_difference_makes_another_brief(self):
+        self.assertEqual(self.launch().returncode, 0)
+        self.set_task_body("t_00000001", "do the\nwork\n")
+        self.set_gh(labels=["status:ready"], comments=[])
+        for brief in ("do the\nwork \n", "do the\nwork\n ", "do the\nwork\nmore\n", "\ndo the\nwork\n",
+                      "do the\n\nwork\n", "do the work\n"):
+            with self.subTest(brief=brief):
+                self.brief.write_text(brief)
+                self.assert_open("t_00000001", "ready")
+
+    def set_task_body(self, card, body):
+        state = self.hermes()
+        state["cards"][card]["task"]["body"] = body
+        self.set_hermes(**state)
+
     def test_a_finished_card_and_a_card_of_another_issue_do_not_count(self):
         for status in ("done", "archived"):
             self.add_card(f"t_{status}", status, assignee="if-worker")
@@ -4385,6 +4415,35 @@ class OtherProviderRoundTest(RoundCase):
         self.set_task(old, status="archived")
         git(self.project, "worktree", "remove", str(self.tree))
         self.assert_one_round(old)
+
+    def test_a_rerun_after_the_archive_finishes_the_round(self):
+        # contract 12.115: the state that SKILL.md Phase 0 step 12 finds after such a stop.
+        old = self.card()
+        self.set_hermes(**{**self.hermes(), "failCreate": True})
+        self.assert_fails(self.cli(*self.argv(old)), "create card: fake hermes: the board is locked")
+        comment = f"repair round 3 of 3: g-design\n\ncard: {old}\nbranch: {BRANCH}\nruns: 0"
+        self.assertEqual(self.traces()[2:], [comment])
+        self.assertEqual({c: d["task"]["status"] for c, d in self.hermes()["cards"].items()},
+                         {old: "archived"})
+        self.assertEqual(self.ok(*self.argv(old)), {
+            "card": "t_00000002", "issue": 19, "requeued": True, "round": 3, "of": 3,
+            "model": "g-design", "provider": "g-vendor", "previousCard": old, "branch": BRANCH,
+            "pr": 34, "worktree": str(self.tree)})
+        self.assertEqual(self.traces()[2:], [comment, "worker launched: t_00000002"])
+        self.assertEqual({c: d["task"]["status"] for c, d in self.hermes()["cards"].items()},
+                         {old: "archived", "t_00000002": "ready"})
+        self.assertEqual(self.task("t_00000002")["body"], self.BRIEF)
+
+    def test_an_archived_card_of_an_ended_round_is_refused(self):
+        # SKILL.md Phase 0 step 12 names this exit code: the round did not stop at its archive.
+        for used, runs in ((1, 0), (1, 1), (2, 1), (3, 1)):
+            with self.subTest(used=used, runs=runs):
+                old = self.card(status="archived")
+                self.patch_card(old, runs=[{"profile": "if-worker", "outcome": "review"}] * runs)
+                self.comments(*[f"repair round {k} of 3: m\n\ncard: {old}\nbranch: {BRANCH}\nruns: 0"
+                                for k in range(1, used + 1)])
+                self.assert_refused(self.argv(old), (
+                    f"show: card {old} is archived; expected review or blocked"), 2)
 
     def test_launch_refuses_the_exact_brief_of_round_3_before_its_last_comment(self):
         old = self.card()

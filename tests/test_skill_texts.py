@@ -2965,9 +2965,30 @@ class OneLaunchTest(TextCase):
             "Make no second card. Go on with the state of the card.",
         ])
         self.assert_rules(between(self.headless, "## Launch a worker", "### "), [
-            "When it is `running`, `review` or `blocked`, do the steps of [A comment of a launch that is missing]"
-            "(#a-comment-of-a-launch-that-is-missing) in place of step 7.",
+            # Since 12.115, `ready` too: step 7 would write over a newer label of the issue.
+            "When it is `ready`, `running`, `review` or `blocked`, do the steps of [A comment of a launch that is "
+            "missing](#a-comment-of-a-launch-that-is-missing) in place of step 7. A new card is `ready`, too, and "
+            "these steps fit it. Then go on with that card.",
         ])
+
+    def test_a_restart_finishes_a_round_that_stopped_after_the_archive(self):
+        # Contract 12.115. `OtherProviderRoundTest` in test_cards.py runs the command in this state.
+        recovery = flat(between(self.skill, "12. **State recovery.**", "13. "))
+        rule = (
+            "**When the newest comment that counts is `repair round <k> of <max>: ...` and its card is missing, run "
+            "the same `cards.py rework` again with the id of the archived card, before you do a step below for its "
+            "tree.** [criteria.md](references/criteria.md#when-a-member-comes-back-again) says which comments count. "
+            "The card of the round is missing when three things hold. The card in the line `card: ` of that comment "
+            "is `archived`. The issue has no open worker card. No comment `worker launched: <card id>` is newer than "
+            "the comment of the round. The newest `worker launched: <card id>` before the round names the archived "
+            "card, too. For a fix worker, look only at the cards of its branch and at their comments `fix worker "
+            "launched: <card id>`. The findings file holds the findings that you posted before the "
+            "round. The command posts no second comment for the round, and makes its one card. Launch no plain card "
+            "then, because its brief does not have the findings. When the command exits 2, the round did not stop "
+            "there: go on with the steps below.")
+        self.assert_rules(recovery, [rule])
+        # The steps for a leftover tree end with a plain launch, so the rule stands before them.
+        self.assertLess(recovery.index(rule), recovery.index("A `.worktrees/worker_<n>` tree whose card is"))
 
 
 class FailedCheckTest(TextCase):
