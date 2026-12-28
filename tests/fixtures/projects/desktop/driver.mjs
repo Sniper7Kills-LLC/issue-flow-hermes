@@ -556,7 +556,7 @@ async function openForm(h) { await click('Add project', 0) }
   await type('ifp-visibility', 'public')
   const m = h.calls.length
   await click('Add project', 0); s.post = summary(h, m)
-  s.busy = pageText().includes('Working') && buttonDisabled('Add project', 0) && buttonDisabled('Cancel')
+  s.busy = pageText().includes('Sending… Creating the repository, cloning and creating the board can take a minute.') && buttonDisabled('Add project', 0) && buttonDisabled('Cancel')
   s.noSecondRequest = await click('Add project', 0).then(() => 'clicked', e => String(e.message).slice(0, 40))
   await reply(h, '/projects', { project: w('newone', 'acme'), created: { repo: true }, gateway: { restartNeeded: true, command: 'hermes gateway restart' }, warnings: ['a warning'] })
   s.afterAdd = pageText()
@@ -5743,14 +5743,198 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       }
     }
 
-    const failures = []
-    const { connectionId, gatewayProfile } = sdk.host.state
-    for (const [name, run] of Object.entries(cases)) {
-      try { await run() } catch (error) { failures.push(name + ': ' + String(error.message).slice(0, 300) + (/driver\.mjs:5\d+:\d+/.exec(error.stack) || [''])[0]) }
-      connectionId.set('local'); gatewayProfile.set('default')
+    // ---- contract 12.119: a write never goes to another host, and `Add project` keeps its text. The contract names each case ----
+    const { connectionId, gatewayProfile, gateway } = sdk.host.state
+    const PLACE = 'The window is connected to another host or profile now, so nothing changed here.'
+    const PLACES = [[connectionId, 'server', 'local'], [gatewayProfile, 'boss', 'default']]
+    const writes = h => h.calls.filter(c => c.options.method !== 'GET').map(c => [c.options.method, c.path, c.options.body])
+    const PREVIEW = { slug: 'gadgets', from: 'lab', to: 'local', dryRun: true, pushed: [], warnings: [], left: { dirty: [], detached: [], cards: [] } }
+    const FAILED = { slug: 'gadgets', from: 'lab', to: 'local', state: 'failed', step: 'push', run: 'r1', startedAt: said(), at: said(), message: 'No space.', result: null }
+    // Each control reads first and then sends. `start` clicks it. `sent` is its write, and `offers` a control of the row after the return.
+    const BOTH = { [OWNS]: { machine: 'lab', ok: true, projects: [{ slug: 'widgets', owned: true, key: 'key-widgets' }], error: null }, ...alone([local(1)]) }
+    const READ_FIRST = {
+      confirm: { slug: 'gadgets', other: {}, read: MOVES[1], sent: ['POST', MOVES[1], { from: 'lab', dryRun: false }], offers: 'Bring to this machine',
+        start: async h => {
+          await click('Bring to this machine'); await click('Show what will happen'); await end(posts(h, MOVES[1])[0], PREVIEW)
+          await click('Move the project'); await click('Confirm')
+        } },
+      continue: { slug: 'gadgets', other: { [MOVES[1]]: FAILED }, read: MOVES[1], sent: ['POST', MOVES[1], { from: 'lab', dryRun: false, continue: true, run: 'r1' }], offers: 'Continue',
+        start: () => click('Continue') },
+      owner: { slug: 'widgets', other: BOTH, read: OWNS, sent: ['POST', '/projects/widgets/owner', { owner: 'lab' }], offers: 'It runs on lab',
+        start: async () => { await click('It runs on lab'); await click('Confirm') } }
     }
-    assert.ok(!failures.length, failures.length + ' cases of 12.116 fail\n' + failures.join('\n'))
-    out.scenarios.pageState = Object.keys(cases)
+    // The click, and the read that it started. Nothing but a dry run is sent before that read has its answer.
+    const clicked = async kind => {
+      const { slug, other, read, start } = READ_FIRST[kind], h = await open([], other)
+      await openProject(slug); await start(h)
+      const sent = writes(h).length, [call] = h.calls.filter(c => !c.done && c.path === read && c.options.method === 'GET')
+      assert.ok(call, kind)
+      return { h, call, sent, value: answerOf(read, 1, other) }
+    }
+    // What the row says after the return. The write has not started, so no move runs and no preview is open.
+    const returned = (kind, note = kind) => {
+      const { slug, offers } = READ_FIRST[kind]
+      assert.equal(isOpen(), slug, note); assert.deepEqual(notices().filter(text => text === PLACE), [PLACE], note)
+      assert.deepEqual([hasButton(offers), hasButton('Confirm'), pageText().includes('What will happen'), pageText().includes('Check both machines: running')], [true, false, false, false], note)
+    }
+    const others = {}
+    for (const [kind, name] of [['confirm', '`Confirm` of a move'], ['continue', '`Continue` of a move'], ['owner', '`Confirm` of `It runs on <M>`']]) {
+      const { other, sent: write, offers } = READ_FIRST[kind]
+      others['the window shows another host or profile during the read of ' + name] = async () => {
+        for (const [atom, there, here] of PLACES) {
+          for (const works of [true, false]) {
+            const { h, call, sent, value } = await clicked(kind), note = there + ', ' + works
+            atom.set(there); render(); await settle()
+            await end(call, works ? value : LOST); await serve(h, 1, [], other)
+            assert.equal(writes(h).length, sent, note); assert.ok(!pageText().includes(PLACE), note)
+            atom.set(here); render(); await settle(); await serve(h, 1, [], other)
+            returned(kind, note); assert.equal(writes(h).length, sent, note)
+            // The sentence stands until the next click on a control of the row.
+            await click(offers); assert.ok(!pageText().includes(PLACE), note)
+          }
+        }
+      }
+      others['the page is closed during the read of ' + name + ', and the host changes or not'] = async () => {
+        for (const [atom, there, here] of PLACES) {
+          const { h, call, sent, value } = await clicked(kind)
+          leave(); atom.set(there); await end(call, value)
+          assert.equal(writes(h).length, sent, there)
+          atom.set(here); await back(h, [], other); returned(kind, there)
+        }
+        const { h, call, sent, value } = await clicked(kind)
+        leave(); await end(call, value); assert.deepEqual(writes(h).slice(sent), [write], 'the same host gets the write')
+      }
+    }
+    others['the sentence of a move that was not sent goes away with `Refresh`, and belongs to one project'] = async () => {
+      const { h, call, value } = await clicked('confirm')
+      connectionId.set('server'); render(); await settle(); await end(call, value); await serve(h)
+      connectionId.set('local'); render(); await settle(); await serve(h, 1, [], alone([local(1), { ...remote, key: 'another' }]))
+      await visitProject('gadgets', () => assert.ok(!pageText().includes(PLACE), 'another project with the slug'))
+      await click('Refresh'); await serve(h); await visitProject('gadgets', () => assert.ok(!pageText().includes(PLACE)))
+      const next = await clicked('confirm')
+      connectionId.set('server'); render(); await settle(); await end(next.call, next.value); await serve(next.h)
+      connectionId.set('local'); render(); await settle(); await serve(next.h); returned('confirm')
+      await click('Back to projects'); assert.ok(textOf(projectButton('gadgets')).includes('Check move details.'))
+      await openProject('gadgets'); await click('Refresh'); await serve(next.h); assert.ok(!pageText().includes(PLACE))
+    }
+    // The page and the settings are closed, so no part of the page tells the store about the new host.
+    const saving = async () => {
+      const h = await open(); await click('Clients'); await click('Edit', 0); await type('ifp-c-name-acme', 'Acme Inc')
+      const from = h.calls.length; await click('Save client'); leave()
+      return { h, read: h.calls[from] }
+    }
+    others['the page and the settings are closed, and the host changes between the two requests of `Save client`'] = async () => {
+      for (const [atom, there, here] of PLACES) {
+        const { h, read } = await saving(); atom.set(there)
+        await end(read, { clients: CLIENTS }); assert.deepEqual(writes(h), [], there)
+        atom.set(here); await back(h); await click('Clients')
+        assert.deepEqual([val('ifp-c-name-acme'), alerts(), buttonDisabled('Save client')], ['Acme Inc', [PLACE], false], there)
+      }
+    }
+    others['the page and the settings are closed, and the host changes between the two requests of a new channel'] = async () => {
+      const h = await open(); await openProject('widgets'); await click('Edit channel'); await serve(h); await click('Create channel "widgets"')
+      const [made] = posts(h, NAMES); leave(); connectionId.set('server')
+      await end(made, { channel: { id: '700000000000000007' } }); assert.deepEqual(writes(h).map(c => c[0]), ['POST'])
+      connectionId.set('local'); await back(h); assert.equal(isOpen(), 'widgets'); assert.deepEqual(alerts(), [PLACE])
+    }
+    others['the connection is lost between the two requests of `Save client`'] = async () => {
+      // The app names no host. That is a pause, and not another host (12.99).
+      const pause = await saving(); gateway.set('closed'); connectionId.set(null)
+      await end(pause.read, { clients: CLIENTS }); assert.deepEqual(writes(pause.h), [['PATCH', '/clients/acme', { name: 'Acme Inc' }]])
+      gateway.set('open'); connectionId.set('local')
+      // The app names another host already, and its connection is not open yet.
+      const early = await saving(); gateway.set('connecting'); connectionId.set('server')
+      await end(early.read, { clients: CLIENTS }); assert.deepEqual(writes(early.h), [])
+    }
+    others['the host changes before the page sends a request a second time over HTTP'] = async () => {
+      const log = globalThis.__host
+      for (const [method, there, sent] of [['PUT', 'server', 0], ['PUT', 'local', 1], ['GET', 'server', 1]]) {
+        log.rpc = true; log.requests = []
+        try {
+          const h = makeCtx(); plugin.register(h.ctx)
+          const got = h.registered.find(c => c.area === sdk.ROUTES_AREA).render().props.api.call(method, '/settings', undefined, 1000)
+          const error = got.then(() => '', e => e.message)
+          connectionId.set(there); log.requests[0].reject(Object.assign(new Error('unknown method'), { code: -32601 })); await settle()
+          assert.equal(h.calls.length, sent, method + ' ' + there)
+          if (sent) h.calls[0].resolve({})
+          assert.equal(await error, sent ? '' : PLACE)
+        } finally { log.rpc = false; connectionId.set('local') }
+      }
+    }
+
+    // `Add project`.
+    const FRESH = { ...w('fresh', 'acme'), cards: {}, openCards: [] }, withFresh = alone([local(1), remote, FRESH])
+    const addForm = () => ['ifp-client', 'ifp-slug', 'ifp-folder'].map(val).concat(byId('ifp-source-path').props.checked)
+    const typeAdd = async () => { await click('Add project'); await type('ifp-client', 'acme'); await type('ifp-slug', 'fresh'); await choose('ifp-source-path'); await type('ifp-folder', '/src/fresh') }
+    const ADD = ['acme', 'fresh', '/src/fresh', true], NO_ADD = ['', '', '', false]
+    others['the text of `Add project` after the page was closed and opened again'] = async () => {
+      const h = await open(); await typeAdd(); leave(); await back(h)
+      assert.ok(!has('ifp-slug'), 'the form is closed'); await click('Add project'); assert.deepEqual(addForm(), ADD)
+      await click('Hide the form'); await click('Add project'); assert.deepEqual(addForm(), ADD, '`Hide the form` keeps it')
+      const go = async value => { connectionId.set(value); render(); await settle(); await serve(h) }
+      await go('server'); await click('Add project'); assert.deepEqual(addForm(), NO_ADD, 'another host has its own form')
+      await go('local'); await click('Add project'); assert.deepEqual(addForm(), ADD)
+      await click('Cancel'); await click('Add project'); assert.deepEqual(addForm(), NO_ADD, '`Cancel` empties it')
+      assert.deepEqual(writes(h), [])
+    }
+    others['an add that is on its way when the page is closed'] = async () => {
+      const SENDING = 'Sending… Creating the repository, cloning and creating the board can take a minute.'
+      for (const during of ['closed', 'open again', 'form open again']) {
+        const h = await open(); await typeAdd(); await click('Add project'); assert.ok(pageText().includes(SENDING)); leave()
+        const [call] = posts(h, '/projects')
+        if (during !== 'closed') await back(h)
+        if (during === 'form open again') {
+          await click('Add project'); assert.deepEqual(addForm(), ADD)
+          assert.ok(pageText().includes(SENDING) && buttonDisabled('Add project') && buttonDisabled('Cancel'))
+          button('Add project').props.onClick(); render(); await settle(); assert.equal(posts(h, '/projects').length, 1, 'no second send')
+        }
+        await end(call, { project: w('fresh', 'acme'), warnings: [] })
+        if (during === 'closed') await back(h, [], withFresh)
+        await serve(h, 1, [], withFresh)
+        assert.equal(isOpen(), during === 'form open again' ? 'fresh' : null, during)
+        assert.equal(pageText().includes('Project fresh was added.'), during !== 'closed', during)
+        if (isOpen()) await click('Back to projects')
+        assert.ok(projectButton('fresh'), during + ': the list is read again')
+        await click('Add project'); assert.deepEqual([addForm(), alerts(), pageText().includes('Sending…')], [NO_ADD, [], false], during)
+      }
+    }
+    others['the form of `Add project` is hidden while its request runs'] = async () => {
+      const h = await open(); await typeAdd(); await click('Add project'); await click('Hide the form')
+      await end(posts(h, '/projects')[0], { project: w('fresh', 'acme'), warnings: [] }); await serve(h, 1, [], withFresh)
+      assert.equal(isOpen(), null); assert.ok(projectButton('fresh') && pageText().includes('Project fresh was added.'))
+      await click('Add project'); assert.deepEqual(addForm(), NO_ADD)
+    }
+    others['an add that fails after the page was closed'] = async () => {
+      for (const during of ['closed', 'form open again']) {
+        const h = await open(); await typeAdd(); await click('Add project'); leave()
+        if (during !== 'closed') { await back(h); await click('Add project') }
+        await end(posts(h, '/projects')[0], LOST)
+        if (during === 'closed') { await back(h); await click('Add project') }
+        assert.deepEqual([addForm(), alerts(), buttonDisabled('Add project')], [ADD, ['It took too long.'], false], during)
+        await click('Add project'); assert.deepEqual([posts(h, '/projects').length, alerts()], [2, []], 'it can be sent again')
+      }
+    }
+    others['the host changes between the two requests of `Add project` with a new client'] = async () => {
+      for (const closed of [false, true]) {
+        const h = await open(); await typeAdd(); await type('ifp-client', '__new__'); await type('ifp-new-client', 'new'); await click('Add project')
+        if (closed) leave()
+        connectionId.set('server'); if (!closed) { render(); await settle() }
+        await end(posts(h, '/clients')[0], { client: { slug: 'new' } }); await serve(h)
+        assert.deepEqual(writes(h), [['POST', '/clients', { slug: 'new' }]])
+        connectionId.set('local'); if (closed) await back(h); else { render(); await settle(); await serve(h) }
+        await click('Add project'); assert.deepEqual([val('ifp-new-client'), val('ifp-slug'), alerts()], ['new', 'fresh', [PLACE]])
+      }
+    }
+
+    for (const [section, scenario, all] of [['12.116', 'pageState', cases], ['12.119', 'otherHost', others]]) {
+      const failures = []
+      for (const [name, run] of Object.entries(all)) {
+        try { await run() } catch (error) { failures.push(name + ': ' + String(error.message).slice(0, 300) + (/driver\.mjs:5\d+:\d+/.exec(error.stack) || [''])[0]) }
+        connectionId.set('local'); gatewayProfile.set('default'); gateway.set('open')
+      }
+      assert.ok(!failures.length, failures.length + ' cases of ' + section + ' fail\n' + failures.join('\n'))
+      out.scenarios[scenario] = Object.keys(all)
+    }
   }
   Date.now = clock
 }
