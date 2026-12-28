@@ -3881,7 +3881,7 @@ No test reads a real idea or a real room.
 
 Approval alone makes no projects. The owner checks the plan before a write to GitHub.
 The choice of the machine that gets the projects is in 12.35.
-The project filter says `Loading the registry…` while it reads the registry.
+`Show project <slug>` opens the project page (12.112). There is no project filter.
 For `approved`, the page says "The plan is approved. Create its projects." The current stage is Projects.
 While the team works, the page keeps "The team is working."
 "Show what will be made" sends `POST /ideas/{slug}/hand-off` with `{"dryRun":true}` (12.32).
@@ -3923,9 +3923,8 @@ A run that fails can make some projects first. The count of the table is then ol
   The reason of a stopped run and "Continue" stay.
 
 On success, drop the table and read the idea again. Show the warnings of the run (12.50). For `handed-off`, show "The projects are made." Mark Projects as done.
-"Show project <slug>" opens the Projects tab and filters the list to that project.
-"Show all projects" clears the filter. If the registry lacks the project, the page says
-"Project <slug> is not in the registry. Select Show all projects."
+"Show project <slug>" opens the project page (12.112). If the registry lacks the project,
+the list says "Project <slug> is not in the registry any more."
 
 Only these two statuses show "Change the spec" with a character count and this hint:
 "The team revises the plan and asks you about what is open. Then you approve it again. The projects keep working until you update them."
@@ -12131,7 +12130,7 @@ For another owner it offers neither. It says `This machine cannot reach <machine
 - Each warning.
 - `The new machine gets a new board. A file such as .env is not copied.`
 
-`Move the project` asks `Move <slug> to <machine>? The PM there takes over.`
+`Move the project` asks `Move <slug> to <machine>?` (12.112).
 `Cancel` sends nothing. `Confirm` sends `dryRun: false` once, even on a double click.
 
 **Move.** Even after a reload, the row disables other controls during a move.
@@ -12611,7 +12610,9 @@ that is closed leaves nothing. The usual control is `Move to another machine` fo
 
 | | Last move | The machines | The row says and offers |
 |---|---|---|---|
-| 22 | any | any | only `This machine cannot reach <machine>, so the move must start there.` |
+| 22 | any | any | `This machine cannot reach <machine>, so the move must start there.` Keep the move text (12.112). |
+
+Section 12.112 adds the owner warning to each applicable report above, also before `Close`.
 
 - While the answer of a machine is not there yet, the row is as for a silent machine.
 - While the state of the last move is not there yet, or its first read failed, each machine is silent for the row. The page does not know then
@@ -12759,7 +12760,7 @@ The way back must stay, because a new version of Hermes can change the table.
   a start of `hermes`. Hermes ships no such file.
 - The read does not see a secret source outside these files that sets one of the three names.
 
-**Texts.** The sentence at the top of the Projects tab is:
+**Texts.** Section 12.112 removes this introduction from the Projects tab:
 
 ```
 Registry, boards and Discord channels of issue-flow. Cards by status come from each board.
@@ -12795,7 +12796,7 @@ env -i HOME="$HOME" PATH="$PATH" python3 scripts/projects.py --hermes-home "$HOM
 - `BoardDisplayHere`: `list --cards`, `list --parked` and `show` start no `hermes` process. `running_cards` and `open_cards` run the command. The kanban
   home of each kind of Hermes home.
 - `BoardFileThere`: the read is in the one SSH call.
-- `tests/test_projects_plugin.py` `DesktopHalf`: the sentence at the top of the Projects tab.
+- `tests/test_projects_plugin.py` `DesktopHalf`: the sources replace the introduction on the Projects tab (12.112).
 
 ### 12.99 The Projects page shows the last answer at once
 
@@ -12989,7 +12990,7 @@ For each project this adds `openCards` beside `cards`. It holds the objects of `
 The read for the counts gives both (12.98). When `cards` is null, `openCards` is null, also for a project on another machine.
 Without `open` the result stays the same. The number in `state.openCards` does not change.
 
-**Above all three tabs.** `Needs you (<n>)` lists each blocked `WILL:` card without its prefix, then `<project> on <machine>`.
+**Below the tabs (12.112).** `Needs you (<n>)` lists each blocked `WILL:` card without its prefix, then `<project> on <machine>`.
 `OPS:` and `AIBOX:` stay in the project. An idea that waits for answers has `<idea>: <n> questions` or `<idea>: 1 question`, then `Idea`.
 Each line has `Answer` with the name `Answer: <title>` for a screen reader. It opens the idea or the project on its tab.
 For a card it puts the focus in the answer field. The field uses the draft of 12.99 and the route of 12.22 and 12.42.
@@ -13020,7 +13021,8 @@ The ownership case now expects the board request on `Ideas` and no second reques
 The digest and the owners keep their rules for `Projects`.
 
 `Running (<n>)` lists the title, `<project> on <machine>` and age of up to five cards in `running`, then `<n> more` for the rest.
-An empty list says `No card runs.` Here and below, `<machine>` is `this machine` or the name of the other machine.
+After all boards answer, an empty list says `No card runs.` Section 12.112 covers incomplete reads.
+Here and below, `<machine>` is `this machine` or the name of the other machine.
 
 **Projects.** The tabs are `Projects`, `Ideas`, `Clients`. The page opens on `Projects` unless the registry has no project. Then it opens on `Ideas`.
 The head ends with `Refresh` and `Add project`. One line before them shows `Updating` once for all sources of 12.99.
@@ -13036,7 +13038,7 @@ It holds the settings reply alone after `Refresh`. The line stays empty, without
 The board failure, counts, backend errors, channel names and settings cases now check the text in `Reasons`.
 
 Each client has a heading `<client> (<n>)`. A line separates projects. Text and controls wrap even at 400 pixels.
-Each project has these parts in order, without empty parts:
+Each project has these parts on its own page (12.112), in order, without empty parts:
 
 1. The name, `Runs on <machine>` and counts.
 2. The move and the owners (12.96, 12.106 and 12.109).
@@ -13047,7 +13049,7 @@ Each project has these parts in order, without empty parts:
 7. `Spec`, `Usage`, `Edit channel` and the move control of 12.96.
 8. `Manage`, closed at first, with `Remove` and its question (12.101).
 
-**Move.** The question and controls come first. The effect comes next:
+**Move.** Section 12.112 sets the order of the question, effects and controls. Keep these texts:
 
 - `The PM on <machine> takes over. This machine then only shows the project.`
 - On return: `The PM of this machine takes over. <machine> then only shows the project.`
@@ -13669,4 +13671,129 @@ The version of `issue-flow-projects` does not change here.
 
 ### 12.112 The Projects page is a short list, and each project has a page of its own
 
-Reserved for issue #247. Not built yet.
+Issue #247. The list repeated the running cards and showed every path and control for every project.
+The operator had to scroll past all those details to find the next project.
+
+**Order.** The tabs come first. `Needs you (<n>)` and `Running (<n>)` follow, then the tab content.
+One line separates the two lists. Each uses the full width without a box.
+`Nothing needs you.` and `No card runs.` stand beside their headings.
+An empty list cannot show that no card runs until all boards answer.
+While a board read runs, `Running` says `Checking boards…`.
+If a board fails or the machine is missing, `Running` says `Some boards are unavailable.` instead.
+The line follows any known cards. The driver checks both texts with and without a known card.
+It checks `No card runs.` after a successful retry.
+The title wraps above the project and machine or `Idea`. The accent marks `Answer` at the right.
+Running titles use normal weight with the age at the right.
+A long title could extend past the right edge during a move. Without `Answer`, the title wraps above the move notice.
+`Refresh` and `Add project` start a new row at the left edge below the sources. Only an empty registry gives `Add project` the accent.
+Small buttons were hard to tap. At widths up to 760 pixels, buttons are at least 44 pixels high.
+This includes `Send answer`, `Confirm`, `Continue`, `Cancel`, `Close`, `Retry` and `Refresh`.
+The driver checks the phone rule, the width of the title column during a move and the row of controls.
+The second heading and the introduction go away.
+
+**List.** Each client heading precedes one button per project. Its name for a screen reader is `<project>, open project`.
+The button includes the space above and below the text. Its description links to the machine,
+counts, questions and short line, in that order. The driver checks the padding and the linked text.
+The underlined name, `Runs on <machine>`, counts and questions form columns at 1280 pixels.
+At 400 pixels the questions stand beside the name. The machine and counts follow on separate lines.
+The tabs, row, `Answer` and `Back to projects` have visible focus and at least 44 pixels of height.
+The list uses the same reads. It shows no cards, paths, digest or project controls other than the row itself.
+Separate `<status> <n>` counts with ` · `. Before an answer show `loading…`. For an empty board show `no cards`.
+After failure show `unavailable` or prefix kept counts with `Last known: `.
+Only blocked `WILL:` cards count towards `1 question` or `<n> questions`. Omit zero.
+
+**Last line.** `moveView` gives the move text and then the owner text. Join them with one space in bold.
+For example: `Move failed. Two owners.` Omit an empty line.
+An open report could hide the owner warning. An unsaved machine could hide the report.
+The row now gives both states. The project page keeps the full sentences for both.
+For example: `Move complete. Restart needed. No confirmed owner.` or `Move status unknown. Machine unreachable.`
+Keep the controls of the report. Do not offer a new move or owner change in its place.
+Row 18a keeps its controls. For an unsaved machine, omit `Continue`.
+The driver checks the row, sentences and controls with an owner problem for each case:
+a clean success, a restart, a lost report, a failed move here and an unsaved machine.
+
+| Move | Text |
+|---|---|
+| Runs | `Move in progress.` |
+| Connection lost | `Move may still be running.` |
+| Failed | `Move failed.` |
+| Stopped | `Move stopped.` |
+| Lost report | `Move stopped. Report lost.` |
+| Unknown state | `Move status unknown.` |
+| Restart | `Move complete. Restart needed.` |
+| Warnings | `Move complete. Check warnings.` |
+| Both | `Move complete. Restart needed. Check warnings.` |
+| Other open notice | `Check move details.` |
+| Clean success or closed report | None |
+
+| Owner | Text |
+|---|---|
+| Both | `Two owners.` |
+| None among the answers | `No confirmed owner.` |
+| Other machine | `Owner mismatch.` |
+| Machine not saved here | `Machine unreachable.` |
+| Only a missing answer | None |
+
+**Project page.** The row, a new project and `Show project <slug>` open the project instead of the tabs and lists.
+`Back to projects` precedes the larger project heading. It restores the list position and focus on the row.
+The project page hid the only control to refresh the boards. Put `Refresh` at the right end of the same line as `Back to projects`.
+It starts the same reads as `Refresh` on the list. The driver checks that only `Refresh`, not a visit, starts the reads.
+The list alone reported failed reads. Beside the counts, show the state of the list for this machine or the board for another machine.
+An open `PM digest` shows its own state. The driver checks these states for each read:
+
+- First read: `loading…`. Later read: `Updating`. Success: no message.
+- Failure with an answer: `Offline. Last checked <time>.` Keep the counts and cards with this warning.
+- Failure without an answer: `Board unavailable.` or `PM digest unavailable.`
+- After either failure, put `Retry` beside the message. Keep the error inside a closed `Reasons` part. Retry only that read.
+
+The heading gets focus unless `Answer` opens the card and targets its field (12.100). A move disables that route.
+The page could scroll past the field when the card text was already there. Do not scroll to the top for `Answer`.
+The driver checks that the first and second `Answer` bring the field into view unless the operator moves focus.
+After `Back to projects`, restore the list position first. The driver checks that the row then scrolls only to the nearest edge if necessary.
+Keep the open project by key across visits. Keep drafts, requests and move checks across a return to the list.
+If the project leaves, show the list with `Project <name> is not in the registry any more.` and `Close`.
+Keep typed text as in 12.99. `Show all projects` goes away.
+
+Keep the order of 12.100. Limit the card body and answer field to 68 characters in width.
+Put `Work in progress` before cards that run or await review. Put `Project details` before the metadata.
+Separate `Manage` with a line. Label the choice `Destination machine`.
+Give `Move the project` the screen reader description `Opens the confirmation question.`
+The controls used to precede the warning about files. The question also repeated the PM change.
+Ask `Move <slug> to <machine>?` or keep the question for `Take`.
+Show the files that stay behind and the values that change. Use these lines from 12.100 as the description of `Confirm`.
+Then show the PM change from 12.100 once. Put `Confirm` and `Cancel` before `What will happen`.
+The driver checks this order in both directions and the description of `Confirm`.
+Card changes keep the open specification, channel form, usage and move form with their text and focus.
+`Last checked` and `Read at` use local time: `19:19` today or `2026-12-26 19:19` otherwise. Keep command and report text intact.
+
+The command to change the owner can conflict with a running move. While the move runs, keep the owner warning.
+Do not show `To name this machine, run here: projects.py set --slug <slug> --owner local`.
+The driver checks both rules when no machine confirms ownership.
+
+The channel form and its choice had no name. Name the group `Discord channel of <project>`.
+Link the visible label `Discord channel` to the choice or the channel ID field with the project key.
+The driver checks the name of each control after each render, including Ideas, Clients and settings.
+
+The page keeps hidden specifications open. Each specification form uses the project key or the idea slug in its field and note IDs.
+The labels `Section` and `Comment` point to fields in that form. The hint or error describes only its own `Comment` field.
+
+**Tests.** The desktop driver opens two project specifications. It checks both labels and the note of the second form against all fields, including hidden fields.
+It checks the order, both machines, the counts and each move and owner text.
+It checks navigation, focus, a changed board, kept drafts, a running move and removal. A fixed zone checks both time formats.
+The PM checks both pages at 400 and 1280 pixels.
+
+These driver cases now open a project for its controls or text:
+
+- `loading` (repository, folder, board and channel), `remove`, `channel`, `channelFallback`, `usage`, `nextStep`, `nextStepNoChannel` and `freshRepo`.
+- `channelNames`, `channelNamesFail` and `buttonKinds`. The source errors and `Refresh` stay on the list.
+- The specification cases (control, view, comments, notices, failed read and large page) and the PM conversation cases.
+- The links of an idea after the hand-off (`hand.links`). `Show project <slug>` opens only that project. `Back to projects` replaces `Show all projects`.
+- `ownership`, the remote board, PM digest, parked cards and the read-only specification. The list shows the source while the digest loads.
+- The move cases of 12.92: preview, refusal, progress, stop, failure, continue, success, two owners, old reports and special names. The driver reads a running move on the list and checks its steps after it opens the project again.
+- The table of 12.96, the choice of owner, the checks before a move, closed reports, lost replies, the old failure of 12.109 and `Continue` of 12.106. The driver starts `Refresh` on the list. It opens the project before the replies arrive. It checks a machine that did not answer and an older backend on the list.
+- The two projects that share an owner read, and the replacement project before a preview, `Confirm` or `Continue`.
+- The source table of 12.99, the empty digest, the 30-second read, the oldest time and the replacement board and digest.
+- The cards outside `Needs you`, the details during a move and the usage request that finishes during a move.
+- The drafts of 12.99: an answer, a channel, a remove and a specification comment. The driver checks each draft during a read, a move or a write. It checks the old draft on the list when the project leaves or another project takes its name.
+- The checks before a write to the board or a change of owner, and the channel name after a new connection.
+- The remove question, channel errors, focus after a late reply, focus for a move and a change of owner, unknown ages and a board from another owner (12.101).

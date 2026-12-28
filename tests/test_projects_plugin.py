@@ -1767,8 +1767,8 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.9.0")
-        self.assertIn('\nversion: "0.9.0"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.10.0")
+        self.assertIn('\nversion: "0.10.0"\n', (PLUGIN / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
         m = self.manifest
@@ -2274,11 +2274,13 @@ class DesktopHalf(unittest.TestCase):
             with self.subTest(answer):
                 self.assertEqual(load["asked"], ["GET"], "one look at each load")
                 head, *shown, table = load["blocks"][:len(notices) + 2]
-                self.assertTrue(head["text"].startswith("Projects Registry, boards and Discord channels of issue-flow."), head)
-                self.assertTrue(head["text"].endswith("Refresh Add project"), head)
+                self.assertEqual(head["text"], "Machines: loading… Channel names: loading… Refresh Add project")
+                self.assertNotIn("border", head["props"]["style"])
                 self.assertTrue(table["text"].startswith("zeta (1) "), table)
                 self.assertEqual([(n["tag"], n["props"]["role"], n["props"]["style"], n["text"]) for n in shown],
-                                 [("div", "status", head["props"]["style"], text) for text in notices])
+                                 [("div", "status", {"display": "flex", "flexDirection": "column", "flexShrink": 0,
+                                                      "gap": "8px", "padding": "12px", "borderRadius": "6px",
+                                                      "border": "1px solid var(--ui-stroke-secondary)"}, text) for text in notices])
                 self.assertEqual([(n["tag"], n["props"], n["text"]) for n in load["blocks"][len(notices) + 2:]],
                                  [("span", {"style": {"color": "var(--ui-text-tertiary)"}},
                                    VERSION_FEET.get(number, answer["message"]))] if answer else [])
@@ -3117,15 +3119,17 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual([c[1] for c in steps["mounted"]["calls"]], first)
         self.assertGreater(steps["mounted"]["calls"][0][2], 180_000, "longer than the backend's 180 s")
         self.assertIn("Projects: loading… Machines: loading… Channel names: loading… Refresh Add project", steps["mounted"]["text"])
-        for step in steps.values():    # the sentence at the top of the tab (contract 12.98)
-            self.assertIn("Registry, boards and Discord channels of issue-flow. Cards by status come from each board.", step["text"])
+        for step in steps.values():
+            self.assertNotIn("Registry, boards and Discord channels of issue-flow. Cards by status come from each board.", step["text"])
             self.assertNotIn("up to a minute", step["text"])
         done = steps["counts"]["text"]
         self.assertEqual([c[1] for c in steps["counts"]["calls"]],
                          first + [f"/projects/{slug}/{what}" for slug in ("widgets", "gadgets", "zed") for what in ("transfer", "pm-session")])
-        for word in ("widgets", "gadgets", "zed", "acme (2)", "zeta (1)", "github acme/widgets", "/src/widgets",
-                     "if-widgets", "123456789012345678"):
+        for word in ("widgets", "gadgets", "zed", "acme (2)", "zeta (1)"):
             self.assertIn(word, done)
+        for word in ("github acme/widgets", "/src/widgets", "if-widgets", "123456789012345678"):
+            self.assertNotIn(word, done)
+            self.assertIn(word, self.sc["loading"]["details"])
         self.assertLess(done.index("acme (2)"), done.index("zeta (1)"), "grouped by client, sorted")
         self.assertIn("todo 2", done)
         self.assertIn("done 1", done)

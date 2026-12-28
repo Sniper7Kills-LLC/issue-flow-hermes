@@ -77,8 +77,8 @@ const S = {
   comment: { display: 'flex', flexDirection: 'column', gap: '2px', padding: '6px 8px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '4px' },
   text: { whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
   tabs: { display: 'flex', flexWrap: 'wrap', flexShrink: 0, gap: '4px', borderBottom: '1px solid var(--ui-stroke-secondary)' },
-  tab: { padding: '6px 14px', border: 0, borderBottom: '2px solid transparent', background: 'transparent', color: 'var(--ui-text-secondary)', font: 'inherit', cursor: 'pointer' },
-  tabOn: { padding: '6px 14px', border: 0, borderBottom: '2px solid var(--ui-accent)', background: 'transparent', color: 'inherit', font: 'inherit', fontWeight: 600, cursor: 'pointer' },
+  tab: { minHeight: 44, padding: '6px 10px', border: 0, borderBottom: '2px solid transparent', background: 'transparent', color: 'var(--ui-text-secondary)', font: 'inherit', cursor: 'pointer' },
+  tabOn: { minHeight: 44, padding: '6px 10px', border: 0, borderBottom: '2px solid var(--ui-accent)', background: 'transparent', color: 'inherit', font: 'inherit', fontWeight: 600, cursor: 'pointer' },
   panel: { display: 'flex', flexDirection: 'column', flexShrink: 0, gap: '16px' },
   chip: { display: 'inline-block', marginRight: '4px', padding: '0 6px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '999px', fontSize: '0.75rem' }
 }
@@ -267,6 +267,16 @@ function useVisits(active, stamp, visit, of) {
   }, [active, stamp, of])
 }
 
+function localTime(stamp) {
+  if (!stamp) return stamp
+  const date = new Date(stamp)
+  if (!Number.isFinite(date.getTime())) return stamp
+  const two = n => String(n).padStart(2, '0')
+  const day = d => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
+  const clock = `${two(date.getHours())}:${two(date.getMinutes())}`
+  return day(date) === day(new Date(now())) ? clock : day(date) + ' ' + clock
+}
+
 // What the page says about the state of a source: the table of contract 12.99. The answer itself stands elsewhere.
 function SourceState({ source, label }) {
   const known = source.at !== null
@@ -275,7 +285,7 @@ function SourceState({ source, label }) {
   if (!source.error) return null
   return div(S.row,
     name,
-    known ? h('span', { title: source.error }, 'Offline. Last checked ' + source.time + '.')
+    known ? h('span', { title: source.error }, 'Offline. Last checked ' + localTime(source.time) + '.')
       : h(ErrorBox, { text: source.error }),
     sbtn('Retry', () => readSource(source)))
 }
@@ -921,6 +931,12 @@ function Choice({ id, label, value, onChange, options, problem, hint, disabled }
 
 function ErrorBox({ text, id }) {
   return text ? h('div', { id, style: S.error, role: 'alert' }, text) : null
+}
+
+function rowCounts(cards, source) {
+  if (!cards) return source.error ? 'unavailable' : source.run ? 'loading…' : 'unavailable'
+  const counts = Object.keys(cards).sort().map(name => name + ' ' + cards[name]).join(' · ')
+  return (source.error ? 'Last known: ' : '') + (counts || 'no cards')
 }
 
 function CardCounts({ cards, loading }) {
@@ -1808,7 +1824,8 @@ function ChannelEditor({ project, api, draft, onKeep, onSend, isAnother, onCance
       if (node) node.focus()
     }
   }, [channels.state])
-  const linked = error ? { 'aria-describedby': 'ifp-channel-error-' + project.slug, 'aria-invalid': true } : {}
+  const id = 'ifp-channel-' + (project.key || project.slug)
+  const linked = error ? { id, 'aria-describedby': 'ifp-channel-error-' + project.slug, 'aria-invalid': true } : { id }
   useEffect(() => {
     call('GET', '/discord/channels', undefined, LOOKUP_MS).then(
       data => setChannels({ state: 'done', data, error: '' }),
@@ -1843,9 +1860,10 @@ function ChannelEditor({ project, api, draft, onKeep, onSend, isAnother, onCance
   const listed = options.some(o => o.value === pick) // a kept text can be no channel of the list
   return h(
     'div',
-    { ref: box, tabIndex: -1, style: S.box },
+    { ref: box, tabIndex: -1, role: 'group', 'aria-label': 'Discord channel of ' + project.slug, style: S.box },
     channels.state === 'loading' ? span(S.quiet, 'Loading the channels of the server…') : null,
     channels.state === 'failed' ? h(ErrorBox, { text: 'Discord channels: ' + channels.error }) : null,
+    channels.state !== 'loading' ? h('label', { htmlFor: id }, 'Discord channel') : null,
     channels.state === 'done'
       ? div(S.row,
           h('select', { style: S.input, value: listed ? pick : '', onChange: e => onKeep({ text: e.target.value }), ...linked }, ...options.map(o => h('option', { key: o.value, value: o.value, disabled: !!o.disabled }, o.label))),
@@ -1942,6 +1960,8 @@ function SpecView({ project, idea, api, pmProfile, session, drafts, onReloadSess
   // An idea's plan is the same package in its planning folder (contract 12.12): the same view over the idea routes.
   const [opened, openPm] = usePmOpen(api, session)
   const slug = project.slug
+  const specId = 'ifp-spec-' + (idea ? 'idea-' + slug : 'project-' + (project.key || slug))
+  const commentId = specId + '-text'
   const [show, setShow] = useState({ state: 'loading', data: null, error: '' })
   const [doc, setDoc] = useState({ state: 'idle', path: '', url: '', warnings: [], error: '', note: '' })
   const [sel, setSel] = useState('') // the page of the list that is chosen: the frame shows it when it is rendered
@@ -2203,13 +2223,13 @@ function SpecView({ project, idea, api, pmProfile, session, drafts, onReloadSess
           !readOnly && current && current.id
             ? div(
                 S.fields,
-                h(Choice, { id: 'ifp-spec-section', label: 'Section', value: section, onChange: setSection, options: sectionOptions, disabled: working }),
+                h(Choice, { id: specId + '-section', label: 'Section', value: section, onChange: setSection, options: sectionOptions, disabled: working }),
                 div(
                   { ...S.field, flex: '1 1 320px' },
-                  h('label', { htmlFor: 'ifp-spec-text' }, 'Comment'),
-                  h('textarea', { id: 'ifp-spec-text', style: { ...S.input, width: '100%', minHeight: '72px' }, value: comment, onChange: e => kept.keep(form, { text: e.target.value }),
-                    'aria-describedby': 'ifp-spec-text-note', 'aria-invalid': !!problem || undefined }),
-                  h('span', { id: 'ifp-spec-text-note', style: problem ? S.problem : S.quiet }, problem || 'Written to docs/specs/review-comments.md; the ' + (idea ? 'lead' : 'PM') + ' reads it on the next round.')
+                  h('label', { htmlFor: commentId }, 'Comment'),
+                  h('textarea', { id: commentId, style: { ...S.input, width: '100%', minHeight: '72px' }, value: comment, onChange: e => kept.keep(form, { text: e.target.value }),
+                    'aria-describedby': commentId + '-note', 'aria-invalid': !!problem || undefined }),
+                  h('span', { id: commentId + '-note', style: problem ? S.problem : S.quiet }, problem || 'Written to docs/specs/review-comments.md; the ' + (idea ? 'lead' : 'PM') + ' reads it on the next round.')
                 )
               )
             : null,
@@ -2251,6 +2271,15 @@ const ANOTHER_PROJECT = 'This is another project now, so nothing changed here.'
 const moveStyle = { ...S.box, minWidth: 0, maxWidth: 'min(65ch, 75vw)', overflowWrap: 'anywhere' }
 const plainStyle = { maxWidth: moveStyle.maxWidth, overflowWrap: 'anywhere' }
 
+const MOVE_LINE = {
+  running: 'Move in progress.', disconnected: 'Move may still be running.',
+  failed: 'Move failed.', stopped: 'Move stopped.', lost: 'Move stopped. Report lost.',
+  unknown: 'Move status unknown.', notice: 'Check move details.',
+  restart: 'Move complete. Restart needed.', warnings: 'Move complete. Check warnings.',
+  restartWarnings: 'Move complete. Restart needed. Check warnings.',
+  two: 'Two owners.', none: 'No confirmed owner.', mismatch: 'Owner mismatch.', unreachable: 'Machine unreachable.'
+}
+
 // What a row says and offers about its machines: the table of contract 12.96, and the only place that decides it.
 //   owner      the owner in the row
 //   move       the last move as the page knows it (useMoves), or undefined
@@ -2258,26 +2287,30 @@ const plainStyle = { maxWidth: moveStyle.maxWidth, overflowWrap: 'anywhere' }
 //   released   the other machine of a move that this page saw end in release, until that machine denies the owner
 //   answers    machine -> whether it counts as owner. A silent machine is not in the map
 //   machines   the saved machines, or null when the page has no list
+//   notice     a separate message about the move or the choice of owner
 // `report` is the panel. Each of `says` is a sentence; `on` and `here` name the machine of its two controls.
-function moveView({ slug, owner, move, hidden, released, answers, machines }) {
-  const view = { report: null, reopen: false, usual: '', says: [] }
+function moveView({ slug, owner, move, hidden, released, answers, machines, notice }) {
+  const view = { report: null, reopen: false, usual: '', says: [], moveState: notice ? 'notice' : '', ownerState: '' }
   const local = owner === 'local'
   const saved = id => (machines || []).some(m => m.id === id)
   const say = (text, controls) => { view.says.push({ text, ...controls }) }
-  if (!local && machines && !saved(owner)) {
-    say(`This machine cannot reach ${owner}, so the move must start there.`)
-    return view
-  }
+  const unreachable = !local && machines && !saved(owner)
   const { state, step, from, to } = move || {}
   if (state === 'running') {
+    view.moveState = move.lost ? 'disconnected' : 'running'
     view.report = { kind: 'running' }
-    return view
   }
   if (state === 'done' && move.result && to === owner && !hidden) {
+    const { gateway, warnings } = move.result
+    const restart = gateway?.source || gateway?.target
+    if (warnings?.length) view.moveState = restart ? 'restartWarnings' : 'warnings'
+    else if (restart) view.moveState = 'restart'
     view.report = { kind: 'done' }
-    return view
   }
-  if (state === 'unknown') say('The state of the last move is not known.')
+  if (state === 'unknown') {
+    view.moveState = 'unknown'
+    say('The state of the last move is not known.')
+  }
   const ended = hasEnded(move)
   const owners = [...answers].filter(([id, owned]) => owned && id !== owner).map(([id]) => id)
   const twins = (controls = () => ({})) => owners.forEach(id =>
@@ -2297,65 +2330,80 @@ function moveView({ slug, owner, move, hidden, released, answers, machines }) {
     const both = late && answers.get(other) !== false
     if (ended && hidden) view.reopen = true
     if (ended && !hidden) {
+      view.moveState = state
       const alone = owners.length ? '' : `${other} does not count as owner now, so only this machine does.`
       view.report = { kind: 'ended', text: both ? TWO_OWNERS : late ? alone : texts.get(step) }
     }
+    const unconfirmedRelease = ended && released === other && !answers.has(other)
+    if (both || unconfirmedRelease || owners.length) view.ownerState = 'two'
     if (both) {
       if (hidden) say(TWO_OWNERS)
       return view
     }
-    if (ended && released === other && !answers.has(other)) say(TWO_OWNERS)
-    twins(id => saved(id) ? { on: id, here: id } : {})
+    if (unconfirmedRelease) say(TWO_OWNERS)
+    twins(id => (!view.report || ended) && saved(id) ? { on: id, here: id } : {})
     if (!view.report && machines && machines.length) view.usual = 'Move to another machine'
     return view
   }
 
   if (ended && to === 'local' && from === owner && step !== 'release') {
     // projects.py refuses Continue for a source that does not count as owner (row 18a, contract 12.109).
-    const denied = answers.get(owner) === false
+    const denied = unreachable || answers.get(owner) === false
     if (hidden) view.reopen = true
     else {
+      view.moveState = state
       view.report = { kind: 'ended', denied, text: texts.get(step) }
-      if (!denied) return view
     }
   }
   // The process ended after it wrote the owner here and before it wrote its result.
   if (state === 'stopped' && step === 'release' && to === owner && !hidden) {
+    view.moveState = 'lost'
     view.report = { kind: 'lost' }
+  }
+  if (unreachable) {
+    view.ownerState = 'unreachable'
+    say(`This machine cannot reach ${owner}, so the move must start there.`)
     return view
   }
+  // Only row 18a allows a change of owner beside an open report.
   if (answers.get(owner) === false) {
-    owners.forEach(id => say(`${owner} does not count as owner now. ${id} does.`, saved(id) ? { on: id } : {}))
+    view.ownerState = owners.length ? 'mismatch' : 'none'
+    owners.forEach(id => say(`${owner} does not count as owner now. ${id} does.`,
+      (!view.report || view.report.denied) && saved(id) ? { on: id } : {}))
     if (!owners.length) {
       say(`${owner} does not count as owner now, and no machine that answered does. No PM works on this project.`)
-      say(`To name this machine, run here: projects.py set --slug ${slug} --owner local`)
+      if (state !== 'running') say(`To name this machine, run here: projects.py set --slug ${slug} --owner local`)
     }
     return view
   }
   if (answers.get(owner) && owners.length) {
+    view.ownerState = 'two'
     twins()
-    say('First use Bring to this machine. Then this page can name one owner.')
+    if (!view.report) say('First use Bring to this machine. Then this page can name one owner.')
   }
-  if (saved(owner)) view.usual = 'Bring to this machine'
+  if (!view.report && saved(owner)) view.usual = 'Bring to this machine'
   return view
 }
 
 const REPLACED = new Map([['client', 'client'], ['discordChannel', 'Discord channel'], ['notifyTarget', 'notify target']])
 
-function MoveEffect({ answer }) {
+function MoveEffect({ answer, confirm, cancel }) {
   const { dirty } = answer.left
   const files = dirty.reduce((n, tree) => n + (tree.count ?? tree.files.length), 0)
   // Older machines list at most LEFT_FILES names without a count.
   const lowerBound = dirty.some(tree => tree.count == null && tree.files.length === 50)
   const values = answer.replaces?.length
   const target = machineName(answer.to)
+  const warning = files || values ? 'ifp-move-effects-' + answer.slug : undefined
   return div(S.group,
+    warning ? h('div', { id: warning, style: S.group },
+      files ? div(null, files === 1 ? '1 file that is not committed stays on the old machine.'
+        : `${lowerBound ? 'At least ' : ''}${files} files that are not committed stay on the old machine.`) : null,
+      values ? div(null, values === 1 ? `1 value on ${target} changes.` : `${values} values on ${target} change.`) : null) : null,
     div(null, answer.to === 'local'
       ? `The PM of this machine takes over. ${answer.from} then only shows the project.`
       : `The PM on ${target} takes over. This machine then only shows the project.`),
-    files ? div(null, files === 1 ? '1 file that is not committed stays on the old machine.'
-      : `${lowerBound ? 'At least ' : ''}${files} files that are not committed stay on the old machine.`) : null,
-    values ? div(null, values === 1 ? `1 value on ${target} changes.` : `${values} values on ${target} change.`) : null)
+    div(S.row, h(Button, { onClick: confirm, 'aria-describedby': warning }, 'Confirm'), sbtn('Cancel', cancel)))
 }
 
 function MovePreview({ answer }) {
@@ -2728,7 +2776,8 @@ function useMoves(api, load, alive, registry, machines) {
     // Without the state of the last move, the page does not know which answers are too old. So no answer counts.
     const known = !!move && move.state !== 'unknown'
     const counted = answers.filter(a => known && a.asked > (move.since || 0)).map(a => [a.machine, ownerIn(a, slug, key)]).filter(([, owns]) => owns !== null)
-    return moveView({ slug, owner: owner || 'local', move, hidden: closed.get(slug), released: released.get(slug), answers: new Map(counted), machines: list.current })
+    return moveView({ slug, owner: owner || 'local', move, hidden: closed.get(slug), released: released.get(slug),
+      answers: new Map(counted), machines: list.current, notice: notices.get(slug) || notes.get(slug)?.length })
   }
   // The row appears, or its tab does, or `forced`: the operator clicked `Refresh`. The rule is that of `askAll`.
   const visit = (slug, forced) => { if (forced || !(reading.current.has(slug) || isRecent(readAt.current.get(slug)))) read(slug) }
@@ -2834,15 +2883,15 @@ function MoveForm({ slug, project, source, take, machines, api, moves, run, clos
   const checking = phase === 'checking'
   return h('div', { ref: focus.row, tabIndex: -1, style: moveStyle },
     !source && machines.length > 1 && phase !== 'question' ? div(S.fields,
-      h(Choice, { id: 'ifp-move-' + slug, label: 'Machine', value: target, disabled: checking,
+      h(Choice, { id: 'ifp-move-' + slug, label: 'Destination machine', value: target, disabled: checking,
         onChange: id => { pick(id); reset('choose') }, options: machines.map(m => ({ value: m.id, label: m.label })) })) : null,
     h(ErrorBox, { text: error }),
     phase === 'question' ? h('div', { ref: focus.question, tabIndex: -1 },
       div(S.title, take ? `Take ${slug} from ${source}? Only this machine then counts as owner.`
-        : `Move ${slug} to ${machineName(answer.to)}? The PM there takes over.`),
-      div(S.row, btn('Confirm', () => run(answer, project)), sbtn('Cancel', () => setPhase('preview'))),
-      h(MoveEffect, { answer })) :
-      div(S.row, answer ? opens('move-question', btn('Move the project', () => setPhase('question'))) : null,
+        : `Move ${slug} to ${machineName(answer.to)}?`),
+      h(MoveEffect, { answer, confirm: () => run(answer, project), cancel: () => setPhase('preview') })) :
+      div(S.row, answer ? opens('move-question', h(Button, { onClick: () => setPhase('question'),
+        'aria-description': 'Opens the confirmation question.' }, 'Move the project')) : null,
         sbtn(checking ? 'Checking' : phase === 'preview' ? 'Check again' : 'Show what will happen', preview, checking),
         sbtn('Close', () => close(), checking)),
     answer ? h('details', { key: phase, open: phase !== 'question' },
@@ -2957,7 +3006,8 @@ function LocalProject(props) {
       note ? span(S.quiet, note) : null,
       h(ErrorBox, { text: error })) : null,
     next: nextStepKind(p) === 'configured' ? null : h(NextStep, { project: p, pmProfile, channelNames, api, fresh, session }),
-    manage: mode === 'channel' ? null : h('details', { open: manageOpen, onToggle: e => setManageOpen(e.currentTarget.open) },
+    manage: mode === 'channel' ? null : h('details', { style: { borderTop: S.line.borderBottom, paddingTop: '8px' },
+      open: manageOpen, onToggle: e => setManageOpen(e.currentTarget.open) },
       h('summary', { style: { cursor: 'pointer' } }, 'Manage'),
       mode === 'remove' ? h('div', { ref: focus.question, tabIndex: -1 }, actions)
         : dbtn('Remove', () => { setManageOpen(true); setMode('remove') }, working, 'remove')),
@@ -3076,7 +3126,10 @@ function ParkedCard({ card, project, api, drafts, onSend, onSent, onRefused }) {
     if (detail) {
       const node = field.current
       // The detail can come late. The operator can have put the focus on another control meanwhile (contract 12.101).
-      if (node && (mayFocus(node) || node.ownerDocument.activeElement === target.from)) node.focus()
+      if (node && (mayFocus(node) || node.ownerDocument.activeElement === target.from)) {
+        node.focus({ preventScroll: true })
+        node.scrollIntoView({ block: 'nearest' })
+      }
       drafts.aim(null)
     } else if (!asking.current) show()
   }, [target, detail])
@@ -3114,12 +3167,12 @@ function ParkedCard({ card, project, api, drafts, onSend, onSent, onRefused }) {
         'aria-expanded': !!detail, onClick: () => detail ? hide() : show() }, card.title),
       span(S.quiet, card.status + ' · ' + cardAge(card))),
     loading ? span(S.quiet, 'loading') : null,
-    detail ? div({ ...S.panel, gap: '8px', padding: '8px 0' },
+    detail ? div({ ...S.panel, maxWidth: '68ch', gap: '8px', padding: '8px 0' },
       div(S.text, detail.body),
       ...detail.comments.map((comment, i) => h('div', { key: i, style: S.comment },
         span(S.quiet, comment.author), div(S.text, comment.body))),
       h('label', { htmlFor: id }, 'Your answer'),
-      h('textarea', { id, ref: field, style: { ...S.input, minHeight: '72px', minWidth: 0 },
+      h('textarea', { id, ref: field, style: { ...S.input, maxWidth: '68ch', boxSizing: 'border-box', minHeight: '72px', minWidth: 0 },
         value: text, onChange: e => drafts.keep(form, { text: e.target.value }), 'aria-describedby': id + '-count', 'aria-invalid': count > 2000 || undefined }),
       div(S.row, btn('Send answer', answer, invalid || busy),
         h('span', { id: id + '-count', style: count > 2000 ? S.problem : S.quiet }, count + ' / 2000'),
@@ -3127,13 +3180,25 @@ function ParkedCard({ card, project, api, drafts, onSend, onSent, onRefused }) {
     h(ErrorBox, { text: error || refusal }))
 }
 
-function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow, says, next, controls, panels, manage, channelNames, loading }) {
+function ProjectRead({ source, name }) {
+  if (!source.run && !source.error) return null
+  const known = source.at !== null
+  const props = { style: S.row, 'data-ifp-read': name }
+  if (source.run) return h('div', props, span(S.quiet, known ? 'Updating' : 'loading…'))
+  return h('div', props,
+    h('span', { role: 'status', style: S.problem }, known ? 'Offline. Last checked ' + localTime(source.time) + '.' : name + ' unavailable.'),
+    sbtn('Retry', () => readSource(source)),
+    h('details', { style: S.problem }, h('summary', null, 'Reasons'), h('div', null, source.error)))
+}
+
+function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow, says, next, controls, panels, manage, channelNames, loading, navigation }) {
   const remoteRow = useRef(null)
   const row = localRow || remoteRow
   const { slug, owner, state, forge, discordChannel } = project
   const remote = owner && owner !== 'local'
   const machine = remote ? owner : 'this machine'
   const view = moves.viewOf(project)
+  const line = [MOVE_LINE[view.moveState], MOVE_LINE[view.ownerState]].filter(Boolean).join(' ')
   const moving = !!view.report && view.report.kind === 'running'
   const board = useSource(api, boardKey(project), () => askBoard(api, slug, owner))
   const digest = useSource(api, digestKey(project), () => askDigest(api.call, slug))
@@ -3167,16 +3232,18 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
   }
   const report = remote ? board.answer : project.openCards && { cards: project.openCards }
   const parked = report ? report.cards.filter(card => card.parked) : []
+  const work = report ? report.cards.filter(card => !card.parked) : []
+  const questions = parked.filter(card => card.parked === 'WILL' && card.status === 'blocked').length
   const note = digest.answer
 
   const detail = (label, value, title) => value ? div(S.row, span(S.quiet, label),
     h('span', { title, style: { ...S.mono, wordBreak: 'normal' } }, value)) : null
   const channel = !remote && channelNames?.[discordChannel]
-  const metadata = div({ ...S.row, columnGap: '20px' },
+  const metadata = div(S.panel, span(S.title, 'Project details'), div({ ...S.row, columnGap: '20px' },
     detail('Repository', forge?.owner && forge.type + ' ' + forge.owner + '/' + forge.repo),
     detail('Folder', project.path), detail('Board', project.board),
     detail('Discord channel', channel ? '#' + channel : discordChannel, discordChannel || undefined),
-    remote && (board.run || !board.error) ? detail('Read at', report?.fetchedAt) : null)
+    remote && (board.run || !board.error) ? detail('Read at', localTime(report?.fetchedAt)) : null))
   // Keep the forms mounted during a move so that the operator keeps each draft.
   const content = h('div', { key: 'content', style: moving ? { display: 'none' } : { ...S.panel, gap: '8px' } },
       sent ? h('div', { role: 'status' }, 'Answer sent to ' + machine + '.') : null,
@@ -3184,12 +3251,16 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
       ...parked.map(card => h(ParkedCard, { key: placeOf(project) + card.id, card, project, api, drafts, onSend: () => drafts.answered.drop(place), onSent, onRefused: readBoardAgain })),
       ...goneDrafts(drafts, project, report).map(draft =>
         h(GoneCard, { key: 'gone:' + draftKey(draft), draft, owner, close: () => drafts.close(draft) })),
-      ...(report ? report.cards.filter(card => !card.parked) : []).map(card =>
+      work.length ? span(S.title, 'Work in progress') : null,
+      ...work.map(card =>
         h('div', { key: card.id, style: S.line }, span(S.title, card.title), span(S.quiet, card.status + ' · ' + cardAge(card)))),
+      // A new card must not mount the forms again or take the focus from them.
+      h('div', { key: 'settings', style: { ...S.panel, gap: '8px' } },
       next,
       moving ? null : metadata,
       remote ? h('details', { key: 'digest', open: digestOpen, onToggle: e => toggleDigest(e.currentTarget.open) },
         h('summary', { style: { ...S.title, cursor: 'pointer' } }, 'PM digest'),
+        digestOpen ? h(ProjectRead, { source: digest, name: 'PM digest' }) : null,
         digestOpen && note ? div(S.row, span(S.quiet, note.updatedAt), /^https?:\/\//i.test(note.url)
           ? h('a', { href: note.url, target: '_blank', rel: 'noopener noreferrer', style: { color: 'var(--ui-accent)' } }, 'Open issue') : null) : null,
         digestOpen && note ? div(S.text, note.text) : null,
@@ -3198,14 +3269,29 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
       moving ? null : says,
       panels,
       remote && state?.spec ? div(S.row, sbtn('Spec', () => setSpecOpen(true), specOpen)) : null,
-      specOpen ? h(SpecView, { key: 'spec:' + (project.key || ''), project, api, onClose: () => setSpecOpen(false) }) : null)
+      specOpen ? h(SpecView, { key: 'spec:' + (project.key || ''), project, api, onClose: () => setSpecOpen(false) }) : null))
+  const part = 'ifp-row-' + slug + '-'
   return h('div', { ref: row, tabIndex: -1, 'data-ifp-row': slug,
-    style: { ...S.panel, overflowWrap: 'anywhere', minWidth: 0, gap: '8px', padding: '12px 0', borderBottom: S.line.borderBottom } },
-    div(S.row, span(S.title, slug), span(S.chip, 'Runs on ' + machine),
-      remote && !report ? null : h(CardCounts, { cards: remote ? report.counts : project.cards, loading })),
-    h(ProjectBody, { project, api, moves, view, content }),
-    moving ? metadata : manage,
-    moving ? says : null)
+    style: { ...S.panel, overflowWrap: 'anywhere', minWidth: 0, gap: '8px', padding: navigation.current ? '12px 0' : 0, borderBottom: S.line.borderBottom } },
+    navigation.current ? null : h('button', { type: 'button', className: 'ifp-project',
+      style: { ...S.plain, padding: '15px 10px', minHeight: 44, display: 'grid', alignItems: 'center', gap: '4px 12px',
+        textAlign: 'left', overflowWrap: 'anywhere', cursor: 'pointer', border: 0, width: '100%' },
+      'aria-label': slug + ', open project', ref: navigation.returnTo === project ? navigation.row : null,
+      'aria-describedby': [part + 'machine', part + 'counts', questions && part + 'questions', line && part + 'notice'].filter(Boolean).join(' '),
+      onClick: () => navigation.open(project) },
+      span({ ...S.title, textDecoration: 'underline' }, slug),
+      h('span', { id: part + 'machine', style: S.quiet }, 'Runs on ' + machine),
+      h('span', { id: part + 'counts' }, rowCounts(remote ? report?.counts : project.cards, remote ? board : navigation.list)),
+      questions ? h('span', { id: part + 'questions', style: { ...S.title, textAlign: 'right', gridArea: 'questions' } }, questions === 1 ? '1 question' : questions + ' questions') : null,
+      line ? h('strong', { id: part + 'notice', style: { gridColumn: '1 / -1' } }, line) : null),
+    // Keep the forms mounted while the operator visits the list.
+    div(navigation.current ? { ...S.panel, gap: '8px' } : { display: 'none' },
+      div(S.row, span(S.chip, 'Runs on ' + machine),
+        remote && !report ? null : h(CardCounts, { cards: remote ? report.counts : project.cards, loading }),
+        h(ProjectRead, { source: remote ? board : navigation.list, name: 'Board' })),
+      h(ProjectBody, { project, api, moves, view, content }),
+      moving ? metadata : manage,
+      moving ? says : null))
 }
 
 function Project(props) {
@@ -3215,10 +3301,11 @@ function Project(props) {
 }
 
 function ClientProjects({ client, projects, freshSlug, ...props }) {
+  const { current } = props.navigation
   return div({ overflowWrap: 'anywhere' },
-    h('h3', { style: { ...S.title, margin: 0 } }, client + ' (' + projects.length + ')'),
-    ...projects.map(project => h(Project,
-      { ...props, key: project.slug + ':' + (project.owner || 'local'), project, fresh: project.slug === freshSlug })))
+    current ? null : h('h3', { style: { ...S.title, margin: 0 } }, client + ' (' + projects.length + ')'),
+    ...projects.map(project => h('div', { key: project.slug + ':' + (project.owner || 'local'), style: current && current !== project ? { display: 'none' } : null },
+      h(Project, { ...props, project, fresh: project.slug === freshSlug }))))
 }
 
 // ---- clients ---------------------------------------------------------------------------------
@@ -3517,7 +3604,7 @@ function SettingsPage({ api }) {
 
 // The tab and the open idea, for the life of the app page: leaving for a conversation and coming back shows the same view.
 // register() starts them again (a new app page).
-const VIEW = { tab: null, idea: '' }
+const VIEW = { tab: null, idea: '', project: null }
 const TABS = [{ key: 'projects', label: 'Projects' }, { key: 'ideas', label: 'Ideas' }, { key: 'clients', label: 'Clients' }]
 
 const RESTART = 'Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: this page still runs the old version.'
@@ -3578,7 +3665,7 @@ function ProjectSources({ api, list, machines, channels, settings, backendWarnin
     updating ? span(S.quiet, 'Updating') : null,
     failed.length ? h('span', { role: 'status', style: S.problem }, 'No answer: ',
       failed.map(([name]) => name).join(', ') + '.') : null,
-    oldest ? span(S.quiet, 'Last checked ' + oldest.time + '.') : null,
+    oldest ? span(S.quiet, 'Last checked ' + localTime(oldest.time) + '.') : null,
     failed.length ? sbtn('Retry', () => failed.forEach(([, source]) => readSource(source))) : null)
   return div(S.row, line, failed.length ? h('details', { style: S.problem },
     h('summary', null, 'Reasons'),
@@ -3600,16 +3687,21 @@ function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, moves
     }
   }, JSON.stringify([tab, ...remote.map(boardKey)]))
   const questions = [], running = [], waiting = new Set(), failed = new Map(), missing = new Set()
+  let checkingBoards = !!list.run
   function check(machine, source) {
+    if (source.run) checkingBoards = true
     if (source.error.includes(OLD_BACKEND)) return
     if (source.error && !source.run) {
       if (!failed.has(machine)) failed.set(machine, [])
       failed.get(machine).push(source)
     } else if (source.answer === undefined) waiting.add(machine)
   }
+  const summary = { ...S.panel, gap: 6, overflowWrap: 'anywhere' }
+  const entry = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'center', gap: 12 }
   function question(key, title, label, where, onClick) {
-    questions.push(h('div', { key, style: S.row }, span(S.title, label), span(S.quiet, where),
-      onClick ? h('button', { type: 'button', style: S.plain, 'aria-label': 'Answer: ' + title, onClick }, 'Answer')
+    questions.push(h('div', { key, style: onClick ? entry : { ...entry, gridTemplateColumns: 'minmax(0, 1fr)' } },
+      div({ ...S.panel, gap: 2 }, span(S.title, label), span(S.quiet, where)),
+      onClick ? h('button', { type: 'button', style: { ...S.danger, minHeight: 44, cursor: 'pointer' }, 'aria-label': 'Answer: ' + title, onClick }, 'Answer')
         : span(S.quiet, 'A move of this project runs.')))
   }
   if (!oldBackend) check('this machine', list)
@@ -3634,7 +3726,7 @@ function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, moves
       const title = card.title.replace(/^WILL:\s*/, '')
       const key = placeOf(project) + '\n' + card.id
       const moving = moves.viewOf(project).report?.kind === 'running'
-      question(key, title, title, where, moving ? null : () => answerCard(key))
+      question(key, title, title, where, moving ? null : () => answerCard(project, key))
     }
   }
   const notices = []
@@ -3646,19 +3738,21 @@ function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, moves
     if (n > 0) question('idea:' + idea.slug, title, title + ': ' + plural(n, 'question', 'questions'), 'Idea', () => answerIdea(idea.slug))
   }
   const empty = !oldBackend && ideas && !questions.length && !waiting.size && !failed.size && !missing.size && !notices.length && !list.error
-  const needs = h('div', { id: 'ifp-needs', style: S.box },
-    span(S.title, 'Needs you (' + questions.length + ')'), ...questions, ...notices,
-    empty ? span(S.quiet, 'Nothing needs you.') : null,
+  const needs = h('div', { id: 'ifp-needs', style: summary },
+    div(S.row, span(S.title, 'Needs you (' + questions.length + ')'), empty ? span(S.quiet, 'Nothing needs you.') : null),
+    ...questions, ...notices,
     ...[...waiting].map(name => h('span', { key: 'ask:' + name, style: S.quiet }, 'Asking ' + name)),
     ...[...failed].map(([name, sources]) => h('div', { key: 'fail:' + name, style: S.row },
       span(S.problem, name + ' did not answer. A question there can be missing here.'), sbtn('Retry', () => sources.forEach(s => readSource(s))))),
     ...[...missing].map(name => h('span', { key: 'missing:' + name, style: S.problem }, 'This machine cannot read ' + name + '. A question there can be missing here.')))
-  return div(S.panel, needs, h('div', { id: 'ifp-running', style: S.box },
-    span(S.title, 'Running (' + running.length + ')'),
-    !running.length ? span(S.quiet, 'No card runs.') : null,
-    ...running.slice(0, 5).map(({ card, where }) => h('div', { key: where + ':' + card.id, style: S.row },
-      span(S.title, card.title), span(S.quiet, where), span(S.quiet, cardAge(card)))),
-    running.length > 5 ? span(S.quiet, (running.length - 5) + ' more') : null))
+  const boardNotice = oldBackend || failed.size || missing.size ? span(S.problem, 'Some boards are unavailable.')
+    : checkingBoards || waiting.size ? span(S.quiet, 'Checking boards…') : null
+  return div({ ...S.panel, gap: 8 }, needs, h('div', { id: 'ifp-running', style: {
+    ...summary, borderTop: '1px solid var(--ui-stroke-secondary)', paddingTop: 8 } },
+    div(S.row, span(S.title, 'Running (' + running.length + ')'), !running.length && !boardNotice ? span(S.quiet, 'No card runs.') : null),
+    ...running.slice(0, 5).map(({ card, where }) => h('div', { key: where + ':' + card.id, style: entry },
+      div(S.row, span(null, card.title), span(S.quiet, where)), span(S.quiet, cardAge(card)))),
+    running.length > 5 ? span(S.quiet, (running.length - 5) + ' more') : null, boardNotice))
 }
 
 function ProjectsPage({ api }) {
@@ -3669,7 +3763,7 @@ function ProjectsPage({ api }) {
   const setTab = key => { VIEW.tab = key; setTabState(key) }
   const [openMode, setOpenMode] = useState('') // 'remove': the idea view opens with the remove box open (the list row's Remove)
   const openIdea = (slug, mode) => { VIEW.idea = slug; setOpenMode(mode || ''); setOpenSlug(slug) }
-  const [selected, setSelected] = useState('')
+  const [pendingProject, waitForProject] = useState(null)
   const [refreshes, setRefreshes] = useState(0) // counts the clicks on Refresh of the Projects tab
   const list = useSource(api, 'list', kept => askList(call, kept))
   const machines = useSource(api, 'machines', () => askMachines(call))
@@ -3677,6 +3771,58 @@ function ProjectsPage({ api }) {
   const clientList = useSource(api, 'clients', () => askClients(call))
   const settingsSource = useSource(api, 'settings', () => askSettings(call))
   const projects = list.answer === undefined ? null : list.answer
+  const [selection, select] = useState(VIEW.project)
+  const [missingProject, reportMissing] = useState('')
+  const current = selection && projects?.find(p => p.slug === selection.slug && p.key === selection.key)
+  useEffect(() => {
+    if (!selection || !projects || current) return
+    reportMissing(selection.slug)
+    api.focusTab()
+    VIEW.project = null
+    select(null)
+    aim(null)
+    scroller.current.scrollTop = 0
+  }, [selection, projects, current])
+  const heading = useRef(null), row = useRef(null), previous = useRef(null)
+  const scroller = useRef(null)
+  const navigation = { current, row, list, returnTo: previous.current?.project, open(project) {
+    waitForProject(null)
+    VIEW.project = { slug: project.slug, key: project.key, scroll: scroller.current.scrollTop }
+    select(VIEW.project)
+  } }
+  // The write can add a project. Take its key from the new registry, not the old list.
+  function showProject(slug) {
+    setTab('projects')
+    waitForProject({ slug, stamp: list.stamp })
+    load()
+  }
+  useEffect(() => {
+    if (!pendingProject || list.stamp === pendingProject.stamp) return
+    waitForProject(null)
+    const project = projects.find(p => p.slug === pendingProject.slug)
+    if (tab !== 'projects') return
+    if (project) navigation.open(project)
+    else reportMissing(pendingProject.slug)
+  }, [list.stamp, pendingProject])
+  function backToProjects() {
+    aim(null)
+    previous.current = { project: current, scroll: selection.scroll }
+    VIEW.project = null
+    select(null)
+  }
+  useEffect(() => {
+    if (current) {
+      // The answer field can already have focus when the card text is in the draft.
+      if (target) return
+      scroller.current.scrollTop = 0
+      heading.current?.focus({ preventScroll: true })
+    } else if (previous.current) {
+      scroller.current.scrollTop = previous.current.scroll
+      row.current?.focus({ preventScroll: true })
+      row.current?.scrollIntoView({ block: 'nearest' })
+      previous.current = null
+    }
+  }, [current?.slug, current?.key])
   // A late list must not change a tab the operator chose.
   useEffect(() => {
     if (!VIEW.tab && projects) setTab(projects.length ? 'projects' : 'ideas')
@@ -3815,9 +3961,9 @@ function ProjectsPage({ api }) {
   const [target, aim] = useState(null)
   drafts.target = target
   drafts.aim = aim
-  function answerCard(key) {
+  function answerCard(project, key) {
     const from = tablist.current?.ownerDocument?.activeElement // `Answer`, in a browser that gives the focus to a clicked button
-    setSelected('')
+    navigation.open(project)
     setTab('projects')
     aim({ key, from })
   }
@@ -3850,7 +3996,6 @@ function ProjectsPage({ api }) {
   }, [tab, machines.ended, refreshes])
   const groups = new Map() // a client can have the name of a member of every object, for example `constructor`
   ;(projects || []).forEach(p => {
-    if (selected && p.slug !== selected) return
     groups.set(p.client, [...(groups.get(p.client) || []), p])
   })
   const names = [...groups.keys()].sort()
@@ -3887,16 +4032,30 @@ function ProjectsPage({ api }) {
   }
   const panel = (key, ...kids) => h('div', { key, id: 'ifp-panel-' + key, role: 'tabpanel', 'aria-labelledby': 'ifp-tab-' + key, style: tab === key ? S.panel : { ...S.panel, display: 'none' } }, ...kids)
 
-  return div(
-    S.root,
-    h(WorkSummary, { api, list, machines, ideas, ideasError, retryIdeas: () => loadIdeas(true), moves, answerCard, answerIdea, tab, refreshes }),
+  const refreshProjects = sbtn('Refresh', () => {
+    moves.notices.clear()
+    setRefreshes(n => n + 1)
+    loadRest(true)
+  }, loading)
+  return h('div', { style: S.root, ref: scroller, className: 'ifp-page' },
+    h('style', { style: { display: 'none' } }, `
+      .ifp-page button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+      .ifp-project { grid-template: "name machine counts questions" auto / 1fr 1fr 1.5fr 8em; }
+      .ifp-project > :first-child { grid-area: name; }
+      .ifp-project > :nth-child(2) { grid-area: machine; }
+      .ifp-project > :nth-child(3) { grid-area: counts; }
+      @media (max-width: 760px) {
+        .ifp-page button { min-height: 44px; }
+        .ifp-project { grid-template: "name questions" auto "machine machine" auto "counts counts" auto / 1fr auto; }
+      }`),
     h(
       'div',
-      { ref: tablist, role: 'tablist', 'aria-label': 'Projects', style: S.tabs },
+      { ref: tablist, role: 'tablist', 'aria-label': 'Projects', style: current ? { display: 'none' } : S.tabs },
       ...TABS.map(t =>
         h('button', { key: t.key, id: 'ifp-tab-' + t.key, type: 'button', role: 'tab', 'aria-selected': tab === t.key, 'aria-controls': 'ifp-panel-' + t.key, tabIndex: tab === t.key ? 0 : -1, style: tab === t.key ? S.tabOn : S.tab, onClick: () => setTab(t.key), onKeyDown: onTabKey }, t.label)
       )
     ),
+    div(current ? { display: 'none' } : null, h(WorkSummary, { api, list, machines, ideas, ideasError, retryIdeas: () => loadIdeas(true), moves, answerCard, answerIdea, tab, refreshes })),
     // The panels stay mounted (the ones that are not shown are hidden), so a tab change keeps what was typed.
     // The state reads of the ideas run only while the Ideas tab shows (`active`), and the Projects tab reads its old sources again.
     panel(
@@ -3905,7 +4064,7 @@ function ProjectsPage({ api }) {
         ? h(IdeaView, {
             key: openEntry.slug, idea: openEntry, clients: clients || [], api, active: ideasActive, startMode: openMode,
             onBack: () => openIdea(''),
-            onProject: slug => { setSelected(slug); setTab('projects'); load() },
+            onProject: showProject,
             onChanged: () => { const gone = openEntry.slug; openIdea(''); setIdeas(old => (old ? old.filter(i => i.slug !== gone) : old)); loadIdeas() }
           })
         : openSlug && ideasLoading
@@ -3941,21 +4100,25 @@ function ProjectsPage({ api }) {
     ),
     panel(
       'projects',
+      current ? div(S.panel,
+        div({ ...S.row, justifyContent: 'space-between' },
+          h('button', { type: 'button', style: { ...S.plain, minHeight: 44 }, onClick: backToProjects }, 'Back to projects'),
+          refreshProjects),
+        h('h2', { ref: heading, tabIndex: -1, style: { ...S.title, fontSize: '1.4em', margin: 0, overflowWrap: 'anywhere' } }, current.slug)) : null,
       div(
-        S.box,
-        span(S.title, 'Projects'),
-        div(
-          S.row,
-          span(S.quiet, 'Registry, boards and Discord channels of issue-flow. Cards by status come from each board.'),
-          selected ? sbtn('Show all projects', () => setSelected('')) : null,
-          h(ProjectSources, { api, list, machines, channels, settings: settingsSource, backendWarning: moves.oldBackend || saysOldBackend }),
-          sbtn('Refresh', () => { moves.notices.clear(); setRefreshes(n => n + 1); loadRest(true) }, loading),
-          btn(adding ? 'Hide the form' : 'Add project', () => setAdding(!adding))
+        current ? { display: 'none' } : { ...S.panel, gap: 8 },
+        h(ProjectSources, { api, list, machines, channels, settings: settingsSource, backendWarning: moves.oldBackend || saysOldBackend }),
+        div(S.row,
+          refreshProjects,
+          !adding && projects?.length === 0 ? btn('Add project', () => setAdding(true))
+            : sbtn(adding ? 'Hide the form' : 'Add project', () => setAdding(!adding))
         ),
         moves.oldBackend || saysOldBackend ? h(ErrorBox, { text: OLD_BACKEND }) : null
       ),
-      ...noticesOf(version).map(notice => h('div', { key: notice, role: 'status', style: S.box }, notice)),
-      added
+      ...(current ? [] : noticesOf(version)).map(notice => h('div', { key: notice, role: 'status', style: S.box }, notice)),
+      !current && missingProject ? h('div', { role: 'status', style: S.row },
+        `Project ${missingProject} is not in the registry any more.`, sbtn('Close', () => reportMissing(''))) : null,
+      added && (!current || current.slug === added.slug)
         ? div(
             S.box,
             div(S.row, span(S.title, 'Project ' + added.slug + ' was added.'), sbtn('Close', () => setAdded(null))),
@@ -3964,33 +4127,30 @@ function ProjectsPage({ api }) {
           )
         : null,
       adding
-        ? h(AddForm, {
-            key: 'add', // the number of notices above it changes
+        ? h('div', { key: 'add', style: current ? { display: 'none' } : null }, h(AddForm, {
             api, clients: clients || [], settings,
             onAdded: (result, fresh) => {
-              setSelected('')
               setAdding(false)
               const gateway = result && result.gateway && result.gateway.command
               setAdded({ slug: result.project.slug, fresh, gateway: gateway || '', warnings: (result && result.warnings) || [] })
-              load()
+              showProject(result.project.slug)
               api.sources.changed('channels') // the form can make a channel
             },
             onCancel: () => setAdding(false)
-          })
+          }))
         : null,
       projects !== null && !names.length
-        ? span(S.quiet, selected ? (loading ? 'Loading the registry…' : 'Project ' + selected + ' is not in the registry. Select Show all projects.')
-          : 'No project yet. Use Add project: choose a client, name the project, and say where its code comes from.')
+        ? span(S.quiet, 'No project yet. Use Add project: choose a client, name the project, and say where its code comes from.')
         : null,
       // An open form of a project that is not in the registry any more has no row. Another project can have the slug now.
-      ...(projects ? drafts.all().filter(d => canBeGone(d) && !projects.some(p => isOf(d, p))) : []).map(draft =>
+      ...(projects && !current ? drafts.all().filter(d => canBeGone(d) && !projects.some(p => isOf(d, p))) : []).map(draft =>
         h('div', { key: 'gone:' + draftKey(draft), style: S.box }, span(S.quiet, draft.slug),
           h(GoneCard, { draft, another: projects.some(p => p.slug === draft.slug), close: () => drafts.close(draft) }))),
-      ...names.map(client => h(ClientProjects, { key: client, client, projects: groups.get(client), loading: loading && list.at === null, channelNames: channelInfo.names, api, pmProfile,
+      ...names.map(client => h(ClientProjects, { key: client, client, navigation, projects: groups.get(client), loading: loading && list.at === null, channelNames: channelInfo.names, api, pmProfile,
         active: tab === 'projects', stamp: refreshes, moves, drafts, freshSlug: added && added.fresh ? added.slug : '', onChanged: load })),
-      ...moves.answers.filter(r => !r.ok && !r.unasked).map(r => h('div', { key: r.machine, style: S.quiet },
+      ...moves.answers.filter(r => !current && !r.ok && !r.unasked).map(r => h('div', { key: r.machine, style: S.quiet },
         `${r.machine} did not answer, so the page cannot say whether it has the same projects.`)),
-      footOf(version) ? span(S.quiet, footOf(version)) : null
+      !current && footOf(version) ? span(S.quiet, footOf(version)) : null
     ),
     panel(
       'clients',
@@ -4031,6 +4191,7 @@ export default {
   register(ctx) {
     VIEW.tab = null
     VIEW.idea = ''
+    VIEW.project = null
     // Every request goes through here. A throw or a rejection ends as a rejected promise that the
     // page turns into text; nothing leaves the plugin as an exception.
     const viaRest = (method, path, body, timeoutMs) => {
