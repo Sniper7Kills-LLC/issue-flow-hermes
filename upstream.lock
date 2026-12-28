@@ -97,7 +97,7 @@ upstream_path = "issue-flow/references/finding-policy.md"
 path = "references/forge.md"
 mode = "patched"
 upstream_sha256 = "9eb251d90ce79eb5edf9fcb457b264fa9c250a303997def9311129eae9211e7c"
-notes = "A batch member merges only through cards.py merge (contract 12.26). A worker resolves a conflict, not the PM. A run without an operator waits in the same turn (contract 12.28). An open member gets no trigger, and a person merges under propose-only (contract 12.87)."
+notes = "A batch member merges only through cards.py merge (contract 12.26). A worker resolves a conflict, not the PM. A run without an operator waits in the same turn (contract 12.28). An open member gets no trigger, and a person merges under propose-only (contract 12.87). A batch merges with a merge commit, and a merge deletes no branch (contract 12.97)."
 upstream_path = "issue-flow/references/forge.md"
 
 [[file]]
@@ -134,6 +134,34 @@ mode = "verbatim"
 upstream_sha256 = "00b9347c1176636844cfe3eccd1c1348dc1b7cce41d819e51682f7741445dc4a"
 notes = ""
 upstream_path = "issue-flow/scripts/state_cas.py"
+
+[[file]]
+path = "skills/issue-flow-pm/scripts/trusted_text.py"
+mode = "patched"
+upstream_sha256 = "72302bf8c1c0db7036dff6edde860167377aefe801491a4621d454403f77e943"
+notes = "From upstream commit 8da94551918790936e29a15285e2923c335c092d, before a release. The next sync does not show its later changes: compare it by hand from this commit on. The command in the docstring names the skill directory of Hermes, and an error names the kind of the fault and no text of the answer (contract 12.103). A review has its commit and its time, and a failed lookup is kept apart from an answer (contract 12.113)."
+upstream_path = "issue-flow/scripts/trusted_text.py"
+
+[[file]]
+path = "tests/test_trusted_text.py"
+mode = "patched"
+upstream_sha256 = "b719e6cb4cb4bbe6ff10d917b439b09b6a80ba359721201ac3d045fedfeb8ac8"
+notes = "From upstream commit 8da94551918790936e29a15285e2923c335c092d, before a release. Without the class EvalTrackers, with the classes Story and Faults (contract 12.103), Unread and ReviewCommit (contract 12.113)."
+upstream_path = "scripts/test-trusted-text.py"
+
+[[file]]
+path = "hooks/tracker-read-guard.py"
+mode = "patched"
+upstream_sha256 = "312bdee9cbebfa7f60febde77bb767de4212fbc25ca321951f9f9e4787b1f809"
+notes = "From upstream commit 8da94551918790936e29a15285e2923c335c092d, before a release. The next sync does not show its later changes: compare it by hand from this commit on. The input, the answer, the message, the folders and the switch are those of a Hermes hook (contract 12.104)."
+upstream_path = "issue-flow/hooks/guard-tracker-read.py"
+
+[[file]]
+path = "tests/test_tracker_read_guard.py"
+mode = "patched"
+upstream_sha256 = "fe5bb153c7110d2992734d0e510764ff6763ec20066d6b134e86829294061523"
+notes = "From upstream commit 8da94551918790936e29a15285e2923c335c092d, before a release. Without the test of hooks.json, with the classes SkillTexts, Home and Message (contract 12.104)."
+upstream_path = "scripts/test-guard-tracker-read.py"
 
 [[file]]
 path = "skills/issue-flow-pm/scripts/usage.py"
@@ -1012,6 +1040,12 @@ notes = "Port-only file."
 
 [[file]]
 path = "skills/issue-flow-pm/references/operator-answers.md"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "skills/issue-flow-pm/references/operator-machines.md"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."

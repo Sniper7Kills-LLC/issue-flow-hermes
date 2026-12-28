@@ -1370,6 +1370,101 @@ class RemoteBase(OwnerBase):
                      "counts": {}, "cards": [], "digest": None, "digestError": None}, **changes)
 
 
+class LaterMoveOfTheOtherMachine(Base):
+    """Contract 12.109, with two homes. Each one is a machine that calls the other one through the fake `ssh`."""
+
+    def setUp(self):
+        super().setUp()
+        (FIX / "ssh").chmod(0o755)
+        self.ssh_log, path = self.tmp / "ssh.log", self.tmp / "remote-bin"
+        path.mkdir()
+        (path / "python3").symlink_to(sys.executable)
+        (path / "git").symlink_to(shutil.which("git"))
+        self.env.update(ISSUE_FLOW_SSH_BIN=str(FIX / "ssh"), FAKE_SSH_LOG=str(self.ssh_log), FAKE_SSH_PATH=str(path))
+        self.env.pop("FAKE_SSH_MODE", None)
+        self.origin = self.make_bare()
+        for name, other in (("laptop", "thebeast"), ("thebeast", "laptop")):
+            home = self.tmp / name
+            (home / "profiles" / "if-pm").mkdir(parents=True)
+            (home / "issue-flow").mkdir()
+            shutil.copy(SCRIPT, home / "issue-flow" / "projects.py")
+            (home / "gateway-connections.json").write_text(json.dumps({"version": 2, "connections": [
+                {"id": other, "kind": "ssh", "label": other, "host": f"{other}.example",
+                 "remoteHermesPath": str(FIX / "hermes")}]}))
+            self.on(name, "settings", "set", "--key", "dataDir", "--value", str(self.tmp / f"{name}-src"))
+        self.on("laptop", "add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin))
+
+    def run_on(self, name, *args):
+        """Run a command on one of the two machines. Its `ssh` reaches the other one."""
+        other = "thebeast" if name == "laptop" else "laptop"
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "--hermes-home", str(self.tmp / name), *args],
+            capture_output=True, text=True, cwd=str(self.tmp),
+            env=dict(self.env, FAKE_HERMES_STATE=str(self.tmp / f"{name}.json"), FAKE_HERMES_LOG=str(self.tmp / f"{name}.log"),
+                     FAKE_SSH_HOME=str(self.tmp / other), FAKE_SSH_STATE=str(self.tmp / f"{other}.json"),
+                     FAKE_SSH_HERMES_LOG=str(self.tmp / f"{other}.log")))
+
+    def on(self, name, *args):
+        r = self.run_on(name, *args)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        return json.loads(r.stdout)
+
+    def status(self, name):
+        return self.on(name, "transfer-status", "--slug", "widgets")
+
+    def owners(self):
+        """The owner of the project in the registry of each machine."""
+        return [json.loads((self.tmp / name / "issue-flow" / "projects.json").read_text())["projects"][0]["owner"]
+                for name in ("laptop", "thebeast")]
+
+    def photo(self):
+        """The bytes of each file of both machines and of `origin`."""
+        roots = [self.tmp / name for name in ("laptop", "thebeast", "laptop-src", "thebeast-src")] + [self.origin]
+        files = [path for root in roots for path in root.rglob("*") if path.is_file()]
+        files += [self.tmp / "laptop.json", self.tmp / "thebeast.json", self.ssh_log]
+        return {str(path): path.read_bytes() for path in files}
+
+    def fails_in_take(self):
+        """laptop moves the project to thebeast, and the step `take` fails there. Gives the state on laptop."""
+        state = self.tmp / "thebeast.json"
+        before = json.loads(state.read_text()) if state.exists() else {}
+        state.write_text(json.dumps({**before, "fail": ["boards create"]}))
+        r = self.run_on("laptop", "transfer", "--slug", "widgets", "--to", "thebeast")
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        state.write_text(json.dumps({**json.loads(state.read_text()), "fail": []}))
+        stored = self.status("laptop")
+        self.assertEqual((stored["state"], stored["step"], stored["from"], stored["to"]), ("failed", "take", "local", "thebeast"))
+        self.assertEqual(r.stderr, f"projects.py: {stored['message']}\n")
+        return stored
+
+    def test_a_later_move_of_the_other_machine_ends_the_older_failure(self):
+        run = self.fails_in_take()["run"]
+        self.on("thebeast", "transfer", "--slug", "widgets", "--from", "laptop", "--as", "thebeast")
+        self.assertEqual(self.owners(), ["thebeast", "local"])
+        self.assertEqual(self.status("laptop"), {"slug": "widgets", "state": "none"})
+        self.on("thebeast", "transfer", "--slug", "widgets", "--to", "laptop")
+        self.assertEqual(self.owners(), ["local", "laptop"])
+        self.assertEqual(self.status("laptop"), {"slug": "widgets", "state": "none"})
+        # The machine that called both moves keeps the state of the last one.
+        stored = self.status("thebeast")
+        self.assertEqual((stored["state"], stored["from"], stored["to"]), ("done", "local", "laptop"))
+
+        before = self.photo()
+        r = self.run_on("laptop", "transfer", "--slug", "widgets", "--to", "thebeast", "--continue", "--run", run)
+        self.assertEqual((r.returncode, r.stdout, r.stderr),
+                         (1, "", "projects.py: another move of widgets ran in the meantime, so nothing was moved\n"))
+        self.assertEqual(self.photo(), before)
+        self.assertEqual(self.owners(), ["local", "laptop"])
+
+    def test_a_failure_without_a_later_move_keeps_its_state_and_goes_on(self):
+        stored = self.fails_in_take()
+        self.assertEqual(self.status("laptop"), stored)
+        out = self.on("laptop", "transfer", "--slug", "widgets", "--to", "thebeast", "--continue", "--run", stored["run"])
+        self.assertEqual((out["from"], out["to"]), ("local", "thebeast"))
+        self.assertEqual(self.owners(), ["thebeast", "local"])
+        self.assertEqual(self.status("laptop")["state"], "done")
+
+
 class Machines(RemoteBase):
     def test_prints_id_label_and_host_of_each_usable_ssh_entry(self):
         self.machines({"id": "local", "kind": "local", "label": "This device"}, self.BOX,
@@ -1584,6 +1679,54 @@ class RemoteDigest(RemoteBase):
             self.assertEqual((out["ok"], out["digest"], out["digestError"]),
                              (True, None, f"no digest: the forge is {text}"))
             self.assertFalse(self.gh_log.exists())
+
+
+class DigestAlone(RemoteBase):
+    """Contract 12.99: the board without its digest, and the digest without the board."""
+
+    DIGEST = {"text": "new", "url": "https://github.com/acme/widgets/issues/2", "updatedAt": "2026-12-02T00:00:00Z"}
+
+    def setUp(self):
+        super().setUp()
+        self.env["FAKE_GH_ISSUES"] = json.dumps({"acme/widgets": [
+            dict(self.DIGEST, body=f"{BEGIN}\nnew\n{END}"),
+            {"url": "u", "updatedAt": "2026-12-01T00:00:00Z", "body": f"{BEGIN}\nold\n{END}"}]})
+        self.gh_log.unlink(missing_ok=True)
+
+    def test_no_digest_starts_no_gh(self):
+        out = self.ok("remote-status", "--slug", "widgets", "--no-digest")
+        self.assertEqual(out, self.expected(out["fetchedAt"]))
+        self.assertFalse(self.gh_log.exists())
+        self.assertEqual(len(self.ssh_calls()), 1)
+
+    def test_no_digest_starts_no_gh_when_the_machine_does_not_answer(self):
+        self.env.update(FAKE_SSH_MODE="fail", FAKE_SSH_STDERR="Connection refused")
+        out = self.ok("remote-status", "--slug", "widgets", "--no-digest")
+        self.assertEqual(out, self.expected(out["fetchedAt"], ok=False, error="Connection refused", counts=None))
+        self.assertFalse(self.gh_log.exists())
+
+    def test_without_the_option_the_output_is_as_before(self):
+        out = self.status()
+        self.assertEqual(out, self.expected(out["fetchedAt"], digest=self.DIGEST))
+        self.assertEqual(len(self.gh_log.read_text().splitlines()), 1)
+
+    def test_digest_prints_the_same_object_and_opens_no_connection(self):
+        for owner in ("thebeast", "local"):
+            self.set_entry(owner=owner)
+            self.assertEqual(self.ok("digest", "--slug", "widgets"), {"slug": "widgets", "digest": self.DIGEST})
+        self.assertEqual(self.ssh_calls(), [])
+
+    def test_digest_is_null_without_such_an_issue(self):
+        self.env["FAKE_GH_ISSUES"] = json.dumps({"acme/widgets": []})
+        self.assertEqual(self.ok("digest", "--slug", "widgets"), {"slug": "widgets", "digest": None})
+
+    def test_digest_fails_with_the_reason(self):
+        self.env["FAKE_GH_FAIL"] = "1"
+        r = self.cli("digest", "--slug", "widgets")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", "projects.py: no digest: gh failed: gh: boom\n"))
+        self.set_entry(forge={"type": "gitea", "owner": "acme", "repo": "widgets"})
+        r = self.cli("digest", "--slug", "widgets")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", "projects.py: no digest: the forge is gitea\n"))
 
 
 class RemoteFailures(RemoteBase):
@@ -1914,6 +2057,11 @@ class BoardDisplayHere(Base):
         (folder / "board.json").write_text("{}")
         self.module = load_module()
 
+    def test_list_open_reads_the_file_without_a_process(self):
+        project, = self.ok("list", "--cards", "--open")["projects"]
+        self.assertEqual((project["cards"], project["openCards"]), (BOARD_COUNTS, BOARD_SHOWN))
+        self.assertEqual(self.calls(), [])
+
     def test_list_cards_and_show_start_no_hermes_process(self):
         listed = self.ok("list", "--parked")["projects"][0]
         self.assertEqual((listed["cards"], listed["parkedCards"]), (BOARD_COUNTS, [BOARD_SHOWN[2]]))
@@ -1987,6 +2135,18 @@ class OwnedElsewhereCards(RemoteBase):
         self.assertEqual((out["cards"], out["state"]["openCards"]), (None, None))
         self.assertEqual(self.boards_read(), [])
         self.assertEqual(self.ok("show", "--slug", "mine")["project"]["cards"], {"ready": 1})
+        self.assertEqual(self.ssh_calls(), [])
+
+    def test_list_open_adds_only_the_cards_of_this_machine(self):
+        self.fake_state(cards={"if-mine": [card(1, "blocked", 10, "WILL: Choose"), card(2, "running", 20)]})
+        expected = self.ok("list", "--cards")
+        for project in expected["projects"]:
+            self.assertNotIn("openCards", project)
+            project["openCards"] = None if project["slug"] == "widgets" else [
+                shown(2, "running", 20), shown(1, "blocked", 10, "WILL: Choose", "WILL")]
+        self.log.unlink()
+        self.assertEqual(self.ok("list", "--cards", "--open"), expected)
+        self.assertEqual(self.boards_read(), ["if-mine"])
         self.assertEqual(self.ssh_calls(), [])
 
     def test_list_parked_gives_the_parked_cards_of_the_projects_of_this_machine(self):
@@ -5511,19 +5671,66 @@ class FreeListEdit(unittest.TestCase):
                 m.free_ids(bad)
 
 
+# Runs on the code of the installed Hermes (argv[1]). It reads the install record and writes nothing.
+FIND_HERMES_OF_THE_ENVIRONMENT = """
+import sys
+from pathlib import Path
+source = Path(sys.argv[1])
+sys.path.insert(0, str(source))
+from hermes_constants import get_default_hermes_root
+from pm.environments import committed_venv_under, owning_home_root, venv_bin_dir
+venv = committed_venv_under(source, owning_home_root(source) or get_default_hermes_root())
+print(venv_bin_dir(venv) / "hermes" if venv else "")
+"""
+
+
+def hermes_for_a_new_home() -> str:
+    """Return the path of a `hermes` that runs in a new, empty Hermes home (contract 12.108).
+
+    The `hermes` on the PATH is that one when it belongs to a Python environment. A launcher of
+    Hermes is not: it looks for the environment in the home that it gets. The function then asks
+    the launcher for its source folder, and returns the `hermes` of the environment that the
+    install recorded for that folder. It raises AssertionError when it finds none.
+    """
+    found = shutil.which("hermes")
+    if (Path(found).resolve().parents[1] / "pyvenv.cfg").is_file():
+        return found
+    asked = subprocess.run([found, "--print-runtime-command"], capture_output=True, text=True)
+    source = re.search(r"sys\.path\.insert\(0, '([^']+)'\)", asked.stdout)
+    if source is None:
+        raise AssertionError(f"The `hermes` at {found} does not name its source folder. "
+                             "This class needs the launcher of an installed Hermes.")
+    # -B: the run writes no bytecode into the installed Hermes.
+    looked = subprocess.run([sys.executable, "-I", "-B", "-c", FIND_HERMES_OF_THE_ENVIRONMENT, source[1]],
+                            capture_output=True, text=True)
+    hermes = looked.stdout.strip()
+    if looked.returncode != 0 or not hermes:
+        raise AssertionError(f"No Python environment is recorded for the Hermes source {source[1]}. "
+                             "Run `hermes pm repair`.")
+    return hermes
+
+
 @unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
 class RealHermesConfig(unittest.TestCase):
     """The channel prompt written by projects.py, read by the REAL Hermes YAML reader
     (`hermes config get` on a temporary HERMES_HOME). Only `config set` (to build the starting file)
-    and `config get` are run; nothing under the real ~/.hermes is touched."""
+    and `config get` are run; nothing under the real ~/.hermes is touched.
+
+    The class switches off the installs of Hermes (contract 12.108). Without the switch, Hermes
+    installs in the background into a new home, and the home cannot be deleted. With the switch, a
+    launcher of Hermes finds no environment in a new home, so see hermes_for_a_new_home()."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="projects-real-hermes-")).resolve()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.profile = self.tmp          # the home: the default profile owns the shared bot
         self.config = self.profile / "config.yaml"
-        self.hermes = shutil.which("hermes")
-        self.patch = mock.patch.dict(os.environ, {"ISSUE_FLOW_HERMES_BIN": self.hermes})
+        self.hermes = hermes_for_a_new_home()
+        # The installed Hermes reads the switch in pm/install.py, in lazy_installs_allowed().
+        # Python writes no bytecode, so a test run changes no file of the installed environment.
+        self.patch = mock.patch.dict(os.environ, {"ISSUE_FLOW_HERMES_BIN": self.hermes,
+                                                  "HERMES_DISABLE_LAZY_INSTALLS": "1",
+                                                  "PYTHONDONTWRITEBYTECODE": "1"})
         self.patch.start()
         self.addCleanup(self.patch.stop)
         self.m = load_module()
@@ -5541,6 +5748,46 @@ class RealHermesConfig(unittest.TestCase):
              "forge": {"type": "github", "owner": "acme", "repo": "widgets"}}
         e.update(kw)
         return e
+
+    def fake_hermes(self, output):
+        """Put a `hermes` that prints `output` first on the PATH, and return its path."""
+        folder = self.tmp / "fake-bin"
+        folder.mkdir()
+        fake = folder / "hermes"
+        fake.write_text(f"#!/bin/sh\ncat <<'END'\n{output}\nEND\n")
+        fake.chmod(0o755)
+        self.patch_path = mock.patch.dict(os.environ, {"PATH": f"{folder}{os.pathsep}{os.environ['PATH']}"})
+        self.patch_path.start()
+        self.addCleanup(self.patch_path.stop)
+        return str(fake)
+
+    def test_the_hermes_of_the_class_belongs_to_a_python_environment(self):
+        # A launcher finds no environment in a new home.
+        self.assertTrue((Path(self.hermes).resolve().parents[1] / "pyvenv.cfg").is_file(), self.hermes)
+
+    def test_a_hermes_that_names_no_source_folder_fails_the_class(self):
+        fake = self.fake_hermes("no launcher")
+        with self.assertRaises(AssertionError) as raised:
+            hermes_for_a_new_home()
+        self.assertEqual(str(raised.exception), f"The `hermes` at {fake} does not name its source folder. "
+                         "This class needs the launcher of an installed Hermes.")
+
+    def test_a_source_folder_without_an_environment_fails_the_class(self):
+        source = self.tmp / "no-source"
+        self.fake_hermes(json.dumps(["python3", "-c", f"sys.path.insert(0, '{source}')"]))
+        with self.assertRaises(AssertionError) as raised:
+            hermes_for_a_new_home()
+        self.assertEqual(str(raised.exception), f"No Python environment is recorded for the Hermes source {source}. "
+                         "Run `hermes pm repair`.")
+
+    def test_hermes_installs_nothing_in_the_home(self):
+        # First, so that no call of this test starts an install when the switch is gone.
+        self.assertEqual(os.environ.get("HERMES_DISABLE_LAZY_INSTALLS"), "1")
+        self.assertEqual(self.hermes_run("set", "discord.require_mention", "false").returncode, 0)
+        self.assertEqual(self.jget("discord.require_mention"), False)
+        self.assertNotIn("_default_plugins_installed", self.config.read_text())
+        self.assertFalse((self.tmp / "plugins").exists())
+        self.assertEqual(list(self.tmp.glob("cache/default-plugins.*")), [])
 
     def test_the_cli_cannot_store_the_prompt_which_is_why_the_file_is_edited(self):
         text = self.m.prompt_text(self.entry())
@@ -5568,7 +5815,8 @@ class RealHermesConfig(unittest.TestCase):
         self.hermes_run("set", "discord.require_mention", "false")
         self.hermes_run("set", "discord.channel_prompts.222", "second")
         self.hermes_run("set", "discord.channel_prompts.333", "multi\nline text")
-        self.config.write_text("# my notes\n" + self.config.read_text() + "# trailer\n")
+        start = "# my notes\n" + self.config.read_text() + "# trailer\n"
+        self.config.write_text(start)
         before = {k: self.get(k) for k in ("discord.require_mention", "discord.channel_prompts.222",
                                            "discord.channel_prompts.333")}
         self.assertEqual(before["discord.channel_prompts.333"], "multi\nline text")
@@ -5580,9 +5828,8 @@ class RealHermesConfig(unittest.TestCase):
         m.prompt_remove(self.tmp, CHANNEL)
         after = {k: self.get(k) for k in before}
         self.assertEqual(after, before)
-        content = self.config.read_text()
-        self.assertTrue(content.startswith("# my notes\n"))
-        self.assertTrue(content.endswith("# trailer\n"))
+        # The whole text that projects.py had to keep. Hermes can add its own keys after it.
+        self.assertEqual(self.config.read_text()[:len(start)], start)
 
     def test_a_prompt_with_quotes_colons_and_unicode_round_trips(self):
         m = self.m
