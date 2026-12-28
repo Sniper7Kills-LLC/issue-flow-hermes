@@ -5372,6 +5372,17 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       await end(call, LOST); assert.deepEqual([val('ifp-c-name-acme'), buttonDisabled('Save client'), alerts()], ['Acme Inc', false, ['It took too long.']])
       await click('Cancel'); await click('Edit', 0); assert.deepEqual([val('ifp-c-name-acme'), alerts()], ['Acme Corp', []])
     }
+    cases['the form of a new client is hidden while its request runs, and the request fails'] = async () => {
+      const h = await open(); await click('Clients'); await click('Add client'); await type('ifp-nc-slug', 'new'); await click('Save new client'); await click('Hide the form')
+      await end(posts(h, '/clients')[0], LOST); assert.deepEqual(alerts(), [])
+      for (let i = 0; i < 2; i++) {
+        await click('Add client'); assert.deepEqual([val('ifp-nc-slug'), alerts()], ['new', ['It took too long.']])
+        await click('Hide the form')
+      }
+      await click('Add client'); await type('ifp-nc-slug', 'newer'); assert.deepEqual(alerts(), [], 'a changed text takes the error away')
+      await click('Save new client'); await end(posts(h, '/clients')[1], LOST); assert.deepEqual(alerts(), ['It took too long.'])
+      await click('Save new client'); assert.deepEqual(alerts(), [], 'a new request, too')
+    }
     cases['another project gets the slug after the page was closed, between the two requests of a new channel'] = async () => {
       const h = await open(); await openProject('widgets'); await click('Edit channel'); await serve(h)
       await click('Create channel "widgets"'); const [call] = posts(h, NAMES); leave()
@@ -5409,6 +5420,27 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       // The page still knows the `key` of before, so another project does not take the place of this one.
       await click('Refresh'); await serve(h, 2, [], alone([local(1), lab('another', { addedAt: '2026-12-26T00:00:00Z' })]))
       assert.equal(isOpen(), null)
+    }
+    cases['a move out of this machine ends, well or not, and the `key` goes away while the project is open'] = async () => {
+      const MOVE = MOVES[0]
+      for (const works of [true, false]) {
+        const h = await open(); await openProject('widgets'); await click('Move to another machine'); await click('Show what will happen')
+        await end(posts(h, MOVE)[0], { slug: 'widgets', from: 'local', to: 'lab', dryRun: true, pushed: [], warnings: [], left: { dirty: [], detached: [], cards: [] } })
+        await click('Move the project'); await click('Confirm'); await serve(h)
+        const result = { slug: 'widgets', from: 'local', to: 'lab', warnings: [], gateway: { source: true, target: true } }
+        const message = 'projects.py: step take failed on the machine lab: no space'
+        await end(posts(h, MOVE)[1], works ? result : new Error('500: ' + JSON.stringify({ detail: message })))
+        const moved = { ...local(1), key: null, owner: works ? 'lab' : 'local' }
+        const owns = { machine: 'lab', ok: true, projects: [{ slug: 'gadgets', owned: true, key: 'key-gadgets' }, { slug: 'widgets', owned: works, key: 'key-widgets' }], error: null }
+        await serve(h, 1, [], { ...alone([moved, remote]), [OWNS]: owns, [MOVE]: { slug: 'widgets', from: 'local', to: 'lab', state: works ? 'done' : 'failed', step: works ? 'release' : 'take', at: said(), message: works ? null : message, result: works ? result : null } })
+        // The whole text of the report, from its first word to its last one.
+        const REPORT = works ? `widgets runs on lab now. Finished at ${said()}. Restart the gateway of this machine. Restart the gateway of lab. Close`
+          : 'The project still runs on this machine. lab can have a part of it. There is no way back from here. To undo a finished move, move the project again. Continue Close '
+            + 'Check both machines: done Push the branches: done Set up on the new machine: failed Hand over: waiting Message ' + message
+        const texts = findAll('div', n => textOf(n).includes(REPORT.slice(0, 24))).map(n => flat(textOf(n)))
+        assert.equal(isOpen(), 'widgets'); assert.ok(texts.includes(REPORT), JSON.stringify(texts.at(-1)))
+        assert.ok(!pageText().includes('is not in the registry any more'))
+      }
     }
     cases['a text of a project without a `key`, and another project with its slug'] = async () => {
       const h = await open([], alone([local(1), lab(null)]))
@@ -5530,6 +5562,46 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
         await go(other, h, { ...ideas, ...alone([remote]) }); await click('Projects')
         assert.equal(isOpen(), null); assert.ok(notices().includes(GONE_NOTICE('widgets')), 'the project of this host left')
         atom.set(name)
+      }
+    }
+    // What the operator sees: the open project, the selected tab of the tab bar, and the panel. A hidden part is not in it.
+    const sees = () => [isOpen(), ...findAll('button', b => b.props.role === 'tab' && b.props['aria-selected']).map(textOf), ...findAll('div', n => n.props.role === 'tabpanel').map(n => n.props.id)]
+    const PROJECT = ['gadgets', 'ifp-panel-projects'], onTab = name => [null, name, 'ifp-panel-' + name.toLowerCase()]
+    cases['another tab on another host, and then the way back to an open project'] = async () => {
+      const { connectionId } = sdk.host.state
+      for (const tab of ['Clients', 'Ideas']) {
+        const h = await open(), go = async (value, answers) => { connectionId.set(value); render(); await settle(); await serve(h, 1, [], answers) }
+        await openProject('gadgets'); assert.deepEqual(sees(), PROJECT)
+        await go('server'); assert.deepEqual(sees(), onTab('Projects'))
+        await click(tab); await serve(h); assert.deepEqual(sees(), onTab(tab))
+        await go('local'); assert.deepEqual(sees(), PROJECT, tab)
+        leave(); await back(h); assert.deepEqual(sees(), PROJECT, 'closed and opened again')
+        await click('Back to projects'); assert.deepEqual(sees(), onTab('Projects'))
+        // The project leaves the registry of its host meanwhile. The notice stands on `Projects`.
+        await openProject('gadgets'); await go('server'); await click(tab); await serve(h); time += 31000; await go('local', alone([local(1)]))
+        assert.deepEqual(sees(), onTab('Projects')); assert.ok(notices().includes(GONE_NOTICE('gadgets')))
+        connectionId.set('local')
+      }
+    }
+    cases['an add or a move ends after the window shows another host'] = async () => {
+      const { connectionId } = sdk.host.state
+      const go = async (h, value) => { connectionId.set(value); render(); await settle(); await serve(h) }
+      for (const kind of ['add', 'move']) {
+        const h = await open()
+        if (kind === 'add') { await click('Add project'); await type('ifp-client', 'acme'); await type('ifp-slug', 'fresh'); await choose('ifp-source-path'); await type('ifp-folder', '/src/fresh'); await click('Add project') } else {
+          await openProject('gadgets'); await click('Bring to this machine'); await click('Show what will happen')
+          await end(posts(h, MOVES[1])[0], { slug: 'gadgets', from: 'lab', to: 'local', dryRun: true, pushed: [], warnings: [], left: { dirty: [], detached: [], cards: [] } })
+          await click('Move the project'); await click('Confirm')
+        }
+        const call = posts(h, kind === 'add' ? '/projects' : MOVES[1]).at(-1)
+        await go(h, 'server'); await click('Clients')
+        await end(call, kind === 'add' ? { project: w('fresh', 'acme'), warnings: [] } : { slug: 'gadgets', from: 'lab', to: 'local', warnings: [], gateway: {} })
+        await serve(h); assert.deepEqual(sees(), onTab('Clients'), kind)
+        leave(); await back(h); assert.deepEqual(sees(), onTab('Clients'), kind + ' changes no tab of another host')
+        await click('Projects'); await serve(h); await openProject('widgets')
+        await go(h, 'local'); assert.deepEqual(sees(), kind === 'add' ? onTab('Projects') : PROJECT)
+        await go(h, 'server'); assert.deepEqual(sees(), ['widgets', 'ifp-panel-projects'])
+        connectionId.set('local')
       }
     }
     cases['the window shows another host between two requests of one form'] = async () => {

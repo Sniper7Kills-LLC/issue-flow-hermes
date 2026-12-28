@@ -3477,7 +3477,8 @@ function ClientsPanel({ source, settings, categories, api, drafts, onChanged }) 
   const { text: f = EMPTY_CLIENT, sending: busy, error: formError } = draft || {}
   const adding = !!draft && !draft.hidden
   const [tried, setTried] = useState(false)
-  const set = key => value => drafts.keep(NEW_CLIENT_FORM, { text: { ...f, [key]: value } })
+  // The error goes away only with a new request or a changed text, not with `Hide the form`.
+  const set = key => value => drafts.keep(NEW_CLIENT_FORM, { text: { ...f, [key]: value }, error: '' })
   const problem = f.slug || tried ? clientProblem(f) : null
   const problemOf = key => (problem && problem.field === key ? problem.text : '')
   async function add() {
@@ -3496,7 +3497,7 @@ function ClientsPanel({ source, settings, categories, api, drafts, onChanged }) 
   }
   return div(
     S.box,
-    div(S.row, span(S.title, 'Clients'), btn(adding ? 'Hide the form' : 'Add client', () => { drafts.keep(NEW_CLIENT_FORM, { hidden: adding, error: '' }); setTried(false) })),
+    div(S.row, span(S.title, 'Clients'), btn(adding ? 'Hide the form' : 'Add client', () => { drafts.keep(NEW_CLIENT_FORM, { hidden: adding }); setTried(false) })),
     h(SourceState, { source, label: 'Clients' }),
     adding
       ? div(
@@ -3803,10 +3804,21 @@ function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, moves
 function ProjectsPage({ api }) {
   const { call } = api
   const [kept] = useState(() => api.sources.kept())
-  const [tab, setTabState] = useState(VIEW.tab || 'projects')
+  // The tab and the open project change only here, so they never contradict each other (contract 12.116): an open project shows on
+  // the tab `Projects`, and another tab closes it. A request can end after another page took the place of this one. Then it changes
+  // neither of the two.
+  const viewOf = (tab, project) => {
+    VIEW.tab = project ? 'projects' : tab
+    kept.project = project
+    return { tab: VIEW.tab || 'projects', selection: project }
+  }
+  const [{ tab, selection }, setView] = useState(() => viewOf(VIEW.tab, kept.project))
+  const alive = useRef(true)
+  const changeView = (tab, project) => { if (alive.current) setView(viewOf(tab, project)) }
+  const setTab = key => changeView(key, key === 'projects' ? kept.project : null)
+  const choose = project => changeView(project ? 'projects' : VIEW.tab, project)
   const [openSlug, setOpenSlug] = useState(VIEW.idea) // the idea of the idea view; '' is the list
   const [ideasStamp, setIdeasStamp] = useState(0) // the list's Refresh: each row reads its state again
-  const setTab = key => { VIEW.tab = key; setTabState(key) }
   const [openMode, setOpenMode] = useState('') // 'remove': the idea view opens with the remove box open (the list row's Remove)
   const openIdea = (slug, mode) => { VIEW.idea = slug; setOpenMode(mode || ''); setOpenSlug(slug) }
   const [pendingProject, waitForProject] = useState(null)
@@ -3817,11 +3829,8 @@ function ProjectsPage({ api }) {
   const clientList = useSource(api, 'clients', () => askClients(call))
   const settingsSource = useSource(api, 'settings', () => askSettings(call))
   const projects = list.answer === undefined ? null : list.answer
-  const [selection, select] = useState(kept.project)
   const [missingProject, reportMissing] = useState('')
   const current = selection && projects?.find(p => isSameProject(p, selection))
-  // `kept` and not only the state: a request can end after another page took the place of this one.
-  const choose = next => { kept.project = next; select(next) }
   useEffect(() => {
     if (!selection || !projects) return
     if (current) {
@@ -3897,7 +3906,6 @@ function ProjectsPage({ api }) {
   const ideasGeneration = useRef(0)
   const channelInfo = channels.answer || channelInfoOf(null)
   const generation = useRef(0)
-  const alive = useRef(true)
 
   // The ideas of the registry (no room state: each row asks for its own). Reloaded by Refresh, after an add and after a remove.
   // `summary`: `Needs you` reads each idea again. A newer read of the list can take the place of the one that was asked for it, so

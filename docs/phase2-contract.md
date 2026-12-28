@@ -14799,6 +14799,7 @@ The page could scroll past the field when the card text was already there. Do no
 The driver checks that the first and second `Answer` bring the field into view unless the operator moves focus.
 After `Back to projects`, restore the list position first. The driver checks that the row then scrolls only to the nearest edge if necessary.
 Keep the open project by key across visits, for each host and profile. With a null `key` on one side, compare the slug only (12.116).
+An open project always shows on the tab `Projects`, and another tab closes it (12.116).
 Keep drafts, requests and move checks across a return to the list. Keep the drafts and their requests across visits, too (12.116).
 If the project leaves, show the list with `Project <name> is not in the registry any more.` and `Close`.
 The notice goes away when the list has a project with this slug again (12.116).
@@ -15216,7 +15217,7 @@ These forms are drafts, too, and follow the rule of 12.99 for each open form:
 | the comment on the plan of an idea | the idea | `Close` of the plan, the remove of the idea |
 | `Change the spec` of an idea | the idea | the remove of the idea |
 | `Edit` of a client | the client | `Cancel` |
-| `Add client` | the host and profile | nothing. `Hide the form` keeps the text. |
+| `Add client` | the host and profile | nothing. `Hide the form` keeps the text and the error. The error goes away with a new request or a changed text. |
 
 - An idea is its slug and its `createdAt`. A new idea that gets the slug of a removed one starts with empty forms.
 - A request can end after its form, its view or the page was closed. The end goes into the store. The form that opens again shows `Sending…` while the
@@ -15249,6 +15250,13 @@ The slug is always equal, too. A draft that is not of this project stands outsid
 
 **Another host or profile.** It has its own open project. Without one, the page shows the list and no notice. On the way back the project is open again.
 When it left the registry of its own host meanwhile, the notice says so.
+
+**The tab and the open project.** All hosts and profiles share one tab. A tab of one host could hide the open project of another one, and the tab bar was
+hidden, too. So the page was empty. Now one function changes both, and they never contradict each other:
+
+- An open project always shows on the tab `Projects`. A page that has an open project selects this tab when it opens, also after a visit elsewhere.
+- When another tab is selected, no project is open.
+- An add or a move can end when another host, another profile or another page of the app shows. Then it changes neither the tab nor the open project.
 
 **An add that ends.** The new project opens only when no other project is open. Else the list has its row and the notice
 `Project <slug> was added.`, and the project, its texts and the focus stay.
@@ -15284,9 +15292,11 @@ cases. `check_page_state` compares their names with this table.
 | `` each typed text after the page was closed and opened again `` | 2 |
 | `` an answer that is on its way when the page is closed `` | 2 |
 | `` a client that is on its way when the page is closed `` | 2 |
+| `` the form of a new client is hidden while its request runs, and the request fails `` | 2 |
 | `` another project gets the slug after the page was closed, between the two requests of a new channel `` | 2 |
 | `` a move makes the clone, so the `key` comes while the project is open `` | 3 |
 | `` the clone goes away and comes back, so the `key` does, too `` | 3 |
+| `` a move out of this machine ends, well or not, and the `key` goes away while the project is open `` | 3 |
 | `` a text of a project without a `key`, and another project with its slug `` | 3 |
 | `` the notice on a project that left goes away when its slug is back `` | 4 |
 | `` an idea of another window after a write on a project `` | 5 |
@@ -15297,6 +15307,8 @@ cases. `check_page_state` compares their names with this table.
 | `` an idea is removed after its view was closed `` | 6 |
 | `` a board that gives the error of an older backend, on each tab `` | 7 |
 | `` another host or profile has its own open project and its own texts `` | 8 |
+| `` another tab on another host, and then the way back to an open project `` | 8 |
+| `` an add or a move ends after the window shows another host `` | 8, 9 |
 | `` the window shows another host between two requests of one form `` | 8 |
 | `` a project is added while another one is open, or none `` | 9 |
 
