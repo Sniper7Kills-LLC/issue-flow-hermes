@@ -16632,7 +16632,7 @@ customer, a channel or a project of the owner. The new text has none of them.
 - **#291:** the limit on the merges of an unattended run, its guard and the block `unattended` of `.issue-flow.json`.
 - **#292:** the separate yes for `autonomous` on a public repository.
 
-No text of the port on an unattended run, on `prAuthority` or on `autonomous` changes.
+No text of the port on the merges of an unattended run, on `prAuthority` or on `autonomous` changes.
 
 #### 1. Weakened tests
 
