@@ -15750,3 +15750,7 @@ for a card with the line `repairRound: `. A command runs again only for a card t
 
 `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: an `escalate` or a `step-up` beside a
 card of a session, on a real board.
+
+### 12.121 Each command that queues a worker card looks for another open one
+
+Reserved for issue #274. Not built yet.
