@@ -528,9 +528,30 @@ Then switch the page on:
 
 After an update of the plugin, press **Rescan** again and restart the gateway.
 
-![The Projects page in the Hermes Webapp, with its sidebar entry](docs/images/projects-in-app.png)
+![The Projects page: what needs you, what runs, and one row for each project](docs/images/projects-in-app.png)
+
+#### Find a question or a running card
+
+In the desktop app and the Webapp, the tabs come first. **Needs you** and **Running** follow them.
+Choose **Answer** to open an idea or the answer field on a project's page. A blocked card with `WILL:` needs you.
+Cards with `OPS:` or `AIBOX:` stay in their project. If a read fails, a question can be missing. Choose **Retry**.
+**Running** shows the first five cards and their ages. Open the project to see the rest.
+While boards load or some are unavailable, the list shows the cards it knows about and a notice.
+
+The tabs are **Projects**, **Ideas** and **Clients**. The page opens on **Projects** unless you have no projects.
+Then it opens on **Ideas**. Each client has a short list of projects. Each row shows the machine and card counts.
+It also shows how many questions wait for you and any notice about a move or an owner.
+
+Choose the row to open that project. When you add a project, its page opens automatically.
+Choose **Refresh** on either page to read the sources again. If the board or PM digest fails, open **Reasons** for the error.
+Choose **Retry** beside the error to read only that source again.
+Check the move, the cards and the next step before the project details and controls.
+Choose **Back to projects** to return to the same row. The page keeps your drafts and checks any move that still runs.
+To remove a project, open **Manage**, choose **Remove** and check the question.
 
 #### Add a project
+
+Choose **Add project** beside **Refresh** on the **Projects** tab.
 
 ![The add-project form](docs/images/projects-add-form.png)
 
@@ -546,6 +567,25 @@ After an update of the plugin, press **Rescan** again and restart the gateway.
 
 Adding a project never creates labels and never starts a PM. Removing one removes only its
 entry and its Discord binding: the repository, the clone and the Discord channel stay.
+
+#### What the page shows while it reads
+
+The page keeps the last answer of each read and shows it at once. It never empties a row to read it again:
+
+- **Updating** means that the answer on the page is the last one, and a new read runs.
+- **No answer:** names the sources that failed, including settings. Open **Reasons** to see why each one failed.
+  If the page kept an answer, **Last checked** gives the oldest time of those answers.
+  **Last checked** and **Read at** show your local time. They include the date for any other day.
+  Its **Retry** reads only those sources again.
+- **Refresh** reads everything. A return to the tab reads only what is 30 seconds old or older.
+- **PM digest** on a project of another machine is closed. The page reads it from GitHub when you open it.
+
+An answer that you type to a parked card stays during a refresh. When somebody else closed the card, the page says
+`This card is not open any more.` and keeps your text until you choose **Close**. When a project moves to another machine while
+its channel form, its question on a remove or a spec comment is open, the page says which machine runs it now. It keeps your
+text until **Close** and sends nothing. While an answer, a channel or a comment is on its way, the form says so, and you can type
+the next text: it stays when the first one was sent. The page does not keep the answers on
+a disk: after a reload, or on another host or profile, it starts with none.
 
 #### Discord channels
 
@@ -610,7 +650,7 @@ stays. Run `describe --all` as above after each change of a Discord setting, too
 
 #### What to do after a project is added
 
-![A project row with its next step](docs/images/projects-next-step.png)
+![The next step for a project](docs/images/projects-next-step.png)
 
 Planning happens in a chat with the PM, not in the page. The page shows the next step and
 the text to give the PM, in the project's Discord channel or in a PM session
@@ -630,7 +670,7 @@ the text to give the PM, in the project's Discord channel or in a PM session
 
 The planning skills end with your review of the specification they wrote under
 `docs/specs/`. When you plan through Discord you cannot open those files, so a project
-that has a specification gets a **Spec** control on its row.
+that has a specification gets a **Spec** control on its project page.
 
 - The view shows the rendered specification, read-only: the index, each feature, extra
   pages and mockups. Links between the pages work inside the view.
@@ -742,7 +782,8 @@ After setup (below), use the page on the machine with the saved SSH connection. 
 - **Move:** Choose **Move to another machine** and select the destination. For the return trip, choose
   **Bring to this machine**. Select **Show what will happen**. Check the branches and the files, commits
   and cards that stay behind. The new machine gets a new board. Copy files such as `.env` separately.
-  Choose **Move the project**, then **Confirm**.
+  Choose **Move the project**. Read the question and its effects. Open **What will happen** to check the preview again.
+  Choose **Confirm** to move the project. After a failure, open **Message** for the full reason.
 - **Check the result:** You can close the page during the move. Open it again to see the current step.
   If the move ended while the page was closed, the page shows the result, its time, the warnings and the
   gateways to restart. They stay there until you choose **Close**.
