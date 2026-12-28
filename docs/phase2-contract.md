@@ -13666,3 +13666,7 @@ No test opens a connection.
   `Close` and `Show it`.
 
 The version of `issue-flow-projects` does not change here.
+
+### 12.112 The Projects page is a short list, and each project has a page of its own
+
+Reserved for issue #247. Not built yet.
