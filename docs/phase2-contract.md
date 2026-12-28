@@ -16990,3 +16990,7 @@ The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json`.
 ### 12.131 Reverted work is not lost at the next promotion
 
 Reserved for issue #301. Not built yet.
+
+### 12.132 The result of an add belongs to its project and not to a slug
+
+Reserved for issue #302. Not built yet.
