@@ -15873,12 +15873,20 @@ When the second request is refused because of the host or profile, the form says
 | `Add project` with `New client…` | `POST /clients` | `The window is connected to another host or profile now. The client <slug> was created, and the project was not.` |
 | `Create channel "<slug>"` | `POST /discord/channels` | `The window is connected to another host or profile now. The channel <name> was created, and it is not linked yet.` |
 
+`POST /discord/channels` can find a channel with this name in the category of the client. It then gives back that channel with
+`created.channel: false`, and the sentence is:
+
+`The window is connected to another host or profile now. The channel <name> was there already, and it is not linked yet.`
+
+An answer without `created.channel` counts as a new channel. `POST /clients` never gives back an older client: it fails with
+`client '<slug>' already exists`.
+
 `<name>` is the name in the answer to the first request. `Save client` keeps the sentence of 12.119, because its first request only reads.
 
 The next click does not send the first write again, whatever refused or failed the second request:
 
-- As soon as the first request ended well, the form takes the new client or the new channel as its choice. This comes before the check of the second
-  request. The choice replaces what the operator chose during the first request.
+- As soon as the first request ended well, the form takes the new client or the channel of the answer as its choice. This comes before the check
+  of the second request. The choice replaces what the operator chose during the first request.
 - `Add project` then has the new client in the list `Client`, and the fields for a new client are gone. The page reads the clients again after
   the failure.
 - The channel form has the new channel in its list. `Use this channel` and `Create channel "<slug>"` both send only the `PATCH`. `Cancel` forgets
@@ -15894,6 +15902,7 @@ channel.
 The kept sentence is the one of 12.119 or the one above. The page keeps with it the last move that the row knew at the click. The sentence goes away as
 soon as the page knows another state of the last move: a move that runs, or another end. It does not matter which of the two came first.
 
+- It goes away for good: the page drops it from the store of 12.116. A later page that cannot read the last move does not show it again.
 - An end that the row knew at the click stands beside the sentence, for example the failure of a `Continue`.
 - When the row knew no state at the click, the page compares with the first state that it reads after it.
 - A move that this window sends takes the sentence away, too. So a read of an older page that ends later says nothing beside the move.
@@ -15919,7 +15928,9 @@ the whole sentence.
 | `` the read of a closed page ends after the next page sent the move `` | 1, 3 |
 | `` a second click on `Add project` after the client was created `` | 2 |
 | `` a second click in the form of a channel after the channel was created `` | 2 |
+| `` a second click in the form of a channel after the server found an older channel `` | 2 |
 | `` a newer report of a move takes the kept sentence away `` | 3 |
+| `` the kept sentence does not come back when a later page cannot read the last move `` | 3 |
 
 **Changed cases.**
 

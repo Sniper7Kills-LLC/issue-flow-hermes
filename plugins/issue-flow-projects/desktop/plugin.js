@@ -1860,10 +1860,11 @@ function ChannelEditor({ project, api, draft, onKeep, onSend, refusal, onCancel,
   function createNew() {
     onSend(async take => {
       if (made) return bind(made.id) // a second request could make a second channel
-      const { channel } = await call('POST', '/discord/channels', { name: project.slug, client: project.client }, LOOKUP_MS)
+      const { channel, created } = await call('POST', '/discord/channels', { name: project.slug, client: project.client }, LOOKUP_MS)
       take(channel.id, { made: channel })
       const why = refusal() // the slug can go to another project during the first request, or the window to another host
-      if (why) throw partDone(why, `The channel ${channel.name} was created, and it is not linked yet.`)
+      // The server gives back a channel of this name that it finds, and then it makes none.
+      if (why) throw partDone(why, `The channel ${channel.name} was ${created?.channel === false ? 'there already' : 'created'}, and it is not linked yet.`)
       return bind(channel.id)
     }).then(names) // also after a failure: the channel can be there already
   }
@@ -2595,6 +2596,9 @@ function useMoves(api, load, alive, registry, machines, kept) {
     const known = states.get(slug)?.key
     return seen !== undefined && known !== undefined && known !== seen
   }
+  // A later page can fail to read the last move, and then it cannot compare. So the sentence leaves the store here. This is an
+  // effect, because the click of an older page can store its sentence after this page has read the newer state.
+  useEffect(() => { for (const later of unsent.all()) if (hasNewer(later)) unsent.drop(later.slug) })
   const clearNotices = () => { notices.clear(); unsent.clear() }
 
   const stamp = slug => { newest.current.set(slug, ++clock.current) }
