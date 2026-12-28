@@ -185,7 +185,7 @@ missing steps. On failure the stderr line names the step that failed.
 | `check --issue N --head-sha SHA --brief-file F [--tier standard\|strong \| --model M]` | 1. Refuse a brief over 8192 characters and refuse tier `light`; refuse an empty or unfilled brief, a brief without the head SHA or numbered criteria, and a tier without a model (12.27). Then refuse a card of this commit that has another brief (12.41). 2. When `.worktrees/check_<N>` exists, remove it with `git worktree remove -f -f`. 3. `worktree.py create --task check_<N> --detach SHA`. 4. Create the card: assignee `if-checker`, `--workspace dir:<path>`, `--skill issue-flow-checker`, `--idempotency-key if-check:<N>:<SHA>`, title `check #<N> @<first 7 of SHA>`. No forge write. | `{"card", "issue", "worktree", "headSha", "model"}`, and `warnings` when there is one (12.27) |
 | `check-verdict --issue N --card ID` | 1. `show --json`. Status not `done`: exit 2, no change. 2. Take `metadata` of the last run. 3. Remove `.worktrees/check_<N>` with `git worktree remove -f -f` when it exists. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "verdict": <metadata>, "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) or the `summary` is not the neutral one (12.53) |
 | `rework --issue N --card ID --findings-file F [--conflict] [--remote origin]` | The next repair round of the issue, or with `--conflict` a return that is no round. Card status must be `review` or `blocked`, else exit 2. Another open worker card of the issue: exit 2, no change (12.118). Refuse findings over 2048 characters. Section 12.110 has the steps, the models and the count. No label change, except when round 3 runs again for its missing comment (12.114). | `{"card", "issue", "requeued": true}`, and for a round the further keys of 12.110 |
-| `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. 2. `k` = 1 + the number of issue comments that start with `checkpoint `. 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"` (12.27). No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
+| `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. Another open worker card of the issue: exit 2, no change (12.121). 2. `k` = 1 + the number of issue comments that start with `checkpoint `. 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"` (12.27). No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
 | `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M]` | It counts as one repair round, after the last round it exits 3, and it refuses a card on another provider (12.110). 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: exactly one such comment, which names this card, and the card did not run since then (12.110), or a comment of an older version whose step did not reach the card (12.118); then continue. 2. Card status must be `review` or `blocked`, else exit 2. Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. Another open worker card of the issue: exit 2, no change (12.120). 4. Issue comment `escalated: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
 | `wait --card ID [--card ID ...] [--timeout S] [--interval S] [--seen TEXT]` | Read only. See 12.25 and 12.41. | `{"reason", "cards", "parked", "seen", "waited"}` |
 | `requeue --card ID` | Free a `ready` card that the guard `active_pr` holds. Status not `ready`: exit 2. See 12.41. | `{"card", "requeued": true}` |
@@ -238,7 +238,7 @@ Facts verified against the real CLI on 2026-12-01 (Hermes v0.23.5):
 | Command | Steps, in order | stdout JSON |
 |---|---|---|
 | `step-up --issue N --card ID --reason TEXT [--findings-file F]` | For a `light` worker that is `blocked` for a technical reason. It counts as one repair round, and after the last round it exits 3 (12.110). 1. `modelLight` and `modelStandard` must be set, else exit 1. 2. Card status must be `review` or `blocked`, else exit 2. Refuse a `blocked` card that nothing can be assigned to (12.27). 3. The card's `model_override` must equal `modelLight`, else exit 2. In a rerun after a failure part-way (12.110), it can be `modelStandard`. Another open worker card of the issue: exit 2, no change (12.120). 4. Issue comment `worker moved to the standard tier: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <modelStandard>`. 6. Card comment `tier step: <TEXT>` and the findings when given (2048 limit; the message names the room for the file, 12.27). 7. `reopen-review` or `unblock` (with a PR URL in a comment, `assign` first, 12.27), reason `tier step`. No label change. This is not the escalation and writes no `escalated: ` comment. | `{"card", "issue", "model", "requeued": true}` |
-| `answer --issue N --card ID --text-file F [--status status:in-progress\|status:in-review]` | For a card the worker blocked with `needs-feedback` or `blocked`. 1. Refuse a text with a full PR URL (12.27). 2. Card status must be `blocked`, else exit 2. Refuse a card that nothing can be assigned to (12.27). 3. Refuse text over 2048 characters. 4. Card comment: the text. 5. `unblock ID --reason answered`; with a PR URL in a comment, `assign` first (12.27). 6. With `--status`: `status-set N <status>`. | `{"card", "issue", "requeued": true, "status"}` |
+| `answer --issue N --card ID --text-file F [--status status:in-progress\|status:in-review]` | For a card the worker blocked with `needs-feedback` or `blocked`. 1. Refuse a text with a full PR URL (12.27). 2. Card status must be `blocked`, else exit 2. Refuse a card that nothing can be assigned to (12.27). 3. Refuse text over 2048 characters. Another open worker card of the issue: exit 2, no change (12.121). 4. Card comment: the text. 5. `unblock ID --reason answered`; with a PR URL in a comment, `assign` first (12.27). 6. With `--status`: `status-set N <status>`. | `{"card", "issue", "requeued": true, "status"}` |
 | `block-reason --card ID` | Read only. Card status must be `blocked`, else exit 2. Prints the block reason; when it parses as a JSON object, also as `verdict`. | `{"card", "reason", "verdict": <object or null>}` |
 | `launch ... --fix` | A fix worker on the integration branch (PM skill Stage C2 step 3). Same as `launch`, with: `--issue` is the tracking issue; an open card counts only on the same branch or in the same worktree (12.113); branch `fix/<N>-<S>`; worktree task `fix_<N>_<S>`; idempotency key `if-fix:<N>:<S>`; title default `fix #<N> <S>`; no `status-set`; issue comment `fix worker launched: <card id>`, once. | as `launch` |
 | `verify --issue T --sha SHA --url URL --brief-file F [--tier standard\|strong \| --model M]` | The deploy verifier card. 1. Refuse a brief over 8192 characters, an empty or unfilled one (12.27) and tier `light`. 2. Create the card: assignee `if-verifier`, no `--workspace` flag (Hermes gives it a scratch directory), `--skill issue-flow-verifier`, `--idempotency-key if-verify:<T>:<SHA>`, title `verify #<T> @<first 7 of SHA>`. The URL is passed only inside the brief; the script checks that the brief contains it. No forge write. | `{"card", "issue", "sha", "url", "model"}` |
@@ -5371,8 +5371,8 @@ before its first write, with exit code 4.
 
 - `concurrency` comes from `.issue-flow.local.json` when that file has the key, else from
   `.issue-flow.json`. Both files are in the `--project` directory. Without the key there is no
-  limit, and the command does not list the board for it. `launch` (12.113), `rework` (12.118), `escalate` and `step-up` (12.120)
-  always list it.
+  limit, and the command does not list the board for it. `launch` (12.113), `rework` (12.118), `escalate` and `step-up` (12.120),
+  and `answer` and `checkpoint` (12.121) always list it. An `answer` that only sets the label does not.
 - A command that would not queue a card is not refused. This is a `launch` that failed part-way
   and runs again: its card is on the board already, and the command does not call `create` (12.114). Each other `launch` beside an open card gets
   the message of 12.113, before the limit. A `launch` of a `done` card gives its own message, too.
@@ -15505,7 +15505,8 @@ cards.py: rework: issue #<n> has the open card <id> in <status>; write its missi
 ```
 
 - A card is open in each status except `done` and `archived`. `launch` and `rework` use the same function for this.
-- Since 12.120, `escalate` and `step-up` look for another open worker card, too, with the same rules and the same message.
+- Since 12.120, `escalate` and `step-up` look for another open worker card, too, with the same rules and the same message. Since
+  12.121, `answer` and `checkpoint` do it, too.
 - A card counts when one of these holds: its branch starts with `issue/<n>-`, it works in the worktree of the old card, or its
   body has the line `previousCard: <id of the old card>`.
 - For a fix worker, only the same branch, the same worktree or that line counts. So a fix worker of another branch does not
@@ -15533,7 +15534,8 @@ new card, whatever the reason of the run is.
 - It takes the first such line. It stops at a line that starts with `findings:` or `escalation:`, because the findings can
   quote a line of another brief.
 - `launch`, `rework`, `escalate` and `step-up` use it: for the count, for the line `branch: ` of the comment of a round, for the
-  look at the open cards and for round 3. The new card of round 3 has a branch of its own.
+  look at the open cards and for round 3. Since 12.121, `answer` and `checkpoint` use it for that look, too. The new card of
+  round 3 has a branch of its own.
 - `merge` and `finish` do not use it. For such a card, the steps of `headless-card.md` stay (12.89).
 
 **4. A step of the old version that stopped half-way.** The same `escalate` or `step-up` goes on and posts no second comment
@@ -15561,7 +15563,8 @@ change.
 **Limits.**
 
 - A card that a session made before this change has no line `previousCard: `. The old card in `review` or `blocked` then stops
-  `rework`, and since 12.120 `escalate` and `step-up`, for the newer card. Archive the old card, and run the command again.
+  `rework`, since 12.120 `escalate` and `step-up`, and since 12.121 `answer` and `checkpoint`, for the newer card. Archive the
+  old card, and run the command again.
 - The look is a look and not a lock, as in 12.113.
 - A step of the old version that stopped after it changed the model looks like a finished one, and is refused.
 - The comment of the old version names no card. A step of an older card with the same reason looks like the one of the present
@@ -15737,6 +15740,8 @@ for a card with the line `repairRound: `. A command runs again only for a card t
 
 **Limit.** The look is a look and not a lock, as in 12.113.
 
+Since 12.121, `answer` and `checkpoint` have the same look, too.
+
 **Tests.**
 
 - `tests/test_cards.py` `SessionCardTest`, each for both commands:
@@ -15753,4 +15758,58 @@ card of a session, on a real board.
 
 ### 12.121 Each command that queues a worker card looks for another open one
 
-Reserved for issue #274. Not built yet.
+Issue #274. This section extends 5, 8.1, 12.49, 12.118 and 12.120. It changes `cards.py`. No skill text and no plugin changes, and
+the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
+the owner. The new text has none of them.
+
+**Cause.** Both checks of #272 named it. A session of a card makes a new card for a checkpoint and for an answer, too. It can
+stop before `worker launched: <card id>`. A later `cards.py checkpoint` or `cards.py answer` with the old card then queued that
+card beside the new one. Two workers were then in one worktree. `rework` (12.118), `escalate` and `step-up` (12.120) had the
+look already. These two did not.
+
+**Behaviour.** Each command that queues a worker card again looks for another open worker card first. The commands are
+`rework`, `escalate`, `step-up`, `answer` and `checkpoint`. The look stands in one function, `refuse_open_card`, and each of
+the five calls it before its first write. The rules of 12.118, point 1, say which card counts. When there is one, the command
+exits 2 and writes nothing. `<command>` is the name of the command:
+
+```
+cards.py: <command>: issue #<n> has the open card <id> in <status>; write its missing comment first, as SKILL.md Phase 0 step 12 says
+```
+
+The exceptions of 12.118 hold for each of the five:
+
+- A card in `review` or `blocked` that the given card replaced does not stop the command.
+- A round 3 that `cards.py rework` made and that stopped half-way does not stop its own end. The same `rework` finishes it. The
+  other four commands take the new card of that round. They refuse the old card because of its status, as before: round 3
+  archives it before it makes the new one.
+
+**Which message wins.** For `answer` and `checkpoint`, the look comes after the checks of the text, the status and the assignee.
+It comes before the worker limit (12.49) and before the count of the checkpoints. The order of `rework` (12.118) and the one of
+`escalate` and `step-up` (12.120) stay.
+
+**What does not look:**
+
+- An `answer` that only sets the label. The card has the answer and is `ready` or `running` already, so the command queues
+  nothing. The worker limit has the same exception (12.49).
+- `requeue`. It is no such command: it changes no work and frees a card that Hermes holds back (12.41).
+- `launch`. It makes a first card, and it has a look and a message of its own (12.113).
+
+**Limit.** The look is a look and not a lock, as in 12.113.
+
+**Tests.** `tests/test_cards.py` `SessionCardTest`:
+
+- For `answer` and `checkpoint`:
+  - An open new card of a session in `ready`, `running`, `review` and `blocked`, with and without the comment of the checkpoint.
+    The whole message, exit 2, and no change of the board and the issue.
+  - Without such a card, and with one in `done` or `archived`: the whole output, each write on the board, the comments and the
+    label, as before.
+  - The newer card starts beside the card that it replaced. The new card of a round 3 that stopped half-way starts, too.
+  - The message of the open card wins over the worker limit. An `answer` that only sets the label is not refused.
+- One test goes through the subcommands in the parser of `cards.py`. A short list names the ones that queue no worker card
+  again. Each other one must give the whole message and write nothing. So a new subcommand fails the test until it has the look
+  or stands in the list. A second test adds such a subcommand to a copy of the script, and the same search finds it.
+
+`python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: an `answer` or a `checkpoint` beside a
+card of a session, on a real board.

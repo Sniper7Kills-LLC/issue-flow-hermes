@@ -4877,6 +4877,154 @@ class SessionCardTest(RoundCase):
                 self.session_card(status="running")
                 self.assert_open(argv, "t_new", "running")
 
+    def returns(self):
+        """Yield (argv, the status that the command takes, its output, its writes) (12.121)."""
+        findings = self.findings.read_text().strip()
+        for argv, status, out, writes in (
+                (["answer", "--text-file", str(self.findings), "--status", "status:in-progress"],
+                 "blocked", {"requeued": True, "status": "status:in-progress"},
+                 [["comment", findings], ["unblock", "--reason", "answered"]]),
+                (["checkpoint", "--remaining", "the tests"], "review", {"k": 1},
+                 [["comment", "checkpoint 1: continue from the pushed branch. Remaining: the tests"],
+                  ["reopen-review", "--reason", "checkpoint 1"]])):
+            self.set_hermes(cards={}, keys={})
+            self.comments(labels=["status:in-review"])
+            self.hermes_log.unlink(missing_ok=True)
+            yield argv, status, out, writes
+
+    def assert_returned(self, argv, card, out, writes):
+        """The command queues the card, with its whole output and each write on the board."""
+        self.assertEqual(self.ok(*argv, "--issue", "19", "--card", card),
+                         {"card": card, "issue": 19, **out})
+        self.assertEqual(self.hermes_writes(), [[w[0], card, *w[1:]] for w in writes])
+        self.assertEqual(self.task(card)["status"], "ready")
+        checkpoint = argv[0] == "checkpoint"
+        self.assertEqual(self.traces(), ["checkpoint 1: the tests, replacement spawned"]
+                         if checkpoint else [])
+        self.assertEqual(self.gh()["labels"],
+                         ["status:in-review" if checkpoint else "status:in-progress"])
+
+    def test_answer_and_checkpoint_start_no_second_worker_beside_the_card_of_a_session(self):
+        for argv, old, _, _ in self.returns():
+            for status in self.STATUSES:
+                for bodies in ([], ["checkpoint 1: the tests, replacement spawned"]):
+                    with self.subTest(command=argv[0], status=status, bodies=bodies):
+                        self.comments(*bodies)
+                        card = self.card(status=old)
+                        # A card for an answer or a checkpoint is no round.
+                        self.session_card(status=status, body=(
+                            f"{self.BODY}branch: {BRANCH}\npreviousCard: {card}\n"))
+                        self.assert_open([*argv, "--issue", "19", "--card", card], "t_new", status)
+
+    def test_answer_and_checkpoint_work_without_an_open_card_of_a_session(self):
+        for other in (None, "done", "archived"):
+            for argv, old, out, writes in self.returns():
+                with self.subTest(command=argv[0], other=other):
+                    card = self.card(status=old)
+                    if other:
+                        self.session_card(status=other)
+                    self.assert_returned(argv, card, out, writes)
+
+    def test_answer_and_checkpoint_start_the_card_that_replaced_an_open_one(self):
+        for replaced in ("review", "blocked"):
+            for argv, old, out, writes in self.returns():
+                with self.subTest(command=argv[0], replaced=replaced):
+                    self.card(status=replaced)
+                    self.assert_returned(argv, self.session_card(status=old), out, writes)
+
+    def test_answer_and_checkpoint_start_the_card_of_a_round_3_that_stopped_half_way(self):
+        # Round 3 archives the old card first. Only the comment of the new card is missing.
+        for argv, old, out, writes in self.returns():
+            with self.subTest(command=argv[0]):
+                self.card(status="archived")
+                card = self.session_card(status=old, k=3)
+                self.set_task(card, branch_name=BRANCH)
+                self.assert_refused([*argv, "--issue", "19", "--card", "t_review01"],
+                                    f"show: card t_review01 is archived; expected {old}", 2)
+                self.assert_returned(argv, card, out, writes)
+
+    def test_the_open_card_wins_over_the_limit_for_answer_and_checkpoint(self):
+        (self.project / ".issue-flow.json").write_text(
+            '{"forge": {"type": "github"}, "concurrency": 1}')
+        for argv, old, _, _ in self.returns():
+            with self.subTest(command=argv[0]):
+                card = self.card(status=old)
+                self.session_card(status="running")
+                self.assert_open([*argv, "--issue", "19", "--card", card], "t_new", "running")
+
+    def test_an_answer_that_only_sets_the_label_is_not_refused(self):
+        argv = next(self.returns())[0]
+        card = self.card(status="ready")
+        self.patch_card(card, comments=[
+            {"author": "pm", "body": self.findings.read_text().strip()}])
+        self.session_card()
+        self.ok(*argv, "--issue", "19", "--card", card)
+        self.assertEqual(self.hermes_writes(), [])
+        self.assertEqual(self.gh()["labels"], ["status:in-progress"])
+
+    # The subcommands of `cards.py` that queue no worker card again (12.121). Each other one must
+    # look for another open card. Add a new subcommand here only when it queues no such card.
+    QUEUE_NO_WORKER_AGAIN = {
+        "launch",  # It makes a first card, and it has its own look (12.113).
+        "requeue",  # It changes no work, and frees a card that Hermes holds back (12.41).
+        "check", "verify", "review-card",  # They make a card of another profile.
+        "check-verdict", "verify-verdict", "block-reason", "wait",  # They only read cards.
+        "merge", "finish", "sweep"}  # They end a card, or remove what it left.
+
+    def commands_without_a_look(self, script):
+        """Return each subcommand that can start a worker card beside the card of a session.
+
+        The parser of the script gives the subcommands and the arguments that each one needs.
+        """
+        with mock.patch.object(sys.modules[__name__], "SCRIPT", script):
+            parser = load_cards().build_parser()
+            commands = next(a.choices for a in parser._actions if a.dest == "command")
+            self.assertLessEqual(self.QUEUE_NO_WORKER_AGAIN, set(commands))
+            found = []
+            for name in sorted(set(commands) - self.QUEUE_NO_WORKER_AGAIN):
+                argv = [name]
+                for action in commands[name]._actions:
+                    if action.required:
+                        argv += [action.option_strings[0], {
+                            "issue": "19", "card": "t_review01"}.get(
+                                action.dest, str(self.findings))]
+                results = []
+                for old in ("review", "blocked"):
+                    self.set_hermes(cards={}, keys={})
+                    self.comments()
+                    self.card("m-light", status=old)  # `step-up` takes only this model.
+                    self.session_card()
+                    before = self.world()
+                    result = self.cli(*argv)
+                    results.append((result.returncode, result.stdout, result.stderr,
+                                    self.world() == before))
+                refusal = (2, "", (
+                    f"cards.py: {name}: issue #19 has the open card t_new in ready; write its "
+                    "missing comment first, as SKILL.md Phase 0 step 12 says\n"), True)
+                # A command can refuse one of the two statuses, but it never writes.
+                if refusal not in results or not all(r[0] and r[3] for r in results):
+                    found.append(name)
+            return found
+
+    def test_each_command_that_queues_a_worker_card_again_looks_for_an_open_one(self):
+        self.assertEqual(self.commands_without_a_look(SCRIPT), [])
+
+    def test_a_new_command_without_the_look_is_found(self):
+        scripts = self.work / "scripts"
+        shutil.copytree(SCRIPT.parent, scripts, ignore=shutil.ignore_patterns("__pycache__"))
+        copy = scripts / SCRIPT.name
+        text = copy.read_text()
+        for old, new in (
+                ('    add("requeue", card=req)\n',
+                 '    add("requeue", card=req)\n    add("again", issue=req_int, card=req, note=req)\n'),
+                ('"requeue": cmd_requeue}',
+                 '"requeue": cmd_requeue,\n            "again": lambda ctx, args: '
+                 'requeue(ctx, args.card, "review", args.note)}')):
+            self.assertEqual(text.count(old), 1)
+            text = text.replace(old, new)
+        copy.write_text(text)
+        self.assertEqual(self.commands_without_a_look(copy), ["again"])
+
     def test_escalate_and_step_up_write_the_branch_of_the_brief(self):
         for argv, model in ((["escalate", "--reason", "x"], "m-std"),
                             (["step-up", "--reason", "x"], "m-light")):

@@ -6,7 +6,7 @@
 Commands: launch (also --fix), check, check-verdict, rework, checkpoint, escalate, step-up,
 answer, block-reason, merge, finish, verify, verify-verdict, review-card, wait, sweep, requeue.
 See docs/phase2-contract.md sections 5, 8.1, 9.1, 12.25, 12.26, 12.27, 12.41, 12.43, 12.110,
-12.113, 12.114, 12.115 and 12.118.
+12.113, 12.114, 12.115, 12.118, 12.120 and 12.121.
 Success: exit 0 and one JSON object on one line.
 Failure: one line on stderr that starts with `cards.py: ` and names the failed step.
 Exit codes: 0 done, 1 error, 2 the card is not in a state the command accepts,
@@ -750,13 +750,15 @@ def is_round_card(card, old, k):
         line.startswith(f"repairRound: {k} of ") for line in (card.get("body") or "").splitlines())
 
 
-def refuse_open_card(ctx, command, issue, task, branch, stopped_round=None):
-    """Fail with exit code 2 when another open worker card has this work (contract 12.118, 12.120).
+def refuse_open_card(ctx, args, task, stopped_round=None):
+    """Fail with exit code 2 when another open worker card has this work (contract 12.118, 12.121).
 
-    A session of a card gives each further run a new card. When it stopped before the comment
+    Each command that queues a worker card again calls this before its first write. A session of
+    a card gives each further run a new card. When it stopped before the comment
     `worker launched: `, a start of the old card would put two workers into one worktree.
     `stopped_round` is the number of a round 3 of `rework` that goes on, else None.
     """
+    command, issue = args.command, args.issue
     cards = look(ctx, command)
     # Such a session cannot archive the card that it replaced, so that card stays in `review` or
     # `blocked` for good. It is no reason to refuse the newer card.
@@ -766,7 +768,7 @@ def refuse_open_card(ctx, command, issue, task, branch, stopped_round=None):
         replaced.update(new)
         todo += [cards[c] for c in new if c in cards]
     tree = task.get("workspace_path") or str(ctx.project / ".worktrees" / f"worker_{issue}")
-    same = same_worker(issue, branch, tree)
+    same = same_worker(issue, card_branch(task), tree)
     for card in open_cards(cards, lambda c: same(c) or task["id"] in previous_cards(c)):
         if card["id"] == task["id"] \
                 or card["id"] in replaced and card["status"] in ("review", "blocked"):
@@ -799,7 +801,7 @@ def cmd_rework(ctx, args):
         if resumed and k > 2:
             allowed += ("archived",)  # Round 3 archives the card before it makes the new one.
     status = require_status(data, args.card, allowed)
-    refuse_open_card(ctx, "rework", args.issue, task, branch, k if resumed and k > 2 else None)
+    refuse_open_card(ctx, args, task, k if resumed and k > 2 else None)
     if not args.conflict:
         limit = refuse_round(ctx, "rework", args.issue, k - 1, provider)
     findings = read_text("findings", args.findings_file).strip()
@@ -934,6 +936,7 @@ def cmd_checkpoint(ctx, args):
         fail("remaining", "TEXT must be one line")
     data = ctx.show(args.card)
     require_status(data, args.card, ("review",))
+    refuse_open_card(ctx, args, data["task"])
     check_worker_limit(ctx, args.card)
     existing = forge_call(forge.comments, ctx.project, args.issue, ("checkpoint ",),
                           "the checkpoints")
@@ -977,7 +980,7 @@ def cmd_escalate(ctx, args):
         fail("escalation", f"the card {args.card} runs on {provider}; escalate sets a model of "
                            "the main provider")
     model = args.model or ctx.model_for("strong", None)
-    refuse_open_card(ctx, "escalate", args.issue, data["task"], card_branch(data["task"]))
+    refuse_open_card(ctx, args, data["task"])
     check_worker_limit(ctx, args.card)
     if not resumed:
         forge_call(forge.comment, ctx.project, args.issue,
@@ -1010,7 +1013,7 @@ def cmd_step_up(ctx, args):
     if not resumed:
         refuse_round(ctx, "tier step", args.issue, len(rounds),
                      data["task"].get("provider_override"))
-    refuse_open_card(ctx, "step-up", args.issue, data["task"], card_branch(data["task"]))
+    refuse_open_card(ctx, args, data["task"])
     check_worker_limit(ctx, args.card)
     if not resumed:
         forge_call(forge.comment, ctx.project, args.issue,
@@ -1040,6 +1043,7 @@ def cmd_answer(ctx, args):
     if not left_over:
         require_status(data, args.card, ("blocked",))
         require_profile(ctx, data, args.card, "answer")
+        refuse_open_card(ctx, args, data["task"])
         check_worker_limit(ctx, args.card)
         ctx.card_comment(args.card, text, existing)
         requeue(ctx, args.card, "blocked", "answered")
