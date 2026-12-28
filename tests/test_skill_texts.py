@@ -2557,7 +2557,7 @@ class RepairRoundTest(TextCase):
     def test_a_round_that_the_operator_allowed_has_a_way_with_and_without_the_command(self):
         self.assert_rules(self.step, [
             "Then start the round with `cards.py checkpoint`, whose `--remaining` names the comment "
-            "with the findings, and set `status:in-review` directly after it. For a `blocked` card, "
+            "with the findings, and set `status:in-review` directly after it. For a card in `blocked` or `triage`, "
             "use `cards.py answer` with `--status status:in-review`.",
         ])
         self.assert_rules(read("issue-flow-pm/references/headless-card.md"), [
@@ -2721,7 +2721,7 @@ class SixFaultsTest(TextCase):
             "failed criterion and the answer to that card with `cards.py rework`. It counts the repair round. "
             "When no round is left, only the operator can allow one more (SKILL.md C1 step 1c). "
             "With that permission, use `cards.py checkpoint` from `review` or `cards.py answer` with "
-            "`--status status:in-review` from `blocked`. "
+            "`--status status:in-review` from `blocked` or `triage`. "
             "- **The card waits because of a failed criterion, and the answer changes the criterion:** start no "
             "worker yet. The check runs again on the same commit (SKILL.md C1 step 1c, *What a failed check "
             "leads to*). "
@@ -4378,6 +4378,39 @@ class TriageCardTest(TextCase):
             "blocks still hold: fix each finding that the branch does not meet yet.")
         self.assert_rules(text, [rule])
         self.assertLess(flat(text).index(rule), flat(text).index("- **First run.**"))
+
+
+class CommandThatFitsTest(TextCase):
+    """Three texts name the command that fits one case (12.126)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+
+    def test_a_further_round_in_triage_goes_with_answer(self):
+        self.assert_rules(between(self.skill, "  1c. **Independent criteria check.**", "  2. **Conflict vs"), [
+            "For a card in `blocked` or `triage`, use `cards.py answer` with `--status status:in-review`.",
+        ])
+
+    def test_an_answer_after_a_further_round_in_triage_goes_with_answer(self):
+        section = between(read("issue-flow-pm/references/collaboration.md"),
+                          "### An answer to a parked question", "### ")
+        self.assert_rules(section, [
+            "With that permission, use `cards.py checkpoint` from `review` or `cards.py answer` with "
+            "`--status status:in-review` from `blocked` or `triage`.",
+        ])
+
+    def test_a_fix_worker_is_launched_again_as_a_fix_worker(self):
+        self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
+            "For a fix worker, run `cards.py launch --fix` with the same `--slug` and with "
+            "`--base <remote>/fix/<n>-<slug>`, the branch that has its work.",
+        ])
+
+    def test_an_escalation_that_stopped_goes_on(self):
+        self.assert_rules(between(self.skill, "  **Escalation to the strong tier.**", "### C2"), [
+            "When the escalation of that comment stopped before its end, the same `cards.py escalate` command "
+            "goes on, and it exits 3 only for a finished one.",
+        ])
 
 
 class AutoDecomposeTest(TextCase):

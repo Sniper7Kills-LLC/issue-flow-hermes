@@ -14954,7 +14954,7 @@ stands above it. `<what>` is one of these:
 
 | Case | Next step |
 |---|---|
-| A card in `review` or `blocked`, a failed criterion, the answer keeps the criterion | With a round left, use `cards.py rework`. Otherwise, ask the operator. If the operator allows one more round, use `cards.py checkpoint` from `review` or `cards.py answer` with `--status status:in-review` from `blocked`. |
+| A card in `review` or `blocked`, a failed criterion, the answer keeps the criterion | With a round left, use `cards.py rework`. Otherwise, ask the operator. If the operator allows one more round, use `cards.py checkpoint` from `review` or `cards.py answer` with `--status status:in-review` from `blocked` or `triage` (12.126). |
 | The same, and the answer changes the criterion | no worker; the check runs again on the same commit |
 | A card in `review`, each other answer, or a blocker that is gone | `cards.py checkpoint`, then `status:in-review` |
 | A card in `blocked`, each other answer, or a blocker that is gone | `cards.py answer`, with the label that the worker had |
@@ -15974,7 +15974,8 @@ cards.py: <command>: the branch issue/12-x has 1 commit not on origin; push firs
 cards.py: <command>: the branch issue/12-x is not on origin and not in this repository
 ```
 
-**5. The skills.** SKILL.md names `triage` beside `blocked` for a worker card. **Exact texts:**
+**5. The skills.** SKILL.md names `triage` beside `blocked` for a worker card. Section 12.126 adds it for a further round that
+the operator allowed. **Exact texts:**
 
 - Phase 0 step 12: `**Look at the old card first: the one that the last line `previousCard: ` of the card body names, or the newest
   archived worker card of an issue without an open card. When the old card has the comment `continued on a new card: cards.py
@@ -16163,7 +16164,8 @@ cards.py: show: cards.py <step-up or escalate> stopped before its end on card <i
   escalation.`
 - SKILL.md Phase 0 step 12: `**When a command that you run again in this step exits 2 with `launch the issue again or ask the
   operator`, do that, because its new card is `done` or `archived`.** Launch the issue with `--base <remote>/issue/<n>-<slug>`, and
-  put the answer or the findings into the brief. When you do not know why the new card ended, ask the operator.`
+  put the answer or the findings into the brief. When you do not know why the new card ended, ask the operator.` Section 12.126
+  adds the launch of a fix worker, and says for `escalate` when it goes on and when it exits 3.
 - "Launch a worker", point 1: `**Launch no plain card when the newest comment of a round has no card.**`
 - SKILL.md Stage C1 step 1c: `**When a criterion failed and the card is in `triage`, send the findings with `cards.py answer` and
   `--status status:in-review`, because `cards.py rework` cannot take this card.**`
@@ -16416,4 +16418,57 @@ of a worker, or start work that no PM launched, before `cards.py` acts.
 
 ### 12.126 Three texts of the skill name the command that fits
 
-Reserved for issue #285. Not built yet.
+Issue #285. This section extends 5, 12.110, 12.118, 12.122 and 12.123. It changes SKILL.md of the PM and `collaboration.md`.
+No script and no plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
+the owner. The new text has none of them.
+
+**Causes.** Both checks of #277 named them. Three places of the skill named a command that does not fit one case:
+
+1. A further round that the operator allowed had `cards.py checkpoint` for `review` and `cards.py answer` for `blocked`. No
+   text named `triage` there. `cards.py checkpoint` refuses a card in `triage` (12.122).
+2. SKILL.md Phase 0 step 12 sends a stopped step to a new launch with `--base <remote>/issue/<n>-<slug>`. A fix worker has
+   another command and another branch.
+3. SKILL.md, "Escalation to the strong tier", said that `cards.py escalate` exits 3 when one escalation comment exists. The
+   command goes on with a step that stopped (12.118, 12.123).
+
+**1. A further round for a card in `triage`.** **Exact texts:**
+
+- SKILL.md Stage C1 step 1c: `For a card in `blocked` or `triage`, use `cards.py answer` with `--status status:in-review`.`
+- `collaboration.md`, "An answer to a parked question", step 6: `With that permission, use `cards.py checkpoint` from `review`
+  or `cards.py answer` with `--status status:in-review` from `blocked` or `triage`.`
+
+**2. A fix worker is launched again as a fix worker.** **Exact text** of SKILL.md Phase 0 step 12:
+`For a fix worker, run `cards.py launch --fix` with the same `--slug` and with `--base <remote>/fix/<n>-<slug>`, the branch
+that has its work.`
+
+`cards.py launch --fix` does not refuse the old branch of the same fix worker as its base. The paths are of
+`skills/issue-flow-pm/scripts/`:
+
+- The branch of the card is `fix/<n>-<slug>`, from `--issue` and `--slug` (`cards.py:595`). So the same slug gives the old
+  branch.
+- The command makes the worktree with `ensure_worktree` (`cards.py:624`). A worktree that is still there on this branch is
+  used as it is, and the base only has to name a commit (`cards.py:218-229`).
+- Without the worktree, `worktree.py` fetches the remote and reads the base (`worktree.py:67-68`). A local branch of this
+  name is used as it is (`worktree.py:83-84`). Without one, the branch starts at the base (`worktree.py:86`).
+- The output `baseSha` is then the head of the old branch, not a commit of the integration branch.
+
+**3. An escalation that stopped before its end.** **Exact text** of SKILL.md, "Count first": `When the escalation of that
+comment stopped before its end, the same `cards.py escalate` command goes on, and it exits 3 only for a finished one. For a
+finished one it changes nothing: the attempt that just failed was the strong attempt.` The message on the repair rounds does
+not change (12.110).
+
+**Limits.**
+
+- When the worker pushed nothing, the remote has no `fix/<n>-<slug>`. Then `launch --fix` exits 1 at the base
+  (`worktree.py:68`, or `cards.py:229` with a worktree). The integration branch as `--base` works then, because a local branch
+  is used as it is. The skill text does not name this case. The launch of an issue worker has the same limit.
+- Not run live at the time of writing: a `launch --fix` with the old branch as its base, on a real board.
+
+**Tests.** `tests/test_skill_texts.py`:
+
+- `CommandThatFitsTest`: one whole sentence for each of the four texts, each in its own section.
+- `RepairRoundTest` and `SixFaultsTest` have the new sentences of point 1.
+
+`python3 scripts/upstream_sync.py --check` exits 0.
