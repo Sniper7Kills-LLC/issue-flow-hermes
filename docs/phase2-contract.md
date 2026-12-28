@@ -13729,3 +13729,9 @@ Card changes keep the open specification, channel form, usage and move form with
 **Tests.** The desktop driver checks the order, both machines, the counts and each move and owner text.
 It checks navigation, focus, a changed board, kept drafts, a running move and removal. A fixed zone checks both time formats.
 The PM checks both pages at 400 and 1280 pixels.
+
+These driver cases now open a project for its controls or text:
+
+- `remove`, `channel`, `channelFallback`, `usage`, `nextStep`, `nextStepNoChannel` and `freshRepo`.
+- `channelNames`, `channelNamesFail` and `buttonKinds`. The source errors and `Refresh` stay on the list.
+- The specification cases (control, view, comments, notices, failed read and large page) and the PM conversation cases.

@@ -431,6 +431,7 @@ for (const [name, error] of Object.entries(failures)) {
 // remove with a confirm step
 {
   const h = await loaded(); const n = h.calls.length; const s = {}
+  await openProject('widgets')
   await click('Remove', 0)
   s.confirmShown = pageText(); s.callsAfterRemoveClick = h.calls.length - n
   await click('Cancel', 0); s.afterCancel = pageText().includes('Confirm remove'); s.callsAfterCancel = h.calls.length - n
@@ -446,7 +447,7 @@ for (const [name, error] of Object.entries(failures)) {
 {
   // the channel editor: lookup, taken channels, create, unbind
   const h = await loaded(); const n = h.calls.length; const s = {}
-  await click('Edit channel', 1)
+  await openProject('gadgets'); await click('Edit channel')
   s.lookup = summary(h, n)
   s.loadingText = pageText().includes('Loading the channels')
   await reply(h, '/discord/channels', CHANNELS)
@@ -461,6 +462,7 @@ for (const [name, error] of Object.entries(failures)) {
   s.thenPatch = summary(h, n + 3, n + 4)
   await reply(h, '/projects/gadgets', { project: REGISTRY[1], gateway: { restartNeeded: true } })
   s.afterCreate = pageText()
+  await click('Back to projects'); await openProject('widgets')
   await click('Edit channel', 0); await reply(h, '/discord/channels', CHANNELS)
   const m = h.calls.length
   await click('Unbind the channel'); s.unbind = summary(h, m, m + 1)
@@ -469,7 +471,7 @@ for (const [name, error] of Object.entries(failures)) {
 {
   // a failing lookup leaves a typed id
   const h = await loaded(); const n = h.calls.length; const s = {}
-  await click('Edit channel', 1)
+  await openProject('gadgets'); await click('Edit channel')
   await fail(h, '/discord/channels', new Error('502: {"detail":"the bot may not read this server\'s channels (HTTP 403)"}'))
   s.error = pageText()
   s.typedDisabled = buttonDisabled('Use this id')
@@ -483,7 +485,7 @@ for (const [name, error] of Object.entries(failures)) {
 }
 {
   const h = await loaded(); const n = h.calls.length; const s = {}
-  await click('Usage', 0)
+  await openProject('widgets'); await click('Usage', 0)
   s.loading = pageText().includes('Loading usage'); s.call = summary(h, n)
   await reply(h, '/projects/widgets/usage', { board: 'if-widgets', total: { runs: 3, requests: 9, inputTokens: 100, outputTokens: 50, costUsd: 0.5 },
     byRole: { 'if-worker': { runs: 3, requests: 9, inputTokens: 100, outputTokens: 50, costUsd: 0.5 } } })
@@ -620,12 +622,20 @@ async function openForm(h) { await click('Add project', 0) }
   await click('Refresh')
   s.loadingCounts = pageText()
   await reply(h, '/projects?cards=true&open=true', { projects: states.map(p => ({ ...p, cards: {}, state: p.state ? { ...p.state, openCards: p.state.configured ? 4 : 0 } : undefined })) })
-  s.all = pageText()
+  s.all = ''
+  for (const project of states) {
+    await openProject(project.slug)
+    s.all += ' ' + pageText()
+    await click('Back to projects')
+  }
+  await openProject('plan')
   await click('Copy the text', 0); s.clip1 = [...h.clipboard]
   await click('Repository is empty', 0); s.afterEmpty = pageText()
   await click('Copy the text', 0); s.clip2 = [...h.clipboard]
+  await click('Back to projects'); await openProject('pm')
   await click('Copy the command', 0); s.clip3 = [...h.clipboard]
   s.copyNote = pageText().includes('Copied.')
+  await click('Back to projects'); await openProject('plan')
   await click('Open a new chat with this text', 0)
   s.chat = JSON.parse(JSON.stringify({ newChats: globalThis.__host.newChats, drafts: globalThis.__host.drafts }))
   s.chatNote = pageText().includes('The text is in the input of a new chat (profile boss)')
@@ -636,6 +646,7 @@ async function openForm(h) { await click('Add project', 0) }
   const h = makeCtx('pending', { clipboardFails: true }); mountRoot(h)
   await reply(h, '/clients/full', { clients: CLIENTS }); await reply(h, '/settings', { settings: SETTINGS, file: {} })
   await reply(h, '/projects?cards=true&open=true', { projects: [w('solo', 'acme', { path: '/src/acme/solo' })] })
+  await openProject('solo')
   const s = { text: pageText() }
   await click('Copy the command', 0); s.clip = [...h.clipboard]; s.copyFailed = pageText().includes('Could not copy')
   globalThis.__host.draftAnswers = [false, false, false]
@@ -745,16 +756,21 @@ async function openForm(h) { await click('Add project', 0) }
   s.lookupsBeforeRegistry = h.calls.filter(c => c.path === '/discord/channels').length
   await reply(h, '/projects?cards=true&open=true', { projects: named.map(p => ({ ...p, cards: {} })) })   // the list does not wait for the names
   s.afterRegistry = summary(h).filter(c => c[1] === '/discord/channels' || c[1].startsWith('/projects'))
-  s.idsWhileLoading = pageText().includes('600000000000000002') && !pageText().includes('#widgets')
   s.listDone = pageText().includes('no cards') && !pageText().includes('#widgets')
+  await openProject('widgets')
+  s.idsWhileLoading = pageText().includes('600000000000000002') && !pageText().includes('#widgets')
   await reply(h, '/discord/channels', CHANNELS)
   s.titled = findAll('span', x => x.props.title === '600000000000000002').map(x => [textOf(x).trim(), x.props.title])
-  s.unknown = findAll('span', x => x.props.title === '123456789012345678').map(x => [textOf(x).trim(), x.props.title])
   s.text = pageText()
+  await click('Back to projects'); await openProject('gadgets')
+  s.unknown = findAll('span', x => x.props.title === '123456789012345678').map(x => [textOf(x).trim(), x.props.title])
+  s.text += ' ' + pageText()
+  await click('Back to projects')
   s.lookups = h.calls.filter(c => c.path === '/discord/channels').length
   await click('Refresh', 0)
   await reply(h, '/projects?cards=true&open=true', { projects: named.map(p => ({ ...p, cards: {} })) })
   s.lookupsAfterRefresh = h.calls.filter(c => c.path === '/discord/channels').length
+  await openProject('widgets')
   s.stillNamed = pageText().includes('#widgets')
   out.scenarios.channelNames = s
 }
@@ -764,7 +780,9 @@ async function openForm(h) { await click('Add project', 0) }
   await fail(h, '/discord/channels', new Error('503: {"detail":"DISCORD_BOT_TOKEN is not set"}'))
   await reply(h, '/projects?cards=true&open=true', { projects: named.map(p => ({ ...p, cards: {} })) })
   s.text = pageText()
-  out.scenarios.channelNamesFail = { ...s, reasons: sourceReasons() }
+  const reasons = sourceReasons()
+  await openProject('widgets')
+  out.scenarios.channelNamesFail = { text: s.text + ' ' + pageText(), reasons }
 }
 
 // the kind of each button: Button for the one primary action of an area, plain buttons for the rest
@@ -772,11 +790,14 @@ async function openForm(h) { await click('Add project', 0) }
   const h = await loaded(); const s = { kinds: {}, styles: {} }
   const note = label => { s.kinds[label] = kindOf(label) }
   const plain = label => findButtons(x => textOf(x).trim() === label)[0].props.style
-  ;['Refresh', 'Add project', 'Edit channel', 'Usage', 'Remove', 'Copy the text', 'Repository is empty'].forEach(note)
+  ;['Refresh', 'Add project'].forEach(note)
+  await openProject('widgets')
+  ;['Edit channel', 'Usage', 'Remove', 'Copy the text', 'Repository is empty'].forEach(note)
   s.styles.remove = plain('Remove')
+  await click('Remove', 0); note('Confirm remove'); s.styles.confirm = plain('Confirm remove')
+  await click('Back to projects')
   await click('Add project', 0)       // opens the form: its submit is the only Add project
   note('Add project'); s.kinds.formCancel = kindOf('Cancel')
-  await click('Remove', 0); note('Confirm remove'); s.styles.confirm = plain('Confirm remove')
   await click('Clients')
   ;['Add client', 'Edit'].forEach(note)
   s.styles.edit = plain('Edit')
@@ -855,7 +876,7 @@ async function clickLast(label) { // the spec view comes after the rows: its but
 }
 async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>index page</p>') {
   const h = await loaded(); const n = h.calls.length
-  await click('Spec', 0)
+  await openProject('gadgets'); await click('Spec')
   await reply(h, showPath, spec)
   if (firstPage) await reply(h, pagePath(firstPage), { path: firstPage, html: pageHtml, warnings: [] })
   return { h, n }
@@ -885,20 +906,29 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
 {
   // the control: only a project with a spec has it
   const s = {}
-  const count = async state => { await loaded([w('solo', 'acme', state === undefined ? { state: undefined } : { state })]); return findButtons(x => textOf(x).trim() === 'Spec').length }
+  const count = async state => {
+    await loaded([w('solo', 'acme', state === undefined ? { state: undefined } : { state })])
+    await openProject('solo')
+    return findButtons(x => textOf(x).trim() === 'Spec').length
+  }
   s.withSpec = await count({ exists: true, configured: false, spec: true, openCards: null })
   s.configuredWithSpec = await count({ exists: true, configured: true, spec: true, openCards: null })
   s.withoutSpec = await count({ exists: true, configured: false, spec: false, openCards: null })
   s.noState = await count(undefined)
-  const h = await loaded(); s.count = findButtons(x => textOf(x).trim() === 'Spec').length
-  s.kind = kindOf('Spec')
+  await loaded(); s.count = 0
+  for (const project of REGISTRY) {
+    await openProject(project.slug)
+    s.count += findButtons(x => textOf(x).trim() === 'Spec').length
+    if (hasButton('Spec')) s.kind = kindOf('Spec')
+    await click('Back to projects')
+  }
   out.scenarios.specControl = s
 }
 {
   // open, list, first page, navigation by the list, by a message of the frame
   const h = await loaded(); const n = h.calls.length; const s = {}
   globalThis.__frames = { renders: [], warnings: [], problems: [], last: null }
-  await click('Spec', 0)
+  await openProject('gadgets'); await click('Spec')
   s.showCall = summary(h, n); s.loadingText = pageText().includes('Loading the spec…'); s.controlDisabled = buttonDisabled('Spec', 0)
   s.listenersAfterOpen = h.listeners.filter(l => l.active).map(l => [l.type, l.target === globalThis.window])
   await reply(h, showPath, SPEC)
@@ -956,7 +986,7 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   await click('Close'); s.stillOpen = pageText().includes('Spec of gadgets'); s.listenersAfterClose = h.listeners.filter(l => l.active).length
   const c = h.calls.length
   await post(h, { source: guest, data: nav('spec.html') }); s.afterClose = h.calls.length - c
-  await click('Spec', 0); s.reopen = summary(h, c)
+  await click('Spec'); s.reopen = summary(h, c)
   out.scenarios.specView = s
 }
 {
@@ -1008,7 +1038,7 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   s.three = pageText(); await clickLast('Copy the text'); s.threeClip = r.h.clipboard.slice()
   const failing = makeCtx('pending', { clipboardFails: true }); mountRoot(failing)
   for (const [path, value] of [['/clients/full', { clients: CLIENTS }], ['/settings', { settings: SETTINGS, file: {} }], ['/projects?cards=true&open=true', { projects: REGISTRY }], ['/discord/channels', CHANNELS]]) await reply(failing, path, value)
-  await click('Spec', 0); await reply(failing, showPath, SPEC); await reply(failing, pagePath('spec.html'), { path: 'spec.html', html: '<p>x</p>', warnings: [] })
+  await openProject('gadgets'); await click('Spec'); await reply(failing, showPath, SPEC); await reply(failing, pagePath('spec.html'), { path: 'spec.html', html: '<p>x</p>', warnings: [] })
   await clickLast('Copy the text'); s.copyFailed = pageText().includes('Could not copy. Select the text and copy it by hand.')
   r = await openSpec({ ...SPEC, commentsError: 'review-comments.md is not UTF-8 text; it is not rewritten', comments: [], open: 0 })
   s.commentsError = pageText()
@@ -1016,16 +1046,16 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   const withChannel = [{ ...REGISTRY[1], discordChannel: '123456789012345678' }]
   const hc = makeCtx(); mountRoot(hc)
   for (const [path, value] of [['/clients/full', { clients: CLIENTS }], ['/settings', { settings: { ...SETTINGS, pmProfile: 'boss' }, file: {} }], ['/projects?cards=true&open=true', { projects: withChannel }], ['/discord/channels', CHANNELS]]) await reply(hc, path, value)
-  await click('Spec', 0); await reply(hc, showPath, SPEC); s.whereChannel = pageText().includes('Give it to the PM in the Discord channel of this project.')
+  await openProject('gadgets'); await click('Spec'); await reply(hc, showPath, SPEC); s.whereChannel = pageText().includes('Give it to the PM in the Discord channel of this project.')
   const hp = makeCtx(); mountRoot(hp)
   for (const [path, value] of [['/clients/full', { clients: CLIENTS }], ['/settings', { settings: { ...SETTINGS, pmProfile: 'boss' }, file: {} }], ['/projects?cards=true&open=true', { projects: [REGISTRY[1]] }], ['/discord/channels', CHANNELS]]) await reply(hp, path, value)
-  await click('Spec', 0); await reply(hp, showPath, SPEC); s.whereChat = pageText().includes('Give it to the PM in a chat: cd /src/gadgets && hermes -p boss')
+  await openProject('gadgets'); await click('Spec'); await reply(hp, showPath, SPEC); s.whereChat = pageText().includes('Give it to the PM in a chat: cd /src/gadgets && hermes -p boss')
   out.scenarios.specNotices = s
 }
 {
   // a failing spec request is text, Reload asks again, one request in flight
   const h = await loaded(); const s = {}
-  await click('Spec', 0)
+  await openProject('gadgets'); await click('Spec')
   s.reloadDisabledWhileLoading = buttonDisabled('Loading')
   await fail(h, showPath, new Error('404: {"detail":"projects.py: no project with slug \'gadgets\'"}'))
   s.error = pageText(); s.reloadEnabled = !buttonDisabled('Reload')
@@ -1068,7 +1098,8 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   const pmPaths = h => h.calls.filter(c => c.path.endsWith('/pm-session')).map(c => c.path)
   const count = label => findButtons(x => textOf(x).trim() === label).length
   const PM_LABELS = ['Approve the spec', 'Ask for a revision', 'Open the PM conversation', 'Copy the text', 'Open a new chat with this text']
-  const counts = () => Object.fromEntries(PM_LABELS.map(l => [l, count(l)]))
+  let widgets
+  const counts = () => Object.fromEntries(PM_LABELS.map(l => [l, widgets[l] + count(l)]))
   const snapshot = h => ({ opened: JSON.parse(JSON.stringify(host().opened)), drafts: JSON.parse(JSON.stringify(host().drafts)), toasts: JSON.parse(JSON.stringify(host().toasts)), clip: h.clipboard.slice(), newChats: host().newChats.length })
   // a loaded page whose pm-session requests are answered: gadgets (spec) and widgets (plan) with `sessions`
   async function withPm(sessions = { gadgets: SESSION, widgets: SESSION }, spec = SPEC, ctxOpts = {}, gadgets = {}) {
@@ -1085,7 +1116,9 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
       if (s instanceof Error) await fail(h, '/projects/' + slug + '/pm-session', s)
       else await reply(h, '/projects/' + slug + '/pm-session', { session: s === undefined ? null : s })
     }
-    await click('Spec', 0)       // gadgets: the first project with a spec
+    await openProject('widgets')
+    widgets = Object.fromEntries(PM_LABELS.map(l => [l, count(l)]))
+    await click('Back to projects'); await openProject('gadgets'); await click('Spec')
     await reply(h, showPath, spec)
     await reply(h, pagePath('spec.html'), { path: 'spec.html', html: '<p>x</p>', warnings: [] })
     return h
@@ -1121,6 +1154,7 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   {
     const h = await loaded([w('early', 'acme', { state: { exists: true, spec: false, planning: { stage: 'interview', openQuestions: 1 } } })])
     if (pmPaths(h).includes('/projects/early/pm-session')) await reply(h, '/projects/early/pm-session', { session: SESSION })
+    await openProject('early')
     s.early = [pmPaths(h), count('Open the PM conversation')]
   }
   s.fresh = []
@@ -1231,7 +1265,9 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
     s.plainOpen = { snap: snapshot(h), note: pageText().includes('The PM conversation is open.') }
     // the next step of a row: the session of that row, no text
     const n = host().opened.length
-    await click('Open the PM conversation', 0)           // widgets: the first row
+    await click('Back to projects'); await openProject('widgets')
+    await click('Open the PM conversation')
+    await click('Back to projects'); await openProject('gadgets')
     s.rowOpen = { opened: JSON.parse(JSON.stringify(host().opened.slice(n))), drafts: host().drafts.length, counts: counts() }
   }
   // the draft cannot be set: asked again, then the clipboard, and the page says so
