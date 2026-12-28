@@ -77,8 +77,8 @@ const S = {
   comment: { display: 'flex', flexDirection: 'column', gap: '2px', padding: '6px 8px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '4px' },
   text: { whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
   tabs: { display: 'flex', flexWrap: 'wrap', flexShrink: 0, gap: '4px', borderBottom: '1px solid var(--ui-stroke-secondary)' },
-  tab: { padding: '6px 14px', border: 0, borderBottom: '2px solid transparent', background: 'transparent', color: 'var(--ui-text-secondary)', font: 'inherit', cursor: 'pointer' },
-  tabOn: { padding: '6px 14px', border: 0, borderBottom: '2px solid var(--ui-accent)', background: 'transparent', color: 'inherit', font: 'inherit', fontWeight: 600, cursor: 'pointer' },
+  tab: { minHeight: 44, padding: '6px 10px', border: 0, borderBottom: '2px solid transparent', background: 'transparent', color: 'var(--ui-text-secondary)', font: 'inherit', cursor: 'pointer' },
+  tabOn: { minHeight: 44, padding: '6px 10px', border: 0, borderBottom: '2px solid var(--ui-accent)', background: 'transparent', color: 'inherit', font: 'inherit', fontWeight: 600, cursor: 'pointer' },
   panel: { display: 'flex', flexDirection: 'column', flexShrink: 0, gap: '16px' },
   chip: { display: 'inline-block', marginRight: '4px', padding: '0 6px', border: '1px solid var(--ui-stroke-secondary)', borderRadius: '999px', fontSize: '0.75rem' }
 }
@@ -3671,9 +3671,12 @@ function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, moves
       failed.get(machine).push(source)
     } else if (source.answer === undefined) waiting.add(machine)
   }
+  const summary = { ...S.panel, gap: 6, overflowWrap: 'anywhere' }
+  const entry = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'center', gap: 12 }
   function question(key, title, label, where, onClick) {
-    questions.push(h('div', { key, style: S.row }, span(S.title, label), span(S.quiet, where),
-      onClick ? h('button', { type: 'button', style: S.plain, 'aria-label': 'Answer: ' + title, onClick }, 'Answer')
+    questions.push(h('div', { key, style: onClick ? entry : S.row },
+      div({ ...S.panel, gap: 2 }, span(S.title, label), span(S.quiet, where)),
+      onClick ? h('button', { type: 'button', style: { ...S.danger, minHeight: 44, cursor: 'pointer' }, 'aria-label': 'Answer: ' + title, onClick }, 'Answer')
         : span(S.quiet, 'A move of this project runs.')))
   }
   if (!oldBackend) check('this machine', list)
@@ -3710,18 +3713,18 @@ function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, moves
     if (n > 0) question('idea:' + idea.slug, title, title + ': ' + plural(n, 'question', 'questions'), 'Idea', () => answerIdea(idea.slug))
   }
   const empty = !oldBackend && ideas && !questions.length && !waiting.size && !failed.size && !missing.size && !notices.length && !list.error
-  const needs = h('div', { id: 'ifp-needs', style: S.box },
-    span(S.title, 'Needs you (' + questions.length + ')'), ...questions, ...notices,
-    empty ? span(S.quiet, 'Nothing needs you.') : null,
+  const needs = h('div', { id: 'ifp-needs', style: summary },
+    div(S.row, span(S.title, 'Needs you (' + questions.length + ')'), empty ? span(S.quiet, 'Nothing needs you.') : null),
+    ...questions, ...notices,
     ...[...waiting].map(name => h('span', { key: 'ask:' + name, style: S.quiet }, 'Asking ' + name)),
     ...[...failed].map(([name, sources]) => h('div', { key: 'fail:' + name, style: S.row },
       span(S.problem, name + ' did not answer. A question there can be missing here.'), sbtn('Retry', () => sources.forEach(s => readSource(s))))),
     ...[...missing].map(name => h('span', { key: 'missing:' + name, style: S.problem }, 'This machine cannot read ' + name + '. A question there can be missing here.')))
-  return div(S.panel, needs, h('div', { id: 'ifp-running', style: S.box },
-    span(S.title, 'Running (' + running.length + ')'),
-    !running.length ? span(S.quiet, 'No card runs.') : null,
-    ...running.slice(0, 5).map(({ card, where }) => h('div', { key: where + ':' + card.id, style: S.row },
-      span(S.title, card.title), span(S.quiet, where), span(S.quiet, cardAge(card)))),
+  return div({ ...S.panel, gap: 8 }, needs, h('div', { id: 'ifp-running', style: {
+    ...summary, borderTop: '1px solid var(--ui-stroke-secondary)', paddingTop: 8 } },
+    div(S.row, span(S.title, 'Running (' + running.length + ')'), !running.length ? span(S.quiet, 'No card runs.') : null),
+    ...running.slice(0, 5).map(({ card, where }) => h('div', { key: where + ':' + card.id, style: entry },
+      div(S.row, span(null, card.title), span(S.quiet, where)), span(S.quiet, cardAge(card)))),
     running.length > 5 ? span(S.quiet, (running.length - 5) + ' more') : null))
 }
 
@@ -3999,8 +4002,9 @@ function ProjectsPage({ api }) {
   }
   const panel = (key, ...kids) => h('div', { key, id: 'ifp-panel-' + key, role: 'tabpanel', 'aria-labelledby': 'ifp-tab-' + key, style: tab === key ? S.panel : { ...S.panel, display: 'none' } }, ...kids)
 
-  return h('div', { style: S.root, ref: scroller },
+  return h('div', { style: S.root, ref: scroller, className: 'ifp-page' },
     h('style', { style: { display: 'none' } }, `
+      .ifp-page button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
       .ifp-project { grid-template: "name machine counts questions" auto / 1fr 1fr 1.5fr 8em; }
       .ifp-project > :first-child { grid-area: name; }
       .ifp-project > :nth-child(2) { grid-area: machine; }
@@ -4008,7 +4012,6 @@ function ProjectsPage({ api }) {
       @media (max-width: 760px) {
         .ifp-project { grid-template: "name questions" auto "machine machine" auto "counts counts" auto / 1fr auto; }
       }`),
-    div(current ? { display: 'none' } : null, h(WorkSummary, { api, list, machines, ideas, ideasError, retryIdeas: () => loadIdeas(true), moves, answerCard, answerIdea, tab, refreshes })),
     h(
       'div',
       { ref: tablist, role: 'tablist', 'aria-label': 'Projects', style: current ? { display: 'none' } : S.tabs },
@@ -4016,6 +4019,7 @@ function ProjectsPage({ api }) {
         h('button', { key: t.key, id: 'ifp-tab-' + t.key, type: 'button', role: 'tab', 'aria-selected': tab === t.key, 'aria-controls': 'ifp-panel-' + t.key, tabIndex: tab === t.key ? 0 : -1, style: tab === t.key ? S.tabOn : S.tab, onClick: () => setTab(t.key), onKeyDown: onTabKey }, t.label)
       )
     ),
+    div(current ? { display: 'none' } : null, h(WorkSummary, { api, list, machines, ideas, ideasError, retryIdeas: () => loadIdeas(true), moves, answerCard, answerIdea, tab, refreshes })),
     // The panels stay mounted (the ones that are not shown are hidden), so a tab change keeps what was typed.
     // The state reads of the ideas run only while the Ideas tab shows (`active`), and the Projects tab reads its old sources again.
     panel(

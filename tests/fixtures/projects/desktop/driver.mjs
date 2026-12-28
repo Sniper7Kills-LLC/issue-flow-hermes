@@ -4366,6 +4366,15 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const h = await open(['/ideas/road'], { [LIST]: { projects: [here, remote] }, '/ideas': { ideas: [i] },
       [BOARD]: { ...answerOf(BOARD, 1, {}), cards: [{ ...will, title: 'WILL: Check' }] } })
     assert.equal(needs(), 'Needs you (2) Decide widgets on this machine Answer Check gadgets on lab Answer Asking the idea Road')
+    const order = []
+    walk(tree, n => {
+      if (n.props.role === 'tab') order.push(textOf(n))
+      if (['ifp-needs', 'ifp-running', 'ifp-sources'].includes(n.props.id)) order.push(n.props.id)
+    })
+    assert.deepEqual(order, ['Projects', 'Ideas', 'Clients', 'ifp-needs', 'ifp-running', 'ifp-sources'])
+    for (const b of findButtons(b => b.props.role === 'tab' || textOf(b) === 'Answer')) {
+      assert.ok(b.props.style.minHeight >= 44, textOf(b))
+    }
     await visitProject('widgets', () => assert.ok(hasButton('OPS: Choose') && hasButton('AIBOX: Build')))
     await reply(h, '/ideas/road', { idea: i, process: { action: 'answer', openQuestions: 1 } })
     assert.equal(needs(), 'Needs you (3) Decide widgets on this machine Answer Check gadgets on lab Answer Road: 1 question Idea Answer')
