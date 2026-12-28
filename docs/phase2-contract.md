@@ -16913,7 +16913,7 @@ real board.
 Issue #298, from the findings 2 and 3 of the review of #295. This section describes the desktop half, which the Webapp shows too.
 It overrides sentences of 12.15, 12.96, 12.116, 12.119 and 12.124. Each of them names this section. The reader is the operator on the Projects
 page. No text of this section holds a token.
-Section 12.132 extends the rules for the result of an add.
+Section 12.132 extends the rules for the result of an add. Section 12.140 does so for the result of the choice of an owner.
 
 **Cause.**
 
@@ -16945,7 +16945,8 @@ does not have this project (12.132). The new project does not open in a page tha
 
 These rules hold for the texts on the owner:
 
-- The result belongs to one project: the slug and the `key` are compared as for the open project (12.116).
+- The result belongs to one entry of the registry: the slug, the `key` and the `addedAt` are compared (12.140). A newer list without this entry
+  takes it away for good.
 - The row in the list says `Check move details.`, as for each result of this kind.
 - The texts have no control to close them, in an open page either. They go away with the page that has shown them in the open project. A page that
   showed only the list does not take them away.
@@ -17001,7 +17002,7 @@ methods and count each `wait`.
 
 Not run live at the time of writing: a change of the host, or a closed page, in the real app during one of these requests.
 
-The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`).
+The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`, and 12.140 to `0.15.1`).
 
 ### 12.131 Reverted work is not lost at the next promotion
 
@@ -17091,6 +17092,7 @@ the owner. The new text has none of them.
 Issue #302, from finding 4 of the audit of batch #293 and a note of the second check of #298. This section describes the desktop half, which the
 Webapp shows too. It overrides sentences of 12.116, 12.119 and 12.130. Each of them names this section. The reader is the operator on the Projects
 page. No text of this section holds a token.
+Section 12.140 applies the identity of an entry to the result of the choice of an owner, too.
 
 **Cause.** Since 12.130, the result of the last add stays until `Close`. The page compared it with a project by the slug only. The operator adds a
 project and does not click `Close`. Then the project is removed, and another window or the command line adds another one with the same slug. The page
@@ -17162,7 +17164,7 @@ list as newer than the add, the run of the driver fails, too. The last two cases
 
 Not run live at the time of writing: a project that is removed and added again from another window.
 
-The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json`.
+The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json` (12.140 raises it to `0.15.1`).
 
 ### 12.133 One next step for each case, and three rules for the PM
 
@@ -17547,4 +17549,54 @@ skill. `RefusedCommandTest` takes the two parts of the Stage D exception of 12.1
 
 ### 12.140 The result of an owner belongs to one entry of the registry
 
-Reserved for issue #322. Not built yet.
+Issue #322, from finding 7 of the audit of `dev` at e11758f. This section describes the desktop half, which the Webapp shows too. It overrides
+sentences of 12.130 and 12.132. Each of them names this section. The reader is the operator on the Projects page. No text of this section
+holds a token.
+
+**Cause.** Section 12.132 made the result of an add belong to one entry of the registry. The same clone can be removed and added again. The
+result of the choice of an owner still compared only the slug and the `key`, and a list without the project did not take it away. The operator
+names an owner, closes the page and opens it again. Then a list has no project, and a later list has the same `key`, another `addedAt` and the
+owner of this machine. The new entry showed the old warnings and `Restart the gateway of this machine.`.
+
+#### The identity of the entry
+
+The result of the choice of an owner keeps the `key` and the `addedAt` of the row at the click on `It runs on <M>`. It shows only at the entry
+of the same project, as 12.132 compares it:
+
+- The slug and the `key` are equal, compared as for the open project (12.116). With a null `key` on one side, only the slug counts here.
+- `addedAt` is equal, or missing in both.
+
+The page offers `It runs on <M>` only for a row with a `key`. So the result does not have to take a `key` from a later list.
+
+#### When the result goes away
+
+It goes away for good when a list that the page read shows that this entry is gone or is another one. The result leaves the store of 12.116, so
+it does not come back. A list that is older than the choice takes nothing away, as in 12.132:
+
+- The page notes the state of the list when the write ends. This list never counts.
+- A read that runs at that moment does not count either. The page starts a new one (12.99).
+- A failed read gives no list, so the result stays. The list without the card counts is a list.
+
+All other rules of 12.130 stay. The result shows once in the open project, also when the page was closed during the write. It goes away with the
+page that has shown it. No text changes.
+
+**A limit.** `addedAt` has whole seconds. The same clone that is removed and added again in the same second counts as the same entry. This stays
+as it is, as in 12.132.
+
+#### Tests
+
+`DesktopHalf.test_stub_sdk_run` in `tests/test_projects_plugin.py` runs `tests/fixtures/projects/desktop/driver.mjs`. Its block "contract 12.140"
+has these cases. `check_page_state` compares their names with this table.
+
+| Case | It checks |
+|---|---|
+| `` another entry gets the slug of the one with the new owner `` | The same clone, another clone and a missing clone, each with another `addedAt`. A list without the project comes first, or not. The page is open, or it was closed and opened again. No text of the old entry shows, also in the page after that. |
+| `` a list without the project takes the result of the owner away for good `` | Then a list has the same entry as before the choice. The old texts do not come back. |
+| `` a normal choice of an owner shows its result, also with a list from before the end of the write `` | A read from before the end of the write, the list that the page has at that end, and a failed read. The page stays open, or it was closed and opened again. |
+| `` the result of an owner stays when the `key` goes away and comes back `` | A null `key` in a later list does not take the result away. |
+
+The first two cases fail on the code before this section. The other two describe what stays as it was.
+
+Not run live at the time of writing: a project that is removed and added again from another window.
+
+The plugin version is `0.15.1` in `plugin.yaml` and `dashboard/manifest.json`.
