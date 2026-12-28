@@ -13,7 +13,8 @@ One more route (contract 11.8): GET /projects/{slug}/pm-session maps to `project
 project, read-only from the PM profile's state.db, or null).
 
 One more route (contract 12.21): GET /projects/{slug}/remote maps to `projects.py remote-status` (the board of a project
-that another machine owns, read over SSH, and its PM digest).
+that another machine owns, read over SSH, and its PM digest). With `digest=false` the digest is not read; GET
+/projects/{slug}/digest maps to `digest`, which reads it alone (contract 12.99).
 
 Two more (contract 12.22): GET /projects/{slug}/parked/{card} maps to `parked show`; POST
 /projects/{slug}/parked/{card}/answer (body {"text": "..."}) maps to `parked answer`.
@@ -171,6 +172,9 @@ def status_for(message):
     # First, because the reason of the other machine can hold any words.
     if re.match(r"projects\.py: machine '[^']*' did not answer: ", message):
         return 502
+    # The digest alone (contract 12.99). The reason of `gh` can hold any words, too.
+    if message.startswith("projects.py: no digest: "):
+        return 409 if message.startswith("projects.py: no digest: the forge is ") else 502
     # A hand-off to another machine (contract 12.35) asks it before the first write. Its reason can hold any words.
     if re.match(r"projects\.py: (machine '[^']*' gave no answer: |the projects\.py on machine '[^']*' is too old )",
                 message):
@@ -430,12 +434,14 @@ def need_body(body):
 
 # ---- the routes' logic ---------------------------------------------------------------------
 
-def list_projects(cards=True, client=None):
+def list_projects(cards=True, client=None, include_open=False):
     args = ["list"]
     if client is not None:
         args += ["--client", need_name(client, "client")]
     if cards:
         args.append("--cards")
+        if include_open:
+            args.append("--open")
     return projects_cli(args, LIST_TIMEOUT)
 
 
@@ -443,9 +449,15 @@ def get_project(slug):
     return projects_cli(["show", "--slug", need_name(slug, "slug")], LIST_TIMEOUT)
 
 
-def get_remote(slug):
+def get_remote(slug, digest=True):
     """GET /projects/{slug}/remote (contract 12.21): the board and the digest of a project owned elsewhere."""
-    return projects_cli(["remote-status", "--slug", need_name(slug, "slug")], QUICK_TIMEOUT)
+    args = ["remote-status", "--slug", need_name(slug, "slug")]
+    return projects_cli(args if digest else [*args, "--no-digest"], QUICK_TIMEOUT)
+
+
+def get_digest(slug):
+    """GET /projects/{slug}/digest (contract 12.99): the PM digest of a project, for every owner."""
+    return projects_cli(["digest", "--slug", need_name(slug, "slug")], QUICK_TIMEOUT)
 
 
 def parked_arguments(action, slug, card):
@@ -1099,8 +1111,8 @@ else:
             raise HTTPException(status_code=error.status, detail=error.detail)
 
     @router.get("/projects")
-    def route_list(cards: bool = True, client: str = None):
-        return _call(list_projects, cards, client)
+    def route_list(cards: bool = True, client: str = None, open: bool = False):
+        return _call(list_projects, cards, client, open)
 
     @router.get("/clients")
     def route_clients():
@@ -1263,8 +1275,12 @@ else:
         return _call(delete_spec_comment, slug, comment_id, True)
 
     @router.get("/projects/{slug}/remote")
-    def route_remote(slug: str):
-        return _call(get_remote, slug)
+    def route_remote(slug: str, digest: bool = True):
+        return _call(get_remote, slug, digest)
+
+    @router.get("/projects/{slug}/digest")
+    def route_digest(slug: str):
+        return _call(get_digest, slug)
 
     @router.get("/projects/{slug}/parked/{card}")
     def route_parked(slug: str, card: str):
