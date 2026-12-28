@@ -38,7 +38,8 @@ python3 ${HERMES_SKILL_DIR}/scripts/cards.py launch --issue <m> --slug <slug> \
 ```
 
 Rework, checkpoint and escalation are new runs of the **same card**, on the same branch in
-the same worktree, so nothing is re-pointed between attempts. In a session of a card, each
+the same worktree, so nothing is re-pointed between attempts. Repair round 3 is a new card on that
+branch, which `cards.py rework` makes. In a session of a card, each
 further run is a new card in the same worktree
 ([headless-card.md](headless-card.md#send-a-worker-back)). A new card for an issue whose
 earlier card is gone (SKILL.md Phase 0 step 12) passes `--base <remote>/issue/<m>-<slug>`:
@@ -107,8 +108,9 @@ interface it is creating or changing; a non-obvious setup/test prerequisite; a
 constraint discovered the hard way. What does not: progress updates, anything already
 in the plan, and anything specific to its own issue — those belong on its own issue.
 
-**Workers read.** Every worker reads the tracking issue's `finding:` comments as its
-first research action, before it plans its edits, and again on a rework or replacement
+**Workers read.** A worker reads the log with `trusted_text.py`. Every worker reads the tracking
+issue's `finding:` comments as its first research action, before it plans its edits, and again on a
+rework or replacement
 spawn — a checkpoint replacement inherits none of the original's context, so the log is
 how the batch's knowledge outlives it.
 
@@ -217,7 +219,7 @@ request has no gate. Everything else in the flow is unchanged.
      merge. Without the wait, the integration branch changes during that check.
 
    After the merge, read whether the text of the other member is still true. When it is not, send
-   that member back to its worker.
+   that member back to its worker with `cards.py rework --conflict`.
 3. `cards.py merge --issue <m> --card <id> --pr <pr> --check <card> [--check2 <card>] --title
    "<title>"`. It refuses unless the checks are green on the PR's head commit. It
    squash-merges with the subject `<title> (#<pr>)` and the body `[skip ci]`, completes the
@@ -244,15 +246,18 @@ request has no gate. Everything else in the flow is unchanged.
 
    **If the batch PR is already open**, the sub-merge
    replaced the head the batch gate was watching. **When the batch is complete with this
-   merge**, push a fresh subject-only trigger commit. Then re-anchor the watch. While the batch
-   has an open member (SKILL.md Stage C1 step 4b), leave the branch CI-free. The gate (step 2
+   merge**, first run [the quick tests](#the-quick-tests-come-first). Then push a fresh subject-only
+   trigger commit. Then re-anchor the watch. While the batch
+   has an open member (SKILL.md Stage C1 step 4b), leave the branch CI-free.
+
+   The gate (step 2
    of the batch checklist) then re-triggers once on the final head. A trigger per late member
    burns one full run each, which is the cost the batch model exists to avoid.
 4. When `cards.py merge` fails, read its message, repair the cause, and run the same command
    again: it does only the missing steps. Then tick the tracking checklist; launch any
    sequenced successor. Anything sent
-   back to the worker instead goes to the same card with `cards.py rework` — see
-   [issue-worker.md](issue-worker.md#rework-the-same-card-runs-again).
+   back to the worker instead goes to the same card with `cards.py rework`, and a merge conflict with
+   `cards.py rework --conflict` ([issue-worker.md](issue-worker.md#rework-the-same-card-runs-again)).
 
 ## Batch gate checklist (PM, per batch — Stage C2)
 
@@ -263,6 +268,10 @@ Batch complete = every member `status:batched` or terminally parked.
   Entangled → hold the batch and surface per the feedback policy.
 - **When the members call each other or share code, audit the parts together** before step 1.
   Do it before a stack, too. See [The audit of the parts](#the-audit-of-the-parts).
+- **The spec and the decision records come before step 1, too** (SKILL.md Stage C2). Commit them to the
+  integration branch with `[skip ci]`.
+- **Then run the quick tests** on the merged tree. See
+  [The quick tests come first](#the-quick-tests-come-first).
 - **More than one finished batch waits: stack them** before step 1 (SKILL.md Stage C2).
   Merge each integration branch into the next one. Run the suite once on the top one.
   In a repository with CI, then start CI for all of them. Without CI, run the suite on each lower
@@ -274,7 +283,8 @@ Batch complete = every member `status:batched` or terminally parked.
   exactly the tree that was tested. Otherwise test that batch again.
 
 1. Open **one PR integration branch → dev**. Title `Epic #<n>: <title>` /
-   `Batch #<n>: <summary>`. Body: member table + one `Closes #<m>` line per member.
+   `Batch #<n>: <summary>`. Body: member table + one `Closes #<m>` line per member. Under
+   "not run", the body names the step of each comment `Not run:` on the tracking issue.
 2. In a repository without CI, push no trigger commit. The suite runs on the head that merges
    (SKILL.md Stage C2 step 3).
 
@@ -306,7 +316,8 @@ Batch complete = every member `status:batched` or terminally parked.
    A later push replaces the head that the trigger started. The sub-merge of a late member also
    brings the token in again (sub-merge step 3), so no run starts. While the batch has an open
    member (SKILL.md Stage C1 step 4b), push no new trigger. **In a repository with CI, a
-   complete batch needs a trigger: push one. After each later push, push one again.**
+   complete batch needs a trigger: push one. After each later push, run the quick tests again.
+   When they are green, push a new trigger.**
 3. **Batch review**, for each batch with the work of more than one member. One subagent
    reviews the whole batch diff for cross-member integration problems:
 
@@ -329,7 +340,11 @@ Batch complete = every member `status:batched` or terminally parked.
    and squash-merges. Interim commits may `[skip ci]`. In a repository with CI, the re-trigger
    after the merge (point 2) re-runs it.
 
-   CI red for pre-existing/base reasons → `blocked`. With no CI, the fix PR's
+   A failure that dev has without the batch, too, goes to the same fix worker. Say so on the batch PR.
+   When no change of code can repair the failure, set `status:blocked` on the tracking issue. A comment
+   names the cause.
+
+   With no CI, the fix PR's
    independent check is a suite run at its head; no checker card.
 5. Conflict vs dev (another batch landed first) → resolve once here; semantic → park.
    A mechanical conflict goes to a fix worker, never to the PM's hands: `cards.py launch
@@ -396,6 +411,24 @@ operator step (SKILL.md, *Unattended run* point 4).
 **An issue with no batch closes at its own merge** (SKILL.md Stage C1, "Standalone/hotfix"). Stage D
 puts its labels on that closed issue. When it was the last open child of an epic, use the table for
 the epic at once.
+
+## The quick tests come first
+
+Some tests take seconds, and the full suite takes minutes. The quick ones find many faults of a merge.
+An example is a heading that is gone because its member is parked.
+
+- Take the tests that need seconds. A scan of the whole package is one of them when it is quick.
+- Make a detached worktree at the integration head ([worktrees.md](worktrees.md#suite-runs)).
+- When dev has commits that the head does not have, merge dev into that worktree. Push nothing from it.
+  A conflict there is the conflict of SKILL.md Stage C2 step 4: do that step first.
+- Run the quick tests there yourself. They need no child, because their output is short.
+- When one is red, start no suite. Push no trigger either. A fix worker repairs it (SKILL.md Stage C2 step 3).
+- The quick tests run before the batch PR is open. A comment that such a step puts on the batch PR then
+  goes on the tracking issue.
+- Run them again on each new head, before its suite or its trigger. After a fix before the first
+  trigger, go on with SKILL.md Stage C2 step 1.
+
+When the project has no test that takes seconds, start with the suite.
 
 ## The audit of the parts
 

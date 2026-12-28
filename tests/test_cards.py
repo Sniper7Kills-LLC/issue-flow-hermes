@@ -145,6 +145,28 @@ class CardsTest(unittest.TestCase):
         return self.cli("launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
                         "--brief-file", str(self.brief), *extra)
 
+    # contract 12.114: each label of the issue, and the one after the missing comment is there.
+    LABELS = ((["status:ready"], ["status:in-progress"]), ([], ["status:in-progress"]),
+              (["status:in-progress"], ["status:in-progress"]),
+              (["status:in-review"], ["status:in-review"]),
+              (["status:needs-feedback"], ["status:needs-feedback"]))
+
+    def assert_only_the_comment(self, argv, comment, labels):
+        """The command adds the comment and sets the label. It changes nothing else.
+
+        `labels` has the labels after the command. Return the output of the command.
+        """
+        before = self.gh()
+        board, trees = self.hermes(), git(self.project, "worktree", "list")
+        self.hermes_log.unlink(missing_ok=True)
+        out = self.ok(*argv)
+        self.assertEqual([c["body"] for c in self.gh()["comments"]],
+                         [*(c["body"] for c in before["comments"]), comment])
+        self.assertEqual(self.gh()["labels"], labels)
+        self.assertEqual(self.hermes_writes(), [])
+        self.assertEqual((self.hermes(), git(self.project, "worktree", "list")), (board, trees))
+        return out
+
 
 class LaunchTest(CardsTest):
     def test_happy_path(self):
@@ -179,19 +201,155 @@ class LaunchTest(CardsTest):
     def test_title_and_max_runtime(self):
         self.ok("launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
                 "--brief-file", str(self.brief), "--title", "T", "--max-runtime", "2h")
-        argv = self.hermes_calls()[0]
+        argv = self.hermes_writes()[0]
         self.assertEqual(argv[1], "T")
         self.assertEqual(argv[-3:], ["--max-runtime", "2h", "--json"])
 
-    def test_run_twice_makes_one_card_one_comment_no_error(self):
-        first = self.ok("launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
-                        "--brief-file", str(self.brief))
-        second = self.ok("launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
-                         "--brief-file", str(self.brief))
-        self.assertEqual(first, second)
-        self.assertEqual(len(self.hermes()["cards"]), 1)
-        self.assertEqual(len(self.gh()["comments"]), 1)
-        self.assertEqual(len(self.gh_writes()), 2)  # one label edit and one comment, all told
+    def test_a_rerun_after_each_failed_step_makes_one_card_and_one_comment(self):
+        # contract 12.113: such a launch has a card and no trace on the issue.
+        for status in ("ready", "running", "review", "blocked"):
+            for failed in ("issue edit", "issue comment"):
+                with self.subTest(status=status, failed=failed):
+                    self.set_hermes(cards={}, keys={})
+                    self.set_gh(labels=["status:ready"], comments=[], fail_on=failed)
+                    self.assertEqual(self.launch().returncode, 1)
+                    self.assertEqual(self.gh()["comments"], [])
+                    self.set_status("t_00000001", status)
+                    self.set_gh(**{**self.gh(), "fail_on": None})
+                    result = self.launch()
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(result.stdout), {
+                        "card": "t_00000001", "issue": 19, "branch": BRANCH,
+                        "worktree": str(self.project / ".worktrees" / "worker_19"),
+                        "baseSha": git(self.project, "rev-parse", "origin/main"), "model": None})
+                    self.assertEqual(list(self.hermes()["cards"]), ["t_00000001"])
+                    self.assertEqual([c["body"] for c in self.gh()["comments"]],
+                                     ["worker launched: t_00000001"])
+                    self.assertEqual(self.gh()["labels"], ["status:in-progress"])
+
+    def test_a_rerun_writes_only_the_missing_comment_for_each_open_card(self):
+        argv = ["launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
+                "--brief-file", str(self.brief), "--tier", "standard"]
+        first = self.ok(*argv)
+        for status in ("ready", "running", "review", "blocked"):
+            for labels, after in self.LABELS:
+                with self.subTest(status=status, labels=labels):
+                    self.set_status("t_00000001", status)
+                    self.set_gh(labels=labels, comments=[])
+                    self.assertEqual(self.assert_only_the_comment(
+                        argv, "worker launched: t_00000001", after), first)
+
+    def test_goes_on_with_the_card_of_another_key(self):
+        # `create` would not find this card by its key, and a second worker would start.
+        tree = self.project / ".worktrees" / "worker_19"
+        git(self.project, "worktree", "add", "-q", "-b", BRANCH, str(tree), "origin/main")
+        base = git(self.project, "rev-parse", "origin/main")
+        git(tree, "commit", "-q", "--allow-empty", "-m", "the work of the card")
+        for status in ("ready", "running"):
+            with self.subTest(status=status):
+                self.add_card("t_other", status, assignee="if-worker", body=self.brief.read_text(),
+                              model_override="m-card", provider_override="p-card")
+                self.set_gh(labels=["status:ready"], comments=[])
+                out = self.assert_only_the_comment(
+                    ["launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
+                     "--brief-file", str(self.brief), "--tier", "standard"],
+                    "worker launched: t_other", ["status:in-progress"])
+                self.assertEqual(out, {
+                    "card": "t_other", "issue": 19, "branch": BRANCH, "worktree": str(tree),
+                    "baseSha": base, "model": "m-card", "provider": "p-card"})
+
+    def test_a_card_whose_branch_is_gone_gets_its_comment_and_no_base(self):
+        self.add_card("t_other", "review", assignee="if-worker", body=self.brief.read_text())
+        self.set_gh(labels=["status:in-review"], comments=[])
+        out = self.assert_only_the_comment(
+            ["launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
+             "--brief-file", str(self.brief)], "worker launched: t_other", ["status:in-review"])
+        self.assertIsNone(out["baseSha"])
+
+    def test_another_open_card_stops_a_rerun_in_each_order(self):
+        for cards in (("t_a", "t_b"), ("t_b", "t_a")):
+            with self.subTest(cards=cards):
+                self.set_hermes(cards={}, keys={})
+                for card in cards:
+                    self.add_card(card, "review", assignee="if-worker", body=self.brief.read_text())
+                self.set_gh(labels=["status:ready"], comments=[
+                    {"author": "pm", "body": "worker launched: t_b",
+                     "createdAt": "2026-01-01T00:00:00Z"}])
+                self.assert_open("t_b", "review")
+
+    def set_status(self, card, status):
+        state = self.hermes()
+        state["cards"][card]["task"]["status"] = status
+        self.set_hermes(**state)
+
+    def assert_open(self, card, status, *extra):
+        """The launch names the open card and changes nothing."""
+        before = (self.gh(), self.hermes(), git(self.project, "worktree", "list"))
+        result = self.launch(*extra)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (2, "", (
+            f"cards.py: launch: issue #19 has the open card {card} in {status}; "
+            "send it the answer, or archive it first\n")))
+        self.assertEqual((self.gh(), self.hermes(), git(self.project, "worktree", "list")), before)
+
+    def test_a_second_launch_names_the_open_card(self):
+        self.assertEqual(self.launch().returncode, 0)
+        for status in ("ready", "running", "review", "blocked", "todo", "scheduled", "triage"):
+            with self.subTest(status=status):
+                self.set_status("t_00000001", status)
+                self.assert_open("t_00000001", status)
+
+    def test_refuses_each_open_card_of_another_key(self):
+        # Round 3 and a session of a card use other keys, so `create` would make a second card.
+        tree = str(self.project / ".worktrees" / "worker_19")
+        text = self.brief.read_text()
+        for name, task in (
+                ("round 3", {"body": f"{text}\nrepairRound: 3 of 3\npreviousCard: t_old\n"}),
+                ("a session of a card", {"body": text, "branch_name": None}),
+                ("another slug", {"body": text, "branch_name": "issue/19-other",
+                                  "workspace_path": "/elsewhere"})):
+            for status in ("running", "review", "blocked"):
+                with self.subTest(card=name, status=status):
+                    self.set_hermes(cards={}, keys={})
+                    self.add_card("t_other", status, **{"assignee": "if-worker",
+                                                        "workspace_path": tree, **task})
+                    self.assert_open("t_other", status)
+
+    def test_a_card_without_a_trace_and_with_another_brief_is_an_open_card(self):
+        self.set_gh(labels=["status:ready"], comments=[], fail_on="issue comment")
+        self.assertEqual(self.launch().returncode, 1)
+        self.brief.write_text("do other work\n")
+        self.assert_open("t_00000001", "ready")
+
+    def test_a_finished_card_and_a_card_of_another_issue_do_not_count(self):
+        for status in ("done", "archived"):
+            self.add_card(f"t_{status}", status, assignee="if-worker")
+        self.add_card("t_190", "running", assignee="if-worker", branch_name="issue/190-x",
+                      workspace_path=str(self.project / ".worktrees" / "worker_190"))
+        self.add_card("t_check", "running", assignee="if-checker", branch_name=None,
+                      workspace_path=str(self.project / ".worktrees" / "check_19"))
+        self.add_card("t_fix", "review", assignee="if-worker", branch_name="fix/19-ci",
+                      workspace_path=str(self.project / ".worktrees" / "fix_19_ci"))
+        self.assertEqual(self.launch().returncode, 0)
+
+    def test_the_trace_of_a_stranger_does_not_end_a_launch(self):
+        self.set_gh(labels=["status:ready"], comments=[], fail_on="issue comment")
+        self.assertEqual(self.launch().returncode, 1)
+        self.set_gh(labels=["status:ready"], permissions={"out": "read"}, comments=[
+            {"author": "out", "body": "worker launched: t_00000001",
+             "createdAt": "2026-01-01T00:00:00Z"}])
+        self.assertEqual(self.launch().returncode, 0)
+        self.assertEqual(len(self.gh()["comments"]), 2)
+
+    def test_a_trace_whose_author_cannot_be_looked_up_stops_the_launch(self):
+        self.assertEqual(self.launch().returncode, 0)
+        self.set_gh(**{**self.gh(), "permissions": {"bot": None}})
+        before = (self.gh(), self.hermes())
+        result = self.launch()
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", (
+            "trusted_text: no permission for bot: gh failed with HTTP 404\n"
+            "cards.py: forge: the access of bot could not be read, so the comment \"worker "
+            "launched: t_00000001\" cannot be counted; run the same command again\n")))
+        self.assertEqual((self.gh(), self.hermes()), before)
 
     def test_refuses_a_brief_over_8192_characters_and_writes_nothing(self):
         self.brief.write_text("x" * 8193)
@@ -231,7 +389,7 @@ class LaunchTest(CardsTest):
         self.write_settings(modelLight="m-light")
         self.ok("launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
                 "--brief-file", str(self.brief), "--tier", "light")
-        argv = self.hermes_calls()[0]
+        argv = self.hermes_writes()[0]
         self.assertEqual(argv[argv.index("--model") + 1], "m-light")
 
     def test_strong_tier_without_a_key_is_an_error(self):
@@ -493,30 +651,35 @@ class CheckSummaryTest(CardsTest):
 
 
 class ReworkTest(CardsTest):
+    """`rework --conflict`: a run that is no repair round (12.110). `RoundCase` has the rounds."""
+
     def setUp(self):
         super().setUp()
         self.findings = self.work / "findings.md"
         self.findings.write_text("1. fix the thing\n")
 
     def rework(self, card):
-        return self.cli("rework", "--issue", "19", "--card", card, "--findings-file",
-                        str(self.findings))
+        return self.cli("rework", "--conflict", "--issue", "19", "--card", card,
+                        "--findings-file", str(self.findings))
 
     def test_requeues_a_card_in_review(self):
-        card = self.add_card()
-        out = self.ok("rework", "--issue", "19", "--card", card, "--findings-file",
+        card = self.add_card(model_override="m-std")
+        out = self.ok("rework", "--conflict", "--issue", "19", "--card", card, "--findings-file",
                       str(self.findings))
         self.assertEqual(out, {"card": card, "issue": 19, "requeued": True})
         self.assertEqual(self.hermes_writes(), [
             ["comment", card, "1. fix the thing"],
-            ["reopen-review", card, "--reason", "rework round"]])
+            ["reopen-review", card, "--reason", "merge conflict"]])
         self.assertEqual(self.gh_calls(), [])
 
-    def test_exits_2_unless_review(self):
-        card = self.add_card(status="running")
-        result = self.rework(card)
-        self.assertEqual(result.returncode, 2)
-        self.assertEqual(self.hermes_writes(), [])
+    def test_exits_2_unless_review_or_blocked(self):
+        for command in (["rework"], ["rework", "--conflict"]):
+            card = self.add_card(status="running")
+            result = self.cli(*command, "--issue", "19", "--card", card, "--findings-file",
+                              str(self.findings))
+            self.assertEqual((result.returncode, result.stderr), (
+                2, f"cards.py: show: card {card} is running; expected review or blocked\n"))
+            self.assertEqual((self.hermes_writes(), self.gh_writes()), ([], []))
 
     def test_refuses_long_findings(self):
         card = self.add_card()
@@ -586,11 +749,28 @@ class CheckpointTest(CardsTest):
         self.assertEqual(out["k"], 1)
         self.assertEqual(len(self.gh()["comments"]), 1)
 
+    def test_a_line_of_a_stranger_does_not_count(self):
+        card = self.add_card()
+        self.set_gh(labels=[], permissions={"out": "read"}, comments=[
+            {"author": "out", "body": f"checkpoint {k}: x, replacement spawned",
+             "createdAt": f"2026-01-01T00:00:0{k}Z"} for k in (1, 2, 3)])
+        out = self.ok("checkpoint", "--issue", "19", "--card", card, "--remaining", "x")
+        self.assertEqual(out, {"card": card, "issue": 19, "k": 1})
+
 
 class EscalateTest(CardsTest):
+    TRACE = f"escalated: too hard\n\ncard: t_review01\nbranch: {BRANCH}"
+
     def escalate(self, card, *extra):
         return self.cli("escalate", "--issue", "19", "--card", card, "--reason", "too hard",
                         *extra)
+
+    def test_a_line_of_a_stranger_is_no_escalation(self):
+        card = self.add_card()
+        self.set_gh(labels=[], permissions={"out": "read"}, comments=[
+            {"author": "out", "body": "escalated: by a stranger", "createdAt": "2026-01-01T00:00:00Z"}])
+        self.assertEqual(self.ok("escalate", "--issue", "19", "--card", card, "--reason", "too hard"),
+                         {"card": card, "issue": 19, "model": "m-strong", "requeued": True})
 
     def test_exits_3_when_already_escalated_either_form(self):
         for body in ("escalated: earlier reason", "escalated to Opus: earlier reason"):
@@ -611,7 +791,7 @@ class EscalateTest(CardsTest):
 
     def test_rerun_after_a_partial_failure_resumes(self):
         card = self.add_card(status="review")
-        self.set_gh(labels=[], comments=[{"author": "pm", "body": "escalated: too hard",
+        self.set_gh(labels=[], comments=[{"author": "pm", "body": f"{self.TRACE}\nruns: 0",
                                           "createdAt": "2026-01-01T00:00:00Z"}])
         self.ok("escalate", "--issue", "19", "--card", card, "--reason", "too hard")
         self.assertEqual(self.gh_writes(), [])
@@ -620,6 +800,7 @@ class EscalateTest(CardsTest):
         # The strong attempt came back to review: the same call is now a second escalation.
         state = self.hermes()
         state["cards"][card]["task"]["status"] = "review"
+        state["cards"][card]["runs"].append({"profile": "if-worker", "outcome": "review"})
         self.set_hermes(**state)
         self.assertEqual(self.escalate(card).returncode, 3)
 
@@ -631,7 +812,7 @@ class EscalateTest(CardsTest):
             ["set-model", card, "m-strong"],
             ["comment", card, "escalation: too hard"],
             ["reopen-review", card, "--reason", "escalated"]])
-        self.assertEqual(self.gh()["comments"][0]["body"], "escalated: too hard")
+        self.assertEqual(self.gh()["comments"][0]["body"], f"{self.TRACE}\nruns: 0")
         self.assertEqual(self.hermes()["cards"][card]["task"]["model_override"], "m-strong")
         self.assertEqual(self.gh()["labels"], ["status:ready"])
 
@@ -713,6 +894,13 @@ class FinishTest(CardsTest):
         self.assertEqual(self.hermes_writes(), [["complete", self.card, "--summary", "merged ok"]])
         self.assertEqual(self.hermes()["cards"][self.card]["task"]["status"], "done")
 
+    def test_status_ready_is_refused_for_an_issue_that_nobody_accepted(self):
+        self.set_gh(labels=["status:in-review"], comments=[], author="out", permissions={"out": "read"})
+        result = self.finish("--status", "status:ready")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (
+            1, "", "cards.py: forge: issue 19 is not accepted: a person with write access adds status:ready\n"))
+        self.assertEqual(self.gh()["labels"], ["status:in-review"])
+
     def test_a_branch_that_is_not_a_member_branch_is_never_deleted(self):
         self.remove_tree()
         state = self.hermes()
@@ -790,7 +978,8 @@ class CardExtras:
 
 
 class StepUpTest(CardExtras, CardsTest):
-    NOTE = "worker moved to the standard tier: too weak"
+    NOTE = ("worker moved to the standard tier: too weak\n\ncard: t_review01\n"
+            f"branch: {BRANCH}\nruns: 0")
 
     def setUp(self):
         super().setUp()
@@ -900,6 +1089,7 @@ class StepUpTest(CardExtras, CardsTest):
         self.ok("step-up", "--issue", "19", "--card", card, "--reason", "too weak")
         state = self.hermes()
         state["cards"][card]["task"]["status"] = "review"  # the standard attempt failed too
+        state["cards"][card]["runs"].append({"profile": "if-worker", "outcome": "review"})
         state["cards"][card]["comments"].append({"author": "w", "body": "still failing"})
         self.set_hermes(**state)
         self.hermes_log.unlink()
@@ -1034,14 +1224,51 @@ class LaunchFixTest(CardExtras, CardsTest):
     def test_title_override(self):
         self.ok("launch", "--fix", "--issue", "19", "--slug", "demo", "--base", "origin/main",
                 "--brief-file", str(self.brief), "--title", "T")
-        self.assertEqual(self.hermes_calls()[0][1], "T")
+        self.assertEqual(self.hermes_writes()[0][1], "T")
 
-    def test_rerun_posts_the_comment_once_and_makes_one_card(self):
+    def test_a_rerun_after_a_failed_comment_makes_one_card_and_a_later_one_is_refused(self):
+        self.set_gh(labels=[], comments=[], fail_on="issue comment")
+        self.assertEqual(self.fix().returncode, 1)
+        self.set_gh(labels=[], comments=[])
         self.assertEqual(self.fix().returncode, 0)
-        self.assertEqual(self.fix().returncode, 0)
-        self.assertEqual(len(self.hermes()["cards"]), 1)
-        self.assertEqual(len(self.gh()["comments"]), 1)
-        self.assertEqual(len(self.gh_writes()), 1)
+        world = (self.gh(), self.hermes())
+        self.assertEqual([c["body"] for c in world[0]["comments"]],
+                         ["fix worker launched: t_00000001"])
+        self.assertEqual(list(world[1]["cards"]), ["t_00000001"])
+        result = self.fix()
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (2, "", (
+            "cards.py: launch: issue #19 has the open card t_00000001 in ready; "
+            "send it the answer, or archive it first\n")))
+        self.assertEqual((self.gh(), self.hermes()), world)
+
+    def test_goes_on_with_the_card_of_another_key(self):
+        tree = self.project / ".worktrees" / "fix_19_demo"
+        git(self.project, "worktree", "add", "-q", "-b", self.FIX, str(tree), "origin/main")
+        for status in ("ready", "running", "review", "blocked"):
+            with self.subTest(status=status):
+                self.add_card("t_other", status, assignee="if-worker", branch_name=self.FIX,
+                              workspace_path=str(tree), body=self.brief.read_text(),
+                              model_override="m-card")
+                self.set_gh(labels=["status:ready"], comments=[])
+                # The issue is the tracking issue, so its label stays.
+                out = self.assert_only_the_comment(
+                    ["launch", "--fix", "--issue", "19", "--slug", "demo", "--base", "origin/main",
+                     "--brief-file", str(self.brief)], "fix worker launched: t_other",
+                    ["status:ready"])
+                self.assertEqual(out, {
+                    "card": "t_other", "issue": 19, "branch": self.FIX, "worktree": str(tree),
+                    "baseSha": git(self.project, "rev-parse", "origin/main"), "model": "m-card"})
+
+    def test_refuses_the_card_of_round_3(self):
+        self.brief.write_text("do the work\nrepairRound: 3 of 3\npreviousCard: t_old\n")
+        self.add_card("t_other", "running", assignee="if-worker", branch_name=self.FIX,
+                      body=self.brief.read_text())
+        before = self.gh(), self.hermes()
+        result = self.fix()
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (2, "", (
+            "cards.py: launch: issue #19 has the open card t_other in running; "
+            "send it the answer, or archive it first\n")))
+        self.assertEqual((self.gh(), self.hermes()), before)
 
     def test_does_not_collide_with_the_member_worker_of_the_same_issue(self):
         self.assertEqual(self.launch().returncode, 0)
@@ -1980,7 +2207,7 @@ class MemberCase(CardExtras, CardsTest):
         (self.project / name).write_text(text)
         git(self.project, "add", name)
         git(self.project, "commit", "-q", "-m", f"change {name}")
-        git(self.project, "push", "-q", "origin", f"{branch}:refs/heads/{branch}")
+        git(self.project, "push", "-q", "-f", "origin", f"{branch}:refs/heads/{branch}")
         sha = git(self.project, "rev-parse", "HEAD")
         git(self.project, "checkout", "-q", start)
         return sha
@@ -2029,8 +2256,12 @@ class MemberCase(CardExtras, CardsTest):
             return []
         events = [json.loads(x) for x in self.git_log.read_text().splitlines()]
         # A `/` in the session id marks a process that git itself started.
-        calls = [e["argv"][3:] for e in events if e["event"] == "start" and "/" not in e["sid"]]
-        return [argv for argv in calls if argv[0] not in ("fetch", "merge-tree", "show-ref")]
+        # `trusted_text.py` reads the remotes. That call has no `-C`.
+        calls = [e["argv"][3:] for e in events if e["event"] == "start" and "/" not in e["sid"]
+                 and e["argv"][1:] != ["remote", "-v"]]
+        reads = ("fetch", "merge-tree", "show-ref", "diff", "show", "cat-file", "rev-parse",
+                 "merge-base")
+        return [argv for argv in calls if argv[0] not in reads]
 
     def merges(self):
         return [argv for argv in self.writes() if argv[:2] == ["pr", "merge"]]
@@ -2181,7 +2412,11 @@ class MergeTest(MemberCase):
                 self.set_hermes(**saved)
 
     def test_refuses_without_the_second_check(self):
-        self.assert_refused("secondCheck is set; give --check2", checks=("--check", "t_a"))
+        # Section 12.110 permits one check for a change of texts only. `OneCheckTest` has it.
+        self.head = self.commit(BRANCH, "run.py", "print(1)\n")
+        self.set_pr(headSha=self.head)
+        self.assert_refused("run.py is no text, so this member needs the second check",
+                            checks=("--check", "t_a"))
 
     def test_refuses_a_check_card_that_is_not_done(self):
         for card, _ in self.each_check():
@@ -2582,10 +2817,14 @@ class TitleTest(GuardCase):
 
     def test_takes_the_slug_when_the_title_cannot_be_read(self):
         self.set_gh(labels=[], comments=[], title="Refuse a brief",
-                    fail_on="--json title")
-        self.env["ISSUE_FLOW_GH_BIN"] = str(FAKE_GH)
+                    fail_on="{repo}/issues/19")
         result = self.launch()
         self.assertEqual(self.hermes_writes()[0][1], "#19 demo", result.stderr)
+
+    def test_takes_the_slug_for_the_title_of_a_stranger(self):
+        self.set_gh(labels=[], comments=[], title="Refuse a brief", author="out",
+                    permissions={"out": "read"})
+        self.assertEqual(self.title(), "#19 demo")
 
     def test_the_title_flag_wins(self):
         self.set_gh(labels=[], comments=[], title="Refuse a brief")
@@ -3381,7 +3620,7 @@ class FollowUpTextTest(unittest.TestCase):
     def test_the_pm_skill_states_the_corrected_texts(self):
         self.assert_in(
             self.text("SKILL.md"),
-            "none of the two direct pushes that the Hard rules allow",
+            "none of the direct pushes that the Hard rules allow",
             "Wait for it with `cards.py wait --card <checker card>`",
             "The wait ends at the first card, so wait once more for the second card.",
             "when the card completes (`cards.py merge` for a member, `cards.py finish` for "
@@ -3400,7 +3639,7 @@ class FollowUpTextTest(unittest.TestCase):
         self.assert_in(
             self.text("SKILL.md"),
             "was merged at <sha>, not at the checked commit <sha>",
-            "Start both checks on the merged commit",
+            "Start the same checks on the merged commit",
             "a fix pull request on the integration branch")
 
     def test_the_worktree_reference_names_requeue_after_reclaim(self):
@@ -3449,7 +3688,8 @@ class WorkerLimitCase(GuardCase):
         have = len(self.hermes()["cards"])
         for i in range(have, have + count):
             self.add_card(f"t_other{i:02d}", status=status, assignee=assignee,
-                          branch_name=f"issue/{100 + i}-x")
+                          branch_name=f"issue/{100 + i}-x",
+                          workspace_path=str(self.project / ".worktrees" / f"worker_{100 + i}"))
 
     def command(self, name):
         """Put the card of the command on the board and return the arguments."""
@@ -3528,13 +3768,15 @@ class WorkerLimitTest(WorkerLimitCase):
             self.others(1, status=status)
         self.ok(*argv)
 
-    def test_a_second_launch_of_an_open_card_answers_as_before_at_the_limit(self):
+    def test_a_rerun_of_a_failed_launch_goes_on_at_the_limit(self):
         for name in ("launch", "launch --fix"):
             with self.subTest(command=name):
                 self.reset()
                 self.limit(committed=2)
                 argv = self.command(name)
                 first = self.ok(*argv)
+                # Without its trace, the launch did not reach its end (12.113).
+                self.set_gh(**{**self.gh(), "comments": []})
                 self.others(2)
                 self.assertEqual(self.ok(*argv), first)
 
@@ -3604,7 +3846,7 @@ class WorkerLimitTest(WorkerLimitCase):
 class PmInACardTest(CardsTest):
     """The commands that a PM in a card may use, on a board that permits only `show` (12.89)."""
 
-    REFUSED = ("create card: kanban: delegate_task child contexts cannot mutate Kanban tasks "
+    REFUSED = ("launch: kanban: delegate_task child contexts cannot mutate Kanban tasks "
                "via the CLI")
 
     def in_card(self, **changes):
@@ -3629,13 +3871,13 @@ class PmInACardTest(CardsTest):
                 self.assertEqual(self.ok(command, *issue, "--card", card)["card"], card)
         self.assertEqual({c[0] for c in self.hermes_calls()}, {"show"})
 
-    def test_a_launch_makes_the_worktree_and_no_card(self):
+    def test_a_launch_makes_no_worktree_and_no_card(self):
         self.permitted()
         self.in_card()
         result = self.cli("launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
                           "--brief-file", str(self.brief), "--tier", "standard")
         self.assertEqual((result.returncode, result.stderr), (1, f"cards.py: {self.REFUSED}\n"))
-        self.assertTrue((self.project / ".worktrees/worker_19").is_dir())
+        self.assertFalse((self.project / ".worktrees/worker_19").exists())
         self.assertEqual((self.hermes()["cards"], self.gh_writes()), ({}, []))
 
     def test_finish_completes_a_card_that_kanban_create_made(self):
@@ -3646,6 +3888,1013 @@ class PmInACardTest(CardsTest):
             "card": card, "issue": 19, "worktreeRemoved": True, "branchDeleted": False,
             "remoteBranchDeleted": False, "status": None, "scratchRemoved": False})
         self.assertEqual(self.hermes()["cards"][card]["task"]["status"], "done")
+
+
+class RoundCase(GuardCase):
+    """A member with a pushed branch, its worktree, an open pull request #34 and a card (12.110)."""
+
+    OTHER = {"model": "g-design", "provider": "g-vendor"}
+    BODY = "issue: #19\nplan: the plan\n"
+
+    def setUp(self):
+        super().setUp()
+        self.settings()
+        self.findings = self.work / "findings.md"
+        self.findings.write_text("Criterion 2 is unmet: the demo stops.\n")
+        self.tree = self.project / ".worktrees" / "worker_19"
+        git(self.project, "worktree", "add", "-q", "-b", BRANCH, str(self.tree), "origin/main")
+        self.head = self.commit("b.txt")
+        git(self.tree, "push", "-q", "origin", BRANCH)
+        self.set_gh(labels=["status:in-review"], comments=[], prs={"34": {
+            "state": "OPEN", "draft": True, "branch": BRANCH, "headSha": self.head,
+            "base": "batch/9-x", "mergeSha": None}})
+
+    def settings(self, **changes):
+        self.write_settings(**{"modelLight": "m-light", "modelStandard": "m-std",
+                               "modelStrong": "m-strong", "designWorker": self.OTHER, **changes})
+
+    def commit(self, name):
+        (self.tree / name).write_text("x\n")
+        git(self.tree, "add", name)
+        git(self.tree, "commit", "-q", "-m", name)
+        return git(self.tree, "rev-parse", "HEAD")
+
+    def card(self, model="m-std", provider=None, **task):
+        return self.add_card(**{"title": "#19 demo", "assignee": "if-worker", "body": self.BODY,
+                                "model_override": model, "provider_override": provider, **task})
+
+    def argv(self, card, *extra):
+        return ["rework", "--issue", "19", "--card", card, "--findings-file", str(self.findings),
+                *extra]
+
+    def task(self, card):
+        return self.hermes()["cards"][card]["task"]
+
+    def set_task(self, card, **fields):
+        state = self.hermes()
+        state["cards"][card]["task"].update(fields)
+        self.set_hermes(**state)
+
+    def came_back(self, card, status="review"):
+        """The card ran once more, and its worker ended the run."""
+        self.set_task(card, status=status)
+        self.patch_card(card, runs=[*self.hermes()["cards"][card]["runs"],
+                                    {"profile": "if-worker", "outcome": status}])
+
+    def next_round(self, card):
+        """The worker answers, its check fails, and the PM sends the member back."""
+        self.came_back(card)
+        return self.ok(*self.argv(card))
+
+    def traces(self):
+        return [c["body"] for c in self.gh()["comments"]]
+
+    def first_lines(self):
+        return [body.splitlines()[0] for body in self.traces()]
+
+    def comments(self, *bodies, author="pm", **state):
+        self.set_gh(**{**self.gh(), "comments": [
+            {"author": author, "body": b, "createdAt": f"2026-01-01T00:00:0{i}Z"}
+            for i, b in enumerate(bodies)], **state})
+
+    def used(self, count):
+        self.comments(*[f"repair round {k} of 3: m\n\ncard: t_old\nbranch: {BRANCH}"
+                        for k in range(1, count + 1)])
+
+    def world(self):
+        return (self.gh(), self.hermes(), git(self.project, "worktree", "list"),
+                git(self.project, "ls-remote", "--heads", "origin"))
+
+    def assert_refused(self, argv, message, code=1):
+        before = self.world()
+        self.assert_fails(self.cli(*argv), message, code)
+        self.assertEqual(self.world(), before)
+
+
+class RoundTest(RoundCase):
+    def run_rounds(self, model, provider=None):
+        """Do three rounds. Return (round, of, model, provider) of each, and the last output."""
+        card, seen = self.card(model, provider), []
+        for _ in range(3):
+            out = self.next_round(card)
+            card = out["card"]
+            task = self.task(card)
+            self.assertEqual((task["status"], task["model_override"], task["provider_override"]),
+                             ("ready", out["model"], out["provider"]))
+            seen.append((out["round"], out["of"], out["model"], out["provider"]))
+        return seen, out
+
+    def test_a_standard_worker_goes_to_strong_and_then_to_the_other_provider(self):
+        self.assertEqual(self.run_rounds("m-std")[0], [
+            (1, 3, "m-std", None), (2, 3, "m-strong", None), (3, 3, "g-design", "g-vendor")])
+        self.assertEqual(self.first_lines(), [
+            "repair round 1 of 3: m-std", "repair round 2 of 3: m-strong",
+            "repair round 3 of 3: g-design", "worker launched: t_00000002"])
+
+    def test_goes_on_with_a_round_of_a_session_of_a_card(self):
+        # headless-card.md: the comment of the round has these lines, and the session made no card.
+        card = self.card()
+        self.comments(f"repair round 1 of 3: m-std\n\ncard: {card}\nbranch: {BRANCH}\nruns: 0\n\n"
+                      "Criterion 2 is unmet.")
+        out = self.ok(*self.argv(card))
+        self.assertEqual((out["card"], out["round"], out["model"]), (card, 1, "m-std"))
+        self.assertEqual(self.first_lines(), ["repair round 1 of 3: m-std"])
+
+    def test_a_light_worker_goes_to_strong_in_round_2(self):
+        self.assertEqual(self.run_rounds("m-light")[0], [
+            (1, 3, "m-light", None), (2, 3, "m-strong", None), (3, 3, "g-design", "g-vendor")])
+
+    def test_a_strong_worker_stays_on_strong_in_round_2(self):
+        self.assertEqual(self.run_rounds("m-strong")[0], [
+            (1, 3, "m-strong", None), (2, 3, "m-strong", None), (3, 3, "g-design", "g-vendor")])
+        self.assertNotIn("set-model", [c[0] for c in self.hermes_calls()])
+
+    def test_a_worker_of_the_other_provider_goes_to_strong_of_the_main_one_in_round_3(self):
+        self.assertEqual(self.run_rounds("g-design", "g-vendor")[0], [
+            (1, 3, "g-design", "g-vendor"), (2, 3, "g-design", "g-vendor"),
+            (3, 3, "m-strong", None)])
+        self.assertNotIn("set-model", [c[0] for c in self.hermes_calls()])
+
+    def test_round_1_makes_these_writes(self):
+        card = self.card()
+        self.assertEqual(self.ok(*self.argv(card)), {
+            "card": card, "issue": 19, "requeued": True, "round": 1, "of": 3, "model": "m-std",
+            "provider": None})
+        self.assertEqual(self.traces(), [
+            f"repair round 1 of 3: m-std\n\ncard: {card}\nbranch: {BRANCH}\nruns: 0"])
+        self.assertEqual(self.hermes_writes(), [
+            ["comment", card, "Criterion 2 is unmet: the demo stops."],
+            ["reopen-review", card, "--reason", "repair round 1 of 3"]])
+        self.assertEqual(self.gh()["labels"], ["status:in-review"])
+
+    def test_round_2_makes_these_writes(self):
+        self.used(1)
+        card = self.card()
+        self.ok(*self.argv(card))
+        self.assertEqual(self.hermes_writes(), [
+            ["set-model", card, "m-strong"],
+            ["comment", card, "Criterion 2 is unmet: the demo stops."],
+            ["reopen-review", card, "--reason", "repair round 2 of 3"]])
+
+    def test_a_card_of_another_issue_is_refused(self):
+        for branch in ("issue/21-x", "issue/190-x", "fix/21-ci"):
+            for extra in ((), ("--conflict",)):
+                with self.subTest(branch=branch, extra=extra):
+                    card = self.card(branch_name=branch)
+                    self.assert_refused(self.argv(card, *extra), (
+                        f"rework: card {card} has the branch {branch}, not a branch of issue #19"))
+
+    def test_a_card_without_a_model_names_the_model_of_the_profile(self):
+        self.ok(*self.argv(self.card(model=None)))
+        self.assertEqual(self.first_lines(), ["repair round 1 of 3: the model of the profile"])
+
+    def test_a_blocked_card_starts_a_round_too(self):
+        card = self.card(status="blocked")
+        self.assertEqual(self.ok(*self.argv(card))["round"], 1)
+        self.assertEqual(self.hermes_writes()[-1],
+                         ["unblock", card, "--reason", "repair round 1 of 3"])
+        self.came_back(card, "blocked")
+        self.assertEqual(self.ok(*self.argv(card))["round"], 2)
+
+    def test_a_blocked_card_that_nothing_can_be_assigned_to_is_refused(self):
+        card = self.card(status="blocked", assignee=None)
+        self.assert_refused(self.argv(card), (
+            f"rework: card {card} has no assignee and no earlier run; assign it first: "
+            f"hermes kanban --board {BOARD} assign {card} if-worker"))
+
+    def test_a_fourth_round_is_refused(self):
+        card = self.run_rounds("m-std")[1]["card"]
+        self.came_back(card)
+        self.assert_refused(self.argv(card), (
+            "rework: #19 has had 3 of 3 repair rounds; set status:needs-feedback and ask the "
+            "operator"), 3)
+
+    def test_a_third_round_is_refused_without_another_provider(self):
+        self.settings(designWorker=None)
+        card = self.card()
+        self.assertEqual([self.next_round(card)["of"] for _ in range(2)], [2, 2])
+        self.came_back(card)
+        self.assert_refused(self.argv(card), (
+            "rework: #19 has had 2 of 2 repair rounds; set status:needs-feedback and ask the "
+            "operator"), 3)
+
+    def test_a_design_worker_has_two_rounds_without_a_strong_model(self):
+        self.settings(modelStrong=None)
+        self.used(2)
+        self.assert_refused(self.argv(self.card("g-design", "g-vendor")), (
+            "rework: #19 has had 2 of 2 repair rounds; set status:needs-feedback and ask the "
+            "operator"), 3)
+
+    def test_round_2_needs_the_strong_model(self):
+        self.settings(modelStrong=None)
+        self.used(1)
+        self.assert_refused(self.argv(self.card()),
+                            "model: tier strong needs modelStrong in .issue-flow.hermes.json")
+
+    def test_a_design_worker_without_a_provider_is_an_error(self):
+        self.settings(designWorker={"model": "g-design"})
+        self.assert_refused(self.argv(self.card()), (
+            "rework: rework needs designWorker with model and provider in .issue-flow.hermes.json"))
+
+    def test_a_merge_conflict_does_not_change_the_count(self):
+        card = self.card()
+        self.next_round(card)
+        for _ in range(4):
+            self.came_back(card)
+            self.assertEqual(self.ok(*self.argv(card, "--conflict")),
+                             {"card": card, "issue": 19, "requeued": True})
+        self.assertEqual(self.first_lines(), ["repair round 1 of 3: m-std"])
+        self.assertEqual(self.next_round(card)["round"], 2)
+
+    def test_a_merge_conflict_goes_back_after_the_last_round(self):
+        self.used(3)
+        card = self.card("g-design", "g-vendor")
+        self.ok(*self.argv(card, "--conflict"))
+        self.assertEqual((self.task(card)["status"], self.task(card)["model_override"]),
+                         ("ready", "g-design"))
+
+    def test_a_comment_of_a_person_without_write_access_does_not_count(self):
+        self.comments(*[f"repair round {k} of 3: m" for k in (1, 2, 3)], author="out",
+                      permissions={"out": "read"})
+        self.assertEqual(self.ok(*self.argv(self.card()))["round"], 1)
+
+    def test_only_a_first_line_of_the_exact_form_counts(self):
+        self.comments("repair round 1 is over", "I ask for repair round 1 of 3: m",
+                      "repair round one of 3: m")
+        self.assertEqual(self.ok(*self.argv(self.card()))["round"], 1)
+
+    def test_each_older_escalation_and_each_tier_step_counts_as_one_round(self):
+        for body in ("escalated: too hard", "escalated to Opus: too hard",
+                     "worker moved to the standard tier: too weak"):
+            with self.subTest(body=body):
+                self.comments(body)
+                self.assertEqual(self.ok(*self.argv(self.card()))["round"], 2)
+
+    def test_a_round_on_a_new_card_of_the_issue_is_the_next_one(self):
+        self.next_round(self.card())
+        self.assertEqual(self.ok(*self.argv(self.card(cid="t_new")))["round"], 2)
+
+    def test_a_fix_worker_has_its_own_count(self):
+        self.comments(f"repair round 1 of 3: m\n\ncard: t_x\nbranch: {BRANCH}",
+                      "repair round 1 of 3: m\n\ncard: t_y\nbranch: fix/19-other", "escalated: x")
+        card = self.card(branch_name="fix/19-ci")
+        self.assertEqual([self.next_round(card)["round"] for _ in range(2)], [1, 2])
+
+    def test_a_rerun_after_each_failed_step_starts_one_round(self):
+        for used, failed in ((0, "comment {} Criterion 2 is unmet: the demo stops."),
+                             (0, "reopen-review {} --reason repair round 1 of 3"),
+                             (1, "set-model {} m-strong"),
+                             (1, "comment {} Criterion 2 is unmet: the demo stops."),
+                             (1, "reopen-review {} --reason repair round 2 of 3")):
+            with self.subTest(used=used, failed=failed):
+                self.used(used)
+                card = self.card()
+                self.set_hermes(**{**self.hermes(), "failOn": failed.format(card)})
+                self.assertEqual(self.cli(*self.argv(card)).returncode, 1)
+                out = self.ok(*self.argv(card))
+                self.assertEqual(out["round"], used + 1)
+                self.assertEqual(len(self.traces()), used + 1)
+                notes = [c["body"] for c in self.hermes()["cards"][card]["comments"]]
+                self.assertEqual(notes, ["Criterion 2 is unmet: the demo stops.",
+                                         f"CHANGES REQUESTED: repair round {used + 1} of 3"])
+                self.assertEqual(self.task(card)["model_override"], out["model"])
+
+    def test_a_failed_unblock_starts_one_round(self):
+        # Hermes writes the comment `UNBLOCK: <reason>` and then unblocks the card.
+        for used in (0, 1):
+            with self.subTest(used=used):
+                self.used(used)
+                card = self.card(status="blocked")
+                self.patch_card(card, runs=[{"profile": "if-worker", "outcome": "blocked"}])
+                reason = f"repair round {used + 1} of 3"
+                self.set_hermes(**{**self.hermes(), "failOn": f"unblock {card} --reason {reason}"})
+                self.assert_fails(self.cli(*self.argv(card)),
+                                  "unblock: fake hermes: the board is locked")
+                notes = [c["body"] for c in self.hermes()["cards"][card]["comments"]]
+                self.assertEqual((self.task(card)["status"], notes[-1]),
+                                 ("blocked", f"UNBLOCK: {reason}"))
+                self.assertEqual(self.ok(*self.argv(card))["round"], used + 1)
+                self.assertEqual(len(self.traces()), used + 1)
+                self.assertEqual(self.task(card)["status"], "ready")
+
+    def test_a_round_counts_when_another_command_started_the_card_after_a_failure(self):
+        card = self.card()
+        self.set_hermes(**{**self.hermes(),
+                           "failOn": f"reopen-review {card} --reason repair round 1 of 3"})
+        self.assertEqual(self.cli(*self.argv(card)).returncode, 1)
+        self.ok("checkpoint", "--issue", "19", "--card", card, "--remaining", "x")
+        self.assertEqual(self.next_round(card)["round"], 2)
+
+
+class OtherProviderRoundTest(RoundCase):
+    """Round 3: a new card on the other provider, on the same branch."""
+
+    BRIEF = ("issue: #19\nplan: the plan\n\n"
+             "This is not a first run. Continue the branch and its pull request.\n"
+             "repairRound: 3 of 3\npullRequest: #34\npreviousCard: t_review01\n"
+             "findings:\nCriterion 2 is unmet: the demo stops.\n")
+
+    def setUp(self):
+        super().setUp()
+        self.used(2)
+
+    def test_round_3_keeps_the_branch_and_the_pull_request(self):
+        old = self.card("m-strong", max_runtime_seconds=7200)
+        prs = self.gh()["prs"]
+        out = self.ok(*self.argv(old))
+        self.assertEqual(out, {
+            "card": "t_00000002", "issue": 19, "requeued": True, "round": 3, "of": 3,
+            "model": "g-design", "provider": "g-vendor", "previousCard": old, "branch": BRANCH,
+            "pr": 34, "worktree": str(self.tree)})
+        writes = self.hermes_writes()
+        self.assertEqual(writes[0], ["archive", old])
+        body_file = writes[1][writes[1].index("--body-file") + 1]
+        self.assertEqual(writes[1:], [[
+            "create", "#19 demo", "--assignee", "if-worker", "--workspace",
+            f"worktree:{self.tree}", "--branch", BRANCH, "--body-file", body_file, "--skill",
+            "issue-flow-worker", "--idempotency-key", "if-issue:19:round3", "--model", "g-design",
+            "--provider", "g-vendor", "--max-runtime", "7200", "--json"]])
+        self.assertEqual(self.task("t_00000002")["body"], self.BRIEF)
+        self.assertEqual(self.task(old)["status"], "archived")
+        self.assertEqual(self.gh()["prs"], prs)
+        self.assertEqual(git(self.tree, "branch", "--show-current"), BRANCH)
+        self.assertEqual(git(self.tree, "rev-parse", "HEAD"), self.head)
+        self.assertEqual(git(self.project, "ls-remote", "--heads", "origin", BRANCH).split()[0],
+                         self.head)
+        self.assertEqual(self.traces()[2:], [
+            f"repair round 3 of 3: g-design\n\ncard: {old}\nbranch: {BRANCH}\nruns: 0",
+            "worker launched: t_00000002"])
+        self.assertEqual(self.gh()["labels"], ["status:in-review"])
+
+    def test_the_newest_cross_check_of_the_card_comments_is_in_the_new_brief(self):
+        # contract 12.113: the new card has no comment of the old one.
+        notes = ["crossCheck: https://forge.example/1", "crossCheck: https://forge.example/2\nmore",
+                 "I say crossCheck: https://forge.example/3", "UNBLOCK: answered"]
+        line = "crossCheck: https://forge.example/2\n"
+        for body, start in (
+                ("issue: #19\ncrossCheck: pending\nplan: the plan\n",
+                 f"issue: #19\n{line}plan: the plan\n"),
+                (self.BODY, f"{self.BODY}{line}")):
+            with self.subTest(body=body):
+                self.set_hermes(cards={}, keys={})
+                self.used(2)
+                old = self.card(body=body)
+                self.patch_card(old, comments=[{"author": "pm", "body": note} for note in notes])
+                new = self.ok(*self.argv(old))["card"]
+                self.assertEqual(self.task(new)["body"], start + self.BRIEF.removeprefix(self.BODY))
+
+    def test_the_cross_check_of_the_brief_stays_without_such_a_comment(self):
+        body = "issue: #19\ncrossCheck: https://forge.example/1\n"
+        old = self.card(body=body)
+        self.patch_card(old, comments=[{"author": "pm", "body": "the findings"}])
+        new = self.ok(*self.argv(old))["card"]
+        self.assertEqual(self.task(new)["body"], body + self.BRIEF.removeprefix(self.BODY))
+
+    def test_a_missing_worktree_is_made_again(self):
+        git(self.project, "worktree", "remove", str(self.tree))
+        git(self.project, "branch", "-D", BRANCH)
+        self.ok(*self.argv(self.card()))
+        self.assertEqual(git(self.tree, "rev-parse", "HEAD"), self.head)
+
+    def test_an_older_local_branch_gets_the_commits_of_the_remote_branch(self):
+        new = self.commit("c.txt")
+        git(self.tree, "push", "-q", "origin", BRANCH)
+        git(self.tree, "reset", "-q", "--hard", self.head)
+        self.ok(*self.argv(self.card()))
+        self.assertEqual(git(self.tree, "rev-parse", "HEAD"), new)
+        self.assertEqual(git(self.tree, "branch", "--show-current"), BRANCH)
+
+    def test_a_late_rerun_writes_the_missing_trace(self):
+        for status in ("running", "review", "blocked", "done"):
+            with self.subTest(status=status):
+                self.set_hermes(cards={}, keys={})
+                self.used(2)
+                old = self.card()
+                first = self.ok(*self.argv(old))
+                self.comments(*self.traces()[:3])
+                self.came_back(first["card"], status)
+                self.assertEqual(self.ok(*self.argv(old)), first)
+                self.assertEqual(self.first_lines()[2:], [
+                    "repair round 3 of 3: g-design", f"worker launched: {first['card']}"])
+
+    def test_a_rerun_writes_only_the_missing_comment_for_each_open_card(self):
+        old = self.card()
+        first = self.ok(*self.argv(old))
+        rounds = self.traces()[:3]
+        for status in ("ready", "running", "review", "blocked"):
+            for labels, after in self.LABELS:
+                with self.subTest(status=status, labels=labels):
+                    self.set_task(first["card"], status=status)
+                    self.comments(*rounds, labels=labels)
+                    self.assertEqual(self.assert_only_the_comment(
+                        self.argv(old), f"worker launched: {first['card']}", after), first)
+
+    def test_a_rerun_with_the_comment_there_leaves_the_label(self):
+        old = self.card()
+        first = self.ok(*self.argv(old))
+        self.set_gh(**{**self.gh(), "labels": ["status:ready"]})
+        before = self.world()
+        self.assertEqual(self.ok(*self.argv(old)), first)
+        self.assertEqual(self.world(), before)
+
+    def test_a_fix_worker_keeps_its_names(self):
+        git(self.project, "worktree", "remove", str(self.tree))
+        self.tree = self.project / ".worktrees" / "fix_19_ci"
+        git(self.project, "worktree", "add", "-q", "-b", "fix/19-ci", str(self.tree), "origin/main")
+        git(self.tree, "push", "-q", "origin", "fix/19-ci")
+        prs = self.gh()["prs"]
+        prs["34"]["branch"] = "fix/19-ci"
+        self.comments(*[f"repair round {k} of 3: m\n\ncard: t_o\nbranch: fix/19-ci" for k in (1, 2)],
+                      prs=prs)
+        out = self.ok(*self.argv(self.card(branch_name="fix/19-ci",
+                                           workspace_path=str(self.tree))))
+        self.assertEqual((out["branch"], out["worktree"]), ("fix/19-ci", str(self.tree)))
+        self.assertIn("if-fix:19:ci:round3", self.hermes_writes()[-1])
+        self.assertEqual(self.traces()[-1], "fix worker launched: t_00000002")
+        # The issue is the tracking issue, so a rerun leaves its label.
+        self.comments(*self.traces()[:3], labels=["status:ready"])
+        self.assertEqual(self.assert_only_the_comment(
+            self.argv(out["previousCard"]), "fix worker launched: t_00000002", ["status:ready"]), out)
+
+    def test_refuses_work_that_is_not_pushed(self):
+        card = self.card()
+        (self.tree / "c.txt").write_text("not committed\n")
+        self.assert_refused(self.argv(card), (
+            f"rework: the worktree {self.tree} has changes that are not committed; commit and "
+            "push them first"))
+        self.commit("c.txt")
+        self.assert_refused(self.argv(card), (
+            f"rework: the branch {BRANCH} has 1 commit not on origin; push first"))
+        self.commit("d.txt")
+        self.assert_refused(self.argv(card), (
+            f"rework: the branch {BRANCH} has 2 commits not on origin; push first"))
+
+    def test_refuses_a_worktree_on_another_branch(self):
+        git(self.tree, "checkout", "-q", "--detach")
+        self.assert_refused(self.argv(self.card()), (
+            f"rework: the worktree {self.tree} is on no branch, not on {BRANCH}"))
+
+    def test_refuses_a_card_without_the_branch_of_a_worker(self):
+        for branch, shown in ((None, "none"), ("review/x", "review/x")):
+            card = self.card(branch_name=branch)
+            self.assert_refused(self.argv(card), (
+                f"rework: card {card} has the branch {shown}, not the branch of a worker"))
+
+    def test_refuses_without_an_open_pull_request(self):
+        pr = self.gh()["prs"]["34"]
+        for prs in ({}, {"34": {**pr, "state": "CLOSED"}}):
+            self.set_gh(**{**self.gh(), "prs": prs})
+            self.assert_refused(self.argv(self.card()),
+                                f"rework: branch {BRANCH} has no open pull request")
+
+    def test_refuses_a_brief_that_is_too_long(self):
+        rest = len(self.BRIEF) - len(self.BODY.strip())
+        card = self.card(body="b" * (8193 - rest))
+        self.assert_refused(self.argv(card), (
+            "rework: the new brief has 8193 characters; the limit is 8192; shorten the findings "
+            f"or the body of card {card}"))
+        self.ok(*self.argv(self.card(body="b" * (8192 - rest))))
+
+    def test_the_worker_limit_holds(self):
+        (self.project / ".issue-flow.json").write_text(
+            '{"forge": {"type": "github"}, "concurrency": 1}')
+        self.add_card("t_busy", status="running", assignee="if-worker", branch_name="issue/7-x")
+        self.assert_refused(self.argv(self.card()), (
+            "limit: 1 worker cards are ready or running, and concurrency is 1; wait for one of "
+            "them and run the same command again"), 4)
+
+    def assert_one_round(self, old):
+        out = self.ok(*self.argv(old))
+        self.assertEqual((out["card"], out["round"]), ("t_00000002", 3))
+        self.assertEqual(self.first_lines()[2:], ["repair round 3 of 3: g-design",
+                                                  "worker launched: t_00000002"])
+        self.assertEqual({c: d["task"]["status"] for c, d in self.hermes()["cards"].items()},
+                         {old: "archived", "t_00000002": "ready"})
+        return out
+
+    def test_a_rerun_after_a_failed_archive_makes_one_card(self):
+        old = self.card()
+        self.set_hermes(**{**self.hermes(), "failOn": f"archive {old}"})
+        self.assert_fails(self.cli(*self.argv(old)), "archive: fake hermes: the board is locked")
+        self.assert_one_round(old)
+
+    def test_a_rerun_after_a_worktree_that_was_not_made_makes_one_card(self):
+        old = self.card()
+        self.comments(*self.traces(), f"repair round 3 of 3: g-design\n\ncard: {old}\n"
+                                      f"branch: {BRANCH}\nruns: 0")
+        self.set_task(old, status="archived")
+        git(self.project, "worktree", "remove", str(self.tree))
+        self.assert_one_round(old)
+
+    def test_launch_refuses_the_exact_brief_of_round_3_before_its_last_comment(self):
+        old = self.card()
+        first = self.ok(*self.argv(old))
+        self.comments(*self.traces()[:3])
+        self.brief.write_text(self.task(first["card"])["body"])
+        writes = self.hermes_writes(), self.gh_writes()
+        self.assert_refused(
+            ["launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
+             "--brief-file", str(self.brief)],
+            "launch: issue #19 has the open card t_00000002 in ready; send it the answer, "
+            "or archive it first", code=2)
+        self.assertEqual((self.hermes_writes(), self.gh_writes()), writes)
+        self.assertEqual(self.assert_one_round(old), first)
+
+    def test_a_rerun_after_the_card_was_made_only_writes_the_trace(self):
+        old = self.card()
+        first = self.ok(*self.argv(old))
+        self.comments(*self.traces()[:3])
+        self.assertEqual(self.assert_one_round(old), first)
+        self.assertEqual(self.assert_one_round(old), first)
+        self.assertEqual([c[0] for c in self.hermes_writes()], ["archive", "create"])
+
+    def test_the_old_card_starts_no_round_after_round_3(self):
+        old = self.card()
+        new = self.ok(*self.argv(old))["card"]
+        for status in ("review", "blocked", "archived"):
+            self.set_task(new, status=status)
+            self.assert_refused(self.argv(old), (
+                "rework: #19 has had 3 of 3 repair rounds; set status:needs-feedback and ask the "
+                "operator"), 3)
+
+
+class RoundOfOtherCommandsTest(RoundCase):
+    """`escalate` and `step-up` after a technical `blocked` (12.110)."""
+
+    def escalate(self, card):
+        return ["escalate", "--issue", "19", "--card", card, "--reason", "too hard"]
+
+    def step_up(self, card):
+        return ["step-up", "--issue", "19", "--card", card, "--reason", "too weak"]
+
+    def test_escalate_refuses_a_card_on_another_provider(self):
+        card = self.card("g-design", "g-vendor", status="blocked")
+        self.assert_refused(self.escalate(card), (
+            f"escalation: the card {card} runs on g-vendor; escalate sets a model of the main "
+            "provider"))
+
+    def test_each_of_them_counts_as_a_round(self):
+        card = self.card("m-light", status="blocked")
+        self.ok(*self.step_up(card))
+        self.came_back(card, "blocked")
+        self.ok(*self.escalate(card))
+        self.assertEqual(self.next_round(card)["round"], 3)
+
+    def test_an_older_step_with_the_same_reason_counts(self):
+        # A new card on `light` must not take the comment of an older card for its own.
+        self.comments("worker moved to the standard tier: too weak\n\ncard: t_old\n"
+                      f"branch: {BRANCH}\nruns: 0")
+        card = self.card("m-light", status="blocked")
+        self.ok(*self.step_up(card))
+        self.assertEqual(len(self.traces()), 2)
+        self.assertEqual(self.next_round(card)["round"], 3)
+
+    def test_an_older_step_with_the_same_reason_can_be_the_last_round(self):
+        self.settings(designWorker=None)
+        for older in ("worker moved to the standard tier: too weak",
+                      "worker moved to the standard tier: too weak\n\ncard: t_old\n"
+                      f"branch: {BRANCH}\nruns: 0"):
+            with self.subTest(older=older):
+                self.comments("repair round 1 of 2: m", older)
+                self.assert_refused(self.step_up(self.card("m-light", status="blocked")), (
+                    "tier step: #19 has had 2 of 2 repair rounds; set status:needs-feedback and "
+                    "ask the operator"), 3)
+
+    def test_an_escalation_of_an_older_card_with_the_same_reason_is_the_one_escalation(self):
+        for older in ("escalated: too hard", "escalated: too hard\n\ncard: t_old\n"
+                                             f"branch: {BRANCH}\nruns: 0"):
+            with self.subTest(older=older):
+                self.comments(older)
+                self.assert_refused(self.escalate(self.card(status="blocked")),
+                                    "forge: issue 19 was already escalated", 3)
+
+    def test_after_the_last_round_an_escalated_issue_gets_the_message_of_the_rounds(self):
+        self.settings(designWorker=None)
+        self.comments("escalated: too hard", "repair round 2 of 2: m")
+        self.assert_refused(self.escalate(self.card(status="blocked")), (
+            "escalation: #19 has had 2 of 2 repair rounds; set status:needs-feedback and ask the "
+            "operator"), 3)
+
+    def test_a_rerun_after_each_failed_step_counts_once(self):
+        for command, model, target, note, reason in (
+                (self.escalate, "m-std", "m-strong", "escalation: too hard", "escalated"),
+                (self.step_up, "m-light", "m-std", "tier step: too weak", "tier step")):
+            for failed in (f"set-model {{}} {target}", f"comment {{}} {note}",
+                           f"unblock {{}} --reason {reason}"):
+                with self.subTest(command=command.__name__, failed=failed):
+                    self.comments()
+                    card = self.card(model, status="blocked")
+                    self.set_hermes(**{**self.hermes(), "failOn": failed.format(card)})
+                    self.assertEqual(self.cli(*command(card)).returncode, 1)
+                    self.ok(*command(card))
+                    self.assertEqual(len(self.traces()), 1)
+                    self.assertEqual((self.task(card)["status"], self.task(card)["model_override"]),
+                                     ("ready", target))
+                    self.assertEqual(self.next_round(card)["round"], 2)
+
+    def test_each_of_them_counts_for_the_branch_of_a_fix_worker(self):
+        card = self.card("m-light", status="blocked", branch_name="fix/19-ci")
+        self.ok(*self.step_up(card))
+        self.came_back(card, "blocked")
+        self.ok(*self.escalate(card))
+        self.assertEqual(self.traces(), [
+            f"worker moved to the standard tier: too weak\n\ncard: {card}\nbranch: fix/19-ci\nruns: 0",
+            f"escalated: too hard\n\ncard: {card}\nbranch: fix/19-ci\nruns: 1"])
+        self.set_gh(**{**self.gh(), "prs": {}})
+        self.came_back(card)
+        self.assert_refused(self.argv(card),
+                            "rework: branch fix/19-ci has no open pull request")
+
+    def test_both_are_refused_after_the_last_round(self):
+        self.settings(designWorker=None)
+        self.used(2)
+        for step, command, model in (("escalation", self.escalate, "m-std"),
+                                     ("tier step", self.step_up, "m-light")):
+            with self.subTest(step=step):
+                self.assert_refused(command(self.card(model, status="blocked")), (
+                    f"{step}: #19 has had 2 of 2 repair rounds; set status:needs-feedback and "
+                    "ask the operator"), 3)
+
+    def test_a_rerun_of_the_last_one_is_not_refused(self):
+        self.settings(designWorker=None)
+        for command, model in ((self.escalate, "m-std"), (self.step_up, "m-light")):
+            with self.subTest(command=command.__name__):
+                self.used(1)
+                card = self.card(model, status="blocked")
+                target = "m-strong" if model == "m-std" else "m-std"
+                self.set_hermes(**{**self.hermes(), "failOn": f"set-model {card} {target}"})
+                self.assertEqual(self.cli(*command(card)).returncode, 1)
+                self.ok(*command(card))
+                self.assertEqual(len(self.traces()), 2)
+
+
+class UnreadAccessTest(RoundCase):
+    """A count stops when the access of the author of a comment could not be read (12.113)."""
+
+    AGAIN = "run the same command again"
+    ASK = "the token cannot read it, so ask the operator"
+    REFUSAL = {"message": "Only admins can query all permissions, repo admins can query all repo "
+                          "permissions, collaborators can query only their own"}
+
+    def setUp(self):
+        super().setUp()
+        self.env["ISSUE_FLOW_TEA_BIN"] = str(FAKE_GH.parent / "tea")
+
+    def commands(self):
+        """Return (argv, what it counts, an earlier comment, the next first line) of each."""
+        one = f"repair round 1 of 3: m-std\n\ncard: t_old\nbranch: {BRANCH}\nruns: 0"
+        for command, extra, model, what, earlier, line in (
+                ("rework", ("--findings-file", str(self.findings)), "m-std", "the repair rounds",
+                 one, "repair round 2 of 3: m-strong"),
+                ("escalate", ("--reason", "too hard"), "m-std", "the repair rounds", one,
+                 "escalated: too hard"),
+                ("step-up", ("--reason", "too weak"), "m-light", "the repair rounds", one,
+                 "worker moved to the standard tier: too weak"),
+                ("checkpoint", ("--remaining", "the tests"), "m-std", "the checkpoints",
+                 "checkpoint 1: x, replacement spawned",
+                 "checkpoint 2: the tests, replacement spawned")):
+            card = self.card(model, cid=f"t_{command.replace('-', '')}")
+            yield [command, "--issue", "19", "--card", card, *extra], what, earlier, line
+
+    def assert_stops(self, argv, lookup, what, step):
+        before = self.world()
+        result = self.cli(*argv)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", (
+            f"trusted_text: no permission for pm: {lookup}\n"
+            f"cards.py: forge: the access of pm could not be read, so {what} cannot be counted; "
+            f"{step}\n")))
+        self.assertEqual(self.world(), before)
+
+    def test_each_command_stops_and_then_goes_on_with_the_right_number(self):
+        for argv, what, earlier, line in self.commands():
+            with self.subTest(command=argv[0]):
+                self.comments(earlier, permissions={"pm": None})
+                self.assert_stops(argv, "gh failed with HTTP 404", what, self.AGAIN)
+                self.set_gh(**{**self.gh(), "permissions": {}})
+                self.ok(*argv)
+                self.assertEqual(self.first_lines(), [earlier.splitlines()[0], line])
+
+    def test_a_refusal_of_gitea_for_good_leads_to_the_operator(self):
+        (self.project / ".issue-flow.json").write_text('{"forge": {"type": "gitea"}}')
+        for argv, what, earlier, _ in self.commands():
+            with self.subTest(command=argv[0]):
+                self.comments(earlier, permissions={"pm": self.REFUSAL}, teams=[{"name": "Owners"}])
+                self.assert_stops(argv, "Only admins can query all permissions", what, self.ASK)
+
+    def test_no_write_access_and_a_deleted_account_do_not_count_and_do_not_fail(self):
+        gone = {"message": "out is not a user"}
+        for author, permission in (("out", "read"), ("out", "none"), ("out", gone), ("ghost", None)):
+            for argv, _, earlier, line in self.commands():
+                with self.subTest(command=argv[0], author=author, permission=permission):
+                    self.comments(earlier, author=author, permissions={author: permission})
+                    self.ok(*argv)
+                    self.assertEqual(self.first_lines()[1:], [
+                        line.replace("2 of 3: m-strong", "1 of 3: m-std")
+                        .replace("checkpoint 2", "checkpoint 1")])
+
+    def test_a_comment_with_other_words_never_stops_a_command(self):
+        for argv, _, _, _ in self.commands():
+            with self.subTest(command=argv[0]):
+                self.comments("I ask for repair round 1 of 3: m", "is the checkpoint 1 there?",
+                              author="out", permissions={"out": None})
+                self.ok(*argv)
+
+    def test_a_late_rerun_of_round_3_stops_at_a_trace_that_cannot_be_counted(self):
+        self.used(2)
+        old = self.card()
+        new = self.ok(*self.argv(old))["card"]
+        self.set_task(new, status="review")
+        # The rounds are from `pm`, and the trace is from a login that cannot be looked up.
+        self.set_gh(**{**self.gh(), "permissions": {"late": None}, "comments": [
+            {**c, "author": "late" if c["body"].startswith("worker") else c["author"]}
+            for c in self.gh()["comments"]]})
+        before = self.world()
+        result = self.cli(*self.argv(old))
+        self.assertEqual((result.returncode, result.stderr.splitlines()[-1]), (1, (
+            f"cards.py: forge: the access of late could not be read, so the comment \"worker "
+            f"launched: {new}\" cannot be counted; run the same command again")))
+        self.assertEqual(self.world(), before)
+
+
+class OneCheckTest(MemberCase):
+    """`merge` with one check for a member that changes only texts (12.110)."""
+
+    CHECK = ("--check", "t_b")
+    USE_OTHER = "and so did the worker; use the check of the other provider"
+
+    def setUp(self):
+        super().setUp()
+        self.set_task("t_b", provider_override="p-2")
+        # The commits come from another clone, so the settings files of the project stay.
+        self.writer = self.work / "writer"
+        subprocess.run(["git", "clone", "-q", str(self.bare), str(self.writer)], check=True,
+                       capture_output=True)
+        git(self.writer, "config", "user.email", "test@example.invalid")
+        git(self.writer, "config", "user.name", "Test")
+
+    def change(self, *names, text="text\n", mode=0o644):
+        """Put a new head commit with the files `names` on the branch of the member."""
+        git(self.writer, "checkout", "-q", "--detach", "origin/main")
+        for name in names:
+            path = self.writer / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+            path.chmod(mode)
+            git(self.writer, "add", "-f", name)
+        self.push_head()
+
+    def push_head(self):
+        git(self.writer, "commit", "-q", "-m", "change")
+        git(self.writer, "push", "-q", "-f", "origin", f"HEAD:refs/heads/{BRANCH}")
+        self.head = git(self.writer, "rev-parse", "HEAD")
+        self.set_pr(headSha=self.head)
+        for card, name in (("t_a", "check"), ("t_b", "check2")):
+            self.set_task(card, title=f"{name} #19 @{self.head[:7]}")
+            self.verdict(card, *["met"] * 5)
+
+    def base_file(self, name, text):
+        """Commit one file on the base branch."""
+        git(self.writer, "fetch", "-q", "origin")
+        git(self.writer, "checkout", "-q", "--detach", f"origin/{self.BASE}")
+        (self.writer / name).write_text(text)
+        git(self.writer, "add", "-f", name)
+        git(self.writer, "commit", "-q", "-m", name)
+        git(self.writer, "push", "-q", "origin", f"HEAD:refs/heads/{self.BASE}")
+
+    def base_settings(self, text):
+        self.base_file(".issue-flow.hermes.json", text)
+
+    def refused(self, name):
+        self.assert_refused(f"{name} is no text, so this member needs the second check",
+                            checks=self.CHECK)
+
+    def test_one_green_check_merges_a_change_of_texts_only(self):
+        self.change("docs/a.md", "c.rst")
+        self.assertEqual(self.merged(checks=self.CHECK), self.output())
+        self.assert_finished()
+
+    def test_refuses_a_change_with_a_file_that_is_no_text(self):
+        for name in ("scripts/run.py", "bin/tool.sh", "hooks/guard.py", "hooks/pre-commit",
+                     "plugins/p/plugin.yaml", "plugins/p/dashboard/index.js", "install.sh",
+                     "settings.json", "pyproject.toml", ".issue-flow.json",
+                     ".issue-flow.hermes.json", ".issue-flow.notes.md", "LICENSE",
+                     "CMakeLists.txt", "requirements.txt", "docs/notes.txt"):
+            with self.subTest(name=name):
+                self.change("a.md", name)
+                self.refused(name)
+
+    def test_refuses_an_executable_text_and_a_link(self):
+        self.change("run.md", mode=0o755)
+        self.refused("run.md")
+        git(self.writer, "checkout", "-q", "--detach", "origin/main")
+        (self.writer / "link.md").symlink_to("install.sh")
+        git(self.writer, "add", "link.md")
+        self.push_head()
+        self.refused("link.md")
+
+    def test_refuses_a_submodule_that_the_settings_of_git_hide(self):
+        git(self.writer, "checkout", "-q", "--detach", "origin/main")
+        (self.writer / "a.md").write_text("text\n")
+        git(self.writer, "add", "a.md")
+        git(self.writer, "update-index", "--add", "--cacheinfo", f"160000,{self.head},lib")
+        self.push_head()
+        git(self.project, "config", "diff.ignoreSubmodules", "all")
+        self.refused("lib")
+
+    def test_refuses_a_script_that_becomes_a_text(self):
+        self.base_file("tool.sh", "echo a\n" * 20)
+        git(self.writer, "mv", "tool.sh", "tool.md")
+        self.push_head()
+        self.refused("tool.sh")
+
+    def test_a_path_of_the_base_branch_is_a_text(self):
+        self.change("a.md", "tests/test_texts.py")
+        self.refused("tests/test_texts.py")
+        self.base_settings('{"textPaths": ["tests/test_texts.py"]}')
+        self.assertEqual(self.merged(checks=self.CHECK), self.output())
+
+    def test_only_the_exact_path_is_a_text_and_never_a_settings_file(self):
+        self.base_settings('{"textPaths": ["tests/test_texts.py", "tests/.issue-flow.json"]}')
+        for name in ("tests/test_texts.pyc", "x/tests/test_texts.py", "tests/.issue-flow.json"):
+            with self.subTest(name=name):
+                self.change(name)
+                self.refused(name)
+
+    def test_a_path_below_a_folder_test_or_tests_can_be_there(self):
+        self.base_settings('{"textPaths": ["test/a.txt", "pkg/tests/x/b.py"]}')
+        self.change("test/a.txt", "pkg/tests/x/b.py")
+        self.assertEqual(self.merged(checks=self.CHECK), self.output())
+
+    def test_another_path_in_text_paths_stops_the_merge(self):
+        # The change itself has only a text, so the entry alone stops the merge.
+        self.change("a.md")
+        for path in ("install.sh", "requirements.txt", "tests", "src/tests", "mytests/a.py",
+                     "Tests/a.py", ".issue-flow.json"):
+            with self.subTest(path=path):
+                self.base_settings(json.dumps({"textPaths": ["tests/ok.py", path]}))
+                self.assert_refused(f"textPaths has {path}, and only a file below a folder test "
+                                    "or tests can be there", checks=self.CHECK)
+
+    def test_a_member_cannot_add_a_path_for_itself(self):
+        self.change("run.py", ".issue-flow.hermes.json", text='{"textPaths": ["run.py"]}')
+        self.write_settings(secondCheck={"model": "m-2", "provider": "p-2"}, textPaths=["run.py"])
+        self.refused(".issue-flow.hermes.json")
+        self.change("run.py")
+        self.write_settings(secondCheck={"model": "m-2", "provider": "p-2"}, textPaths=["run.py"])
+        self.refused("run.py")
+
+    def test_refuses_text_paths_that_are_no_list_of_paths(self):
+        self.change("a.md")
+        for value in ('"a.py"', "[1]", "null"):
+            with self.subTest(value=value):
+                self.base_settings(f'{{"textPaths": {value}}}')
+                self.assert_refused("textPaths in .issue-flow.hermes.json is not a list of paths",
+                                    checks=self.CHECK)
+
+    def test_refuses_the_check_of_the_provider_of_the_worker(self):
+        self.change("a.md")
+        self.assert_refused(f"the check t_a ran on the main provider, {self.USE_OTHER}",
+                            checks=("--check", "t_a"))
+        self.set_task("t_w", provider_override="p-2")
+        self.assert_refused(f"the check t_b ran on p-2, {self.USE_OTHER}", checks=self.CHECK)
+        self.assertEqual(self.merged(checks=("--check", "t_a")), self.output())
+
+    def test_refuses_one_check_after_both_providers_wrote_the_member(self):
+        self.change("a.md")
+        self.set_forge(comments=[{
+            "author": "pm", "createdAt": "2026-01-01T00:00:00Z",
+            "body": f"repair round 3 of 3: m\n\ncard: t_old\nbranch: {BRANCH}"}])
+        self.assert_refused("both providers wrote this member, so it needs the second check",
+                            checks=self.CHECK)
+        self.assertEqual(self.merged(), self.output())
+
+    def test_a_round_whose_author_cannot_be_looked_up_stops_the_merge(self):
+        # contract 12.113: else a member that both providers wrote would merge with one check.
+        self.change("a.md")
+        self.set_forge(permissions={"pm": None}, comments=[{
+            "author": "pm", "createdAt": "2026-01-01T00:00:00Z",
+            "body": f"repair round 3 of 3: m\n\ncard: t_old\nbranch: {BRANCH}"}])
+        before = self.world()
+        result = self.merge(checks=self.CHECK)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", (
+            "trusted_text: no permission for pm: gh failed with HTTP 404\n"
+            "cards.py: forge: the access of pm could not be read, so the repair rounds cannot be "
+            "counted; run the same command again\n")))
+        self.assertEqual((self.writes(), self.git_writes()), ([], []))
+        self.assertEqual(self.world(), before)
+        self.set_forge(permissions={})
+        self.assert_refused("both providers wrote this member, so it needs the second check",
+                            checks=self.CHECK)
+
+    def test_the_one_check_must_be_green_and_of_this_commit(self):
+        self.change("a.md")
+        self.verdict("t_b", "met", "unclear")
+        self.assert_refused("check card t_b has 1 criterion not met: 2 (unclear)",
+                            checks=self.CHECK)
+        self.set_task("t_b", title="check2 #19 @0000000")
+        self.assert_refused(f'check card t_b is not "check #19 @{self.head[:7]}" or '
+                            f'"check2 #19 @{self.head[:7]}"', checks=self.CHECK)
+
+    def test_a_second_run_works_when_the_branch_is_gone(self):
+        self.change("a.md")
+        self.set_forge(fail_on="edit 19")
+        self.assertEqual(self.merge(checks=self.CHECK).returncode, 1)
+        self.set_forge(fail_on=None)
+        self.assertEqual(git(self.project, "ls-remote", "--heads", "origin", BRANCH), "")
+        # The false forge makes no commit, so the test makes the one of the merge.
+        sha = self.land("squash")
+        self.assertEqual(self.merged(checks=self.CHECK), self.output(mergeSha=sha))
+        self.assertEqual(len(self.merges()), 1)
+
+    def two_commits(self, first, second):
+        """Put a new head on the branch of the member: one commit for each file."""
+        self.change(first)
+        (self.writer / second).write_text("text\n")
+        git(self.writer, "add", "-f", second)
+        self.push_head()
+
+    def land(self, how):
+        """Merge the head into the base branch as a person does. Return the merge commit."""
+        git(self.writer, "fetch", "-q", "origin")
+        git(self.writer, "checkout", "-q", "--detach", f"origin/{self.BASE}")
+        if how == "merge":
+            git(self.writer, "merge", "-q", "--no-ff", "-m", "merge", self.head)
+        elif how == "squash":
+            git(self.writer, "merge", "-q", "--squash", self.head)
+            git(self.writer, "commit", "-q", "-m", "squash")
+        elif how == "rebase":
+            git(self.writer, "cherry-pick", f"origin/{self.BASE}..{self.head}")
+        else:
+            git(self.writer, "merge", "-q", "--ff-only", self.head)
+        git(self.writer, "push", "-q", "origin", f"HEAD:refs/heads/{self.BASE}")
+        sha = git(self.writer, "rev-parse", "HEAD")
+        self.set_pr(state="MERGED", draft=False, mergeSha=sha)
+        return sha
+
+    def assert_same_list_after(self, how):
+        """A merged pull request gives the list of the open one, without the files of others."""
+        self.two_commits("install.sh", "a.md")
+        self.base_file("other.sh", "echo a\n")
+        self.refused("install.sh")
+        self.land(how)
+        self.refused("install.sh")
+        # The next commit on the base branch changes nothing.
+        self.base_file("later.sh", "echo a\n")
+        self.refused("install.sh")
+
+    def assert_texts_pass_after(self, how):
+        self.two_commits("b.md", "a.md")
+        self.base_file("other.sh", "echo a\n")
+        sha = self.land(how)
+        self.assertEqual(self.merged(checks=self.CHECK), self.output(mergeSha=sha))
+        self.assertEqual(self.merges(), [])
+
+    def test_a_merge_commit_hides_no_file(self):
+        self.assert_same_list_after("merge")
+
+    def test_a_squash_hides_no_file(self):
+        self.assert_same_list_after("squash")
+
+    def test_a_rebase_hides_no_file(self):
+        self.assert_same_list_after("rebase")
+
+    def test_texts_pass_after_a_merge_commit(self):
+        self.assert_texts_pass_after("merge")
+
+    def test_texts_pass_after_a_squash(self):
+        self.assert_texts_pass_after("squash")
+
+    def test_texts_pass_after_a_rebase(self):
+        self.assert_texts_pass_after("rebase")
+
+    def no_list(self):
+        self.assert_refused("pull request #34 gives no list of changed files, so this member needs "
+                            "the second check", checks=self.CHECK)
+
+    def test_an_empty_list_is_never_texts_only(self):
+        self.two_commits("install.sh", "a.md")
+        self.land("fast-forward")
+        self.set_pr(state="OPEN", mergeSha=None)
+        self.no_list()
+
+    def test_a_fast_forward_gives_no_list(self):
+        # Its first parent is a commit of the member, so the list would lack `install.sh`.
+        self.two_commits("install.sh", "a.md")
+        self.land("fast-forward")
+        self.no_list()
+
+    def test_a_merged_pull_request_without_a_known_merge_commit_gives_no_list(self):
+        self.change("a.md")
+        self.land("squash")
+        for sha in (None, "e" * 40):
+            with self.subTest(sha=sha):
+                self.set_pr(mergeSha=sha)
+                self.no_list()
+
+    def test_two_checks_need_no_list(self):
+        self.two_commits("install.sh", "a.md")
+        sha = self.land("fast-forward")
+        self.assertEqual(self.merged(), self.output(mergeSha=sha))
 
 
 if __name__ == "__main__":
