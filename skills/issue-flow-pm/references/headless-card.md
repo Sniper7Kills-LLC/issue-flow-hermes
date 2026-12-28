@@ -126,6 +126,9 @@ commit again, put `:2` at the end of the key. For each later check of that commi
 
 ## Send a worker back
 
+First check [An answer to a parked question](collaboration.md#an-answer-to-a-parked-question).
+When an answer changes a failed criterion, start no card. Run the check again on the same commit.
+
 No tool of a card starts an old card again. So each further run of an issue is a new card in the same
 worktree. This holds for a rework, a checkpoint, an escalation, a tier step and an answer.
 

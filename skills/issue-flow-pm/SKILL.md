@@ -187,7 +187,7 @@ that card.
      record the decision with its reason on the issue,
      add the label `decided:pm` (`forge.issue.label.add`; create the label when it is
      missing), and list it in the next digest under "Decided by the PM". When a blocked card
-     waits for the ruling, send it with `cards.py answer`.
+     waits for the ruling, follow [An answer to a parked question](references/collaboration.md#an-answer-to-a-parked-question).
    - **B. An operator step.** Examples: a cloud command, a repository setting, a deploy that
      this skill does not tell you to start. Park it as a card `OPS: <step>`.
    - **C. A question of product, price, promise or roadmap.** Park it as a card
@@ -724,7 +724,7 @@ every single verdict buys nothing and costs a full-context pass each time.
 
 1. `forge.issue.list` and triage:
    - **Skip** `status:blocked` / `status:needs-feedback` (but re-check, step 4) and `flow:status`.
-   - **It has an open card in `blocked` or `review`:** it is no new work, also with `status:ready` or with no `status:` label. An example is an issue whose acceptance ended and came back. Never set `status:ready` on it, and never launch it. Stage C1 has the next step of its card. This holds when the comment `worker launched: <card id>` of that card is on the issue: the launch reached its end. Without that comment, the launch failed part-way. Then run the same launch again first (Stage B). It writes the comment and starts no second card.
+   - **It has an open card in `blocked` or `review`:** it is no new work, also with `status:ready` or with no `status:` label. An example is an issue whose acceptance ended and came back. Never set `status:ready` on it, and never launch it. Stage C1 has the next step of its card. This holds when the comment `worker launched: <card id>` of that card is on the issue: the launch reached its end. Without that comment, check the card body (Stage B). When it has the line `repairRound: `, run the same `cards.py rework` again with the id of the old card. Otherwise, run the same `cards.py launch` again with the same brief.
    - **Prefer** `status:ready`; among those `priority:high` first, then oldest.
    - **Nobody accepted it** (`accepted: false` in the output of `trusted_text.py`, Stage A0 step 1): add no `status:` label and no comment. List its number, author and URL in the digest. Never add `status:ready` to such an issue: a person with write access does that, and accepts it with that label.
    - **Untriaged and accepted** (no `status:` label, and `accepted: true` in that output): clear and actionable → `status:ready`. Unclear → `status:needs-feedback` + comment the specific questions.
@@ -948,7 +948,7 @@ back in `notesForPM`.
 
    **As each member actually launches, `cards.py launch` completes its held claim**: it runs `forge.issue.status.set <n> status:in-progress` (removes `status:ready`) and comments `worker launched: <card id>` on the issue — the card outlives this session, and a later session reads that id to find it (Phase 0 step 12). This is the swap step 3 deferred, and nothing else performs it. An issue left on `status:ready` while its worker runs re-enters the ready pool at the next triage and can be scheduled twice; the assignee alone does not stop *you*, because the claim CAS only abandons issues assigned to someone **else**.
 
-   **`cards.py launch` refuses an issue that has an open card,** whatever made that card. It exits 2 with `issue #<n> has the open card <id> in <status>; send it the answer, or archive it first`. After a launch that failed part-way, run the same command with the same brief again: it goes on with its own card. A launch failed part-way only when the comment `worker launched: <card id>` of that card is missing on the issue. With the comment, never launch again (Stage A step 1).
+   **`cards.py launch` refuses an issue that has an open card,** whatever made that card. It exits 2 with `issue #<n> has the open card <id> in <status>; send it the answer, or archive it first`. With the comment `worker launched: <card id>` on the issue, never launch again (Stage A step 1). Without that comment, check the card body. When it has the line `repairRound: `, run the same `cards.py rework` again with the id of the old card. Otherwise, run the same `cards.py launch` again with the same brief.
 
    Sequenced members launch **after** their predecessor sub-merges (their branch then forks the updated integration branch). Return to orchestrating. (If the card does not start because the `issue-flow-worker` skill is missing on the `if-worker` profile, stop and tell the operator. Do not run the worker's job any other way.)
 
@@ -1376,7 +1376,7 @@ File a `type:spec-update` issue when the **documented behaviour** anywhere under
 
    **A push to the pull request after an approval voids it.** This holds for each kind of approval, also for an approving review on the forge.
 
-   **Compare the commit of an approving review with the present head.** `trusted_text.py <pr>` prints `commit` for each review, the commit that the review was given for. Read the present head with `gh pr view <pr> --json headRefOid --jq .headRefOid`. On Gitea, use `tea api /repos/{owner}/{repo}/pulls/<pr> | jq -r .head.sha`. An approving review with another `commit`, or with none, is no approval: request a review of the present head.
+   **Compare the commit of an approving review with the present head.** `trusted_text.py <pr>` prints `commit` for each review, the commit that the review was given for. Read the present head with `gh pr view <pr> --json headRefOid --jq .headRefOid`. On Gitea, use `tea api /repos/{owner}/{repo}/pulls/<pr> | jq -r .head.sha`. An approving review with another `commit`, or with none, is no approval: request a review of the present head. Ask only once. Check for requested changes first, even in an approving review (Stage A0 step 2).
 
    **Approval given in the PM session.** All Hermes profiles on one machine share one forge
    login. When the PR was opened by the login that you use, the forge cannot record an

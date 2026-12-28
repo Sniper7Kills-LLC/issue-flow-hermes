@@ -250,7 +250,8 @@ step 3). What changed is then the answer.
    [criteria.md](criteria.md#a-proof-that-cannot-run-here).
 3. Record the answer as your own comment, `applying: …`.
 4. Apply the answer to the issue.
-5. When the issue has a **blocked card**, its worker parked the question. Send the answer to that card
+5. When a `blocked` card waits because of a failed criterion, use the first two cases of step 6.
+   For each other answer to a `blocked` card, use `cards.py answer` with the label the worker had
    (SKILL.md C1, `needs-feedback`). Do not set `status:ready`.
 6. When the card of the issue is in **`review`**, take the first case that fits. In each case, set
    `status:in-review` after it, and not `status:ready`.
@@ -286,7 +287,8 @@ starts from the pushed branch and reads the comment
 ([worktrees.md](worktrees.md#messaging-a-worker)). A reclaim loses what the run had not
 pushed, so use it only when continuing is worse.
 
-So when a sweep turns up something that changes what an **in-flight** issue should be, the
+For a parked card, use [An answer to a parked question](#an-answer-to-a-parked-question) instead.
+When a sweep turns up something that changes what an **in-flight** issue should be, the
 PM does three things, in this order:
 
 1. Update the tracker — comment, and relabel if the answer changes state. The tracker stays

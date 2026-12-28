@@ -14216,14 +14216,25 @@ stands above it. `<what>` is one of these:
 
 #### 2. An answer for a card in `review`
 
-`collaboration.md`, "An answer to a parked question", has a point for a card in `review`. The label is `status:in-review` in
-each case. The first case that fits holds:
+**The cases and their one next step.** Each text of the skills that names a case gives its step or points to it.
 
-| The card in `review` waits because of | Next step |
+| Case | Next step |
 |---|---|
-| A failed criterion, and the answer keeps the criterion | `cards.py rework` with the criterion and the answer. It counts the repair round. After the last round, the rule of 12.110 holds: only a permission of the operator starts one more, with `cards.py checkpoint` |
-| A failed criterion, and the answer changes the criterion | No worker. The check runs again on the same commit (`SKILL.md` Stage C1 step 1c) |
-| Another reason | `cards.py checkpoint` with the answer |
+| A card in `review` or `blocked`, a failed criterion, the answer keeps the criterion | `cards.py rework`; without a round left, only the operator allows one more |
+| The same, and the answer changes the criterion | no worker; the check runs again on the same commit |
+| A card in `review`, each other answer, or a blocker that is gone | `cards.py checkpoint`, then `status:in-review` |
+| A card in `blocked`, each other answer, or a blocker that is gone | `cards.py answer`, with the label that the worker had |
+| No open card, an answer or a blocker that is gone | `status:ready` |
+| An open card, and its comment `worker launched: <card id>` is on the issue | never launch again |
+| An open card without this comment, made by `cards.py launch` | the same launch again, with the same brief |
+| An open card without this comment, made by round 3 | the same `cards.py rework` again, with the id of the old card |
+| Requested changes, also inside an approving review | a worker, then a review again |
+| An approving review of the present head | the merge gate, and no worker |
+| An approving review of another commit | no approval; request a review of the present head once |
+
+In a session of a card, a new card takes the place of `rework`, `checkpoint` and `answer`, as `headless-card.md` says.
+`collaboration.md`, "An answer to a parked question", checks for a failed criterion before it sends an answer.
+For a card in `review`, the label is `status:in-review` in each case.
 
 `SKILL.md` (Stage A step 4, and `checkpoint` in Stage C1), `headless-card.md`, `worktrees.md` and `labels.md` agree with it.
 
@@ -14245,8 +14256,9 @@ The result of a proof keeps its own step (12.97, `criteria.md`). Stage A step 4,
 `status:ready` and launches nothing. Stage C1 has the next step of the card.
 
 The comment `worker launched: <card id>` tells this case from a launch that failed part-way. With the comment, the launch
-reached its end, and Stage A step 1 holds. Without it, the PM runs the same launch again first, as Stage B says. That launch
-writes the comment and starts no second card.
+reached its end, and Stage A step 1 holds. Without it, the PM looks for the line `repairRound: ` in the card body.
+With that line, the PM repeats `cards.py rework` with the old card id. Otherwise it repeats `cards.py launch` with the
+same brief. Each command writes the missing comment and starts no second card.
 
 The other places of the skills that set `status:ready` stay as they are. None of them leads to a launch beside an open card:
 

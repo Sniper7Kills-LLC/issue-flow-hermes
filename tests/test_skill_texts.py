@@ -2727,10 +2727,6 @@ class SixFaultsTest(TextCase):
             "In a session of a card, a new card takes the place of both commands "
             "([headless-card.md](headless-card.md#send-a-worker-back)).",
         ])
-        self.assert_rules(self.reference("worktrees.md"), [
-            "For a failed criterion that the answer keeps, use `cards.py rework` "
-            "([collaboration.md](collaboration.md#an-answer-to-a-parked-question)).",
-        ])
         # The first point that fits is done, so the one for `review` stands before `status:ready`.
         self.assertLess(section.index("is in **`review`**"), section.index("8. Otherwise, set `status:ready`"))
         self.assert_rules(between(self.skill, "- **`checkpoint`** →", "- **`ready-to-merge`**"), [
@@ -2751,6 +2747,16 @@ class SixFaultsTest(TextCase):
             "card is in `review`, that is `status:in-review`.",
             "An answer that keeps a failed criterion starts a repair round: use the row of that round, and set "
             "`status:in-review`.",
+        ])
+
+    def test_a_changed_criterion_needs_no_worker(self):
+        self.assert_rules(self.reference("worktrees.md"), [
+            "When the answer changes a failed criterion, start no worker. Run the check again on the same commit.",
+        ])
+
+    def test_a_blocked_card_uses_the_same_failed_criterion_rules(self):
+        self.assert_rules(self.reference("collaboration.md"), [
+            "When a `blocked` card waits because of a failed criterion, use the first two cases of step 6.",
         ])
 
     def test_point_2_a_blocker_that_is_gone_goes_to_the_open_card(self):
@@ -2784,8 +2790,9 @@ class SixFaultsTest(TextCase):
             "`status:` label. An example is an issue whose acceptance ended and came back. Never set `status:ready` "
             "on it, and never launch it. Stage C1 has the next step of its card. This holds when the comment "
             "`worker launched: <card id>` of that card is on the issue: the launch reached its end. Without that "
-            "comment, the launch failed part-way. Then run the same launch again first (Stage B). It writes the "
-            "comment and starts no second card.",
+            "comment, check the card body (Stage B). When it has the line `repairRound: `, run the same "
+            "`cards.py rework` again with the id of the old card. Otherwise, run the same `cards.py launch` "
+            "again with the same brief.",
         ])
         # The first point that fits is done, so this one stands before the points that schedule or label.
         self.assertLess(triage.index("**It has an open card"), triage.index("**Prefer** `status:ready`"))
@@ -2793,10 +2800,11 @@ class SixFaultsTest(TextCase):
     def test_point_2_the_skill_names_the_refusal_of_a_launch(self):
         self.assert_rules(self.skill, [
             "**`cards.py launch` refuses an issue that has an open card,** whatever made that card. It exits 2 "
-            "with `issue #<n> has the open card <id> in <status>; send it the answer, or archive it first`. After "
-            "a launch that failed part-way, run the same command with the same brief again: it goes on with its "
-            "own card. A launch failed part-way only when the comment `worker launched: <card id>` of that card is "
-            "missing on the issue. With the comment, never launch again (Stage A step 1).",
+            "with `issue #<n> has the open card <id> in <status>; send it the answer, or archive it first`. "
+            "With the comment `worker launched: <card id>` on the issue, never launch again (Stage A step 1). "
+            "Without that comment, check the card body. When it has the line `repairRound: `, run the same "
+            "`cards.py rework` again with the id of the old card. Otherwise, run the same `cards.py launch` "
+            "again with the same brief.",
         ])
         self.assertIn("send it the answer, or archive it first", read("issue-flow-pm/scripts/cards.py"))
 
