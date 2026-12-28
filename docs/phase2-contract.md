@@ -16992,8 +16992,8 @@ The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json`.
 
 ### 12.131 Reverted work is not lost at the next promotion
 
-Issue #301, from the findings 1, 2 and 3 of the audit of batch #293. This section extends 12.87, 12.110 and 12.128. It changes `deploy.md` and
-SKILL.md of the PM. No script and no plugin changes, and the plugin version does not change.
+Issue #301, from the findings 1, 2 and 3 of the audit of batch #293. This section extends 12.87, 12.110 and 12.128. It changes `deploy.md`,
+`issue-worker.md` and SKILL.md of the PM. No script and no plugin changes, and the plugin version does not change.
 
 **Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
 the owner. The new text has none of them.
@@ -17041,7 +17041,12 @@ the owner. The new text has none of them.
   the merge`, because the check comes before each of the two merges.
 - The same file, Stage C2 step 5: `**A hotfix that brings reverted work back gets `--merge` and never `--squash`, because the next
   promotion loses the work after a squash** ([deploy.md](references/deploy.md#land-the-reverted-work-again)).`
-- The same file, Stage C1 step 1c: `**When the number of the criteria changes, run both checks again, also when the new text demands
+- The same step, "Write the merge message": `the same flags with `--squash` for a standalone (never for a hotfix that brings reverted work
+  back)`.
+- `skills/issue-flow-pm/references/issue-worker.md`, row `ready-to-merge`: `merge `--squash` without `--delete-branch` (a hotfix that
+  brings reverted work back gets `--merge` and never `--squash`: [deploy.md](deploy.md#land-the-reverted-work-again))`. A PM that
+  reads only this row must see the exception, too.
+- SKILL.md, Stage C1 step 1c: `**When the number of the criteria changes, run both checks again, also when the new text demands
   less.** An example is a ruling that you add as a new criterion. `cards.py merge` refuses two verdicts with a different number of
   criteria.`
 
@@ -17060,7 +17065,8 @@ the owner. The new text has none of them.
   exits 0. With a squash, the work is lost, and that check exits 1.
 - The repair after a squash: the next promotion has the work.
 - A hotfix that did not take the revert in: the check before the merge exits 1.
-- Whole sentences for the five texts: the merge commit and the criterion in `deploy.md`, and the three places in SKILL.md.
+- Whole sentences or clauses for the seven texts: the merge commit and the criterion in `deploy.md`, the four places in SKILL.md,
+  and the row in `issue-worker.md`.
 
 `python3 scripts/upstream_sync.py --check` exits 0.
 

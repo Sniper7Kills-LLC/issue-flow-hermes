@@ -4790,6 +4790,20 @@ class LandAgainTest(TextCase):
             "([deploy.md](references/deploy.md#land-the-reverted-work-again)).",
         ])
 
+    def test_the_rule_for_the_merge_message_names_the_exception(self):
+        self.assert_rules(self.skill, [
+            "and the same flags with `--squash` for a standalone (never for a hotfix that brings reverted work back) or "
+            "a project whose visible style demands it",
+        ])
+
+    def test_the_row_of_a_ready_verdict_names_the_exception(self):
+        table = read("issue-flow-pm/references/issue-worker.md")
+        row = next(line for line in table.splitlines() if line.startswith("| `ready-to-merge` |"))
+        self.assert_rules(row[row.index("Standalone/hotfix: gate the PR"):], [
+            "merge `--squash` without `--delete-branch` (a hotfix that brings reverted work back gets `--merge` and "
+            "never `--squash`: [deploy.md](deploy.md#land-the-reverted-work-again)), **close the issue**",
+        ])
+
     def test_another_number_of_criteria_needs_both_checks_again(self):
         self.assert_rules(between(self.skill, "  1c. **Independent criteria check.**", "  2. **Conflict vs"), [
             "When it demands less, a verdict that met the stricter text stays. **When the number of the criteria "
