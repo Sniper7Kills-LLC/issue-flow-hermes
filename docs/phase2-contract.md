@@ -14549,3 +14549,7 @@ cards.py: launch: issue #<n> has the open card <id> in <status>; send it the ans
 
 `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a round 3 that stopped after the
 archive, on a real board.
+
+### 12.117 The import of repo-mirror looks for the hold on dev
+
+Reserved for issue #264. Not built yet.
