@@ -13770,6 +13770,10 @@ The command to change the owner can conflict with a running move. While the move
 Do not show `To name this machine, run here: projects.py set --slug <slug> --owner local`.
 The driver checks both rules when no machine confirms ownership.
 
+The channel form and its choice had no name. Name the group `Discord channel of <project>`.
+Link the visible label `Discord channel` to the choice or the channel ID field with the project key.
+The driver checks the name of each control after each render, including Ideas, Clients and settings.
+
 The page keeps hidden specifications open. Each specification form uses the project key or the idea slug in its field and note IDs.
 The labels `Section` and `Comment` point to fields in that form. The hint or error describes only its own `Comment` field.
 

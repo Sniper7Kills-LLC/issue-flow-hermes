@@ -1824,7 +1824,8 @@ function ChannelEditor({ project, api, draft, onKeep, onSend, isAnother, onCance
       if (node) node.focus()
     }
   }, [channels.state])
-  const linked = error ? { 'aria-describedby': 'ifp-channel-error-' + project.slug, 'aria-invalid': true } : {}
+  const id = 'ifp-channel-' + (project.key || project.slug)
+  const linked = error ? { id, 'aria-describedby': 'ifp-channel-error-' + project.slug, 'aria-invalid': true } : { id }
   useEffect(() => {
     call('GET', '/discord/channels', undefined, LOOKUP_MS).then(
       data => setChannels({ state: 'done', data, error: '' }),
@@ -1859,9 +1860,10 @@ function ChannelEditor({ project, api, draft, onKeep, onSend, isAnother, onCance
   const listed = options.some(o => o.value === pick) // a kept text can be no channel of the list
   return h(
     'div',
-    { ref: box, tabIndex: -1, style: S.box },
+    { ref: box, tabIndex: -1, role: 'group', 'aria-label': 'Discord channel of ' + project.slug, style: S.box },
     channels.state === 'loading' ? span(S.quiet, 'Loading the channels of the server…') : null,
     channels.state === 'failed' ? h(ErrorBox, { text: 'Discord channels: ' + channels.error }) : null,
+    channels.state !== 'loading' ? h('label', { htmlFor: id }, 'Discord channel') : null,
     channels.state === 'done'
       ? div(S.row,
           h('select', { style: S.input, value: listed ? pick : '', onChange: e => onKeep({ text: e.target.value }), ...linked }, ...options.map(o => h('option', { key: o.value, value: o.value, disabled: !!o.disabled }, o.label))),

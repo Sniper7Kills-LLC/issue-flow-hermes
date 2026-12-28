@@ -611,7 +611,7 @@ stays. Run `describe --all` as above after each change of a Discord setting, too
 
 #### What to do after a project is added
 
-![A project row with its next step](docs/images/projects-next-step.png)
+![The next step for a project](docs/images/projects-next-step.png)
 
 Planning happens in a chat with the PM, not in the page. The page shows the next step and
 the text to give the PM, in the project's Discord channel or in a PM session
@@ -631,7 +631,7 @@ the text to give the PM, in the project's Discord channel or in a PM session
 
 The planning skills end with your review of the specification they wrote under
 `docs/specs/`. When you plan through Discord you cannot open those files, so a project
-that has a specification gets a **Spec** control on its row.
+that has a specification gets a **Spec** control on its project page.
 
 - The view shows the rendered specification, read-only: the index, each feature, extra
   pages and mockups. Links between the pages work inside the view.

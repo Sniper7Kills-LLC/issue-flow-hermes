@@ -130,7 +130,7 @@ function render() {
     for (const [key, s] of [...rt.store]) if (!rt.seen.has(key)) { if (s.cleanup) s.cleanup(); rt.store.delete(key) }
     const run = rt.effects.splice(0)
     run.forEach(f => f())
-    if (!rt.dirty && !rt.effects.length) return
+    if (!rt.dirty && !rt.effects.length) return checkControlNames()
   }
   throw new Error('render does not settle')
 }
@@ -157,6 +157,20 @@ const has = id => { let found = false; walk(tree, n => { if (n.props && n.props.
 const val = id => byId(id).props.value
 // A primary action is the kit's Button, a secondary or destructive one a plain button.
 const isButton = n => n.tag === 'Button' || n.tag === 'button'
+function checkControlNames() {
+  const labels = findAll('label', n => textOf(n).trim())
+  const wrapped = new Set()
+  for (const label of labels) if (!label.props.htmlFor) walk(label, n => wrapped.add(n))
+  walk(tree, n => {
+    const field = ['select', 'input', 'textarea'].includes(n.tag)
+    if (!field && !isButton(n) && !['a', 'summary'].includes(n.tag)) return
+    if (!field && textOf(n).trim()) return
+    const p = n.props
+    if (p['aria-label']?.trim() || p['aria-labelledby']?.split(/\s+/).some(id => textOf(byId(id)).trim())) return
+    assert.ok(wrapped.has(n) || (p.id && labels.some(l => l.props.htmlFor === p.id)),
+      `Unnamed ${n.tag}: ${p.id || p.placeholder || n.path}`)
+  })
+}
 function findButtons(pred) { const out = []; walk(tree, n => { if (isButton(n) && pred(n)) out.push(n) }); return out }
 const kindOf = label => { const b = findButtons(n => textOf(n).trim() === label)[0]; return b ? b.tag : null }
 function button(label, nth = 0) {
@@ -469,8 +483,11 @@ for (const [name, error] of Object.entries(failures)) {
   await openProject('gadgets'); await click('Edit channel')
   s.lookup = summary(h, n)
   s.loadingText = pageText().includes('Loading the channels')
+  assert.equal(focused().props['aria-label'], 'Discord channel of gadgets')
   await reply(h, '/discord/channels', CHANNELS)
   const [sel] = findAll('select', x => x.kids.some(o => textOf(o).includes('taken by')))
+  assert.equal(sel.props.id, 'ifp-channel-key-gadgets')
+  assert.deepEqual(findAll('label', n => n.props.htmlFor === sel.props.id).map(textOf), ['Discord channel'])
   s.options = sel.kids.map(o => ({ value: o.props.value, label: textOf(o).trim(), disabled: !!o.props.disabled }))
   s.useDisabledAtFirst = buttonDisabled('Use this channel')
   sel.props.onChange({ target: { value: '600000000000000003' } }); render()
