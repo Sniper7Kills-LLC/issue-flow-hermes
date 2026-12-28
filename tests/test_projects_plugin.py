@@ -1237,6 +1237,14 @@ class RpcTransport(PluginBase):
         if self.api.router is None:
             self.skipTest("fastapi is not installed: the routes are not built")
 
+    def test_open_requests_the_cards_with_the_counts(self):
+        with mock.patch.object(self.api, "projects_cli", return_value={"projects": []}) as cli:
+            for query, args in (("cards=true&open=true", ["list", "--cards", "--open"]),
+                                ("cards=true", ["list", "--cards"])):
+                self.assertEqual(self.api.dispatch("GET", "/projects?" + query, None), (200, {"projects": []}))
+                cli.assert_called_once_with(args, self.api.LIST_TIMEOUT)
+                cli.reset_mock()
+
     def test_dispatch_answers_like_the_http_route(self):
         try:
             from fastapi import FastAPI
@@ -1759,8 +1767,8 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.8.0")
-        self.assertIn('\nversion: "0.8.0"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.9.0")
+        self.assertIn('\nversion: "0.9.0"\n', (PLUGIN / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
         m = self.manifest
@@ -2241,7 +2249,7 @@ class DesktopHalf(unittest.TestCase):
         self.check_version()
         self.check_move_table()
         self.assertEqual(self.sc["ownership"], {
-            "local": {"buttons": ["Edit channel", "Usage", "Spec", "Remove"], "next": True, "owner": ["Runs on this machine"]},
+            "local": {"buttons": ["Spec", "Usage", "Edit channel", "Remove"], "next": True, "owner": ["Runs on this machine"]},
             "remote": {"buttons": ["Spec"], "next": False, "owner": ["Runs on thebeast"]},
         })
 
@@ -2266,7 +2274,8 @@ class DesktopHalf(unittest.TestCase):
             with self.subTest(answer):
                 self.assertEqual(load["asked"], ["GET"], "one look at each load")
                 head, *shown, table = load["blocks"][:len(notices) + 2]
-                self.assertTrue(head["text"].startswith("Projects Refresh "), head)
+                self.assertTrue(head["text"].startswith("Projects Registry, boards and Discord channels of issue-flow."), head)
+                self.assertTrue(head["text"].endswith("Refresh Add project"), head)
                 self.assertTrue(table["text"].startswith("zeta (1) "), table)
                 self.assertEqual([(n["tag"], n["props"]["role"], n["props"]["style"], n["text"]) for n in shown],
                                  [("div", "status", head["props"]["style"], text) for text in notices])
@@ -2302,7 +2311,7 @@ class DesktopHalf(unittest.TestCase):
                          "a failed RPC is not repeated over HTTP: the route may have run")
         self.assertEqual(t["page"]["rest"], 0)
         self.assertEqual(t["page"]["methods"], [call])
-        self.assertTrue({"/clients/full", "/settings", "/projects?cards=true", "/machines", "/discord/channels"} <= set(t["page"]["paths"]))
+        self.assertTrue({"/clients/full", "/settings", "/projects?cards=true&open=true", "/machines", "/discord/channels"} <= set(t["page"]["paths"]))
         self.assertTrue(t["page"]["shows"])
 
     def test_the_frame_gets_only_the_props_and_urls_the_reference_gives(self):
@@ -2810,7 +2819,7 @@ class DesktopHalf(unittest.TestCase):
         for text in (stopped, question, "Push failed."):
             self.assertNotIn(text, hand["again"])
         # Each run can make projects and channels, also one that failed, so the page reads both again (contract 12.99).
-        after = [read, ["GET", "/projects?cards=true", None, 200000], ["GET", "/discord/channels", None, 130000]]
+        after = [read, ["GET", "/projects?cards=true&open=true", None, 200000], ["GET", "/discord/channels", None, 130000]]
         self.assertEqual(hand["retry"], [*after, write, *after, write, *after])
         self.assertNotIn(stopped, hand["finishing"])
         for text in (stopped, "Push failed.", "Create the projects (", "Continue"):
@@ -2905,9 +2914,9 @@ class DesktopHalf(unittest.TestCase):
         """Contract 12.9: three tabs in a tablist, what shows on each, no request by a tab change, the kept view."""
         t = self.sc["tabs"]
         self.assertEqual(t["tablists"], 1)
-        self.assertEqual(t["tabs"], [["Ideas", True], ["Projects", False], ["Clients", False]], "the first view is Ideas")
+        self.assertEqual(t["tabs"], [["Projects", False], ["Ideas", True], ["Clients", False]], "the operator chose Ideas")
         self.assertEqual(t["tabKinds"], ["button"] * 3, "plain buttons, not the SDK's Tabs")
-        self.assertEqual(t["tabControls"], [["ifp-tab-" + k, "ifp-panel-" + k] for k in ("ideas", "projects", "clients")])
+        self.assertEqual(t["tabControls"], [["ifp-tab-" + k, "ifp-panel-" + k] for k in ("projects", "ideas", "clients")])
         self.assertEqual(t["panels"], [["ifp-panel-" + k, "ifp-tab-" + k, d] for k, d in (("ideas", "flex"), ("projects", "none"), ("clients", "none"))],
                          "the panels stay mounted; the ones not shown are hidden")
         none = {"plan": False, "addProject": False, "addClient": False, "tables": False, "settingsLine": False, "rows": 0}
@@ -2915,18 +2924,18 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(t["projects"], {**none, "addProject": True, "tables": True})
         self.assertEqual(t["clients"], {**none, "addClient": True, "settingsLine": True})
         self.assertEqual(t["ideasAgain"], t["first"])
-        self.assertEqual(t["projectsTabs"], [["Ideas", False], ["Projects", True], ["Clients", False]])
-        self.assertEqual(t["clientsTabs"], [["Ideas", False], ["Projects", False], ["Clients", True]])
+        self.assertEqual(t["projectsTabs"], [["Projects", True], ["Ideas", False], ["Clients", False]])
+        self.assertEqual(t["clientsTabs"], [["Projects", False], ["Ideas", False], ["Clients", True]])
         self.assertEqual(t["panelsProjects"], [["ifp-panel-ideas", "none"], ["ifp-panel-projects", "flex"], ["ifp-panel-clients", "none"]])
         self.assertEqual((t["toProjects"], t["toClients"], t["toProjectsAgain"]), (3, 0, 0),
                          "Projects reads the last move of its three projects, and nothing again within 30 seconds (contract 12.99)")
         self.assertEqual(t["toIdeas"], [["GET", "/ideas/one"], ["GET", "/ideas/two"]], "except the state reads of the Ideas tab, when it shows")
-        self.assertEqual(t["readsWhileHidden"], 0, "no state read while the Ideas tab is not shown")
+        self.assertEqual(t["readsWhileHidden"], 2, "Needs you asks for both ideas on Projects")
         self.assertEqual(t["readsAfterShown"], ["/ideas/one", "/ideas/two"])
         k = self.sc["ideaTabKept"]
         self.assertEqual(k["opened"], ["Two system"])
         self.assertEqual(k["backOnProjects"], ["Projects"], "the tab is kept when the page is left and shown again")
-        self.assertEqual(k["readsOnProjects"], 0)
+        self.assertEqual(k["readsOnProjects"], 2, "Needs you reads both ideas again on page open")
         self.assertEqual(k["viewKept"], {"heading": ["Two system"], "back": True, "tab": ["Ideas"]}, "and the open idea")
         self.assertTrue(k["whileLoading"], "the idea waits for the list")
         self.assertEqual(k["viewAfterRemount"], {"heading": ["Two system"], "tab": ["Ideas"]})
@@ -3104,10 +3113,10 @@ class DesktopHalf(unittest.TestCase):
     def check_loading(self):
         steps = {s["label"]: s for s in self.sc["loading"]["steps"]}
         # One list of projects, with its counts, and no source waits for another one (contract 12.99).
-        first = ["/projects?cards=true", "/machines", "/discord/channels", "/clients/full", "/settings", "/ideas", "/version"]
+        first = ["/projects?cards=true&open=true", "/machines", "/discord/channels", "/clients/full", "/settings", "/ideas", "/version"]
         self.assertEqual([c[1] for c in steps["mounted"]["calls"]], first)
         self.assertGreater(steps["mounted"]["calls"][0][2], 180_000, "longer than the backend's 180 s")
-        self.assertIn("Refresh loading… Machines: loading… Channel names: loading… Add project", steps["mounted"]["text"])
+        self.assertIn("Projects: loading… Machines: loading… Channel names: loading… Refresh Add project", steps["mounted"]["text"])
         for step in steps.values():    # the sentence at the top of the tab (contract 12.98)
             self.assertIn("Registry, boards and Discord channels of issue-flow. Cards by status come from each board.", step["text"])
             self.assertNotIn("up to a minute", step["text"])
@@ -3122,30 +3131,29 @@ class DesktopHalf(unittest.TestCase):
         self.assertIn("done 1", done)
         self.assertIn("no cards", done)
         self.assertIn("unavailable", done)
-        self.assertIn("Refresh Machines: loading… Channel names: loading… Add project", done, "the other two still read")
-        self.assertEqual([s["calls"] for s in self.sc["countsFail"]["steps"]], [["/projects?cards=true", "/projects?cards=false"]] * 2,
+        self.assertIn("Machines: loading… Channel names: loading… Refresh Add project", done, "the other two still read")
+        self.assertEqual([s["calls"] for s in self.sc["countsFail"]["steps"]], [["/projects?cards=true&open=true", "/projects?cards=false"]] * 2,
                          "the list without the counts is read only after the failure")
         fail = {s["label"]: s["text"] for s in self.sc["countsFail"]["steps"]}
         self.assertNotIn("unavailable", fail["before"])
         self.assertIn("unavailable", fail["after"])
-        self.assertIn("Card counts could not be read: projects.py did not finish in 180 seconds", fail["after"])
+        self.assertEqual(self.sc["countsFail"]["reasons"], ["Card counts could not be read: projects.py did not finish in 180 seconds"])
         self.assertIn("widgets", fail["after"], "the registry stays on screen")
 
     def check_errors(self):
         f = self.sc["failures"]
-        self.assertIn("projects.py is not installed at /h/issue-flow/projects.py; run install.sh --dashboard-plugin", f["http"]["text"])
-        self.assertNotIn('{"detail"', f["http"]["text"])
-        self.assertIn("Plugin not found", f["notMounted"]["text"])
+        self.assertEqual(f["http"]["reasons"], ["projects.py is not installed at /h/issue-flow/projects.py; run install.sh --dashboard-plugin"])
+        self.assertIn("Plugin not found", f["notMounted"]["reasons"][0])
         self.assertIn("plugins enable issue-flow-projects", f["notMounted"]["text"])
-        self.assertIn("Hermes API returned HTML", f["plain"]["text"])
-        self.assertIn("No answer within 60 seconds", f["aborted"]["text"])
-        self.assertIn("just a string", f["string"]["text"])
-        self.assertIn("desktop bridge unavailable", f["syncThrow"]["text"])
+        self.assertIn("Hermes API returned HTML", f["plain"]["reasons"][0])
+        self.assertIn("No answer within 60 seconds", f["aborted"]["reasons"][0])
+        self.assertEqual(f["string"]["reasons"], ["just a string"])
+        self.assertIn("desktop bridge unavailable", f["syncThrow"]["reasons"][0])
         for name, value in f.items():
             self.assertNotIn("loading…", value["text"], name)
         partial = self.sc["partial"]["text"]
         self.assertIn("Clients: clients are broken", partial)
-        self.assertIn("Settings: settings are broken", partial)
+        self.assertEqual(self.sc["partial"]["reasons"], ["settings are broken"])
         self.assertIn("widgets", partial, "a failing part leaves the others")
 
     def check_actions(self):
@@ -3158,7 +3166,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(remove["callsAfterCancel"], 0)
         self.assertEqual(remove["deleteCall"], [["DELETE", "/projects/widgets?archive_board=true", None, 620000]])
         self.assertTrue(remove["disabledWhileBusy"], "one request in flight: the control is disabled meanwhile")
-        self.assertEqual(remove["reloadCalls"], ["/projects?cards=true", "/clients/full", "/settings", "/ideas", "/version"])
+        self.assertEqual(remove["reloadCalls"], ["/projects?cards=true&open=true", "/clients/full", "/settings", "/ideas", "/version"])
         self.assertIn("The route of the channel is dropped after the gateway is restarted", remove["confirmShown"])
         usage = sc["usage"]
         self.assertTrue(usage["loading"])
@@ -3214,7 +3222,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertIn("applies after the gateway is restarted (hermes gateway restart)", r["afterAdd"])
         self.assertIn("a warning", r["afterAdd"])
         self.assertIn("Close", r["afterAdd"])
-        self.assertEqual(r["reload"][:1], ["/projects?cards=true"])
+        self.assertEqual(r["reload"][:1], ["/projects?cards=true&open=true"])
         c = self.sc["addClone"]
         self.assertIn("Client: lowercase letters", c["clientProblem"])
         self.assertEqual(c["folder"], "~/src/fresh/cloned", "a new client has no data directory of its own: the setting is used")
@@ -3357,7 +3365,7 @@ class DesktopHalf(unittest.TestCase):
     def check_channel_names(self):
         n = self.sc["channelNames"]
         self.assertEqual(n["lookupsBeforeRegistry"], 1, "beside the registry (contract 12.99)")
-        self.assertEqual(n["afterRegistry"], [["GET", "/projects?cards=true", None, 200000], ["GET", "/discord/channels", None, 130000],
+        self.assertEqual(n["afterRegistry"], [["GET", "/projects?cards=true&open=true", None, 200000], ["GET", "/discord/channels", None, 130000],
                                               *(["GET", f"/projects/{slug}/{what}", None, ms] for slug in ("widgets", "gadgets")
                                                 for what, ms in (("transfer", 200000), ("pm-session", 60000)))])
         self.assertTrue(n["idsWhileLoading"])
@@ -3371,7 +3379,8 @@ class DesktopHalf(unittest.TestCase):
         f = self.sc["channelNamesFail"]["text"]
         self.assertIn("600000000000000002", f)
         self.assertNotIn("#widgets", f)
-        self.assertIn("Channel names: DISCORD_BOT_TOKEN is not set Retry", f, "a failed read has its reason and a control (contract 12.99)")
+        self.assertIn("No answer: Channel names. Retry", f)
+        self.assertEqual(self.sc["channelNamesFail"]["reasons"], ["DISCORD_BOT_TOKEN is not set"])
         self.assertIn("no cards", f)
 
     def check_spec_control_and_view(self):

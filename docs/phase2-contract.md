@@ -428,7 +428,7 @@ with `projects.py` to `$HERMES_HOME/issue-flow/projects.py`. The same option cop
 `issue-flow-oversight` and does not enable it (section 12.42).
 
 - Backend routes call `projects.py` as a subprocess and return its JSON: `GET /projects`
-  (`list --cards`), `GET /projects/{slug}`, `POST /projects` (add), `PATCH /projects/{slug}`
+  (`list --cards`, with `--open` for `open=true`, 12.100), `GET /projects/{slug}`, `POST /projects` (add), `PATCH /projects/{slug}`
   (set), `DELETE /projects/{slug}` (remove), `GET /projects/{slug}/usage` (runs `usage.py`
   from the `if-pm` profile's installed skill with `--board`), `GET /clients` (distinct
   clients). A script failure becomes an HTTP 4xx or 5xx with the script's stderr line as
@@ -1377,9 +1377,9 @@ optional (absent, null or 0 to 8000 characters; an empty one counts as absent) a
 gains `--interview`. `POST /ideas/{slug}/start` → `idea start` (12.8 route rules).
 
 **The page: one sidebar entry, three tabs.** One route (`/issue-flow-projects`) and one
-sidebar entry stay. The page has a tab bar: **Ideas**, **Projects**, **Clients**. The tab
+sidebar entry stay. The page has a tab bar: **Projects**, **Ideas**, **Clients** (12.100). The tab
 and the open idea are kept for the life of the app page (a module-level value), so that
-leaving for a conversation and coming back shows the same view. First view: Ideas. The tab bar has one tab stop and
+leaving for a conversation and coming back shows the same view. First view: Projects, or Ideas with no project. The tab bar has one tab stop and
 takes the arrow keys, `Home` and `End` (section 12.101).
 
 - **Ideas tab, list view.** "Plan an idea with the team" (opens the form, below) and
@@ -1407,12 +1407,12 @@ takes the arrow keys, `Home` and `End` (section 12.101).
   starts from the text below."). With the interview the idea text is optional and its
   label is "First words (optional)"; the submit control is "Create and open the idea".
   After a success with the interview the page shows that idea's view.
-- **Projects tab:** "Add project", Refresh, the client tables with all their present
-  controls and panels. **Clients tab:** the clients panel and a line that says where the
+- **Projects tab:** Refresh, "Add project" and the projects under each client (12.100).
+  **Clients tab:** the clients panel and a line that says where the
   settings are (Settings > Plugins > Projects). Nothing else changes in these two.
 - Data loads as now (one load for the page); a tab change starts no request except the
   per-idea state reads of the Ideas tab, which run only while that tab shows, and the reads of
-  the Projects tab that are 30 seconds old or older (section 12.99).
+  the Projects tab that are 30 seconds old or older (section 12.99). The separate reads for `Needs you` run even on other tabs (12.100).
 
 Tests: `tests/test_ideas.py` (`add --interview` with and without a kickoff: no message,
 `idea.md`, the commit, the stage; `interview` and `process` in `idea show`; `start`: each
@@ -2345,6 +2345,7 @@ projects.py: no saved SSH machine 'thebeast' on this host
 
 **`list --cards` and `show`.** A project that another machine owns has `cards` null and
 `state.openCards` null. No `hermes` call is made for its board. The other projects do not change.
+With `list --cards --open` the extra field `openCards` is also null for that owner (12.100).
 
 **Route.** `GET /projects/{slug}/remote` maps to `remote-status`. It answers 200 with the object. It
 answers 409 for `is owned by this machine` and 503 for `no saved SSH machine`. With `digest=false` it
@@ -2587,7 +2588,7 @@ Moved: this project now runs on machine 'thebeast'. This card stays here as a re
 ```
 {"slug", "from", "to", "pushed": ["issue/5-x"],
  "target": {"path", "board", "created": {...}}, "commented": ["t_a"],
- "left": {"dirty": [{"worktree", "files": ["..."]}], "detached": [{"worktree", "commit"}],
+ "left": {"dirty": [{"worktree", "count": 1, "files": ["..."]}], "detached": [{"worktree", "commit"}],
           "cards": ["t_a"]},
  "replaces": [{"field", "old", "new"}],
  "gateway": {"source": {...} or null, "target": {...} or null}, "warnings": [...]}
@@ -2598,7 +2599,8 @@ Moved: this project now runs on machine 'thebeast'. This card stays here as a re
 - `commented` holds the cards that got the comment in this run. `left.cards` holds every card of
   the source board that is not `done` or `archived`.
 - `dirty` holds the modified and untracked files that no ignore rule covers, for the main checkout
-  and each worktree. It holds at most 50 files for each one.
+  and each worktree. `left.dirty[].count` gives the full number for each one (12.100).
+  `left.dirty[].files` gives at most 50 names for each one.
 - `detached` holds each worktree with a detached `HEAD` whose commit is on no branch of `origin`
   and on no branch that this command pushes.
 - `replaces` holds the values of the target that `take` writes over (section 12.95).
@@ -2720,19 +2722,19 @@ two sentences after these.
 When the Projects tab appears and on `Refresh`, each row with another owner asks
 `GET /projects/{slug}/remote?digest=false` (12.21) independently. Section 12.99 says when a return to
 the tab asks again, and what the row shows during a read and after a failed one. It shows
-`loading…` until the first reply. Then it shows:
+`loading…` in the source line until the first reply (12.100). Then it shows:
 
-- Parked cards first, under `Waiting for you`, with the kind and title.
-- Counts by status. Each running, review or blocked card shows its title, status and age.
+- Counts by status, then parked cards under `Waiting for you`, with the kind and title.
+- Each running, review or blocked card shows its title, status and age.
   Age starts at `startedAt`, else `createdAt`. Without either time, or with a value that is no number, it says
   `age unknown` (12.101).
 - The page does not take a board whose `owner` is not the owner of the row. It reads the projects again (12.101).
 - `Read at <fetchedAt>` and `PM digest`. The digest starts closed. Opening it asks
   `GET /projects/{slug}/digest` (12.99). It opens in place with its text, `updatedAt` and a link with
-  the label `Open issue`. If the digest cannot be read, the row says `PM digest: <reason>` there.
+  the label `Open issue`. If the digest cannot be read, the source line shows the error (12.100).
 
-If `ok` is false, the row says `<owner> did not answer: <error>`, or `Offline. Last checked <time>.`
-with the last answer. `Retry` repeats the request for that row.
+If `ok` is false, `Reasons` in the head of the tab has the line `Board <project>: <owner> did not answer: <error>` (12.100).
+The source line gives the oldest time of the kept answers. `Retry` repeats the failed requests (12.100).
 
 Open a parked card to ask `GET /projects/{slug}/parked/{card}` (12.22). The page shows
 the body and comments as plain text. Every kind has an answer box with the label `Your answer`
@@ -12166,7 +12168,7 @@ The result stays until `Close`, also when the move ended while the page was clos
 A return to the tab does not ask a machine that answered less than 30 seconds ago (12.99).
 Section 12.96 says when an answer counts. When a move that the page saw fails or stops, the page also loads the registry again, because `take` can have changed
 the owner here. The report on the move stays when the row changes.
-Only after a failed read it says below the table: `<machine> did not answer, so the page cannot say whether it has the same projects.`
+Only after a failed read it says below the projects: `<machine> did not answer, so the page cannot say whether it has the same projects.`
 While the page waits for an answer, this line is not there.
 If this machine and another one count as owner, the row can have these texts and controls:
 
@@ -12196,7 +12198,7 @@ need it (12.96, point 9).
 A plain object already has a member `constructor`.
 There a project or a client named `constructor`, `toString` or `__proto__` works like each other one.
 
-At 400 pixels and at full width, the tables scroll within the page if necessary. The panel wraps long text.
+At 400 pixels and at full width, projects wrap without horizontal scrolling (12.100). The question precedes the preview.
 The `Machine` field uses its row for width, not height. The `Bring to this machine` button fits its text.
 The page uses theme colors and labels each control. It treats replies as text, not HTML.
 
@@ -12444,6 +12446,7 @@ No test opens a connection.
 ### 12.96 The Projects page tells the truth in every state of a move
 
 Issue #202, its second part (from #209). It extends 12.91, 12.92 and 12.95. Where it differs from 12.92, this section holds.
+Section 12.100 puts the recovery controls before the steps and the command text in `Message`. This table still decides which controls apply.
 
 `<M>` is a saved SSH machine, and `<N>` is another one. A machine "counts as owner" when `GET /machines/{machine}/projects` says
 `owned: true` for the project with the same `key`. Section 12.106 says what another `key` and a missing one mean, and what the page says for an
@@ -12709,7 +12712,7 @@ sections 12.21 and 12.42).
 to count the cards. `REMOTE_BOARD` did the same on the other machine. The board is a SQLite file already. Since the counts are fast, the page asks for
 the registry and the counts in one request (section 12.99).
 
-**What reads the file.** `list --cards`, `list --parked` and `show` for a board of this machine, and `remote-status` on the other machine
+**What reads the file.** `list --cards` (also with `--open`, 12.100), `list --parked` and `show` for a board of this machine, and `remote-status` on the other machine
 (`REMOTE_BOARD`, in the same one SSH call). The function is `board_file_rows`. `REMOTE_BOARD` holds its source, so both machines run the same code.
 
 **What keeps the command.** Each check that decides whether something may happen: `transfer` (`open_cards`) and `update` (`running_cards`, which
@@ -12816,11 +12819,11 @@ Section 12.101 adds two sources, the clients and the settings, and one answer th
 
 | Source | Request | Name in the state |
 |---|---|---|
-| the list of projects with its counts | `GET /projects?cards=true` | none |
+| the list of projects with its counts and open cards (12.100) | `GET /projects?cards=true&open=true` | `Projects:` |
 | the list of machines | `GET /machines` | `Machines:` |
 | the channel names | `GET /discord/channels` | `Channel names:` |
-| the board of one project on another machine | `GET /projects/{slug}/remote?digest=false` | none |
-| the PM digest of one project | `GET /projects/{slug}/digest` | none |
+| the board of one project on another machine | `GET /projects/{slug}/remote?digest=false` | `Board <project>:` |
+| the PM digest of one project | `GET /projects/{slug}/digest` | `PM digest <project>:` |
 
 | | Last good answer | Now | The page shows |
 |---|---|---|---|
@@ -12830,14 +12833,13 @@ Section 12.101 adds two sources, the clients and the settings, and one answer th
 | 4 | there | reads | the answer, and `Updating` |
 | 5 | there | the read failed | the answer, and `Offline. Last checked <time>.` with `Retry` |
 
-- The states of the first three sources stand beside `Refresh`. The state of a board stands under its cards, and that of a digest in the open digest.
-  A name of the table stands before the text of the state.
+- Section 12.100 puts the states in one line before `Refresh`. It shows `Updating` once and one `Retry` for the failed sources.
+  In rows 2 and 5, `No answer:` precedes the names instead of the errors or `Offline.` Open `Reasons` for the errors.
 - `<time>` is the time of the last good answer of this source, in UTC, for example `2026-12-27T10:00:00Z`. For a board it is `fetchedAt`. In row 5 it
-  takes the place of `Read at <time>`. The title of the text in row 5 is the error.
+  takes the place of `Read at <time>`. For several failures the line shows the oldest time.
 - The errors of row 2:
   - The list: the reason. When only the counts cannot be read: `Card counts could not be read: <reason>`.
-  - The machines: `The list of machines could not be read.` It has no name before it, and the reason is its title. It stands in row 5, too, before `Offline.`
-  - The channel names: `Channel names: <reason>`.
+  - The machines: `The list of machines could not be read. <reason>` (12.100). The channel names: the reason.
   - A board: `<owner> did not answer: <reason>`. An answer with `ok: false` is a failed read.
   - A digest: `PM digest: <reason>`, for example `PM digest: the forge is gitea`.
 - A repository without a digest gives an answer: `This repository has no PM digest.`
@@ -12846,7 +12848,7 @@ Section 12.101 adds two sources, the clients and the settings, and one answer th
 - An unknown count is never shown as 0. It is `loading…` during the first read of the list, and `unavailable` after it.
 - A board, a digest and the counts belong to one project, by its `key` (12.106). When another project gets the slug, its row starts with none.
 - The sentence on an older backend (12.106) stands under the states. It is not there while the first read of the list or of the channel names has
-  failed and its error has the sentence already. In row 5 that error is only a title, so the sentence is there.
+  failed and its error in `Reasons` has the sentence already. In row 5 the sentence stands under the states, not in `Reasons` (12.100).
 - The last good answers are in the memory of the page, so a page that is closed and opened again shows them at once. They belong to the host and the
   profile that the window is connected to: `connectionId` and `gatewayProfile` of `host.state`. Another host or profile starts with none, also on the way
   back. While `gateway` of `host.state` is not `open`, the app can name no host, and the page keeps its answers. Nothing is written to a disk.
@@ -12913,6 +12915,7 @@ When the row of an open form is away, the page shows the draft like the answer t
 2. The board comes without its digest. The page reads the digest when the operator opens it, and again with `Refresh` while it is open.
 3. A return to the tab less than 30 seconds after the last good answer of a source does not read this source. After 30 seconds it does. `Refresh` always
    reads each source, the channel names included, and a digest only while it is open. As before, `Refresh` is disabled while the list is read.
+   The boards and idea questions for `Needs you` follow the 30-second rule on each tab change (12.100).
 4. The reads of the moves and the owners follow point 3, too. Two things differ:
    - `Refresh` sends them also while an older one runs, and the newer one counts (12.96, rule 4).
    - While a move runs, each return to the tab asks the machines, and the timer of 12.92 reads the move.
@@ -12977,7 +12980,123 @@ The plugin version is `0.8.0` in `plugin.yaml` and `dashboard/manifest.json`.
 
 ### 12.100 The Projects page starts with what needs the operator
 
-Reserved for issue #214. Not built yet.
+Issue #214. The desktop app and the Webapp showed only counts for a board on this machine.
+The operator could not see which card needed an answer. On a phone the table put controls off the screen.
+The question about a move came after a long preview.
+
+**One read.** `GET /projects?cards=true&open=true` calls `list --cards --open`.
+For each project this adds `openCards` beside `cards`. It holds the objects of `cards` of `remote-status` (12.21), in the same order.
+The read for the counts gives both (12.98). When `cards` is null, `openCards` is null, also for a project on another machine.
+Without `open` the result stays the same. The number in `state.openCards` does not change.
+
+**Above all three tabs.** `Needs you (<n>)` lists each blocked `WILL:` card without its prefix, then `<project> on <machine>`.
+`OPS:` and `AIBOX:` stay in the project. An idea that waits for answers has `<idea>: <n> questions` or `<idea>: 1 question`, then `Idea`.
+Each line has `Answer` with the name `Answer: <title>` for a screen reader. It opens the idea or the project on its tab.
+For a card it puts the focus in the answer field. The field uses the draft of 12.99 and the route of 12.22 and 12.42.
+The text of the card can come late. The field then gets the focus only when the focus is still on `Answer`, or nowhere (12.101).
+When the operator has moved the focus to another control, it stays there.
+After an answer the line goes away without a reload.
+Both lists use the full width of the page. No box encloses the pair.
+
+- All sources answered and the list is empty: `Nothing needs you.`
+- No answer yet: `Asking <machine>`.
+- Failed read: `<machine> did not answer. A question there can be missing here.` with `Retry`.
+  This includes a local project with no `openCards` field. The driver checks a reply without that field.
+  When the page shows the older backend warning of 12.96, it never says `Nothing needs you.`
+- No saved owner: `This machine cannot read <machine>. A question there can be missing here.`
+- No idea state yet: `Asking the idea <name>`.
+- Failed idea state: `The idea <name> did not answer. A question there can be missing here.` with `Retry`.
+- Failed list: `The ideas could not be read. A question there can be missing here.` with `Retry`.
+
+On page open and on `Refresh` of `Projects`, the page reads `GET /ideas/<slug>` once for each idea from `GET /ideas`.
+At most three of these reads run at once. The `Ideas` tab keeps its own reads. Their answers also update `Needs you`.
+The `Ideas` tab uses a read of `Needs you` that still runs, and starts no second one.
+A write on an idea makes each read too old that began before the end of the write. This holds for a write that failed, too.
+The answer of such a read counts nowhere, and a new read starts. It does not wait for the three reads.
+The first board and idea reads start when their lists arrive, even on another tab.
+On a tab change `Needs you` reads boards and idea questions again after 30 seconds (12.99).
+The driver holds the project list until `Clients` shows. It checks the reads before and at 30 seconds.
+The ownership case now expects the board request on `Ideas` and no second request on `Projects` while it runs.
+The digest and the owners keep their rules for `Projects`.
+
+`Running (<n>)` lists the title, `<project> on <machine>` and age of up to five cards in `running`, then `<n> more` for the rest.
+An empty list says `No card runs.` Here and below, `<machine>` is `this machine` or the name of the other machine.
+
+**Projects.** The tabs are `Projects`, `Ideas`, `Clients`. The page opens on `Projects` unless the registry has no project. Then it opens on `Ideas`.
+The head ends with `Refresh` and `Add project`. One line before them shows `Updating` once for all sources of 12.99.
+For failed reads it gives the names and one `Retry` for all. The names are `Projects`, `Machines`, `Channel names`,
+`Board <project>` and `PM digest <project>` for an open digest. The first read shows `<name>: loading…`.
+The line includes `Settings` only on failure. It says `No answer: <name>, <name>.`
+For kept answers it adds `Last checked <oldest time>.` Without a kept answer it gives no time.
+The page compares the times that it shows. For a board that is `fetchedAt`, and not the time when its answer came.
+One `Retry` asks only the failed sources. Beside it, `Reasons` is closed at first. Open it by touch or with the keyboard.
+Each failed source has one line: `<name>: <reason>`. For machines it says `Machines: The list of machines could not be read. <reason>`.
+The driver checks the lines, the time and the requests, including settings.
+It holds the settings reply alone after `Refresh`. The line stays empty, without `Updating` (12.101).
+The board failure, counts, backend errors, channel names and settings cases now check the text in `Reasons`.
+
+Each client has a heading `<client> (<n>)`. A line separates projects. Text and controls wrap even at 400 pixels.
+Each project has these parts in order, without empty parts:
+
+1. The name, `Runs on <machine>` and counts.
+2. The move and the owners (12.96, 12.106 and 12.109).
+3. `Waiting for you` with the parked cards and their answer fields, then cards that run or wait for review.
+4. The next step.
+5. `Repository`, `Folder`, `Board`, `Discord channel`, `Read at`.
+6. The PM digest.
+7. `Spec`, `Usage`, `Edit channel` and the move control of 12.96.
+8. `Manage`, closed at first, with `Remove` and its question (12.101).
+
+**Move.** The question and controls come first. The effect comes next:
+
+- `The PM on <machine> takes over. This machine then only shows the project.`
+- On return: `The PM of this machine takes over. <machine> then only shows the project.`
+- For files: `1 file that is not committed stays on the old machine.` or `<n> files that are not committed stay on the old machine.`
+  `transfer` gives the full number in `left.dirty[].count` for each worktree. `files` holds at most 50 names.
+  The page adds the counts. For an older machine without `count`, it adds the number of names instead.
+  If any such list has 50 names, it says `At least <n> files that are not committed stay on the old machine.`
+- For `replaces`: `1 value on <machine> changes.` or `<n> values on <machine> change.`
+
+`What will happen` opens the whole preview. It starts open and closes for the question. A refusal stays open in full.
+After a failure or stop, the sentence of 12.96 and `Continue` come before the steps. `Message` opens the whole command message.
+While the move runs, a failed status read shows its detail at once, outside `Message`.
+`Repository`, `Folder`, `Board` and `Discord channel` stay visible. The answer fields stay hidden.
+On this machine the text on a changed channel, `Loading usage. This can take up to a minute.` and its error stay visible, too.
+`Needs you` still counts each question. It shows `A move of this project runs.` instead of `Answer` until the move ends.
+The driver checks the refusal in row 4 and the project details and question on a return to `Projects` during a move.
+
+**Tests.** `OwnedElsewhereCards` compares the whole list for both owners. `BoardDisplayHere` checks the file read without a process.
+`LeftBehind` checks 51 files and 50 names. `DryRun` checks the count in both directions. The driver adds two worktrees with and without a count.
+`RpcTransport` checks the route with and without `open`.
+`DesktopHalf.test_stub_sdk_run` runs `tests/fixtures/projects/desktop/driver.mjs`. It checks both owners and an idea together.
+It opens each question, checks focus, sends one local answer and checks the list again. It keeps `OPS:` and `AIBOX:` in the project.
+It checks the empty lists, six running cards, an unknown owner, pending and failed reads, and each retry.
+It checks four ideas before a visit to `Ideas`, the limit of three reads and `Refresh`.
+It compares the parts of both projects and a project with empty parts. It checks the oldest time and one retry for several failures.
+The cases of `late` in the driver check these points:
+
+- The text of a card comes late: the focus is still on `Answer`, or the operator has moved it to `Refresh`.
+- The answer of a board comes after a newer answer. `Last checked` gives the `fetchedAt` of the board.
+- During a move the project shows the text on a changed channel, `Loading usage. This can take up to a minute.` and an error.
+- A write on an idea ends while a read runs. The old answer comes first, or the new one. The write fails, or its view is closed.
+- A write ends while the read of its idea waits for its turn. The read starts at once, and the limit holds for the other ideas.
+
+**Changed cases.** These changes apply to the driver and its checks in `DesktopHalf`:
+
+| Case | What changes |
+|---|---|
+| All reads of the list with counts, including `noList`, transport, loading, counts fallback, remove, add, channel names, hand-off and move reloads | The path adds `&open=true`. The fallback still asks for `cards=false`. |
+| `tabs`, `tabControls`, `projectsTabs`, `clientsTabs`, new page and tab keys | Projects comes first. An empty registry opens Ideas. The arrow keys and Home follow the new order. |
+| `tabs.readsWhileHidden`, `ideaTabKept.readsOnProjects` | Each expects two reads instead of zero for the two ideas in `Needs you`. |
+| Remote board and digest loading, digest open and close, parked cards before Build | Loading moves to the source line. The checks look in the project, not in `Manage` or `Running`. |
+| 12.92 ownership and local controls, remove question and return focus of 12.101 | The project replaces the table row. Spec comes before Usage and Edit channel. The case opens the closed `Manage` for Remove. |
+| 12.92 move out and return, Check again, Cancel and the failed move | The cases check the effects, the open and closed preview, and recovery before the steps. The state file supplies the full message. |
+| 12.96 and 12.109 row 18a | The report adds the label `Message` before the reason. It still has no `Continue`. |
+| 12.99 `sources`: list, machines, channel names, board, board without a backend answer, digest | All five states use the same head. Counts move before cards. `Read at` stays in the project. |
+| Counts fallback, machines and channel names failing together, swapped project identity, host and profile changes | The head names each source and shares `Retry`. The project loses the old board and digest. |
+| `check_loading`, `check_version` | Source texts precede `Refresh` and `Add project`. |
+
+The move options and identity checks of 12.106 do not change.
 
 ### 12.101 The Projects page: the text of a remove, failed reads and the keyboard
 
@@ -13014,7 +13133,7 @@ The page reads both when it opens, with `Refresh` and after a write, as before. 
 
 - **Clients.** The state stands in the Clients panel. `No client yet. …` is there only when a good read gave no client. During the first read the
   panel says `Clients: loading…`.
-- **Settings, Projects tab.** The state stands in the box of `Refresh`, and only after a failed read: `Settings: <reason>` and `Retry`.
+- **Settings, Projects tab.** After a failed read, `Settings` shares the source line and its `Retry` (12.100).
 - **Settings page.** It reads the settings each time it opens. While they load it says `Loading the settings…`. After a failed read it says
   `Settings: <reason>` with `Retry`, or `Offline. Last checked <time>.` with `Retry` after an older good read. `Retry` takes the place of
   `Try again`.
@@ -13025,6 +13144,7 @@ The page reads both when it opens, with `Refresh` and after a write, as before. 
 #### The keyboard
 
 **The tabs.** The tab list has one tab stop, the selected tab. `ArrowLeft` and `ArrowRight` select the tab beside it, and they go round at both ends.
+Section 12.100 gives the order and the first selection. It puts `Remove` and its question inside `Manage`.
 `Home` selects the first tab and `End` the last one. The focus goes with the selection. A key with `Alt`, `Ctrl` or `Meta` does nothing. Each panel
 has the name of its tab (`aria-labelledby`).
 
@@ -13138,6 +13258,7 @@ The page looks up no project, model or channel by its name. It shows the slug an
 
 Issue #228. It has four findings of the last audit of #192, and one of its own review (cause 5). It extends 12.20, 12.23, 12.88, 12.91, 12.92,
 12.95 and 12.96. Where it differs from them, this section holds. `<M>` is a saved SSH machine.
+Section 12.100 moves `Continue` before the steps. It does not change the options that the control sends.
 
 The operator reads the page, and the other saved machine gets the calls over SSH. No text and no output gives a token, a password of an address,
 or the repository of a project that only the other machine has.
@@ -13514,7 +13635,7 @@ Row 18 of 12.96 is now two rows. Row 18 is for a machine `<M>` that counts as ow
 Row 18a is for a machine `<M>` that does not count as owner. The report has only these parts, for `inspect`, `push` and `take`:
 
 - the four steps with their states
-- the message of the move
+- `Message` with the whole message of the move (12.100)
 - `Close`
 
 It has no `Continue`, no text of 12.92 for the step, and no `There is no way back from here. To undo a finished move, move the project again.`

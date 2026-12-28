@@ -1179,8 +1179,8 @@ class LeftBehind(TransferBase):
             commit = self.git("rev-parse", "HEAD", cwd=loose).strip()
             out = self.transfer()
             self.assertEqual(out["left"], {
-                "dirty": [{"worktree": str(self.repo), "files": ["README.md", "new dir/ü.txt", "z\ufffd"]},
-                          {"worktree": str(tree), "files": ["draft.md"]}],
+                "dirty": [{"worktree": str(self.repo), "count": 3, "files": ["README.md", "new dir/ü.txt", "z\ufffd"]},
+                          {"worktree": str(tree), "count": 1, "files": ["draft.md"]}],
                 "detached": [{"worktree": str(loose), "commit": commit}], "cards": OPEN})
             self.assertEqual((self.repo / "README.md").read_text(), "changed\n")
             self.assertEqual((tree / "draft.md").read_text(), "draft\n")
@@ -1196,7 +1196,7 @@ class LeftBehind(TransferBase):
             (self.repo / f"f{number:02}").write_text("")
         out = self.transfer()
         self.assertEqual(out["left"]["dirty"],
-                         [{"worktree": str(self.repo), "files": [f"f{number:02}" for number in range(50)]}])
+                         [{"worktree": str(self.repo), "count": 51, "files": [f"f{number:02}" for number in range(50)]}])
         self.assertEqual(out["warnings"], [f"source: {self.repo} has 51 changed files; the list holds the first 50",
                                            f"target: {NO_TOKEN}"])
 
@@ -1217,7 +1217,7 @@ class DryRun(TransferBase):
             ends = ("local", "thebeast") if way == "to" else ("thebeast", "local")
             self.assertEqual(out, {
                 "slug": "widgets", "from": ends[0], "to": ends[1], "dryRun": True, "pushed": ["issue/5-x"],
-                "left": {"dirty": [{"worktree": str(self.repo), "files": ["notes.txt"]}], "detached": [],
+                "left": {"dirty": [{"worktree": str(self.repo), "count": 1, "files": ["notes.txt"]}], "detached": [],
                          "cards": OPEN},
                 "replaces": [], "warnings": []})
             self.assertEqual(self.photo(), before)
