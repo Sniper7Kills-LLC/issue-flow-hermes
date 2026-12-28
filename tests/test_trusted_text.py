@@ -1108,6 +1108,12 @@ class Unread(unittest.TestCase):
             with self.subTest(forge=forge, answers=answers):
                 self.assertEqual(self.unread(forge, **answers), {"out": False})
 
+    def test_an_answer_without_a_permission_is_a_failed_lookup(self):
+        for forge in ("github", "gitea"):
+            for answer in ({"permission": None}, {"permission": ""}, {"permission": 1}, {}, {"user": {}}, None, []):
+                with self.subTest(forge=forge, answer=answer):
+                    self.assertEqual(self.unread(forge, permission=(0, json.dumps(answer), "")), {"out": False})
+
     def test_a_refusal_in_a_repository_of_an_organization_is_for_good(self):
         self.assertEqual(self.unread(permission=(0, REFUSED, ""), teams=(0, '[{"name": "Owners"}]', "")),
                          {"out": True})

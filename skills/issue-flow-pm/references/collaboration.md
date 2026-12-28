@@ -224,7 +224,9 @@ in no other way.
 |---|---|---|
 | Human collaborator | answers a question you parked | Do the steps of [An answer to a parked question](#an-answer-to-a-parked-question) |
 | Human collaborator | new instruction / scope change on an issue | Authoritative. Update the issue, adjust plan or labels, re-triage. If it contradicts the spec, say so in the comment and ask which wins. If the issue is **in flight**, push it to the worker now rather than waiting for the gate |
-| Human reviewer | PR review or requested changes | Authoritative over any self-review. Route to a worker to address, then re-request review |
+| Human reviewer | requested changes on a PR | Authoritative over any self-review. Route them to a worker, then request a review again. A comment in a review that asks for a change is a requested change, also when the review approves. |
+| Human reviewer | an approving review of the present head | Go to the merge gate (SKILL.md Stage C2 step 4b), and start no worker |
+| Human reviewer | an approving review of another commit | It is no approval. Request a review of the present head once |
 | Human | claims an issue ("I'll take this"), or self-assigns | Drop the claim, unschedule it, treat as theirs. If a worker is already running on it, stop the worker, comment what was done, and hand over |
 | Another operator's PM | coordination note | Informational. Respect claims; never take an issue assigned to another login |
 | Bot / CI | status noise | Ignore unless it names a failure you own |
@@ -250,10 +252,20 @@ step 3). What changed is then the answer.
 4. Apply the answer to the issue.
 5. When the issue has a **blocked card**, its worker parked the question. Send the answer to that card
    (SKILL.md C1, `needs-feedback`). Do not set `status:ready`.
-6. When the card of the issue is in **`review`**, send the answer to that card with
-   `cards.py checkpoint`, as SKILL.md C1, `checkpoint`, says. Its `--remaining` is the answer in one
-   line, or the link to it. Then set `status:in-review`, and not `status:ready`. In a session of a
-   card, make a new card ([headless-card.md](headless-card.md#send-a-worker-back)).
+6. When the card of the issue is in **`review`**, take the first case that fits. In each case, set
+   `status:in-review` after it, and not `status:ready`.
+   - **The card waits because of a failed criterion, and the answer keeps the criterion:** send the
+     failed criterion and the answer to that card with `cards.py rework`. It counts the repair round.
+     When no round is left, only a permission of the operator starts one more, with
+     `cards.py checkpoint` (SKILL.md C1 step 1c).
+   - **The card waits because of a failed criterion, and the answer changes the criterion:** start no
+     worker yet. The check runs again on the same commit (SKILL.md C1 step 1c, *What a failed check
+     leads to*).
+   - **Each other case:** send the answer to that card with `cards.py checkpoint`, as SKILL.md C1,
+     `checkpoint`, says. Its `--remaining` is the answer in one line, or the link to it.
+
+   In a session of a card, a new card takes the place of both commands
+   ([headless-card.md](headless-card.md#send-a-worker-back)).
 7. When the issue is **in flight**, push the answer to its worker now
    ([Corrections reach work in flight](#corrections-reach-work-in-flight)). Leave its label as it is.
 8. Otherwise, set `status:ready` with `forge.issue.status.set <n> status:ready`. The same command

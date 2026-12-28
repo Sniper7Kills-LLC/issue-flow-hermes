@@ -280,8 +280,10 @@ class Reader:
             refused = no_account = False
             try:
                 answer = self.call(self.path(f"collaborators/{quote(login, safe='')}/permission"))
-                if isinstance(answer, dict) and "permission" in answer:
-                    self.permissions[login] = answer["permission"]
+                level = answer.get("permission") if isinstance(answer, dict) else None
+                # No write access has a name, such as `none`. A null tells nothing.
+                if isinstance(level, str) and level:
+                    self.permissions[login] = level
                     self.lookups[login] = "permission endpoint"
                 else:
                     text = str(answer.get("message", answer) if isinstance(answer, dict) else answer)

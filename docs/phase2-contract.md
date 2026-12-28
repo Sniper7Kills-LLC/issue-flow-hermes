@@ -14180,7 +14180,7 @@ tell. The output of the script does not change by this.
 | Gitea: the record of the repository, for the login of the token | An answer |
 | Gitea: a refusal in the repository of an organization, for another login than the one of the token | A failure for good |
 | Gitea: the login of the token or its record of the repository could not be read, after an answer without write access | A failure. The team of that login can have write access (12.103) |
-| Each other result | A failure |
+| Each other result. Examples are an answer whose `permission` is null, and one without `permission` | A failure |
 
 - `forge.comments` with first words fails when a comment with these words has an author in `Reader.unread`. Another comment
   never makes it fail. An answer does not either: such a comment does not count, as before.
@@ -14216,9 +14216,16 @@ stands above it. `<what>` is one of these:
 
 #### 2. An answer for a card in `review`
 
-`collaboration.md`, "An answer to a parked question", has a point for a card in `review`. The answer goes to that card with
-`cards.py checkpoint`, and the label is `status:in-review`. `SKILL.md` (Stage A step 4, and `checkpoint` in Stage C1),
-`headless-card.md` and `labels.md` say the same.
+`collaboration.md`, "An answer to a parked question", has a point for a card in `review`. The label is `status:in-review` in
+each case. The first case that fits holds:
+
+| The card in `review` waits because of | Next step |
+|---|---|
+| A failed criterion, and the answer keeps the criterion | `cards.py rework` with the criterion and the answer. It counts the repair round. After the last round, the rule of 12.110 holds: only a permission of the operator starts one more, with `cards.py checkpoint` |
+| A failed criterion, and the answer changes the criterion | No worker. The check runs again on the same commit (`SKILL.md` Stage C1 step 1c) |
+| Another reason | `cards.py checkpoint` with the answer |
+
+`SKILL.md` (Stage A step 4, and `checkpoint` in Stage C1), `headless-card.md`, `worktrees.md` and `labels.md` agree with it.
 
 **A blocker that is gone has the same next step as an answer.** An issue with `status:blocked` can have an open card, in
 `blocked` or in `review`. An example is a card that the limit of checkpoints parked on a hard blocker. Stage A step 3
@@ -14236,6 +14243,10 @@ The result of a proof keeps its own step (12.97, `criteria.md`). Stage A step 4,
 **Triage does not schedule an issue with a card in `blocked` or `review`.** Such an issue can have `status:ready` or no
 `status:` label, for example when its acceptance ended and came back. Stage A step 1 looks at this first. It sets no
 `status:ready` and launches nothing. Stage C1 has the next step of the card.
+
+The comment `worker launched: <card id>` tells this case from a launch that failed part-way. With the comment, the launch
+reached its end, and Stage A step 1 holds. Without it, the PM runs the same launch again first, as Stage B says. That launch
+writes the comment and starts no second card.
 
 The other places of the skills that set `status:ready` stay as they are. None of them leads to a launch beside an open card:
 
@@ -14273,6 +14284,18 @@ them.
 `SKILL.md` Stage C2 step 4b compares `commit` with the present head. Another commit, or none, is no approval. Phase 0 step 12
 and Stage C1 step 3 use the same rule, and so do `session-config.md` and `references/forge.md`. After an approval of another
 commit, the PM requests a review of the present head once.
+
+`SKILL.md` Stage A0 step 2 and the table of comments in `collaboration.md` sent each review to a worker, also an approval. Now
+the kind of the review gives the next step:
+
+| Review | Next step |
+|---|---|
+| Requested changes. A comment that asks for a change counts, too, also in an approving review | A worker, then a review again |
+| An approving review of the present head | The merge gate (Stage C2 step 4b), and no worker |
+| An approving review of another commit | No approval. The PM requests a review of the present head once |
+
+Phase 0 step 12 names the comment in an approving review, too. `labels.md` says that an approval counts for the present head
+only.
 
 Verified against: https://docs.github.com/en/rest/pulls/reviews and
 https://github.com/go-gitea/gitea/blob/v1.25.3/modules/structs/pull_review.go, retrieved 2026-12-27.
@@ -14318,7 +14341,8 @@ the line `findings:`, with the findings below it. The worker knows the round by 
     rerun after each failed step passes. `LaunchFixTest` has both for a fix worker.
   - `OtherProviderRoundTest`: the whole new brief with the newest `crossCheck: `, with and without the line in the old brief.
 - `tests/test_skill_texts.py` `SixFaultsTest`: whole sentences for the points 2, 3, 4 and 6, and no text with the old next step.
-  Point 2 has a test for an answer, one for a blocker that is gone, and one for triage.
+  Point 2 has a test for an answer, one for a blocker that is gone, and one for triage. Point 3 has a test for each kind of
+  review.
 
 `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a round 3 with a later cross-check,
 and a refused launch on a real board.

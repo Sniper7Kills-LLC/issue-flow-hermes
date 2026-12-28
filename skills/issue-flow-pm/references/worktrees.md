@@ -233,7 +233,9 @@ up neither. Do not remove the tree of a parked card: the card's next run needs i
 that run can commit and push what the tree holds.
 
 When the answer comes or the blocker is gone, send it to the same card (`cards.py answer`
-from `blocked`, or `cards.py checkpoint` from `review`; SKILL.md C1). The card
+from `blocked`, or `cards.py checkpoint` from `review`; SKILL.md C1). For a failed criterion
+that the answer keeps, use `cards.py rework`
+([collaboration.md](collaboration.md#an-answer-to-a-parked-question)). The card
 runs again in the same tree.
 
 A parked card that nobody will answer this session holds one tree on disk. List the parked

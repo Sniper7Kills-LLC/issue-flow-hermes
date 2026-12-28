@@ -177,7 +177,9 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
 6. **Write the trace.** Post `worker launched: <new card id>` on the issue. For an answer, or a
    blocker that is gone, also set the status label that the worker had. When the old card is in
    `review`, that is `status:in-review`. For a rework after a new acceptance, and for a round that the
-   operator allowed, set `status:in-review`. Then add a comment to the old card with `kanban_comment`:
+   operator allowed, set `status:in-review`. An answer that keeps a failed criterion starts a repair
+   round: use the row of that round, and set `status:in-review`. Then add a comment to the old card
+   with `kanban_comment`:
    `replaced by <new card id>; do not run this card again`.
 
 For a fix worker, the key is `if-fix:<n>:<slug>:<k>`, and the comment is

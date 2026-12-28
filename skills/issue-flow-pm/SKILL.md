@@ -559,7 +559,7 @@ is an accelerator, never a dependency.
      - An approving review landed, and its `commit` is the present head of the PR (Stage C2 step 4b): resume at the merge it was waiting on.
      - An approving review landed for another commit: it is no approval. Request a review of the present head once.
      - A person merged the PR: do the steps after the merge (Stage A0 step 3).
-     - A reviewer requested changes: a member goes back to its worker (Stage C1). A batch PR gets a fix worker. After the fix, request the review again.
+     - A reviewer requested changes: a member goes back to its worker (Stage C1). A batch PR gets a fix worker. After the fix, request the review again. A review that approves and also asks for a change is a requested change (Stage A0 step 2).
      - When the PR still waits, carry it in the digest. Do nothing else with it. Do not request the review again in each session.
    - Recently merged batch PRs whose deployment hasn't been confirmed → resume Stage D.
    - Tracking issues labeled **`status:deploy-failed`** → a deployment failed and its fix never landed. Check for the hotfix issue:
@@ -648,8 +648,12 @@ read what they did since `LAST_SWEEP`. Full playbook —
 
    When the worker of the issue runs, change the issue text first. Then add a comment to its card: read the issue text again before the last commit ([collaboration.md](references/collaboration.md#corrections-reach-work-in-flight)).
 
-   PR reviews and requested changes → authoritative over self-review, route to a worker,
-   then re-request review. These messages of the operator need more care, and each has its section:
+   A review of a PR is authoritative over self-review. Its kind gives the next step:
+   - Requested changes: route them to a worker, then request a review again. A comment in a review that asks for a change is a requested change, also when the review approves.
+   - An approving review of the present head: go to the merge gate (Stage C2 step 4b), and start no worker.
+   - An approving review of another commit: it is no approval. Request a review of the present head once.
+
+   These messages of the operator need more care, and each has its section:
    - [an answer that is older than the state](references/operator-answers.md#an-answer-that-is-older-than-the-state);
    - [a short answer with no question in this chat](references/operator-answers.md#a-short-answer-with-no-question-in-this-chat);
    - [a decision that changes the plan](references/operator-answers.md#a-decision-that-changes-the-plan);
@@ -720,7 +724,7 @@ every single verdict buys nothing and costs a full-context pass each time.
 
 1. `forge.issue.list` and triage:
    - **Skip** `status:blocked` / `status:needs-feedback` (but re-check, step 4) and `flow:status`.
-   - **It has an open card in `blocked` or `review`:** it is no new work, also with `status:ready` or with no `status:` label. An example is an issue whose acceptance ended and came back. Never set `status:ready` on it, and never launch it. Stage C1 has the next step of its card.
+   - **It has an open card in `blocked` or `review`:** it is no new work, also with `status:ready` or with no `status:` label. An example is an issue whose acceptance ended and came back. Never set `status:ready` on it, and never launch it. Stage C1 has the next step of its card. This holds when the comment `worker launched: <card id>` of that card is on the issue: the launch reached its end. Without that comment, the launch failed part-way. Then run the same launch again first (Stage B). It writes the comment and starts no second card.
    - **Prefer** `status:ready`; among those `priority:high` first, then oldest.
    - **Nobody accepted it** (`accepted: false` in the output of `trusted_text.py`, Stage A0 step 1): add no `status:` label and no comment. List its number, author and URL in the digest. Never add `status:ready` to such an issue: a person with write access does that, and accepts it with that label.
    - **Untriaged and accepted** (no `status:` label, and `accepted: true` in that output): clear and actionable → `status:ready`. Unclear → `status:needs-feedback` + comment the specific questions.
@@ -944,7 +948,7 @@ back in `notesForPM`.
 
    **As each member actually launches, `cards.py launch` completes its held claim**: it runs `forge.issue.status.set <n> status:in-progress` (removes `status:ready`) and comments `worker launched: <card id>` on the issue — the card outlives this session, and a later session reads that id to find it (Phase 0 step 12). This is the swap step 3 deferred, and nothing else performs it. An issue left on `status:ready` while its worker runs re-enters the ready pool at the next triage and can be scheduled twice; the assignee alone does not stop *you*, because the claim CAS only abandons issues assigned to someone **else**.
 
-   **`cards.py launch` refuses an issue that has an open card,** whatever made that card. It exits 2 with `issue #<n> has the open card <id> in <status>; send it the answer, or archive it first`. After a launch that failed part-way, run the same command with the same brief again: it goes on with its own card.
+   **`cards.py launch` refuses an issue that has an open card,** whatever made that card. It exits 2 with `issue #<n> has the open card <id> in <status>; send it the answer, or archive it first`. After a launch that failed part-way, run the same command with the same brief again: it goes on with its own card. A launch failed part-way only when the comment `worker launched: <card id>` of that card is missing on the issue. With the comment, never launch again (Stage A step 1).
 
    Sequenced members launch **after** their predecessor sub-merges (their branch then forks the updated integration branch). Return to orchestrating. (If the card does not start because the `issue-flow-worker` skill is missing on the `if-worker` profile, stop and tell the operator. Do not run the worker's job any other way.)
 
