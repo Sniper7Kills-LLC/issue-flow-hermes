@@ -14690,3 +14690,7 @@ change.
 
 `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a `rework` beside a card of a session,
 on a real board.
+
+### 12.119 A write of the page never goes to another host, and Add project keeps its text
+
+Reserved for issue #267. Not built yet.
