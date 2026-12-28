@@ -15813,3 +15813,7 @@ It comes before the worker limit (12.49) and before the count of the checkpoints
 
 `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: an `answer` or a `checkpoint` beside a
 card of a session, on a real board.
+
+### 12.122 A worker card that blocks twice for one reason can go on
+
+Reserved for issue #276. Not built yet.
