@@ -17505,7 +17505,8 @@ review. It does not say how the check comes back.
   nobody walked: <flow> (#<issue>, #<issue>); <flow> (#<issue>).` Then `It names the issues of each flow. Below it stands the
   exact refused command or tool call. A value that is a secret is written as `<secret>`. The digest has both, too.`
 - Phase 0 step 4: `When the last review has a line `Flows that nobody walked: `, take the issues of that line into the scope,
-  too, also when they closed before that review. The marker of that run still counts as the last review.`
+  too, also when they closed before that review. The marker of that run still counts as the last review. Those flows come first
+  under `MAX_FLOWS`.` The last sentence keeps the cap of the flows from leaving such a flow out again.
 - Phase 0 step 4, after the rule that skips a run without a sign-in: `The `Flows that nobody walked: ` line of such a run needs
   no issue numbers.`
 

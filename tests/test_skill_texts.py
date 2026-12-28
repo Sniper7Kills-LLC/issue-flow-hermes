@@ -5380,6 +5380,7 @@ class RefusedCheckComesBackTest(TextCase):
             "When the last review has a line `Flows that nobody walked: `, take the issues of that line into "
             "the scope, too, also when they closed before that review.",
             "The marker of that run still counts as the last review.",
+            "Those flows come first under `MAX_FLOWS`.",
             "Skip each run whose summary issue starts with `Not a full review:`, and the markers of its "
             "findings.",
             "The `Flows that nobody walked: ` line of such a run needs no issue numbers.",
