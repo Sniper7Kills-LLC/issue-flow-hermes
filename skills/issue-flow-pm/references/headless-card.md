@@ -62,7 +62,7 @@ No script checks these steps for you. Do them in this order.
 
 1. **Look for a card first.** The newest comment `worker launched: <card id>` on the issue names its
    card. Read that card with `kanban_show`. When it is `ready` or `running`, create nothing.
-   When it is `review` or `blocked`, do not launch: go on with "Send a worker back".
+   When it is `review`, `blocked` or `triage`, do not launch: go on with "Send a worker back".
    **Launch no plain card when the newest comment of a round has no card.** Its brief does not have the
    findings. So for each other card, first do the look "whether the newest round has its card" of
    [Send a worker back](#send-a-worker-back), point 2. When the round has no card, do what that look says.
@@ -92,7 +92,7 @@ No script checks these steps for you. Do them in this order.
    `worktree`, Hermes makes another tree on another branch, from the `HEAD` of the main checkout.
    **Leave out `parents`.** A card whose parent is this card starts only after this card is done.
 6. **Read the `status` in the answer of `kanban_create`.** The key can give back an old card. When it is
-   `ready`, `running`, `review` or `blocked`, do the steps of
+   `ready`, `running`, `review`, `blocked` or `triage`, do the steps of
    [A comment of a launch that is missing](#a-comment-of-a-launch-that-is-missing) in place of step 7. A new
    card is `ready`, too, and these steps fit it. Then go
    on with that card. When it is `done`, no worker starts: create the card
@@ -158,7 +158,9 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
 
 1. **Read the old card with `kanban_show`.** When it is `archived`, a command of `cards.py` can have stopped after
    the archive. So first look whether the newest round has its card (point 2). That look has the step for this case.
-   Go on only when it is `review` or `blocked`. Two cards must never work in one tree.
+   Go on only when it is `review`, `blocked` or `triage`. Two cards must never work in one tree.
+   Hermes puts a card that blocks twice for the same reason into `triage`. Go on from it with a new card, as from
+   a `blocked` card.
 2. **Post the reason on the issue first,** with `forge.py comment`. Later sessions count these texts:
 
    | Run | Comment on the issue | Model of the new card |
@@ -203,8 +205,9 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
      The round has its card.
    - When the card in the line `card: ` is `archived`, `cards.py` stopped after the archive. Its new card can run
      already, and you cannot see it. Make no card. Give the operator the same command, with the id of the
-     archived card, in a comment on the issue and in the result. It is `cards.py rework` for a repair round,
-     `cards.py step-up` for a tier step and `cards.py escalate` for an escalation.
+     archived card, in a comment on the issue and in the result. When the archived card has the comment
+     `continued on a new card: cards.py <command>`, it is that command. Otherwise, it is `cards.py rework` for a
+     repair round, `cards.py step-up` for a tier step and `cards.py escalate` for an escalation.
    - When the comment of a tier step or of an escalation has no line `runs: `, an older version wrote it. Its
      round is over.
    - Otherwise, the round has no card yet, also when it is the last round. Post no second comment for it. Make
@@ -246,7 +249,7 @@ For a fix worker, the key is `if-fix:<n>:<slug>:<k>`, and the comment is
 `fix worker launched: <new card id>`. `<k>` is 1 more than the number of the earlier cards of this fix.
 Its tree and its branch are the ones of its launch.
 
-The old card stays in `review` or `blocked`. Name it in the result.
+The old card stays in `review`, `blocked` or `triage`. Name it in the result.
 
 ## Make an auditor card or a scribe card
 
@@ -295,11 +298,11 @@ only when the scribe card before it is not `ready` or `running`.
 
 1. Run `sleep 500` in the foreground, with a terminal timeout of 600 seconds.
 2. Then call `kanban_show` with the id of each open card.
-3. Do this again until one of the cards is `review`, `blocked`, `done` or `archived`.
+3. Do this again until one of the cards is `review`, `blocked`, `triage`, `done` or `archived`.
 4. Call `kanban_heartbeat` at least once an hour.
 
-The verdict of a worker card in `review` is the `metadata` of its last run. For a `blocked` card,
-`cards.py block-reason --card <card id>` prints it. Then go on with SKILL.md Stage C1.
+The verdict of a worker card in `review` is the `metadata` of its last run. For a card in `blocked` or
+`triage`, `cards.py block-reason --card <card id>` prints it. Then go on with SKILL.md Stage C1.
 
 ## A merge that Hermes refuses
 
