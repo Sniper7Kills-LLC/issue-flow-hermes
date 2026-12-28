@@ -885,8 +885,8 @@ def refuse_open_card(ctx, args, task, own=lambda card: False):
     """
     command, issue = args.command, args.issue
     cards = look(ctx, command)
-    # Such a session cannot archive the card that it replaced, so that card stays in `review` or
-    # `blocked` for good. It is no reason to refuse the newer card.
+    # Such a session cannot archive the card that it replaced, so that card stays in `review`,
+    # `blocked` or `triage` for good. It is no reason to refuse the newer card.
     replaced, todo = set(), [task]
     while todo:
         new = [c for c in previous_cards(todo.pop()) if c not in replaced]
@@ -896,7 +896,7 @@ def refuse_open_card(ctx, args, task, own=lambda card: False):
     same = same_worker(issue, card_branch(task), tree)
     for card in open_cards(cards, lambda c: same(c) or task["id"] in previous_cards(c)):
         if card["id"] == task["id"] \
-                or card["id"] in replaced and card["status"] in ("review", "blocked"):
+                or card["id"] in replaced and card["status"] in ("review", "blocked", "triage"):
             continue
         # A card that this script made has a branch of its own.
         if card.get("branch_name") and own(card):
@@ -1137,26 +1137,38 @@ def other_provider_round(ctx, args, data, k, limit, findings, resumed):
             "pr": pr["number"], "worktree": path}
 
 
-def go_on_from_triage(ctx, args, data, text, model, provider=None, note=None, label=None,
+def card_after(ctx, args, data):
+    """Return the card that an earlier run of this command made for the card, or None (12.123).
+
+    `answer`, `step-up` and `escalate` call this before they count the rounds. The new card can
+    have had more rounds by now, and their count says nothing about this step. Fail with exit code
+    2 when the new card cannot run, or when it has gone on with its work.
+    """
+    made = next_card(ctx, args)
+    if made:
+        branch = worker_branch(args, data["task"])
+        refuse_other_issue(args, branch)
+        # `done` and `archived` come first, so the message does not depend on the last comment.
+        card_that_can_run(args.command, [made], f"that goes on for card {args.card}")
+        if made["status"] in READY_STATUSES and launch_trace(ctx, args, branch, made["id"])[1]:
+            raise CardsError(f"show: card {args.card} is archived; card {made['id']} has gone on "
+                             "with its work", 2)
+    return made
+
+
+def go_on_from_triage(ctx, args, data, made, text, model, provider=None, note=None, label=None,
                       answer=None):
     """Do the work of `answer`, `step-up` or `escalate` on a new card (contract 12.122).
 
-    `text` stands at the end of the new brief. Only its first line starts with a word of this
-    script. `note` is the issue comment of the step, or None when the command posts none or has
-    posted it. `label` is the status label to set, or None. `answer` is the text of `answer`.
-    Return the id of the new card. A rerun finds the card of the earlier run and writes only what
-    is missing.
+    `made` is the result of `card_after`. `text` stands at the end of the new brief. Only its first
+    line starts with a word of this script. `note` is the issue comment of the step, or None when
+    the command posts none or has posted it. `label` is the status label to set, or None. `answer`
+    is the text of `answer`. Return the id of the new card. A rerun finds the card of the earlier
+    run and writes only what is missing.
     """
     task, old = data["task"], args.card
     branch = worker_branch(args, task)
     refuse_other_issue(args, branch)
-    made = next_card(ctx, args)
-    if made:
-        # `done` and `archived` come first, so the message does not depend on the last comment (12.123).
-        card_that_can_run(args.command, [made], f"that goes on for card {old}")
-        if made["status"] in READY_STATUSES and launch_trace(ctx, args, branch, made["id"])[1]:
-            raise CardsError(f"show: card {old} is archived; card {made['id']} has gone on with its "
-                             "work", 2)
     refuse_open_card(ctx, args, task, lambda c: is_next_card(c, old))
     if made:
         card = made["id"]
@@ -1218,6 +1230,8 @@ def cmd_escalate(ctx, args):
     data = ctx.show(args.card)
     refuse_half_done(ctx, args, data)
     refuse_stopped_step(ctx, args, data)
+    from_triage = needs_new_card(data, "escalate")
+    made = card_after(ctx, args, data) if from_triage else None
     provider = data["task"].get("provider_override")
     rounds = round_comments(ctx, args.issue, card_branch(data["task"]))
     done = forge_call(forge.comments, ctx.project, args.issue, ESCALATED_PREFIXES,
@@ -1227,9 +1241,10 @@ def cmd_escalate(ctx, args):
     # not run since then. Each other command points here for it (12.123), so it counts also beside
     # the comment of another card. Else no command would take the card. Any other escalation
     # comment means the issue had its one escalation.
+    # With its new card, the step has its comment already, whatever came after it.
     # After a later round, the comment of an older version is over: that round started the card.
     target = args.model or ctx.setting("modelStrong")
-    resumed = any(is_open_round(data, c) for c in done) or (
+    resumed = made is not None or any(is_open_round(data, c) for c in done) or (
         len(done) == 1 and rounds[-1:] == done
         and is_half_step(data, done[0], "escalate", f"escalated: {args.reason}", target))
     if not resumed:
@@ -1237,7 +1252,6 @@ def cmd_escalate(ctx, args):
         refuse_round(ctx, "escalation", args.issue, len(rounds), provider)
     if done and not resumed:
         raise CardsError(f"forge: issue {args.issue} was already escalated", 3)
-    from_triage = needs_new_card(data, "escalate")
     if not from_triage:
         status = require_status(data, args.card, ("review", "blocked", "triage"))
         if status == "blocked":
@@ -1248,7 +1262,7 @@ def cmd_escalate(ctx, args):
     model = args.model or ctx.model_for("strong", None)
     note = None if resumed else round_text(data, f"escalated: {args.reason}")
     if from_triage:
-        card = go_on_from_triage(ctx, args, data, text, model, note=note)
+        card = go_on_from_triage(ctx, args, data, made, text, model, note=note)
         return {"card": card, "issue": args.issue, "model": model, "requeued": True,
                 "previousCard": args.card}
     refuse_open_card(ctx, args, data["task"])
@@ -1269,6 +1283,7 @@ def cmd_step_up(ctx, args):
     refuse_half_done(ctx, args, data)
     refuse_stopped_step(ctx, args, data)
     from_triage = needs_new_card(data, "step-up")
+    made = card_after(ctx, args, data) if from_triage else None
     if not from_triage:
         status = require_status(data, args.card, ("review", "blocked", "triage"))
         if status == "blocked":
@@ -1277,11 +1292,12 @@ def cmd_step_up(ctx, args):
     model = data["task"].get("model_override")
     rounds = round_comments(ctx, args.issue, card_branch(data["task"]))
     # A rerun after a failure part-way finds the comment of this card, and the card did not run
-    # since then. Only then can the card be on the standard model already.
-    resumed = (bool(rounds) and rounds[-1]["body"].startswith(STEP_PREFIX)
-               and (is_open_round(data, rounds[-1])
-                    or is_half_step(data, rounds[-1], "step-up", f"{STEP_PREFIX}{args.reason}",
-                                    standard)))
+    # since then. Only then can the card be on the standard model already. With its new card, the
+    # step has its comment already, whatever came after it.
+    resumed = made is not None or (
+        bool(rounds) and rounds[-1]["body"].startswith(STEP_PREFIX)
+        and (is_open_round(data, rounds[-1])
+             or is_half_step(data, rounds[-1], "step-up", f"{STEP_PREFIX}{args.reason}", standard)))
     if model != light and not (resumed and model == standard):
         raise CardsError(f"show: card {args.card} runs on {model or 'no model override'}, "
                          f"not modelLight", 2)
@@ -1291,7 +1307,7 @@ def cmd_step_up(ctx, args):
     note = None if resumed else round_text(
         data, f"worker moved to the standard tier: {args.reason}")
     if from_triage:
-        card = go_on_from_triage(ctx, args, data, text, standard, note=note)
+        card = go_on_from_triage(ctx, args, data, made, text, standard, note=note)
         return {"card": card, "issue": args.issue, "model": standard, "requeued": True,
                 "previousCard": args.card}
     refuse_open_card(ctx, args, data["task"])
@@ -1318,8 +1334,9 @@ def cmd_answer(ctx, args):
     refuse_stopped_step(ctx, args, data)
     task = data["task"]
     if needs_new_card(data, "answer"):
-        card = go_on_from_triage(ctx, args, data, f"answer:\n{text}", task.get("model_override"),
-                                 task.get("provider_override"), label=args.status, answer=text)
+        card = go_on_from_triage(ctx, args, data, card_after(ctx, args, data), f"answer:\n{text}",
+                                 task.get("model_override"), task.get("provider_override"),
+                                 label=args.status, answer=text)
         return {"card": card, "issue": args.issue, "requeued": True, "status": args.status,
                 "previousCard": args.card}
     # An answer can start with `crossCheck: ` on purpose. It is never the mark of a new card.

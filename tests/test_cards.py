@@ -4876,12 +4876,18 @@ class SessionCardTest(RoundCase):
         self.assert_open(self.argv(card), "t_new", "ready")
 
     def test_the_card_that_a_session_replaced_does_not_stop_the_newer_one(self):
-        # A session cannot archive a card, so the replaced ones stay in `review` or `blocked`.
-        self.card(status="blocked")
-        self.session_card("t_second", "review")
-        self.session_card("t_third", "review", body=f"branch: {BRANCH}\npreviousCard: t_second\n")
-        self.assertEqual(self.ok(*self.argv("t_third"))["card"], "t_third")
-        self.assert_open(self.argv("t_second"), "t_third", "ready")
+        # A session cannot archive a card, so the replaced ones stay in the status that they had.
+        for first, second in (("blocked", "review"), ("triage", "review"), ("review", "triage")):
+            with self.subTest(first=first, second=second):
+                self.set_hermes(cards={}, keys={})
+                self.comments()
+                self.card(status=first)
+                self.session_card("t_second", second)
+                self.session_card("t_third", "review",
+                                  body=f"branch: {BRANCH}\npreviousCard: t_second\n")
+                self.assertEqual(self.ok(*self.argv("t_third"))["card"], "t_third")
+                self.set_task("t_second", status="review")
+                self.assert_open(self.argv("t_second"), "t_third", "ready")
 
     def test_a_replaced_card_that_runs_stops_the_newer_one(self):
         for status in ("ready", "running"):
@@ -4964,12 +4970,13 @@ class SessionCardTest(RoundCase):
                     self.assertEqual(self.traces(), [trace])
 
     def test_escalate_and_step_up_start_the_card_that_replaced_an_open_one(self):
-        for argv, model, new, _ in self.steps():
-            with self.subTest(command=argv[0]):
-                self.card(status="blocked")
-                self.session_card(status="review", model=model)
-                self.assertEqual(self.ok(*argv[:-1], "t_new"), {
-                    "card": "t_new", "issue": 19, "model": new, "requeued": True})
+        for replaced in ("blocked", "triage"):
+            for argv, model, new, _ in self.steps():
+                with self.subTest(command=argv[0], replaced=replaced):
+                    self.card(status=replaced)
+                    self.session_card(status="review", model=model)
+                    self.assertEqual(self.ok(*argv[:-1], "t_new"), {
+                        "card": "t_new", "issue": 19, "model": new, "requeued": True})
 
     def test_a_finished_step_keeps_its_message_beside_an_open_card(self):
         messages = {"escalate": ("forge: issue 19 was already escalated", 3),
@@ -5050,7 +5057,7 @@ class SessionCardTest(RoundCase):
                     self.assert_returned(argv, card, out, writes)
 
     def test_answer_and_checkpoint_start_the_card_that_replaced_an_open_one(self):
-        for replaced in ("review", "blocked"):
+        for replaced in ("review", "blocked", "triage"):
             for argv, old, out, writes in self.returns():
                 with self.subTest(command=argv[0], replaced=replaced):
                     self.card(status=replaced)
@@ -5346,6 +5353,33 @@ class TriageTest(TriageCase):
                             self.assert_refused(argv, (
                                 f"{argv[0]}: the card {self.NEW} that goes on for card {self.OLD} "
                                 f"is {status}; launch the issue again or ask the operator"), 2)
+
+    def test_the_state_of_the_new_card_decides_before_the_count_of_the_rounds(self):
+        # Contract 12.123. The new card had more rounds since then, so the step is not the newest.
+        dead = (f"the card {self.NEW} that goes on for card {self.OLD} is {{}}; launch the issue "
+                "again or ask the operator")
+        gone = f"show: card {self.OLD} is archived; card {self.NEW} has gone on with its work"
+        for argv, _, _, note, _, out in self.cases():
+            self.ok(*argv)
+            steps = [note, [n.splitlines()[0] for n in note]]  # An older version wrote no lines.
+            for step in steps[:1 + len(note)]:
+                for last in (2, 3):
+                    rounds = [f"repair round {k} of 3: m\n\ncard: {self.NEW}\nbranch: {BRANCH}\nruns: {k}"
+                              for k in range(1 + len(note), last + 1)]
+                    for traces in ([self.TRACE], []):
+                        bodies = [*step, *traces, *rounds]
+                        for status, message in (
+                                ("archived", f"{argv[0]}: {dead.format('archived')}"),
+                                ("done", f"{argv[0]}: {dead.format('done')}"),
+                                ("review", gone), ("blocked", gone), ("triage", gone)):
+                            with self.subTest(command=argv[0], bodies=bodies, status=status):
+                                self.comments(*bodies, labels=["status:in-review"])
+                                self.set_task(self.NEW, status=status)
+                                if traces or message != gone:
+                                    self.assert_refused(argv, message, 2)
+                                else:  # Only the last comment of the command is missing.
+                                    self.assertEqual(self.ok(*argv), out)
+                                    self.assertEqual(self.traces(), [*bodies, self.TRACE])
 
     def test_an_archived_card_without_the_mark_of_the_command_is_refused(self):
         for argv, *_ in self.cases():
@@ -5717,6 +5751,24 @@ class StoppedStepTest(TriageCase):
                         self.assert_refused(argv, (
                             f"{argv[0]}: issue #19 has the open card t_new in running; write its "
                             "missing comment first, as SKILL.md Phase 0 step 12 says"), 2)
+
+    def test_each_command_takes_the_card_that_a_session_made_for_a_step_in_triage(self):
+        # headless-card.md: the session makes the card of the step, and the old one stays in `triage`.
+        for command, old, new, first, _ in self.STEPS:
+            for argv in self.others(None):
+                status = "blocked" if argv[0] == "answer" else "review"
+                with self.subTest(stopped=command, argv=argv):
+                    self.begin(old, "triage")
+                    self.comments(self.note(first), "worker launched: t_new")
+                    self.card("m-light" if argv[0] == "step-up" else new, cid="t_new",
+                              status=status, branch_name=None,
+                              body=f"branch: {BRANCH}\npreviousCard: {self.OLD}\n")
+                    argv = ["t_new" if a == self.OLD else a for a in argv]
+                    if argv[0] == command == "escalate":
+                        self.assert_refused(argv, "forge: issue 19 was already escalated", 3)
+                        continue
+                    self.assertEqual(self.ok(*argv)["card"], "t_new")
+                    self.assertEqual(self.task("t_new")["status"], "ready")
 
     def test_the_comment_of_a_round_and_an_answer_send_a_card_in_triage_back(self):
         # SKILL.md Stage C1 step 1c: `rework` cannot take this card, so the PM counts the round.
