@@ -144,7 +144,12 @@ const walk = (node, f) => { if (node && typeof node === 'object' && !isHidden(no
 const walkAll = (node, f) => { if (node && typeof node === 'object') { f(node); node.kids.forEach(k => walkAll(k, f)) } }
 const textOf = node => typeof node === 'string' ? node : node && !isHidden(node) ? node.kids.map(textOf).join(' ') : ''
 const pageText = () => textOf(tree).replace(/\s+/g, ' ')
-const sourceReasons = () => findAll('span', n => n.props.title && n.props.tabIndex === 0).map(n => n.props.title)
+const reasonLines = () => {
+  const parts = findAll('details', n => n.kids[0]?.tag === 'summary' && textOf(n.kids[0]) === 'Reasons')
+  if (parts.length !== 1 || parts[0].props.open) throw new Error('Expected one closed Reasons disclosure.')
+  return parts[0].kids.slice(1)
+}
+const sourceReasons = () => reasonLines().map(line => textOf(line.kids.at(-1)))
 function findAll(tag, pred = () => true) { const out = []; walk(tree, n => { if (n.tag === tag && pred(n)) out.push(n) }); return out }
 const byId = id => { const out = []; walk(tree, n => { if (n.props && n.props.id === id) out.push(n) }); if (!out[0]) throw new Error('no element ' + id + ' in: ' + pageText()); return out[0] }
 const has = id => { let found = false; walk(tree, n => { if (n.props && n.props.id === id) found = true }); return found }
@@ -4272,7 +4277,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     if (path === BOARD) assert.equal(row(), boardText(1, '', first))
     time += 1000; await broken(h); is(5, `${offline} Last checked ${first}. Retry`, 1)
     if (path === BOARD) assert.equal(row(), boardText(1, '', ''))
-    assert.deepEqual(sourceReasons(), [error], 'the reason is in the title')
+    assert.deepEqual(sourceReasons(), [error])
     await click('Retry'); is(4, 'Updating', 1)
     await serve(h, 2); is(3, '', 2)
     out.scenarios.sources.push([name, seen])
@@ -4317,7 +4322,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await fail(h, NAMES, lost); await fail(h, BOARD, lost)
     assert.equal(head(), `No answer: Channel names, Board gadgets. Last checked ${oldest}. Retry`)
     assert.deepEqual(sourceReasons(), ['It broke.', 'lab did not answer: It broke.'])
-    assert.ok(pageText().includes(head() + ' Refresh Add project'))
+    assert.ok(pageText().includes(head() + ' Reasons Channel names: It broke. Board gadgets: lab did not answer: It broke. Refresh Add project'))
     const start = h.calls.length
     button('Retry', 1).props.onClick(); render(); await settle()
     assert.deepEqual(since(h, start), [NAMES, BOARD])
@@ -4756,7 +4761,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const h = makeCtx(); mountRoot(h)
     await fail(h, '/settings', lost)
     await fail(h, '/machines', new Error('No machines.'))
-    assert.ok(pageText().includes('No answer: Machines, Settings. Retry Refresh Add project'))
+    assert.ok(pageText().includes('No answer: Machines, Settings. Retry Reasons'))
+    assert.deepEqual(reasonLines().map(n => n.kids.join('')), ['Machines: The list of machines could not be read. No machines.', 'Settings: It broke.'])
     assert.deepEqual(sourceReasons(), ['No machines.', 'It broke.'])
     assert.equal(findButtons(isButton).filter(n => textOf(n) === 'Retry').length, 1)
     const from = h.calls.length

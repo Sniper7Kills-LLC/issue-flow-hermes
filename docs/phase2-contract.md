@@ -12832,12 +12832,12 @@ Section 12.101 adds two sources, the clients and the settings, and one answer th
 | 5 | there | the read failed | the answer, and `Offline. Last checked <time>.` with `Retry` |
 
 - Section 12.100 puts the states in one line before `Refresh`. It shows `Updating` once and one `Retry` for the failed sources.
-  In rows 2 and 5, `No answer:` precedes the names instead of the errors or `Offline.` Each name has the error in its title.
+  In rows 2 and 5, `No answer:` precedes the names instead of the errors or `Offline.` Open `Reasons` for the errors.
 - `<time>` is the time of the last good answer of this source, in UTC, for example `2026-12-27T10:00:00Z`. For a board it is `fetchedAt`. In row 5 it
-  takes the place of `Read at <time>`. For several failures the line shows the oldest time. The title gives the errors.
+  takes the place of `Read at <time>`. For several failures the line shows the oldest time.
 - The errors of row 2:
   - The list: the reason. When only the counts cannot be read: `Card counts could not be read: <reason>`.
-  - The machines and the channel names: the reason (12.100).
+  - The machines: `The list of machines could not be read. <reason>` (12.100). The channel names: the reason.
   - A board: `<owner> did not answer: <reason>`. An answer with `ok: false` is a failed read.
   - A digest: `PM digest: <reason>`, for example `PM digest: the forge is gitea`.
 - A repository without a digest gives an answer: `This repository has no PM digest.`
@@ -13013,10 +13013,12 @@ An empty list says `No card runs.` Here and below, `<machine>` is `this machine`
 The head ends with `Refresh` and `Add project`. One line before them shows `Updating` once for all sources of 12.99.
 For failed reads it gives the names and one `Retry` for all. The names are `Projects`, `Machines`, `Channel names`,
 `Board <project>` and `PM digest <project>` for an open digest. The first read shows `<name>: loading…`.
-The line includes `Settings` on failure. It says `No answer: <name>, <name>.` Each name has its reason in its title.
+The line includes `Settings` only on failure. It says `No answer: <name>, <name>.`
 For kept answers it adds `Last checked <oldest time>.` Without a kept answer it gives no time.
-One `Retry` asks only the failed sources. The driver checks the titles, the time and the requests, including settings.
-The board failure, counts, backend errors, channel names and settings cases now check the reasons in the titles.
+One `Retry` asks only the failed sources. Beside it, `Reasons` is closed at first. Open it by touch or with the keyboard.
+Each failed source has one line: `<name>: <reason>`. For machines it says `Machines: The list of machines could not be read. <reason>`.
+The driver checks the lines, the time and the requests, including settings.
+The board failure, counts, backend errors, channel names and settings cases now check the text in `Reasons`.
 
 Each client has a heading `<client> (<n>)`. A line separates projects. Text and controls wrap even at 400 pixels.
 Each project has these parts in order, without empty parts:

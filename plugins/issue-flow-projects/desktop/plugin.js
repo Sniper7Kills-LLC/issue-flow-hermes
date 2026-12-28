@@ -3548,7 +3548,7 @@ function useRemoteSources(api, projects, withDigests) {
   return sources
 }
 
-function ProjectSources({ api, list, machines, channels, settings }) {
+function ProjectSources({ api, list, machines, channels, settings, backendWarning }) {
   const remote = useRemoteSources(api, list.answer, true)
   const sources = [['Projects', list], ['Machines', machines], ['Channel names', channels],
     ['Settings', settings], ...remote.filter(([, source, digest]) => !digest || source.open)]
@@ -3563,13 +3563,17 @@ function ProjectSources({ api, list, machines, channels, settings }) {
       if (source.at !== null && (!oldest || source.at < oldest.at)) oldest = source
     }
   }
-  return h('div', { id: 'ifp-sources', style: S.row }, ...states,
+  const line = h('div', { id: 'ifp-sources', style: S.row }, ...states,
     updating ? span(S.quiet, 'Updating') : null,
     failed.length ? h('span', { role: 'status', style: S.problem }, 'No answer: ',
-      ...failed.map(([name, source], i) => h('span', { key: name, title: source.error, tabIndex: 0 },
-        name + (i === failed.length - 1 ? '.' : ', ')))) : null,
+      failed.map(([name]) => name).join(', ') + '.') : null,
     oldest ? span(S.quiet, 'Last checked ' + oldest.time + '.') : null,
     failed.length ? sbtn('Retry', () => failed.forEach(([, source]) => readSource(source))) : null)
+  return div(S.row, line, failed.length ? h('details', { style: S.problem },
+    h('summary', null, 'Reasons'),
+    ...failed.map(([name, source]) => h('div', { key: name },
+      name + (source === machines ? ': The list of machines could not be read. ' : ': '),
+      backendWarning ? source.error.replace('\n' + OLD_BACKEND, '') : source.error))) : null)
 }
 
 function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, moves, answerCard, answerIdea }) {
@@ -3890,7 +3894,7 @@ function ProjectsPage({ api }) {
           S.row,
           span(S.quiet, 'Registry, boards and Discord channels of issue-flow. Cards by status come from each board.'),
           selected ? sbtn('Show all projects', () => setSelected('')) : null,
-          h(ProjectSources, { api, list, machines, channels, settings: settingsSource }),
+          h(ProjectSources, { api, list, machines, channels, settings: settingsSource, backendWarning: moves.oldBackend || saysOldBackend }),
           sbtn('Refresh', () => { moves.notices.clear(); setRefreshes(n => n + 1); loadRest(true) }, loading),
           btn(adding ? 'Hide the form' : 'Add project', () => setAdding(!adding))
         ),
