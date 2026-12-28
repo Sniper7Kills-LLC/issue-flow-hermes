@@ -428,7 +428,7 @@ with `projects.py` to `$HERMES_HOME/issue-flow/projects.py`. The same option cop
 `issue-flow-oversight` and does not enable it (section 12.42).
 
 - Backend routes call `projects.py` as a subprocess and return its JSON: `GET /projects`
-  (`list --cards`), `GET /projects/{slug}`, `POST /projects` (add), `PATCH /projects/{slug}`
+  (`list --cards`, with `--open` for `open=true`, 12.100), `GET /projects/{slug}`, `POST /projects` (add), `PATCH /projects/{slug}`
   (set), `DELETE /projects/{slug}` (remove), `GET /projects/{slug}/usage` (runs `usage.py`
   from the `if-pm` profile's installed skill with `--board`), `GET /clients` (distinct
   clients). A script failure becomes an HTTP 4xx or 5xx with the script's stderr line as
@@ -2345,6 +2345,7 @@ projects.py: no saved SSH machine 'thebeast' on this host
 
 **`list --cards` and `show`.** A project that another machine owns has `cards` null and
 `state.openCards` null. No `hermes` call is made for its board. The other projects do not change.
+With `list --cards --open` the extra field `openCards` is also null for that owner (12.100).
 
 **Route.** `GET /projects/{slug}/remote` maps to `remote-status`. It answers 200 with the object. It
 answers 409 for `is owned by this machine` and 503 for `no saved SSH machine`. With `digest=false` it
@@ -2598,7 +2599,8 @@ Moved: this project now runs on machine 'thebeast'. This card stays here as a re
 - `commented` holds the cards that got the comment in this run. `left.cards` holds every card of
   the source board that is not `done` or `archived`.
 - `dirty` holds the modified and untracked files that no ignore rule covers, for the main checkout
-  and each worktree. It holds at most 50 files for each one.
+  and each worktree. `left.dirty[].count` gives the full number for each one (12.100).
+  `left.dirty[].files` gives at most 50 names for each one.
 - `detached` holds each worktree with a detached `HEAD` whose commit is on no branch of `origin`
   and on no branch that this command pushes.
 - `replaces` holds the values of the target that `take` writes over (section 12.95).
@@ -12846,7 +12848,7 @@ Section 12.101 adds two sources, the clients and the settings, and one answer th
 - An unknown count is never shown as 0. It is `loading…` during the first read of the list, and `unavailable` after it.
 - A board, a digest and the counts belong to one project, by its `key` (12.106). When another project gets the slug, its row starts with none.
 - The sentence on an older backend (12.106) stands under the states. It is not there while the first read of the list or of the channel names has
-  failed and its error has the sentence already. In row 5 that error is only a title, so the sentence is there.
+  failed and its error in `Reasons` has the sentence already. In row 5 the sentence stands under the states, not in `Reasons` (12.100).
 - The last good answers are in the memory of the page, so a page that is closed and opened again shows them at once. They belong to the host and the
   profile that the window is connected to: `connectionId` and `gatewayProfile` of `host.state`. Another host or profile starts with none, also on the way
   back. While `gateway` of `host.state` is not `open`, the app can name no host, and the page keeps its answers. Nothing is written to a disk.
@@ -12913,6 +12915,7 @@ When the row of an open form is away, the page shows the draft like the answer t
 2. The board comes without its digest. The page reads the digest when the operator opens it, and again with `Refresh` while it is open.
 3. A return to the tab less than 30 seconds after the last good answer of a source does not read this source. After 30 seconds it does. `Refresh` always
    reads each source, the channel names included, and a digest only while it is open. As before, `Refresh` is disabled while the list is read.
+   The boards and idea questions for `Needs you` follow the 30-second rule on each tab change (12.100).
 4. The reads of the moves and the owners follow point 3, too. Two things differ:
    - `Refresh` sends them also while an older one runs, and the newer one counts (12.96, rule 4).
    - While a move runs, each return to the tab asks the machines, and the timer of 12.92 reads the move.
@@ -13005,6 +13008,11 @@ Both lists use the full width of the page. No box encloses the pair.
 
 On page open and on `Refresh` of `Projects`, the page reads `GET /ideas/<slug>` once for each idea from `GET /ideas`.
 At most three of these reads run at once. The `Ideas` tab keeps its own reads. Their answers also update `Needs you`.
+The first board and idea reads start when their lists arrive, even on another tab.
+On a tab change `Needs you` reads boards and idea questions again after 30 seconds (12.99).
+The driver holds the project list until `Clients` shows. It checks the reads before and at 30 seconds.
+The ownership case now expects the board request on `Ideas` and no second request on `Projects` while it runs.
+The digest and the owners keep their rules for `Projects`.
 
 `Running (<n>)` lists the title, `<project> on <machine>` and age of up to five cards in `running`, then `<n> more` for the rest.
 An empty list says `No card runs.` Here and below, `<machine>` is `this machine` or the name of the other machine.

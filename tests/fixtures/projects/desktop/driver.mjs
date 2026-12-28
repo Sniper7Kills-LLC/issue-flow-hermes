@@ -2422,7 +2422,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   startTab = 'ideas'
   const h = await loaded(projects)
   const reads = (where = path) => summary(h).filter(c => c[1] === where).map(c => c.slice(0, 3))
-  assert.deepEqual(reads(), [])
+  assert.deepEqual(reads(), [['GET', path, null]], 'Needs you reads the board on Ideas')
   await click('Projects')
   assert.deepEqual(reads(), [['GET', path, null]])
   assert.ok(pageText().includes('widgets') && hasButton('Edit channel'))
@@ -4335,6 +4335,27 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     button('Retry', 1).props.onClick(); render(); await settle()
     assert.deepEqual(since(h, start), [NAMES, BOARD])
     await serve(h); assert.equal(head(), '')
+  }
+
+  // The summary needs the board even when its row is on another tab.
+  {
+    const road = idea('road', 'acme', { name: 'Road' })
+    const h = await open([LIST, '/ideas'], {}, false)
+    await click('Clients')
+    const from = h.calls.length
+    await serve(h, 1, [], { '/ideas': { ideas: [road] }, '/ideas/road': { idea: road, process: { openQuestions: 1, action: 'answer' } } })
+    assert.deepEqual(since(h, from).filter(p => [BOARD, OWNS, DIGEST].includes(p)), [BOARD])
+    assert.equal(needs(), 'Needs you (1) Road: 1 question Idea Answer')
+    time += 29000
+    await click('Projects'); await serve(h)
+    const reads = () => h.calls.slice(from).map(c => c.path).filter(p => [BOARD, '/ideas/road'].includes(p)).sort()
+    assert.deepEqual(reads(), ['/ideas/road', BOARD])
+    time += 1000
+    const start = h.calls.length
+    await click('Clients')
+    assert.deepEqual(since(h, start), [BOARD])
+    assert.deepEqual(reads(), ['/ideas/road', '/ideas/road', BOARD, BOARD])
+    await serve(h)
   }
 
   // ---- the 30 seconds ----

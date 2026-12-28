@@ -1392,12 +1392,12 @@ function useIdeaState(idea, api, active, stamp) {
         if (!alive.current || mine !== asked.current) return
         // The idea left the stage in which it can be approved: the next plan is shown anew (contract 12.58).
         if (data && data.idea && data.process && data.process.stage !== 'plan') shownPlans.delete(planKey(data.idea))
-        api.ideaQuestions.set(idea.slug, questionCount(data))
+        api.recordQuestions(idea.slug, questionCount(data))
         setInfo({ state: 'done', data, warning: (data && data.warning) || '', error: '' })
       },
       err => {
         if (!alive.current || mine !== asked.current) return
-        api.ideaQuestions.set(idea.slug, null)
+        api.recordQuestions(idea.slug, null)
         setInfo(old => ({ ...old, state: 'failed', error: messageOf(err, LOOKUP_MS) }))
       }
     )
@@ -3141,7 +3141,6 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
   const place = placeOf(project), sent = drafts.answered.get(place)
   useWantedRow(api, slug, row)
   useVisits(active, stamp, forced => {
-    if (remote) visitSource(board, forced)
     if (digestOpen) visitSource(digest, forced)
   }, project.key)
 
@@ -3530,7 +3529,7 @@ function footOf(version) {
   return [version && version.message, update.state === 'waiting' && update.message].filter(Boolean).join(' ')
 }
 
-// The rows own the reads. The summary follows their answers even when another tab shows.
+// The summary and the source line follow the same boards, even when a filter hides a row.
 function useRemoteSources(api, projects, withDigests) {
   const [, draw] = useState(null)
   const sources = []
@@ -3577,10 +3576,18 @@ function ProjectSources({ api, list, machines, channels, settings, backendWarnin
       backendWarning ? source.error.replace('\n' + OLD_BACKEND, '') : source.error))) : null)
 }
 
-function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, moves, answerCard, answerIdea }) {
+function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, moves, answerCard, answerIdea, tab, refreshes }) {
   const { oldBackend } = moves
   const projects = list.answer
   useRemoteSources(api, projects, false)
+  const remote = (projects || []).filter(p => p.owner && p.owner !== 'local')
+  useVisits(true, refreshes, forced => {
+    for (const p of remote) {
+      const board = api.sources.get(boardKey(p))
+      board.ask = () => askBoard(api, p.slug, p.owner)
+      visitSource(board, forced)
+    }
+  }, JSON.stringify([tab, ...remote.map(boardKey)]))
   const questions = [], running = [], waiting = new Set(), failed = new Map(), missing = new Set()
   function check(machine, source) {
     if (source.error.includes(OLD_BACKEND)) return
@@ -3744,6 +3751,12 @@ function ProjectsPage({ api }) {
   }, machines.answer)
   const drafts = useDrafts(moves.isAnother)
   api.ideaQuestions = useBySlug()
+  const checkedIdeas = useRef(new Map()).current
+  api.recordQuestions = (slug, count) => {
+    if (count === null) checkedIdeas.delete(slug)
+    else checkedIdeas.set(slug, now())
+    api.ideaQuestions.set(slug, count)
+  }
   const queue = useRef({ pending: new Map(), waiting: [], running: 0 }).current
   api.pendingIdeas = queue.pending
   api.askIdea = slug => {
@@ -3760,7 +3773,7 @@ function ProjectsPage({ api }) {
       queue.pending.delete(slug)
       queue.running--
       if (!alive.current) return
-      api.ideaQuestions.set(slug, count)
+      api.recordQuestions(slug, count)
       queue.waiting.shift()?.()
     }
     request.then(data => finish(questionCount(data)), () => finish(null))
@@ -3817,6 +3830,12 @@ function ProjectsPage({ api }) {
   }, [lostIdea])
   const ideasActive = tab === 'ideas'
   api.ideaListVisible = ideasActive && !openSlug
+  useEffect(() => {
+    if (api.ideaListVisible || ideasLoading) return
+    for (const idea of ideas || []) {
+      if (!isRecent(checkedIdeas.get(idea.slug))) api.askIdea(idea.slug)
+    }
+  }, [tab])
   // One tab stop, and the arrow keys with `Home` and `End` change the tab (contract 12.101).
   const tablist = useRef(null)
   const tabNode = key => tablist.current && tablist.current.querySelector('[id="ifp-tab-' + key + '"]')
@@ -3836,7 +3855,7 @@ function ProjectsPage({ api }) {
 
   return div(
     S.root,
-    h(WorkSummary, { api, list, machines, ideas, ideasError, retryIdeas: () => loadIdeas(true), moves, answerCard, answerIdea }),
+    h(WorkSummary, { api, list, machines, ideas, ideasError, retryIdeas: () => loadIdeas(true), moves, answerCard, answerIdea, tab, refreshes }),
     h(
       'div',
       { ref: tablist, role: 'tablist', 'aria-label': 'Projects', style: S.tabs },
