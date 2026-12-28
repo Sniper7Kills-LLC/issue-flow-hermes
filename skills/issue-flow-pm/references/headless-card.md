@@ -205,8 +205,13 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    with the row "Round that the operator allowed". Post no comment `repair round` for it.
 3. **Write the new brief.** Take the brief of the old card, with the same `base` and `crossCheck`.
    When a comment of the old card starts with `crossCheck: `, the newest such comment takes the place of
-   the line `crossCheck:`. Add
-   the id of the old card, the pull request as `#<pr>`, and the findings, the answer or what remains.
+   the line `crossCheck:`. Add the pull request as `#<pr>`, and the findings, the answer or what remains.
+
+   **The body of each new card has the lines `previousCard: <old card id>` and `branch: <its branch>`.** Each
+   stands on a line of its own, above the line `findings:` or `escalation:`. When the brief has the field
+   `branch:` already, that field is the line. By the first line, `cards.py rework` in a later session finds this
+   card, and starts no second worker beside it. By the second line, `cards.py` knows the branch, because
+   `kanban_create` gives the card none.
 
    For a repair round, the brief has the line `repairRound: <k> of <max>` and the line `findings:`, with
    the findings below it. The worker knows a repair round by these two lines.

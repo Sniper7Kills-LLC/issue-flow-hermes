@@ -4161,7 +4161,9 @@ class RoundTest(RoundCase):
                 self.assertEqual(self.ok(*self.argv(self.card()))["round"], 2)
 
     def test_a_round_on_a_new_card_of_the_issue_is_the_next_one(self):
-        self.next_round(self.card())
+        old = self.card()
+        self.next_round(old)
+        self.set_task(old, status="archived")
         self.assertEqual(self.ok(*self.argv(self.card(cid="t_new")))["round"], 2)
 
     def test_a_fix_worker_has_its_own_count(self):
@@ -4388,7 +4390,8 @@ class OtherProviderRoundTest(RoundCase):
     def test_the_worker_limit_holds(self):
         (self.project / ".issue-flow.json").write_text(
             '{"forge": {"type": "github"}, "concurrency": 1}')
-        self.add_card("t_busy", status="running", assignee="if-worker", branch_name="issue/7-x")
+        self.add_card("t_busy", status="running", assignee="if-worker", branch_name="issue/7-x",
+                      workspace_path=str(self.project / ".worktrees" / "worker_7"))
         self.assert_refused(self.argv(self.card()), (
             "limit: 1 worker cards are ready or running, and concurrency is 1; wait for one of "
             "them and run the same command again"), 4)
@@ -4510,7 +4513,7 @@ class RoundOfOtherCommandsTest(RoundCase):
 
     def test_an_older_step_with_the_same_reason_can_be_the_last_round(self):
         self.settings(designWorker=None)
-        for older in ("worker moved to the standard tier: too weak",
+        for older in ("worker moved to the standard tier: another reason",
                       "worker moved to the standard tier: too weak\n\ncard: t_old\n"
                       f"branch: {BRANCH}\nruns: 0"):
             with self.subTest(older=older):
@@ -4520,8 +4523,8 @@ class RoundOfOtherCommandsTest(RoundCase):
                     "ask the operator"), 3)
 
     def test_an_escalation_of_an_older_card_with_the_same_reason_is_the_one_escalation(self):
-        for older in ("escalated: too hard", "escalated: too hard\n\ncard: t_old\n"
-                                             f"branch: {BRANCH}\nruns: 0"):
+        for older in ("escalated: too hard\n\ncard: t_old",
+                      f"escalated: too hard\n\ncard: t_old\nbranch: {BRANCH}\nruns: 0"):
             with self.subTest(older=older):
                 self.comments(older)
                 self.assert_refused(self.escalate(self.card(status="blocked")),
@@ -4587,6 +4590,238 @@ class RoundOfOtherCommandsTest(RoundCase):
                 self.assertEqual(len(self.traces()), 2)
 
 
+class HalfStepOfTheOldVersionTest(RoundCase):
+    """`escalate` and `step-up` after a comment without the line `runs: ` (12.118)."""
+
+    # command, its extra arguments, the old model, the new model, the comment, the card comment,
+    # the reason of the new start
+    STEPS = (
+        ("escalate", ("--reason", "too hard"), "m-std", "m-strong", "escalated: too hard",
+         "escalation: too hard", "escalated"),
+        ("step-up", ("--reason", "too weak"), "m-light", "m-std",
+         "worker moved to the standard tier: too weak", "tier step: too weak", "tier step"))
+
+    def steps(self):
+        for command, extra, *rest in self.STEPS:
+            yield [command, "--issue", "19", "--card", "t_review01", *extra], *rest
+
+    def test_goes_on_after_the_comment_of_the_old_version(self):
+        for argv, old, new, trace, note, reason in self.steps():
+            for status, start in (("review", "reopen-review"), ("blocked", "unblock")):
+                with self.subTest(command=argv[0], status=status):
+                    self.comments(trace)
+                    card = self.card(old, status=status)
+                    self.hermes_log.unlink(missing_ok=True)
+                    self.assertEqual(self.ok(*argv), {
+                        "card": card, "issue": 19, "model": new, "requeued": True})
+                    self.assertEqual(self.traces(), [trace])
+                    self.assertEqual(self.hermes_writes(), [
+                        ["set-model", card, new], ["comment", card, note],
+                        [start, card, "--reason", reason]])
+                    self.assertEqual(self.task(card)["status"], "ready")
+                    # The worker came back on the new model, so the step is over.
+                    self.came_back(card, status)
+                    self.assert_over(argv, new)
+
+    def assert_over(self, argv, model):
+        if argv[0] == "escalate":
+            self.assert_refused(argv, "forge: issue 19 was already escalated", 3)
+        else:
+            self.assert_refused(argv, f"show: card t_review01 runs on {model}, not modelLight", 2)
+
+    def test_goes_on_after_the_last_round(self):
+        # The comment is the last round itself, so the limit does not stop its rerun.
+        self.settings(designWorker=None)
+        for argv, old, _, trace, _, _ in self.steps():
+            with self.subTest(command=argv[0]):
+                self.comments("repair round 1 of 2: m", trace)
+                self.card(old)
+                self.ok(*argv)
+                self.assertEqual(self.first_lines(), ["repair round 1 of 2: m", trace])
+
+    def test_a_finished_one_is_refused(self):
+        for argv, _, new, trace, _, _ in self.steps():
+            for status in ("review", "blocked"):
+                with self.subTest(command=argv[0], status=status):
+                    self.comments(trace)
+                    self.card(new, status=status)
+                    self.assert_over(argv, new)
+
+    def test_a_card_that_started_is_refused(self):
+        for status in ("ready", "running"):
+            with self.subTest(status=status):
+                self.comments("escalated: too hard")
+                self.card(status=status)
+                self.assert_refused(next(self.steps())[0],
+                                    "forge: issue 19 was already escalated", 3)
+
+    def test_an_escalation_with_another_reason_or_before_a_later_round_is_refused(self):
+        for bodies in (["escalated: another reason"],
+                       ["escalated: too hard", "repair round 2 of 3: m-strong"]):
+            with self.subTest(bodies=bodies):
+                self.comments(*bodies)
+                self.card()
+                self.assert_refused(next(self.steps())[0],
+                                    "forge: issue 19 was already escalated", 3)
+
+
+class SessionCardTest(RoundCase):
+    """A card that a session of a card made with `kanban_create`: it has no branch (12.118)."""
+
+    FIX = "fix/19-ci"
+    STATUSES = ("ready", "running", "review", "blocked")
+
+    def session_card(self, cid="t_new", status="ready", body=None, branch=BRANCH, k=1, more="",
+                     **task):
+        return self.card(cid=cid, status=status, branch_name=None, body=body or (
+            f"{self.BODY}branch: {branch}\npreviousCard: t_review01\nrepairRound: {k} of 3\n"
+            f"findings:\nCriterion 2 is unmet.\n{more}"), **task)
+
+    def round_comment(self, k, card="t_review01", branch=BRANCH, runs=0):
+        return f"repair round {k} of 3: m\n\ncard: {card}\nbranch: {branch}\nruns: {runs}"
+
+    def assert_open(self, argv, card, status):
+        self.assert_refused(argv, (
+            f"rework: issue #19 has the open card {card} in {status}; write its missing comment "
+            "first, as SKILL.md Phase 0 step 12 says"), 2)
+
+    def use_fix_tree(self):
+        git(self.project, "worktree", "remove", str(self.tree))
+        self.tree = self.project / ".worktrees" / "fix_19_ci"
+        git(self.project, "worktree", "add", "-q", "-b", self.FIX, str(self.tree), "origin/main")
+        git(self.tree, "push", "-q", "origin", self.FIX)
+        prs = self.gh()["prs"]
+        prs["34"]["branch"] = self.FIX
+        self.set_gh(**{**self.gh(), "prs": prs})
+
+    def test_rework_starts_no_second_worker_beside_the_card_of_a_session(self):
+        for k in (1, 3):
+            for status in self.STATUSES:
+                for old in ("review", "blocked"):
+                    with self.subTest(round=k, status=status, old=old):
+                        self.set_hermes(cards={}, keys={})
+                        self.comments(*[self.round_comment(i) for i in range(1, k + 1)])
+                        card = self.card(status=old)
+                        self.session_card(status=status, k=k)
+                        self.assert_open(self.argv(card), "t_new", status)
+                        self.assert_open(self.argv(card, "--conflict"), "t_new", status)
+
+    def test_each_mark_of_the_card_is_enough(self):
+        card = self.card()
+        for name, task in (
+                ("the worktree", {"body": self.BODY}),
+                ("the line branch", {"body": f"branch:       {BRANCH}   (made by the launch)\n",
+                                     "workspace_path": "/elsewhere"}),
+                ("the line previousCard", {"body": f"previousCard: {card}\n",
+                                           "workspace_path": "/elsewhere"})):
+            with self.subTest(mark=name):
+                self.session_card(**task)
+                self.assert_open(self.argv(card), "t_new", "ready")
+
+    def test_a_card_that_cannot_run_or_is_no_worker_of_the_issue_does_not_count(self):
+        for name, task in (
+                ("done", {"status": "done"}), ("archived", {"status": "archived"}),
+                ("a checker", {"assignee": "if-checker", "body": f"branch: {BRANCH}\n",
+                               "workspace_path": "/other"}),
+                ("another issue", {"body": "branch: issue/190-x\n", "workspace_path": "/other"}),
+                ("a branch in the findings", {"body": f"findings:\nbranch: {BRANCH}\n",
+                                              "workspace_path": "/other"})):
+            with self.subTest(card=name):
+                self.set_hermes(cards={}, keys={})
+                self.comments()
+                card = self.card()
+                self.session_card(**task)
+                self.assertEqual(self.ok(*self.argv(card))["round"], 1)
+
+    def test_a_fix_worker_of_another_branch_does_not_stop_it(self):
+        self.use_fix_tree()
+        for k in (1, 3):
+            with self.subTest(round=k):
+                self.set_hermes(cards={}, keys={})
+                self.comments(*[self.round_comment(i, "t_o", self.FIX) for i in range(1, k)])
+                card = self.card(branch_name=self.FIX, workspace_path=str(self.tree))
+                for cid, branch, tree in (("t_fix", "fix/19-other", "fix_19_other"),
+                                          ("t_member", BRANCH, "worker_19")):
+                    self.session_card(cid, "running", body=f"branch: {branch}\n",
+                                      workspace_path=str(self.project / ".worktrees" / tree))
+                self.assertEqual(self.ok(*self.argv(card))["round"], k)
+
+    def test_a_fix_worker_of_the_same_branch_stops_it(self):
+        self.use_fix_tree()
+        card = self.card(branch_name=self.FIX, workspace_path=str(self.tree))
+        self.session_card(branch=self.FIX, workspace_path="/elsewhere")
+        self.assert_open(self.argv(card), "t_new", "ready")
+
+    def test_the_card_that_a_session_replaced_does_not_stop_the_newer_one(self):
+        # A session cannot archive a card, so the replaced ones stay in `review` or `blocked`.
+        self.card(status="blocked")
+        self.session_card("t_second", "review")
+        self.session_card("t_third", "review", body=f"branch: {BRANCH}\npreviousCard: t_second\n")
+        self.assertEqual(self.ok(*self.argv("t_third"))["card"], "t_third")
+        self.assert_open(self.argv("t_second"), "t_third", "ready")
+
+    def test_a_replaced_card_that_runs_stops_the_newer_one(self):
+        for status in ("ready", "running"):
+            with self.subTest(status=status):
+                self.card(status=status)
+                self.assert_open(self.argv(self.session_card(status="review")), "t_review01", status)
+
+    def test_a_card_of_a_session_beside_a_stopped_round_3_stops_its_rerun(self):
+        self.used(2)
+        old = self.card()
+        first = self.ok(*self.argv(old))
+        self.comments(*self.traces()[:3])
+        self.session_card(status="running", k=3)
+        self.assert_open(self.argv(old), "t_new", "running")
+        self.set_task("t_new", status="archived")
+        self.assertEqual(self.ok(*self.argv(old)), first)
+
+    def test_an_archived_card_of_another_run_is_not_the_card_of_round_3(self):
+        # A card for a checkpoint names the old card, too, and it is no card of the round.
+        self.used(2)
+        old = self.card()
+        self.session_card(status="archived", body=f"branch: {BRANCH}\npreviousCard: {old}\n")
+        self.set_hermes(**{**self.hermes(), "failCreate": True})
+        self.assertEqual(self.cli(*self.argv(old)).returncode, 1)
+        out = self.ok(*self.argv(old))
+        self.assertEqual((out["card"], out["round"]), ("t_00000003", 3))
+
+    def test_a_fix_card_without_a_branch_has_its_own_three_rounds(self):
+        self.use_fix_tree()
+        other = "fix/19-other"
+        self.comments(self.round_comment(1, "t_x", other), self.round_comment(2, "t_x", other))
+        card = self.session_card(status="blocked", branch=self.FIX, workspace_path=str(self.tree),
+                                 more=f"branch: {other}\n")
+        self.assertEqual([self.next_round(card)["round"] for _ in range(2)], [1, 2])
+        self.assertEqual(self.traces()[2:], [
+            f"repair round 1 of 3: m-std\n\ncard: {card}\nbranch: {self.FIX}\nruns: 1",
+            f"repair round 2 of 3: m-strong\n\ncard: {card}\nbranch: {self.FIX}\nruns: 2"])
+        self.assertEqual(self.next_round(card), {
+            "card": "t_00000002", "issue": 19, "requeued": True, "round": 3, "of": 3,
+            "model": "g-design", "provider": "g-vendor", "previousCard": card,
+            "branch": self.FIX, "pr": 34, "worktree": str(self.tree)})
+        self.assertEqual(self.traces()[4:], [
+            f"repair round 3 of 3: g-design\n\ncard: {card}\nbranch: {self.FIX}\nruns: 3",
+            "fix worker launched: t_00000002"])
+        self.assertEqual(self.task("t_00000002")["branch_name"], self.FIX)
+
+    def test_escalate_and_step_up_write_the_branch_of_the_brief(self):
+        for argv, model in ((["escalate", "--reason", "x"], "m-std"),
+                            (["step-up", "--reason", "x"], "m-light")):
+            with self.subTest(command=argv[0]):
+                self.comments()
+                card = self.session_card(status="review", branch=self.FIX, model=model)
+                self.ok(*argv, "--issue", "19", "--card", card)
+                self.assertEqual(self.traces()[0].splitlines()[2:], [
+                    f"card: {card}", f"branch: {self.FIX}", "runs: 0"])
+
+    def test_the_branch_of_the_card_wins_over_the_line(self):
+        card = self.session_card(status="review", branch="fix/19-other")
+        self.set_task(card, branch_name=BRANCH)
+        self.ok(*self.argv(card))
+        self.assertIn(f"branch: {BRANCH}", self.traces()[0].splitlines())
+
+
 class UnreadAccessTest(RoundCase):
     """A count stops when the access of the author of a comment could not be read (12.113)."""
 
@@ -4612,6 +4847,7 @@ class UnreadAccessTest(RoundCase):
                 ("checkpoint", ("--remaining", "the tests"), "m-std", "the checkpoints",
                  "checkpoint 1: x, replacement spawned",
                  "checkpoint 2: the tests, replacement spawned")):
+            self.set_hermes(cards={}, keys={})  # another open card of the issue stops `rework`
             card = self.card(model, cid=f"t_{command.replace('-', '')}")
             yield [command, "--issue", "19", "--card", card, *extra], what, earlier, line
 
