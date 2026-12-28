@@ -3120,7 +3120,10 @@ function ParkedCard({ card, project, api, drafts, onSend, onSent, onRefused }) {
     if (detail) {
       const node = field.current
       // The detail can come late. The operator can have put the focus on another control meanwhile (contract 12.101).
-      if (node && (mayFocus(node) || node.ownerDocument.activeElement === target.from)) node.focus()
+      if (node && (mayFocus(node) || node.ownerDocument.activeElement === target.from)) {
+        node.focus({ preventScroll: true })
+        node.scrollIntoView({ block: 'nearest' })
+      }
       drafts.aim(null)
     } else if (!asking.current) show()
   }, [target, detail])
@@ -3801,11 +3804,14 @@ function ProjectsPage({ api }) {
   }
   useEffect(() => {
     if (current) {
+      // The answer field can already have focus when the card text is in the draft.
+      if (target) return
       scroller.current.scrollTop = 0
-      if (!target) heading.current?.focus({ preventScroll: true })
+      heading.current?.focus({ preventScroll: true })
     } else if (previous.current) {
       scroller.current.scrollTop = previous.current.scroll
       row.current?.focus({ preventScroll: true })
+      row.current?.scrollIntoView({ block: 'nearest' })
       previous.current = null
     }
   }, [current?.slug, current?.key])

@@ -83,6 +83,7 @@ function elementAt(path) {
       get ownerDocument() { const body = elementAt(''); return { body, activeElement: rt.focus ? elementAt(rt.focus) : body } },
       contains: other => { let found = false; const n = nodes.get(path); const visit = x => { if (x && typeof x === 'object') { if (elements.get(x.path) === other) found = true; x.kids.forEach(visit) } }; visit(n); return found },
       focus: () => { const n = nodes.get(path); if (n && canFocus(n)) rt.focus = path },
+      scrollIntoView: options => { rt.revealed = { path, options } },
       querySelector: selector => {
         const parts = selector.split(', ')
         const find = n => {
@@ -385,6 +386,7 @@ async function visitProject(slug, check) {
   await click('Back to projects')
   assert.equal(scroller().scrollTop, 320)
   assert.equal(focused(), projectButton('widgets'))
+  assert.deepEqual(rt.revealed, { path: rt.focus, options: { block: 'nearest' } })
   assert.ok(projectButton('gadgets'))
 }
 
@@ -4686,13 +4688,16 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       late['a late card, and ' + note] = async () => {
         const h = await open([], { [BOARD]: { ...answerOf(BOARD, 1, {}), cards: [{ ...card, parked: 'WILL', title: 'WILL: Check' }] } })
         rt.focus = button('Answer').path; await click('Answer')
+        rt.revealed = null
         if (moved) rt.focus = button('Back to projects').path
         await reply(h, show, { body: 'Check?', comments: [] })
         assert.ok(has(field)); assert.equal(focused(), moved ? button('Back to projects') : byId(field))
+        assert.deepEqual(rt.revealed, moved ? null : { path: byId(field).path, options: { block: 'nearest' } })
         // The page does not come back to that card later.
         rt.focus = button('Back to projects').path; await type(field, 'Yes'); await settle(); assert.equal(focused(), button('Back to projects'))
         await click('Back to projects'); await click('Answer')
         assert.equal(val(field), 'Yes'); assert.equal(focused(), byId(field))
+        assert.deepEqual(rt.revealed, { path: byId(field).path, options: { block: 'nearest' } })
       }
     }
     late['the oldest time is the oldest one that the page shows'] = async () => {

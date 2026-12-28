@@ -13741,6 +13741,9 @@ An open `PM digest` shows its own state. The driver checks these states for each
 - After either failure, put `Retry` beside the message. Keep the error inside a closed `Reasons` part. Retry only that read.
 
 The heading gets focus unless `Answer` opens the card and targets its field (12.100). A move disables that route.
+The page could scroll past the field when the card text was already there. Do not scroll to the top for `Answer`.
+The driver checks that the first and second `Answer` bring the field into view unless the operator moves focus.
+After `Back to projects`, restore the list position first. The driver checks that the row then scrolls only to the nearest edge if necessary.
 Keep the open project by key across visits. Keep drafts, requests and move checks across a return to the list.
 If the project leaves, show the list with `Project <name> is not in the registry any more.` and `Close`.
 Keep typed text as in 12.99. `Show all projects` goes away.
