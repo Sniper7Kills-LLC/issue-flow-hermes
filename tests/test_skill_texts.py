@@ -4723,8 +4723,27 @@ class LandAgainTest(TextCase):
         return {**names, "head of the hotfix": head}
 
     BEFORE = "git merge-base --is-ancestor <commit of the revert> <head of the hotfix>"
-    AFTER = "git fetch <remote> <dev> && git merge-base --is-ancestor <commit of the revert> <remote>/<dev>"
+    FETCH = "git fetch <remote> <dev>"
+    AFTER = "git merge-base --is-ancestor <commit of the revert> <remote>/<dev>"
     ALL = ["base.txt", "fix.txt", "test_work.txt", "work.txt"]
+
+    def check_after(self, repo, names):
+        """Do the two commands of point 3, and return the exit code of the check."""
+        self.run_text(repo, self.command(self.FETCH), names)
+        return self.run_text(repo, self.command(self.AFTER), names, check=False)
+
+    def test_an_unknown_commit_gives_neither_of_the_two_answers(self):
+        repo, names = self.failed_promotion()
+        names = self.hotfix(repo, names)
+        names = {**names, "commit of the revert": "0" * 40}
+        for code in (self.run_text(repo, self.command(self.BEFORE), names, check=False),
+                     self.check_after(repo, names)):
+            self.assertEqual(code, 128)
+        self.assert_rules(self.again, [
+            "**For each other exit code of `git merge-base`, git gave no answer.** An unknown commit gives 128. "
+            "Then run `git fetch <remote>`, take the full commit from the forge, and run the same command again. "
+            "Until it exits 0 or 1, merge nothing (point 1) and promote nothing (point 3).",
+        ])
 
     def test_the_next_promotion_keeps_the_work_with_a_merge_commit_and_loses_it_with_a_squash(self):
         for style, exit_code, promoted in [("--no-ff", 0, self.ALL), ("--squash", 1, ["base.txt", "fix.txt"])]:
@@ -4735,7 +4754,7 @@ class LandAgainTest(TextCase):
                 self.land(repo, "dev", "hotfix", style)
                 # The work is on dev in both cases, so only the check shows the fault.
                 self.assertEqual(self.files(repo, "origin/dev"), self.ALL)
-                self.assertEqual(self.run_text(repo, self.command(self.AFTER), names, check=False), exit_code)
+                self.assertEqual(self.check_after(repo, names), exit_code)
                 self.assertEqual(self.files(repo, self.promote(repo)), promoted)
 
     def test_after_a_squash_the_same_steps_on_a_new_branch_repair_dev(self):
@@ -4745,7 +4764,7 @@ class LandAgainTest(TextCase):
         self.bring_back(repo, names, "repair")
         self.run_text(repo, "git push -q origin repair", {})
         self.land(repo, "dev", "repair", "--no-ff")
-        self.assertEqual(self.run_text(repo, self.command(self.AFTER), names, check=False), 0)
+        self.assertEqual(self.check_after(repo, names), 0)
         self.assertEqual(self.files(repo, self.promote(repo)), self.ALL)
 
     def test_a_hotfix_without_the_revert_fails_the_check_before_the_merge(self):
@@ -4765,8 +4784,9 @@ class LandAgainTest(TextCase):
             "2. Merge the tested head with the flags of a batch PR (SKILL.md Stage C2 step 5): the subject, an empty "
             "body and `--merge`. Keep the branch, as for each standalone PR. When a person merges, tell them to use a "
             "merge commit.",
-            f"3. After the merge, run `{self.AFTER}`. It must exit 0. For exit 1, promote nothing. Do steps 1 and 2 of "
-            "the hotfix again on a new branch from dev, and merge its pull request with a merge commit.",
+            f"3. After the merge, first run `{self.FETCH}`. It must exit 0. Until it does, promote nothing. Then run "
+            f"`{self.AFTER}`. It must exit 0. For exit 1, promote nothing. Do steps 1 and 2 of the hotfix again on "
+            "a new branch from dev, and merge its pull request with a merge commit.",
         ])
 
     def test_the_reverted_work_is_a_criterion_of_the_hotfix(self):
