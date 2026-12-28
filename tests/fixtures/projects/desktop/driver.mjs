@@ -881,6 +881,8 @@ const SPEC = {
   open: 1
 }
 const showPath = '/projects/gadgets/spec'
+const gadgetsSection = 'ifp-spec-project-key-gadgets-section'
+const gadgetsComment = 'ifp-spec-project-key-gadgets-text'
 const pagePath = p => showPath + '/page?path=' + encodeURIComponent(p)
 const decodeUrl = url => { const m = /^data:text\/html;charset=utf-8;base64,(.*)$/.exec(url); return m ? Buffer.from(m[1], 'base64').toString('utf8') : null }
 const frameInfo = () => { const f = findAll('iframe'); return f.length ? { src: decodeUrl(f[0].props.src), title: f[0].props.title, sandbox: f[0].props.sandbox } : null }
@@ -899,6 +901,30 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   await reply(h, showPath, spec)
   if (firstPage) await reply(h, pagePath(firstPage), { path: firstPage, html: pageHtml, warnings: [] })
   return { h, n }
+}
+// Hidden forms still participate in label and description lookup.
+{
+  const { h } = await openSpec()
+  await click('Back to projects'); await openProject('zed'); await click('Spec')
+  await reply(h, '/projects/zed/spec', SPEC)
+  await reply(h, '/projects/zed/spec/page?path=spec.html', { path: 'spec.html', html: '<p>Zed</p>', warnings: [] })
+  const labels = []
+  walkAll(tree, n => { if (n.tag === 'label' && textOf(n).trim() === 'Comment') labels.push(n.props.htmlFor) })
+  assert.equal(labels.length, 2)
+  const target = id => {
+    const matches = []
+    walkAll(tree, n => { if (n.props?.id === id) matches.push(n) })
+    assert.equal(matches.length, 1, id)
+    assert.equal(matches[0], byId(id))
+    return matches[0]
+  }
+  const field = label => target(findAll('label', n => textOf(n).trim() === label)[0].props.htmlFor)
+  assert.equal(field('Section').tag, 'select')
+  assert.equal(field('Comment').tag, 'textarea')
+  const note = () => textOf(target(field('Comment').props['aria-describedby'])).trim()
+  assert.equal(note(), 'Written to docs/specs/review-comments.md; the PM reads it on the next round.')
+  await type(field('Comment').props.id, '## sneaky')
+  assert.equal(note(), 'No line of a comment may start with "##", "status:" or "date:": the comment file would read it as another block.')
 }
 // A board answer replaces one card with two. The forms below the cards keep their place.
 {
@@ -958,14 +984,14 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   s.groups = ['Index', 'Features', 'Pages', 'Mockups'].map(t => s.text.indexOf(t))
   s.listEnabled = !buttonDisabled('Alpha')
   s.kinds = { reload: kindOf('Reload'), close: kindOf('Close'), list: kindOf('Alpha'), copy: findButtons(x => textOf(x).trim() === 'Copy the text').slice(-1)[0].tag }
-  s.optionsIndex = options('ifp-spec-section').map(o => [o.value, o.label])
+  s.optionsIndex = options(gadgetsSection).map(o => [o.value, o.label])
   s.commentsHere = s.text.includes('Old open comment') && !s.text.includes('Done one')
   // navigation by the list
   const m = h.calls.length
   await click('Alpha'); s.navCall = summary(h, m); s.secondClickDisabled = buttonDisabled('Plan')
   s.stillOld = frameInfo().src
   await reply(h, pagePath('html/feature-a.html'), { path: 'html/feature-a.html', html: '<p>alpha</p>', warnings: [] })
-  s.alpha = { frame: frameInfo(), text: pageText(), options: options('ifp-spec-section').map(o => o.value), same: globalThis.__frames.renders.length }
+  s.alpha = { frame: frameInfo(), text: pageText(), options: options(gadgetsSection).map(o => o.value), same: globalThis.__frames.renders.length }
   const guest = guestWindow(); s.guestStays = globalThis.__frames.last.contentWindow === guest
   // navigation by a message
   const k = h.calls.length
@@ -993,7 +1019,7 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   s.stillPlan = frameInfo().src
   // a mockup: no comments of its own
   await post(h, { source: guest, data: nav('mockups/m.html') }); await reply(h, pagePath('mockups/m.html'), { path: 'mockups/m.html', html: '<p>mockup</p>', warnings: [] })
-  s.mockup = { text: pageText(), form: has('ifp-spec-text'), frame: frameInfo().src }
+  s.mockup = { text: pageText(), form: has(gadgetsComment), frame: frameInfo().src }
   // a failing page request leaves the frame and the chosen page
   await click('Alpha'); await fail(h, pagePath('html/feature-a.html'), new Error('404: {"detail":"projects.py: no such file in docs/specs: html/feature-a.html"}'))
   s.pageFail = { text: pageText(), frame: frameInfo().src, chosen: pageText().includes('Comments on m.html'), enabled: !buttonDisabled('Alpha') }
@@ -1013,20 +1039,20 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   const { h } = await openSpec(); const s = {}
   await click('Alpha'); await reply(h, pagePath('html/feature-a.html'), { path: 'html/feature-a.html', html: '<p>alpha</p>', warnings: [] })
   s.addDisabledAtFirst = buttonDisabled('Add comment'); s.kind = kindOf('Add comment')
-  await type('ifp-spec-text', '## sneaky'); s.problem = pageText().includes('No line of a comment may start with'); s.problemDisabled = buttonDisabled('Add comment')
-  await type('ifp-spec-text', 'status: x'); s.problem2 = pageText().includes('No line of a comment may start with')
-  await type('ifp-spec-text', 'x'.repeat(8001)); s.tooLong = pageText().includes('at most 8000 characters'); s.tooLongDisabled = buttonDisabled('Add comment')
-  await type('ifp-spec-text', 'bell\u0007'); s.control = pageText().includes('no control characters')
-  await type('ifp-spec-text', '   '); s.blankDisabled = buttonDisabled('Add comment')
+  await type(gadgetsComment, '## sneaky'); s.problem = pageText().includes('No line of a comment may start with'); s.problemDisabled = buttonDisabled('Add comment')
+  await type(gadgetsComment, 'status: x'); s.problem2 = pageText().includes('No line of a comment may start with')
+  await type(gadgetsComment, 'x'.repeat(8001)); s.tooLong = pageText().includes('at most 8000 characters'); s.tooLongDisabled = buttonDisabled('Add comment')
+  await type(gadgetsComment, 'bell\u0007'); s.control = pageText().includes('no control characters')
+  await type(gadgetsComment, '   '); s.blankDisabled = buttonDisabled('Add comment')
   const n = h.calls.length
-  await type('ifp-spec-section', 'a-flows'); await type('ifp-spec-text', '  Explain the flows.\nTwo lines.  ')
-  await click('Add comment'); s.post = summary(h, n); s.busy = { add: buttonDisabled('Add comment'), text: !!byId('ifp-spec-text').props.disabled, section: byId('ifp-spec-section').props.disabled, saving: pageText().includes('Saving the comment…') }
+  await type(gadgetsSection, 'a-flows'); await type(gadgetsComment, '  Explain the flows.\nTwo lines.  ')
+  await click('Add comment'); s.post = summary(h, n); s.busy = { add: buttonDisabled('Add comment'), text: !!byId(gadgetsComment).props.disabled, section: byId(gadgetsSection).props.disabled, saving: pageText().includes('Saving the comment…') }
   await fail(h, showPath + '/comments', new Error('409: {"detail":"projects.py: review-comments.md is not UTF-8 text; it is not rewritten"}'))
-  s.error = pageText(); s.textKept = val('ifp-spec-text'); s.enabledAgain = !buttonDisabled('Add comment')
+  s.error = pageText(); s.textKept = val(gadgetsComment); s.enabledAgain = !buttonDisabled('Add comment')
   await click('Add comment'); s.again = summary(h, n + 1)
   const mine = { id: 'c-cccccccccc', page: 'feature-a', section: 'a-flows', status: 'open', date: '2026-12-02', body: 'Explain the flows.\nTwo lines.', removable: true, author: 'Ana' }
   await reply(h, showPath + '/comments', { comment: mine, open: 2 })
-  s.after = pageText(); s.textCleared = val('ifp-spec-text'); s.sectionKept = val('ifp-spec-section'); s.errorGone = !pageText().includes('not rewritten')
+  s.after = pageText(); s.textCleared = val(gadgetsComment); s.sectionKept = val(gadgetsSection); s.errorGone = !pageText().includes('not rewritten')
   s.removeButtons = findButtons(x => textOf(x).trim() === 'Remove comment').length
   const m = h.calls.length
   await click('Remove comment'); s.del = summary(h, m); s.delBusy = { remove: buttonDisabled('Remove comment'), add: buttonDisabled('Add comment') }
@@ -1035,7 +1061,7 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   await click('Remove comment'); await reply(h, showPath + '/comments/c-cccccccccc', { removed: 'c-cccccccccc', open: 1 })
   s.removed = !pageText().includes('Explain the flows.'); s.handOffAfter = pageText().includes('I left 1 review comment on the spec. Revise.')
   // the whole page, no section: the body has no `section`
-  await type('ifp-spec-section', ''); await type('ifp-spec-text', 'Whole page.')
+  await type(gadgetsSection, ''); await type(gadgetsComment, 'Whole page.')
   const q = h.calls.length
   await click('Add comment'); s.wholePage = summary(h, q)
   out.scenarios.specComments = s
@@ -1047,7 +1073,7 @@ async function openSpec(spec = SPEC, firstPage = 'spec.html', pageHtml = '<p>ind
   s.stale = pageText()
   r = await openSpec({ ...SPEC, rendered: false, pages: SPEC.pages.map(p => ({ ...p, rendered: false })) }, null)
   s.missing = { text: pageText(), pageCalls: r.h.calls.filter(c => c.path.includes('/spec/page')).length, frame: findAll('iframe').length }
-  await click('Alpha'); s.missingChoose = { text: pageText(), pageCalls: r.h.calls.filter(c => c.path.includes('/spec/page')).length, form: has('ifp-spec-text'), options: options('ifp-spec-section').map(o => o.value) }
+  await click('Alpha'); s.missingChoose = { text: pageText(), pageCalls: r.h.calls.filter(c => c.path.includes('/spec/page')).length, form: has(gadgetsComment), options: options(gadgetsSection).map(o => o.value) }
   r = await openSpec({ ...SPEC, exists: false, pages: [], comments: [], open: 0 }, null)
   s.none = { text: pageText(), frame: findAll('iframe').length, calls: r.h.calls.filter(c => c.path.includes('/spec')).length }
   r = await openSpec({ ...SPEC, comments: [{ ...SPEC.comments[0], status: 'resolved' }], open: 0, warnings: ['features: features/x.md skipped: boom'] })
@@ -2673,7 +2699,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   await reply(h, pagePath('spec.html'), { path: 'spec.html', html: '<p>Read only</p>', warnings: [] })
   assert.equal(frameInfo().src, '<p>Read only</p>')
   assert.ok(pageText().includes('Old open comment'))
-  assert.deepEqual([has('ifp-spec-section'), has('ifp-spec-text'), hasButton('Add comment'), hasButton('Remove comment')],
+  assert.deepEqual([has(gadgetsSection), has(gadgetsComment), hasButton('Add comment'), hasButton('Remove comment')],
     [false, false, false, false])
   assert.equal(findAll('span', n => textOf(n) === 'This project runs on thebeast. Add comments there. You read the copy on this machine. It can be older than the one on thebeast.').length, 1)
 }
@@ -4860,13 +4886,14 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const lists = (...projects) => ({ ...others, ...alone(projects) })
     const h = await open([], lists(alpha, beta('local')))
     await openProject('alpha')
-    await click('Spec'); await serve(h, 1, [], lists(alpha, beta('local'))); await type('ifp-spec-text', 'My comment')
+    const comment = 'ifp-spec-project-key-alpha-text'
+    await click('Spec'); await serve(h, 1, [], lists(alpha, beta('local'))); await type(comment, 'My comment')
     await refreshHere('alpha'); await serve(h, 1, [], lists(alpha, beta('lab')))
-    assert.equal(val('ifp-spec-text'), 'My comment', 'another project of the client moved')
+    assert.equal(val(comment), 'My comment', 'another project of the client moved')
     // The project itself moves. Its comment form is not there any more, and the text is.
     const moved = lists({ ...alpha, owner: 'lab' }, beta('lab')), id = 'ifp-answer-alpha-spec'
     await refreshHere('alpha'); await serve(h, 1, [], moved)
-    assert.deepEqual([val(id), byId(id).props.readOnly, has('ifp-spec-text'), pageText().includes(GONE)], ['My comment', true, false, false])
+    assert.deepEqual([val(id), byId(id).props.readOnly, has(comment), pageText().includes(GONE)], ['My comment', true, false, false])
     assert.ok(pageText().includes('Comment on the spec of alpha This project runs on lab. Add comments there. Comment Close'))
     await refreshHere('alpha'); await serve(h, 1, [], moved); assert.equal(val(id), 'My comment')
     await click('Close'); assert.ok(!has(id))
@@ -4876,7 +4903,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       async () => { await click('Close') }]) {
       const g = await open([], lists(alpha))
       await openProject('alpha')
-      await click('Spec'); await serve(g, 1, [], lists(alpha)); await type('ifp-spec-text', 'My comment'); render(); await end(g)
+      await click('Spec'); await serve(g, 1, [], lists(alpha)); await type(comment, 'My comment'); render(); await end(g)
       await refreshHere('alpha'); await serve(g, 1, [], lists({ ...alpha, owner: 'lab' })); assert.ok(!has(id))
     }
   }
@@ -5072,7 +5099,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await fail(r, path + '?archive_board=true', lost); assert.ok(pageText().includes('It broke.') && !buttonDisabled('Confirm remove'))
 
     // The comment on a spec. Its view opens again with the row, and reads the comment that an older view sent.
-    const spec = '/projects/alpha/spec', id = 'ifp-spec-text', SAVING = 'Saving the comment…'
+    const spec = '/projects/alpha/spec', id = 'ifp-spec-project-key-alpha-text', SAVING = 'Saving the comment…'
     const alpha = { ...w('alpha', 'acme'), state: { exists: true, configured: true, spec: true, openCards: null }, cards: { todo: 1 } }
     const withSpec = { ...alone([alpha, remote]), [spec]: SPEC, [spec + '/page?path=spec.html']: { path: 'spec.html', html: '<p>x</p>', warnings: [] } }
     const commenting = async () => {
@@ -5121,7 +5148,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const a = await answering('Text A'); await swap(a)
     assert.deepEqual([val(field), byId(field).props.readOnly, hasButton('Send answer'), pageText().includes(GONE)], ['Text A', true, false, true])
     const s = await commenting(); await refreshList(); await serve(s, 2, [], { ...withSpec, ...alone([{ ...alpha, key: 'another' }, remote]) })
-    await visitProject('alpha', () => assert.equal(val(id), ''))
+    await visitProject('alpha', () => assert.equal(val('ifp-spec-project-another-text'), ''))
     assert.deepEqual(alones('Comment on the spec of alpha'), [`Comment on the spec of alpha ${ANOTHER} Comment Close`])
     assert.equal(val('ifp-answer-alpha-spec'), 'Text A')
   }

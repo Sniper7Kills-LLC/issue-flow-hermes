@@ -1958,6 +1958,8 @@ function SpecView({ project, idea, api, pmProfile, session, drafts, onReloadSess
   // An idea's plan is the same package in its planning folder (contract 12.12): the same view over the idea routes.
   const [opened, openPm] = usePmOpen(api, session)
   const slug = project.slug
+  const specId = 'ifp-spec-' + (idea ? 'idea-' + slug : 'project-' + (project.key || slug))
+  const commentId = specId + '-text'
   const [show, setShow] = useState({ state: 'loading', data: null, error: '' })
   const [doc, setDoc] = useState({ state: 'idle', path: '', url: '', warnings: [], error: '', note: '' })
   const [sel, setSel] = useState('') // the page of the list that is chosen: the frame shows it when it is rendered
@@ -2219,13 +2221,13 @@ function SpecView({ project, idea, api, pmProfile, session, drafts, onReloadSess
           !readOnly && current && current.id
             ? div(
                 S.fields,
-                h(Choice, { id: 'ifp-spec-section', label: 'Section', value: section, onChange: setSection, options: sectionOptions, disabled: working }),
+                h(Choice, { id: specId + '-section', label: 'Section', value: section, onChange: setSection, options: sectionOptions, disabled: working }),
                 div(
                   { ...S.field, flex: '1 1 320px' },
-                  h('label', { htmlFor: 'ifp-spec-text' }, 'Comment'),
-                  h('textarea', { id: 'ifp-spec-text', style: { ...S.input, width: '100%', minHeight: '72px' }, value: comment, onChange: e => kept.keep(form, { text: e.target.value }),
-                    'aria-describedby': 'ifp-spec-text-note', 'aria-invalid': !!problem || undefined }),
-                  h('span', { id: 'ifp-spec-text-note', style: problem ? S.problem : S.quiet }, problem || 'Written to docs/specs/review-comments.md; the ' + (idea ? 'lead' : 'PM') + ' reads it on the next round.')
+                  h('label', { htmlFor: commentId }, 'Comment'),
+                  h('textarea', { id: commentId, style: { ...S.input, width: '100%', minHeight: '72px' }, value: comment, onChange: e => kept.keep(form, { text: e.target.value }),
+                    'aria-describedby': commentId + '-note', 'aria-invalid': !!problem || undefined }),
+                  h('span', { id: commentId + '-note', style: problem ? S.problem : S.quiet }, problem || 'Written to docs/specs/review-comments.md; the ' + (idea ? 'lead' : 'PM') + ' reads it on the next round.')
                 )
               )
             : null,

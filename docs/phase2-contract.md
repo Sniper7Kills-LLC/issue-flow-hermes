@@ -3881,7 +3881,7 @@ No test reads a real idea or a real room.
 
 Approval alone makes no projects. The owner checks the plan before a write to GitHub.
 The choice of the machine that gets the projects is in 12.35.
-The project filter says `Loading the registry…` while it reads the registry.
+`Show project <slug>` opens the project page (12.112). There is no project filter.
 For `approved`, the page says "The plan is approved. Create its projects." The current stage is Projects.
 While the team works, the page keeps "The team is working."
 "Show what will be made" sends `POST /ideas/{slug}/hand-off` with `{"dryRun":true}` (12.32).
@@ -13766,7 +13766,11 @@ The driver checks this order in both directions and the description of `Confirm`
 Card changes keep the open specification, channel form, usage and move form with their text and focus.
 `Last checked` and `Read at` use local time: `19:19` today or `2026-12-26 19:19` otherwise. Keep command and report text intact.
 
-**Tests.** The desktop driver checks the order, both machines, the counts and each move and owner text.
+The page keeps hidden specifications open. Each specification form uses the project key or the idea slug in its field and note IDs.
+The labels `Section` and `Comment` point to fields in that form. The hint or error describes only its own `Comment` field.
+
+**Tests.** The desktop driver opens two project specifications. It checks both labels and the note of the second form against all fields, including hidden fields.
+It checks the order, both machines, the counts and each move and owner text.
 It checks navigation, focus, a changed board, kept drafts, a running move and removal. A fixed zone checks both time formats.
 The PM checks both pages at 400 and 1280 pixels.
 
@@ -13775,6 +13779,7 @@ These driver cases now open a project for its controls or text:
 - `loading` (repository, folder, board and channel), `remove`, `channel`, `channelFallback`, `usage`, `nextStep`, `nextStepNoChannel` and `freshRepo`.
 - `channelNames`, `channelNamesFail` and `buttonKinds`. The source errors and `Refresh` stay on the list.
 - The specification cases (control, view, comments, notices, failed read and large page) and the PM conversation cases.
+- The links of an idea after the hand-off (`hand.links`). `Show project <slug>` opens only that project. `Back to projects` replaces `Show all projects`.
 - `ownership`, the remote board, PM digest, parked cards and the read-only specification. The list shows the source while the digest loads.
 - The move cases of 12.92: preview, refusal, progress, stop, failure, continue, success, two owners, old reports and special names. The driver reads a running move on the list and checks its steps after it opens the project again.
 - The table of 12.96, the choice of owner, the checks before a move, closed reports, lost replies, the old failure of 12.109 and `Continue` of 12.106. The driver starts `Refresh` on the list. It opens the project before the replies arrive. It checks a machine that did not answer and an older backend on the list.
