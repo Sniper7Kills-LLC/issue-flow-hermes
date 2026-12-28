@@ -17236,6 +17236,8 @@ findings or the `blocker` on the tracking issue, and asks the operator. This hol
   that sets `status:blocked` or `status:needs-feedback` sets no label: post the findings or the `blocker` on the tracking issue,
   and ask the operator.** This holds for both messages of exit 3.`
 
+12.134 adds one rule for each other step of a fix worker. The sentences above stay.
+
 **Limits.**
 
 - The three rules of the PM are text only. No script checks them.
@@ -17254,4 +17256,40 @@ findings or the `blocker` on the tracking issue, and asks the operator. This hol
 
 ### 12.134 The tracking issue of a fix worker keeps its label in each step
 
-Reserved for issue #310. Not built yet.
+Issue #310, from the notes of both checkers and of the worker of #308. This section extends 12.133. It changes SKILL.md of
+the PM and `issue-worker.md`. `cards.py` and the plugins do not change, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
+the owner. The new text has none of them.
+
+**Cause.** A fix worker is a card whose branch starts with `fix/`. Its issue is the tracking issue of the batch, and that issue
+keeps its label. The skill said so place by place. More places had no such exception: the verdict `needs-feedback`, an
+acceptance that ended, a blocker that is not technical, the cap of three checkpoints and a failed check after the last round
+(SKILL.md Stage C1), the same rows in `issue-worker.md`, and `criteria.md`, "Before the checks of a member". A PM that
+followed one of them changed the label of a whole batch, or ran `cards.py answer --status`, which refuses a fix worker.
+
+**The rule, and its exact texts.** One rule covers each step, so no further place needs its own sentence.
+
+- SKILL.md, Stage C1, a new paragraph directly below the one on a card in `triage` and before the first outcome:
+  `**For a fix worker, each step of this skill that sets or removes a status label on the issue of the worker leaves the label
+  as it is, and `cards.py answer` gets no `--status`.** A fix worker is a card whose branch starts with `fix/`. Its issue is
+  the tracking issue of the batch, and that issue keeps its label. Do the rest of the step: post the question, the findings or
+  the `blocker` on the tracking issue, name it in the digest, and ask the operator when the step says so. The one exception is
+  Stage C2 step 3: when no change of code can repair the failure, the tracking issue gets `status:blocked`.`
+- `issue-worker.md`, directly above the table of the verdicts: `For a fix worker, no row sets or removes a status label, and
+  `cards.py answer` gets no `--status` (SKILL.md Stage C1).`
+
+**The one exception.** Stage C2 step 3: when no change of code can repair the failure, the tracking issue gets
+`status:blocked`. That step does not change.
+
+**What stays.** `criteria.md` does not change. A fix pull request has no criteria check, and "Before the checks of a member"
+says so in the same list. The sentences of 12.133 and the older ones stay.
+
+**Limits.**
+
+- The rule is text only. No script checks it.
+- An installed PM has the rule only after the next update.
+
+**Tests.** `tests/test_skill_texts.py` `FixWorkerLabelTest` asserts the whole paragraph and its place between the paragraph on
+`triage` and the first outcome. It asserts the whole sentence of `issue-worker.md` and its place directly above the table.
+`python3 scripts/upstream_sync.py --check` exits 0.

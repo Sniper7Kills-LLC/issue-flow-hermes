@@ -5160,5 +5160,36 @@ class AutoDecomposeTest(TextCase):
         ])
 
 
+class FixWorkerLabelTest(TextCase):
+    """The tracking issue of a fix worker keeps its label in each step (12.134)."""
+
+    def paragraphs(self, name, start, end):
+        return [flat(p).strip() for p in between(read(name), start, end).split("\n\n")]
+
+    def test_stage_c1_has_one_rule_for_each_step_of_a_fix_worker(self):
+        paragraphs = self.paragraphs("issue-flow-pm/SKILL.md", "### C1 ", "### C2 ")
+        place = [i for i, p in enumerate(paragraphs)
+                 if p.startswith("**Each sentence below on a `blocked` worker card holds for a card in `triage`, too")]
+        self.assertEqual(len(place), 1)
+        self.assertEqual(
+            paragraphs[place[0] + 1],
+            "**For a fix worker, each step of this skill that sets or removes a status label on the issue of the "
+            "worker leaves the label as it is, and `cards.py answer` gets no `--status`.** A fix worker is a card "
+            "whose branch starts with `fix/`. Its issue is the tracking issue of the batch, and that issue keeps "
+            "its label. Do the rest of the step: post the question, the findings or the `blocker` on the tracking "
+            "issue, name it in the digest, and ask the operator when the step says so. The one exception is Stage "
+            "C2 step 3: when no change of code can repair the failure, the tracking issue gets `status:blocked`.")
+        self.assertTrue(paragraphs[place[0] + 2].startswith("- **`needs-feedback`** → "))
+
+    def test_the_rule_stands_directly_above_the_table_of_the_verdicts(self):
+        paragraphs = self.paragraphs("issue-flow-pm/references/issue-worker.md",
+                                     "## How the PM reacts to each verdict", "**Before the merge of a member")
+        self.assertEqual(
+            paragraphs[1],
+            "For a fix worker, no row sets or removes a status label, and `cards.py answer` gets no `--status` "
+            "(SKILL.md Stage C1).")
+        self.assertTrue(paragraphs[2].startswith("| outcome | PM action (the gate) |"))
+
+
 if __name__ == "__main__":
     unittest.main()
