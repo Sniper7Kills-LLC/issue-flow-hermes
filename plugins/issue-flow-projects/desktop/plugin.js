@@ -3700,19 +3700,23 @@ function ProjectsPage({ api }) {
   const [selection, select] = useState(VIEW.project)
   const current = selection && projects?.find(p => p.slug === selection.slug && p.key === selection.key)
   const heading = useRef(null), row = useRef(null), previous = useRef(null)
-  const navigation = { current, row, returnTo: previous.current, open(project) {
-    VIEW.project = { slug: project.slug, key: project.key }
+  const scroller = useRef(null)
+  const navigation = { current, row, returnTo: previous.current?.project, open(project) {
+    VIEW.project = { slug: project.slug, key: project.key, scroll: scroller.current.scrollTop }
     select(VIEW.project)
   } }
   function backToProjects() {
-    previous.current = current
+    previous.current = { project: current, scroll: selection.scroll }
     VIEW.project = null
     select(null)
   }
   useEffect(() => {
-    if (current) heading.current?.focus()
-    else if (previous.current) {
-      row.current?.focus()
+    if (current) {
+      scroller.current.scrollTop = 0
+      heading.current?.focus({ preventScroll: true })
+    } else if (previous.current) {
+      scroller.current.scrollTop = previous.current.scroll
+      row.current?.focus({ preventScroll: true })
       previous.current = null
     }
   }, [current?.slug, current?.key])
@@ -3926,8 +3930,7 @@ function ProjectsPage({ api }) {
   }
   const panel = (key, ...kids) => h('div', { key, id: 'ifp-panel-' + key, role: 'tabpanel', 'aria-labelledby': 'ifp-tab-' + key, style: tab === key ? S.panel : { ...S.panel, display: 'none' } }, ...kids)
 
-  return div(
-    S.root,
+  return h('div', { style: S.root, ref: scroller },
     div(current ? { display: 'none' } : null, h(WorkSummary, { api, list, machines, ideas, ideasError, retryIdeas: () => loadIdeas(true), moves, answerCard, answerIdea, tab, refreshes })),
     h(
       'div',

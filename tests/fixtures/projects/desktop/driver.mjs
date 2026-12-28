@@ -332,7 +332,10 @@ async function openProject(slug) {
 {
   const h = await loaded()
   const before = h.calls.length
+  const scroller = () => elementAt(findAll('div', n => n.props.style?.overflow === 'auto' && n.props.style.height === '100%')[0].path)
+  scroller().scrollTop = 320
   await openProject('widgets')
+  assert.equal(scroller().scrollTop, 0)
   assert.equal(h.calls.length, before)
   assert.equal(focused().tag, 'h2')
   assert.equal(textOf(focused()), 'widgets')
@@ -343,7 +346,9 @@ async function openProject(slug) {
   remount(h); await settle()
   assert.ok(hasButton('Back to projects'))
   assert.equal(textOf(focused()), 'widgets')
+  scroller().scrollTop = 80
   await click('Back to projects')
+  assert.equal(scroller().scrollTop, 320)
   assert.equal(focused(), projectButton('widgets'))
   assert.ok(projectButton('gadgets'))
 }
