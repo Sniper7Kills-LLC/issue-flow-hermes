@@ -129,7 +129,10 @@ say that the project runs on that machine, and stop.
      `<!-- project-review:` counts. Recent = closed issues / merged batch
      PRs since then (else since the user-given range, else ~the last 30 days).
      Skip each run whose summary issue starts with `Not a full review:`, and the markers
-     of its findings.
+     of its findings. The `Flows that nobody walked: ` line of such a run needs no issue numbers.
+   - When the last review has a line `Flows that nobody walked: `, take the issues of that line into
+     the scope, too, also when they closed before that review. The marker of that run still counts as
+     the last review. Those flows come first under `MAX_FLOWS`.
    - `forge.issue.list` with `state: closed` + merged `Epic/Batch` PRs → group into
      **user-facing flows** (auth, core object CRUD, settings, etc.). Pull each issue's
      **acceptance criteria** with `trusted_text.py` — they become explorer `expectations` and auditor
@@ -203,7 +206,8 @@ in hand (Phase 3 dedup/filing can start immediately). An explorer returning `blo
 still up before launching the next explorer. A sign-in that this machine cannot do is not
 such a finding: apply the rule of Phase 0 step 3. A `blocked` from a refused command or tool
 call is no finding. Give the exact command or tool call to the operator, and run that explorer
-again after it is allowed.
+again after it is allowed. Archive the old explorer card first (`hermes kanban --board <slug>
+archive <card>`), because `cards.py review-card` does not start a finished card again.
 
 # Phase 3 — Gather & file (PM only — this is the gate)
 
@@ -313,6 +317,15 @@ the digest are:
 Name each flow of the scope in the second line. The next run must not take this run as the
 last review: Phase 0 step 4 skips a run whose summary issue starts with the first line. No
 deliverables PR exists, so list each routed repair as recorded only.
+
+**A flow that a refused command stopped.** When a flow of the scope has no walk at the end of
+the run because of a refused command or tool call, the body of the summary issue has this line,
+below the outcomes:
+
+`Flows that nobody walked: <flow> (#<issue>, #<issue>); <flow> (#<issue>).`
+
+It names the issues of each flow. Below it stands the exact refused command or tool call. A value
+that is a secret is written as `<secret>`. The digest has both, too.
 
 1. **Review summary issue.** Create (or update) an issue titled
    `Project review <RUN_ID>`, labeled **`review:finding` only**. Do **not** label it

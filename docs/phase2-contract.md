@@ -17405,8 +17405,9 @@ second rule for it. `cards.py verify` returns the old card until that card is ar
 **Exact texts:**
 
 - `skills/issue-flow-pm/SKILL.md`, Stage D, at `broken` / `unreachable`: `**Exception:** an `unreachable` from a refused command
-  or tool call is no failed deploy. Open no hotfix issue and offer no revert. Keep `status:deploying`, and give the exact command
-  or tool call to the operator. When it is allowed, archive the verify card and run `cards.py verify` again.`
+  or tool call is no failed deploy. Open no hotfix issue and offer no revert. Keep `status:deploying`.` and `When it is allowed,
+  archive the verify card and run `cards.py verify` again.` Since section 12.139, the PM posts a comment between these two texts,
+  before it gives the command to the operator.
 - `skills/issue-flow-pm/references/deploy.md`, the table row `succeeded`: `An `unreachable` from a refused command or tool call is
   no failed deploy: see [SKILL.md Stage D](../SKILL.md#stage-d--monitor-deployment-post-merge).`
 - The same file, "The deploy-verifier agent (browser check)", after the sentence on the routing of a failed deploy: `The exception
@@ -17416,7 +17417,8 @@ second rule for it. `cards.py verify` returns the old card until that card is ar
 #### 4. An explorer that is blocked
 
 **Exact text** of `skills/project-review/SKILL.md`, Phase 2: `A `blocked` from a refused command or tool call is no finding. Give
-the exact command or tool call to the operator, and run that explorer again after it is allowed.`
+the exact command or tool call to the operator, and run that explorer again after it is allowed.` Section 12.139 adds how the
+check comes back: the archive of the old card, and the line for the next review.
 
 #### 5. A new quality file
 
@@ -17475,7 +17477,73 @@ Reserved for issue #320. Not built yet.
 
 ### 12.139 A check that a refused command stopped comes back
 
-Reserved for issue #321. Not built yet.
+Issue #321. This section extends 12.136. It changes texts of the skills only. No script, no hook and no plugin changes, and
+the plugin version does not change.
+
+**Readers:** each user of these skills; must not see: a name of a machine, a person, a customer, a channel or a project of the
+owner, or a secret value of a refused command. The new text has none of them.
+
+**Cause.** Section 12.136 says that a check that a refused command or tool call prevents is no failed deploy and no finding of a
+review. It does not say how the check comes back.
+
+1. **A project review.** An explorer that is `blocked` by a refused command gives no finding. The summary issue still has the
+   marker of the run. The next review takes its scope from that marker, so it leaves out the flow that nobody walked.
+2. **A deploy.** The exception of Stage D leaves no comment on the tracking issue, and Phase 0 has no line for it. A new session
+   runs `cards.py verify`. That command gives the finished card back, with the old `unreachable`. The PM can then ask the
+   operator again for a command that he already allowed.
+3. `project-review` says to run the blocked explorer again. `cards.py review-card` refuses that while the old card is `done`.
+4. The row of `status:deploy-failed` in `labels.md`, and the preview check of the worker, do not name the exception.
+
+#### 1. A flow that nobody walked comes into the next review
+
+**Exact texts** of `skills/project-review/SKILL.md`:
+
+- Phase 2, after the sentence on the refused command: `Archive the old explorer card first (`hermes kanban --board <slug>
+  archive <card>`), because `cards.py review-card` does not start a finished card again.`
+- Phase 5: `**A flow that a refused command stopped.** When a flow of the scope has no walk at the end of the run because of a
+  refused command or tool call, the body of the summary issue has this line, below the outcomes:` Then the line `Flows that
+  nobody walked: <flow> (#<issue>, #<issue>); <flow> (#<issue>).` Then `It names the issues of each flow. Below it stands the
+  exact refused command or tool call. A value that is a secret is written as `<secret>`. The digest has both, too.`
+- Phase 0 step 4: `When the last review has a line `Flows that nobody walked: `, take the issues of that line into the scope,
+  too, also when they closed before that review. The marker of that run still counts as the last review. Those flows come first
+  under `MAX_FLOWS`.` The last sentence keeps the cap of the flows from leaving such a flow out again.
+- Phase 0 step 4, after the rule that skips a run without a sign-in: `The `Flows that nobody walked: ` line of such a run needs
+  no issue numbers.`
+
+A run without a sign-in keeps its first line, `Not a full review:`, and the next run still skips it.
+
+#### 2. A deploy check that waits for a permission
+
+**Exact texts:**
+
+- `skills/issue-flow-pm/SKILL.md`, Stage D, in the exception: `Keep `status:deploying`. Before you give the command to the
+  operator, post one comment on the tracking issue. Its first line is `deploy check refused: <verify card id>`. Below it stands
+  the exact command or tool call. A value that is a secret is written as `<secret>`. Post the comment once for one card. Then
+  give the exact command or tool call to the operator.`
+- The same file, Phase 0 step 12, below `Recently merged batch PRs whose deployment hasn't been confirmed`: `The newest comment
+  on the check of this deploy is `deploy check refused: <card id>` → do not read the verdict of that card again. When the
+  operator allowed the command (a comment, or the `OPS:` card is `done`), archive that card and run `cards.py verify` again.
+  When he did not yet, name it in the digest, and ask nothing again.`
+- `skills/issue-flow-pm/references/deploy.md`, "Recovery note": `A deploy with a comment `deploy check refused: <card id>` is
+  none of these either, and SKILL.md Phase 0 step 12 has its step.`
+
+#### 3. The two texts without the exception
+
+**Exact texts:**
+
+- `skills/issue-flow-pm/references/labels.md`, the table row of `status:deploy-failed`: `Not for an `unreachable` from a refused
+  command or tool call, which keeps `status:deploying`.`
+- `skills/issue-flow-worker/SKILL.md`, the preview check: `When a refused command or tool call prevents the check, it is no
+  fault of the code: change nothing for it, and name the exact command or tool call in `notesForPM`.`
+
+**Tests.** `tests/test_skill_texts.py` `RefusedCheckComesBackTest`: one whole sentence, or more, for each changed text of a
+skill. `RefusedCommandTest` takes the two parts of the Stage D exception of 12.136.
+
+**Limits.**
+
+- No test runs a real review or a real deploy check with a refused command. The rules are texts of the skills.
+- The rule of 12.136 stays: such a check is never a pass. The deploy keeps `status:deploying` until a check ran.
+- `cards.py verify` and `cards.py review-card` do not change.
 
 ### 12.140 The result of an owner belongs to one entry of the registry
 
