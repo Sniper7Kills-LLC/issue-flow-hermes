@@ -267,6 +267,16 @@ function useVisits(active, stamp, visit, of) {
   }, [active, stamp, of])
 }
 
+function localTime(stamp) {
+  if (!stamp) return stamp
+  const date = new Date(stamp)
+  if (!Number.isFinite(date.getTime())) return stamp
+  const two = n => String(n).padStart(2, '0')
+  const day = d => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
+  const clock = `${two(date.getHours())}:${two(date.getMinutes())}`
+  return day(date) === day(new Date(now())) ? clock : day(date) + ' ' + clock
+}
+
 // What the page says about the state of a source: the table of contract 12.99. The answer itself stands elsewhere.
 function SourceState({ source, label }) {
   const known = source.at !== null
@@ -275,7 +285,7 @@ function SourceState({ source, label }) {
   if (!source.error) return null
   return div(S.row,
     name,
-    known ? h('span', { title: source.error }, 'Offline. Last checked ' + source.time + '.')
+    known ? h('span', { title: source.error }, 'Offline. Last checked ' + localTime(source.time) + '.')
       : h(ErrorBox, { text: source.error }),
     sbtn('Retry', () => readSource(source)))
 }
@@ -3179,7 +3189,7 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
     detail('Repository', forge?.owner && forge.type + ' ' + forge.owner + '/' + forge.repo),
     detail('Folder', project.path), detail('Board', project.board),
     detail('Discord channel', channel ? '#' + channel : discordChannel, discordChannel || undefined),
-    remote && (board.run || !board.error) ? detail('Read at', report?.fetchedAt) : null))
+    remote && (board.run || !board.error) ? detail('Read at', localTime(report?.fetchedAt)) : null))
   // Keep the forms mounted during a move so that the operator keeps each draft.
   const content = h('div', { key: 'content', style: moving ? { display: 'none' } : { ...S.panel, gap: '8px' } },
       sent ? h('div', { role: 'status' }, 'Answer sent to ' + machine + '.') : null,
@@ -3588,7 +3598,7 @@ function ProjectSources({ api, list, machines, channels, settings, backendWarnin
     updating ? span(S.quiet, 'Updating') : null,
     failed.length ? h('span', { role: 'status', style: S.problem }, 'No answer: ',
       failed.map(([name]) => name).join(', ') + '.') : null,
-    oldest ? span(S.quiet, 'Last checked ' + oldest.time + '.') : null,
+    oldest ? span(S.quiet, 'Last checked ' + localTime(oldest.time) + '.') : null,
     failed.length ? sbtn('Retry', () => failed.forEach(([, source]) => readSource(source))) : null)
   return div(S.row, line, failed.length ? h('details', { style: S.problem },
     h('summary', null, 'Reasons'),

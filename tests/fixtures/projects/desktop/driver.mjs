@@ -298,6 +298,7 @@ async function loaded(projects = REGISTRY, clients = CLIENTS, settings = SETTING
 }
 // The clock of the page. A case moves it, so no case waits.
 const realNow = Date.now
+process.env.TZ = 'America/New_York'
 let ahead = 0
 Date.now = () => realNow() + ahead
 const later = (ms = 31000) => { ahead += ms }
@@ -2505,7 +2506,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   assert.equal(findAll('a')[0].props.href, digest.url)
   assert.equal(findAll('img').length, 0)
   await toggle(false)
-  for (const line of ['blocked 1 review 1 running 1', 'Build running · 2 min', 'Check review · 1 h', 'Wait blocked · age unknown', 'Read at ' + status.fetchedAt]) {
+  for (const line of ['blocked 1 review 1 running 1', 'Build running · 2 min', 'Check review · 1 h', 'Wait blocked · age unknown', 'Read at 2026-12-25 07:00']) {
     assert.ok(pageText().includes(line), line)
   }
   Date.now = now
@@ -4160,6 +4161,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   let time = Date.parse('2026-12-27T10:00:00Z')
   Date.now = () => time
   const said = () => new Date(time).toISOString().replace('.000Z', 'Z')
+  const localMinute = () => new Date(time - 5 * 3600000).toISOString().slice(11, 16)
   const LIST = '/projects?cards=true&open=true', QUICK = '/projects?cards=false', MACHINES = '/machines', NAMES = '/discord/channels'
   const BOARD = '/projects/gadgets/remote?digest=false', DIGEST = '/projects/gadgets/digest'
   const OWNS = '/machines/lab/projects', MOVES = ['/projects/widgets/transfer', '/projects/gadgets/transfer']
@@ -4321,7 +4323,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     retry(); retry(); render(); await settle()
     assert.equal(calls(), from + 1, 'a read that runs is not started a second time')
     is(1, prefix + 'loading…', null)
-    const first = said()
+    const first = localMinute()
     await serve(h, 1); is(3, '', 1)
     if (path === BOARD) assert.equal(row(), boardText(1, '', first))
     time += 40000; await click('Refresh'); await serve(h, 1, [path])
@@ -4342,7 +4344,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await fail(h, LIST, lost); await serve(h, 1, [], quick)
     assert.equal(head(), 'No answer: Projects. Retry'); assert.deepEqual(sourceReasons(), [text])
     assert.ok(pageText().includes('widgets') && pageText().includes('unavailable') && !pageText().includes('todo'))
-    await click('Retry'); await serve(h, 3); assert.ok(pageText().includes('todo 3')); const checked = said()
+    await click('Retry'); await serve(h, 3); assert.ok(pageText().includes('todo 3')); const checked = localMinute()
     time += 1000; await click('Refresh'); await serve(h, 3, [LIST]); await fail(h, LIST, lost); await serve(h, 3, [], quick)
     assert.equal(head(), `No answer: Projects. Last checked ${checked}. Retry`); assert.deepEqual(sourceReasons(), [text])
     assert.ok(pageText().includes('todo 3') && pageText().includes('fresh') && pageText().includes('unavailable'))
@@ -4375,7 +4377,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.equal(head(), 'No answer: Machines, Channel names. Retry')
     const from = h.calls.length; await click('Refresh')
     assert.deepEqual(since(h, from).filter(p => [MACHINES, NAMES].includes(p)), [NAMES, MACHINES])
-    await serve(h, 1, [NAMES]); const oldest = said()
+    await serve(h, 1, [NAMES]); const oldest = localMinute()
     time += 5000; await serve(h); assert.equal(head(), '')
     time += 40000; await click('Refresh'); await serve(h, 1, [NAMES, BOARD])
     assert.equal(head(), 'Updating')
@@ -4461,7 +4463,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       }
     }
     late['the oldest time is the oldest one that the page shows'] = async () => {
-      const h = await open([NAMES, BOARD]), read = said(), slow = answerOf(BOARD, 1, {})
+      time = Date.parse('2026-12-28T04:59:57Z')
+      const h = await open([NAMES, BOARD]), read = '2026-12-27 23:59', slow = answerOf(BOARD, 1, {})
       time += 5000; await serve(h, 1, [BOARD])
       time += 5000; await reply(h, BOARD, slow); assert.ok(row().includes('Read at ' + read))
       time += 40000; await click('Refresh'); await serve(h, 1, [NAMES, BOARD])
@@ -4927,7 +4930,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     // After a good read, a failed one keeps the answer and says that it is old.
     await click('Projects'); await reply(h, '/projects?cards=true&open=true', { projects: [] }); await click('Refresh')
     await fail(h, '/clients/full', lost); await click('Clients')
-    assert.ok(said() && /Clients: Offline\. Last checked \S+Z\. Retry/.test(pageText()))
+    assert.ok(said() && /Clients: Offline\. Last checked \d\d:\d\d\. Retry/.test(pageText()))
   }
 
   // ---- the settings of the Projects tab have `Retry`, too ----
