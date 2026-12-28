@@ -2862,6 +2862,7 @@ class ReadmeTwoMachines(unittest.TestCase):
             "./install.sh --create-profiles", "./install.sh --dashboard-plugin",
             "P=~/.hermes/issue-flow/projects.py", "hermes gateway restart",
             "ssh -o BatchMode=yes will@10.0.0.2 true", "hermes -p default config set kanban.review_dispatch false",
+            "hermes -p default config set kanban.auto_decompose false",
             "P=~/.hermes/issue-flow/projects.py", "P=~/.hermes/issue-flow/projects.py", "hermes gateway restart",
             "P=~/.hermes/issue-flow/projects.py"])
         for option in ("--create-profiles", "--dashboard-plugin"):
