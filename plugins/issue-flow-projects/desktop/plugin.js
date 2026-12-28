@@ -150,8 +150,13 @@ function isOldBackend(error) {
   return status === 404 && !(detail || '').startsWith('projects.py: ')
 }
 
+// An error whose text the page has written for the operator. `messageOf` changes nothing in it: a name in the text can hold a word
+// of its filters, for example the client `aborted` (contract 12.124).
+class PageError extends Error {}
+
 // The text for an error of `call`. A request that ran out of time is an abort.
 function messageOf(error, ms) {
+  if (error instanceof PageError) return error.message
   const raw = String((error && error.message) || error || 'unknown error')
   const { status, body, detail } = answerIn(raw)
   let text = detail === null ? body : detail
@@ -227,11 +232,23 @@ function appPlace() {
   return connection || socket === undefined || socket === 'open' ? placeName(connection, read('gatewayProfile')) : null
 }
 
-const PLACE_CHANGED = 'The window is connected to another host or profile now'
-const ANOTHER_PLACE = PLACE_CHANGED + ', so nothing changed here.'
+const NO_CHANGE = ', so nothing changed here.'
+const ANOTHER_PLACE = 'The window is connected to another host or profile now' + NO_CHANGE
+const ANOTHER_PROJECT = 'This is another project now' + NO_CHANGE
 const PAGE_CLOSED = 'The page was closed before the move started, so nothing changed here.'
-// The first request of a form was a write, and the second one was refused (contract 12.124).
-const partDone = (why, done) => new Error(why === ANOTHER_PLACE ? `${PLACE_CHANGED}. ${done}` : why)
+// The first request of a form was a write, so `nothing changed here` is not true when the second one is refused (contract 12.124).
+// `why`: ANOTHER_PLACE or ANOTHER_PROJECT. `done`: what the first request did.
+const partDone = (why, done) => why.slice(0, -NO_CHANGE.length) + '. ' + done
+// Send the second request, or say why not. `call` can refuse it, too, before it goes out again over HTTP (contract 12.119).
+async function sendSecond(why, done, request) {
+  const refused = text => Object.assign(new PageError(partDone(text, done)), { done })
+  if (why) throw refused(why)
+  try {
+    return await request()
+  } catch (error) {
+    throw error instanceof PageError && error.message === ANOTHER_PLACE ? refused(ANOTHER_PLACE) : error
+  }
+}
 
 function newSources() {
   const all = new Map()
@@ -1191,14 +1208,13 @@ function AddForm({ api, drafts, clients, settings, onCancel }) {
     }
     let result
     const done = await drafts.send(NEW_PROJECT_FORM, SLOW_MS, async take => {
+      const add = () => call('POST', '/projects', body, SLOW_MS)
       if (form.client === NEW_CLIENT) {
         await call('POST', '/clients', { slug: clientSlug, ...(form.newName.trim() ? { name: form.newName.trim() } : {}) }, QUICK_MS)
         // The client exists now, so the next click must not make it again (contract 12.124).
         take({ ...form, client: clientSlug, newClient: '', newName: '' })
-        const why = drafts.refusal(NEW_PROJECT_FORM)
-        if (why) throw partDone(why, `The client ${clientSlug} was created, and the project was not.`)
-      }
-      result = await call('POST', '/projects', body, SLOW_MS)
+        result = await sendSecond(drafts.refusal(NEW_PROJECT_FORM), `The client ${clientSlug} was created, and the project was not.`, add)
+      } else result = await add()
     })
     // The add can take minutes, and this page can be closed now. The page that shows decides what to do.
     if (done && drafts.isHere()) api.projectAdded(result, form.source === 'repo')
@@ -1822,7 +1838,7 @@ function IdeasList({ ideas, error, loading, clients, settings, formOpen, notice,
 // ---- one project -----------------------------------------------------------------------------
 
 // `draft`: the open form in `useDrafts`. Its `text` is the id that the operator typed or chose, or undefined before that.
-// Its `made` is the channel that this form has created and not linked yet (contract 12.124).
+// Its `made` is the channel that this form has created or found, and not linked yet (contract 12.124).
 // `onSend(request)` sends it, and gives true when the request ended well.
 function ChannelEditor({ project, api, draft, onKeep, onSend, refusal, onCancel, focus }) {
   const { call } = api
@@ -1862,10 +1878,10 @@ function ChannelEditor({ project, api, draft, onKeep, onSend, refusal, onCancel,
       if (made) return bind(made.id) // a second request could make a second channel
       const { channel, created } = await call('POST', '/discord/channels', { name: project.slug, client: project.client }, LOOKUP_MS)
       take(channel.id, { made: channel })
-      const why = refusal() // the slug can go to another project during the first request, or the window to another host
-      // The server gives back a channel of this name that it finds, and then it makes none.
-      if (why) throw partDone(why, `The channel ${channel.name} was ${created?.channel === false ? 'there already' : 'created'}, and it is not linked yet.`)
-      return bind(channel.id)
+      // The server gives back a channel of this name that it finds, and then it makes none. That one can be linked already.
+      const done = `The channel ${channel.name} was ` + (created?.channel === false ? 'there already, and this form linked nothing.' : 'created, and it is not linked yet.')
+      // The slug can go to another project during the first request, or the window to another host.
+      return sendSecond(refusal(), done, () => bind(channel.id))
     }).then(names) // also after a failure: the channel can be there already
   }
   const options = [{ value: '', label: 'Choose a channel…' }]
@@ -2290,7 +2306,6 @@ const machineName = id => id === 'local' ? 'this machine' : id
 const otherMachine = move => move.to === 'local' ? move.from : move.to
 const hasEnded = move => !!move && (move.state === 'failed' || move.state === 'stopped')
 const TWO_OWNERS = 'Both machines count as owner now. Continue soon, so that only one PM works.'
-const ANOTHER_PROJECT = 'This is another project now, so nothing changed here.'
 const moveStyle = { ...S.box, minWidth: 0, maxWidth: 'min(65ch, 75vw)', overflowWrap: 'anywhere' }
 const plainStyle = { maxWidth: moveStyle.maxWidth, overflowWrap: 'anywhere' }
 
@@ -3196,11 +3211,12 @@ function useDrafts(api, kept, list) {
   // gives false has sent nothing.
   // The operator can type during the request. So the text goes away only when it is still the one of the request.
   // `request` gets `take(text, more)`: what the first of two requests has made is the text of the form from then on.
+  // `done` in the draft: what the first request did, while the second one was refused. The next send takes it away.
   async function send(form, ms, request) {
     const draft = get(form)
     let text = asText(draft?.text)
     if (draft?.sending || refusal(form)) return null
-    keep(form, { sending: true, error: '' })
+    keep(form, { sending: true, error: '', done: '' })
     try {
       if (await request((next, more) => {
         text = asText(next)
@@ -3210,7 +3226,7 @@ function useDrafts(api, kept, list) {
         return null
       }
     } catch (err) {
-      keep(form, { sending: false, error: messageOf(err, ms) })
+      keep(form, { sending: false, error: messageOf(err, ms), done: err?.done || '' })
       return false
     }
     const now = asText(get(form)?.text)
@@ -3243,11 +3259,14 @@ function goneDrafts(drafts, project, board) {
 function GoneCard({ draft, owner, another, close }) {
   const id = 'ifp-answer-' + draft.slug + '-' + draft.card.id
   const form = FORMS.get(draft.card.id)
+  // With `made`, the form has a channel, so `nothing changed here` is not true. Without `done`, the second request went out, and
+  // only its error says how it ended (contract 12.124).
+  const taken = draft.made ? partDone(ANOTHER_PROJECT, draft.done || draft.error || '').trim() : ANOTHER_PROJECT
   return div(S.comment,
     span(S.title, draft.card.title),
     div(null, !form ? 'This card is not open any more.'
       : owner ? 'This project runs on ' + owner + '. ' + form.there
-        : another ? ANOTHER_PROJECT : 'This project is not in the registry any more.'),
+        : another ? taken : 'This project is not in the registry any more.'),
     draft.text ? h('label', { htmlFor: id }, form ? form.label : 'Your answer') : null,
     draft.text ? h('textarea', { id, style: { ...S.input, minHeight: '72px', minWidth: 0 }, readOnly: true, value: draft.text }) : null,
     div(S.row, sbtn('Close', close)))
@@ -3505,7 +3524,7 @@ function ClientRow({ client, settings, categories, api, drafts, onChanged }) {
     const done = await drafts.send(form, QUICK_MS, async () => {
       const data = await call('GET', '/clients/full', undefined, QUICK_MS)
       const why = drafts.refusal(form)
-      if (why) throw new Error(why)
+      if (why) throw new PageError(why)
       const list = (data && data.clients) || []
       const found = list.find(x => x.slug === c.slug)
       const current = found && clientValues(found)
@@ -4451,7 +4470,7 @@ export default {
         if (!noSuchMethod(error)) throw error
         // The write goes out a second time, and the window can show another host since the first time (contract 12.119).
         const away = method !== 'GET' && from !== null && api.sources.refusal(from)
-        if (away) throw new Error(away)
+        if (away) throw new PageError(away)
         rpc = false // an older backend, or one that is switched off: nothing ran, so the HTTP route is asked
         return viaRest(method, path, body, timeoutMs)
       }

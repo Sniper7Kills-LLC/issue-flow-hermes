@@ -5164,10 +5164,10 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
 
     // The slug goes to another project between the two requests of a new channel.
     const n = await editing(); await click('Create channel "widgets"'); await refreshList(); await serve(n, 2, [NAMES], swapped)
-    n.calls.find(x => !x.done && x.options.method === 'POST').resolve({ channel: { id: B }, created: { category: false, channel: true } }); await settle(); await serve(n, 2, [], swapped)
+    n.calls.find(x => !x.done && x.options.method === 'POST').resolve({ channel: { id: B, name: 'widgets' }, created: { category: false, channel: true } }); await settle(); await serve(n, 2, [], swapped)
     assert.deepEqual(writes(n), [['POST', NAMES, { name: 'widgets', client: 'acme' }]])
-    // The form has the new channel as its choice (12.124), so its id stands there.
-    assert.deepEqual(alones('Channel of widgets'), [`Channel of widgets ${ANOTHER} Channel id Close`])
+    // The form has the new channel as its choice, and the card says that it exists (12.124).
+    assert.deepEqual(alones('Channel of widgets'), ['Channel of widgets This is another project now. The channel widgets was created, and it is not linked yet. Channel id Close'])
     assert.equal(val('ifp-answer-widgets-channel'), B)
 
     // An answer and a comment belong to one project in the same way.
@@ -6058,9 +6058,79 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       await channelAgain(null, CHANNEL_MADE)
     }
     starts['a second click in the form of a channel after the server found an older channel'] = async () => {
-      const FOUND = 'The window is connected to another host or profile now. The channel widgets was there already, and it is not linked yet.'
+      const FOUND = 'The window is connected to another host or profile now. The channel widgets was there already, and this form linked nothing.'
       // The category is another question: the server can make it for a client and still find the channel.
       for (const category of [false, true]) await channelAgain({ category, channel: false }, FOUND)
+    }
+    // What the page says after the first request, by the answer of the server.
+    const NEW_HOST = 'The window is connected to another host or profile now. ', NEW_PROJECT = 'This is another project now. '
+    const doneWith = name => [[{ category: false, channel: true }, `The channel ${name} was created, and it is not linked yet.`],
+      [{ category: false, channel: false }, `The channel ${name} was there already, and this form linked nothing.`]]
+    const channelOf = (name, created) => ({ channel: { id: '700000000000000007', name, category: null }, created })
+    const makeChannel = async () => { const h = await open(); await openProject('widgets'); await click('Edit channel'); await serve(h); await click('Create channel "widgets"'); return h }
+    starts['a client `aborted` or a channel `build-aborted` in the sentence of a refused form'] = async () => {
+      for (const [atom, there, here] of PLACES) {
+        const h = await open(); await typeAdd(); await type('ifp-client', '__new__'); await type('ifp-new-client', 'aborted'); await click('Add project')
+        await go(atom, there); await end(posts(h, '/clients')[0], { client: { slug: 'aborted' } }); await serve(h)
+        await go(atom, here); await serve(h); await click('Add project')
+        assert.deepEqual(alerts(), [NEW_HOST + 'The client aborted was created, and the project was not.'], there)
+        for (const [created, done] of doneWith('build-aborted')) {
+          const c = await makeChannel(); await go(atom, there); await end(posts(c, NAMES)[0], channelOf('build-aborted', created)); await serve(c)
+          await go(atom, here); await serve(c); assert.deepEqual(alerts(), [NEW_HOST + done], there)
+        }
+      }
+      // The filter stays for an error of the network.
+      const h = await makeChannel(); await end(posts(h, NAMES)[0], new Error('The operation was aborted'))
+      assert.deepEqual(alerts(), ['No answer within 620 seconds. The request may still be running on the host: reload the page in a while.'])
+    }
+    starts['another project gets the slug before the second request of a new channel'] = async () => {
+      const swapped = alone([{ ...local(1), key: 'another' }, remote]), ID = '700000000000000007', LINK = ['PATCH', '/projects/widgets', { discordChannel: ID }]
+      const outside = () => findAll('div', n => n.kids.length > 1 && textOf(n.kids[0]) === 'Channel of widgets').map(n => flat(textOf(n)))
+      const swap = async h => { await click('Back to projects'); await click('Refresh'); await serve(h, 1, [], swapped) }
+      for (const name of ['widgets', 'build-aborted']) {
+        for (const [created, done] of doneWith(name)) {
+          for (const when of ['during the first request', 'after the host was refused', 'after the second request failed']) {
+            const h = await makeChannel(), [made] = posts(h, NAMES), note = [name, created.channel, when].join(', ')
+            if (when === 'during the first request') await swap(h)
+            if (when === 'after the host was refused') await go(connectionId, 'server')
+            await end(made, channelOf(name, created))
+            if (when === 'after the host was refused') { await serve(h); await go(connectionId, 'local'); await serve(h); assert.deepEqual(alerts(), [NEW_HOST + done], note) }
+            if (when === 'after the second request failed') { await end(posts(h, '/projects/widgets')[0], LOST); await serve(h) }
+            if (when !== 'during the first request') await swap(h)
+            const says = NEW_PROJECT + (when === 'after the second request failed' ? 'It took too long.' : done)
+            assert.deepEqual(outside(), [`Channel of widgets ${says} Channel id Close`], note)
+            assert.equal(val('ifp-answer-widgets-channel'), ID, note)
+            assert.deepEqual(writes(h).slice(1), when === 'after the second request failed' ? [LINK] : [], note)
+          }
+        }
+      }
+    }
+    // The backend loses its RPC methods between the two requests, so the page would send the second one again over HTTP (12.119).
+    starts['the host changes before the second request of a form goes out again over HTTP'] = async () => {
+      const log = globalThis.__host, body = value => ({ done: true, status: 200, body: value })
+      const answer = async () => {
+        for (let round = 0; round < 20; round++) {
+          const reads = log.requests.filter(r => !r.done && r.params.method === 'GET'); if (!reads.length) return
+          reads.forEach(r => r.resolve(body(answerOf(r.params.path, 1, {})))); await settle()
+        }
+        throw new Error('the page asks without an end')
+      }
+      const sent = () => log.requests.filter(r => !r.done && r.params.method !== 'GET')
+      const forms = [['/projects', { client: { slug: 'new' } }, 'The client new was created, and the project was not.',
+        async () => { await typeAdd(); await type('ifp-client', '__new__'); await type('ifp-new-client', 'new'); await click('Add project') }],
+      ...doneWith('widgets').map(([created, done]) => ['/projects/widgets', channelOf('widgets', created), done,
+        async () => { await openProject('widgets'); await click('Edit channel'); await answer(); await click('Create channel "widgets"') }])]
+      for (const [path, first, done, start] of forms) {
+        log.rpc = true; log.requests = []
+        try {
+          startTab = 'projects'; const h = makeCtx(); mountRoot(h); await answer(); await start()
+          sent()[0].resolve(body(first)); await settle()
+          const [second] = sent(); assert.equal(second.params.path, path)
+          connectionId.set('server'); second.reject(Object.assign(new Error('unknown method'), { code: -32601 })); await settle(); await answer(); await go(connectionId, 'local')
+          await answer(); if (path === '/projects') await click('Add project')
+          assert.deepEqual([alerts(), h.calls.length], [[NEW_HOST + done], 0])
+        } finally { log.rpc = false; log.requests = []; connectionId.set('local') }
+      }
     }
 
     starts['a newer report of a move takes the kept sentence away'] = async () => {

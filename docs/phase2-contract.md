@@ -13093,9 +13093,10 @@ gone when it does not wait any more, when its project has another owner, and whe
    the click.
 5. A draft never shows in the row of another `key`. When another project has the slug, the page shows the draft outside of the rows, with its title,
    its text and `Close`. For the channel form, the question on a remove and the comment on a spec the sentence is
-   `This is another project now, so nothing changed here.` For an answer it is `This card is not open any more.`
+   `This is another project now, so nothing changed here.` For an answer it is `This card is not open any more.` A channel form that has created or
+   found a channel says that instead (12.124).
 6. A form sends only for the `key` that it was opened for. `Create channel "<slug>"` has two requests, and the page compares the `key` before each one.
-   When it differs before the second one, the new channel is not bound, and the sentence of point 5 stands there.
+   When it differs before the second one, the new channel is not bound, and a sentence of 12.124 stands there.
 7. `Close` of the Spec view during the request only hides the view. After a failure the text is there when the view opens again.
 
 The forms of the ideas and of the clients follow the points 1 to 3, too (12.116). The comment on the plan of an idea stays when its view is closed.
@@ -16057,14 +16058,32 @@ When the second request is refused because of the host or profile, the form says
 | `Create channel "<slug>"` | `POST /discord/channels` | `The window is connected to another host or profile now. The channel <name> was created, and it is not linked yet.` |
 
 `POST /discord/channels` can find a channel with this name in the category of the client. It then gives back that channel with
-`created.channel: false`, and the sentence is:
+`created.channel: false`. That channel can be linked already, so the sentence is:
 
-`The window is connected to another host or profile now. The channel <name> was there already, and it is not linked yet.`
+`The window is connected to another host or profile now. The channel <name> was there already, and this form linked nothing.`
 
 An answer without `created.channel` counts as a new channel. `POST /clients` never gives back an older client: it fails with
 `client '<slug>' already exists`.
 
 `<name>` is the name in the answer to the first request. `Save client` keeps the sentence of 12.119, because its first request only reads.
+
+**The refusal before the HTTP request.** When the backend does not know the RPC methods, the page sends a request a second time over HTTP. The check
+of 12.119 can refuse the second request of a form there, too. The form then has the same sentence.
+
+**Another project has the slug.** When another project has the slug before the second request of `Create channel "<slug>"`, the page shows the form
+outside of the rows (12.99). The card has the id of the channel and one of these sentences, in place of the sentence of 12.106:
+
+- `This is another project now. The channel <name> was created, and it is not linked yet.`
+- `This is another project now. The channel <name> was there already, and this form linked nothing.`
+
+The card says so also when the host was refused first, and another project gets the slug later. When the second request went out and failed, the card
+says `This is another project now.` and then the error of that request. A form without such a channel keeps the sentence of 12.106.
+`Add project` has no such sentence: its project has no row before the second request, so the page compares only the host and profile.
+
+**No filter changes a sentence of the page.** The page makes `No answer within <n> seconds.` out of an error with the word `aborted`. A client `aborted`
+or a channel `build-aborted` has this word in its name. So an error whose text the page writes for the operator has its own class, `PageError`.
+`messageOf` gives its text back as it is. The filters stay for the errors of the network and of the server. Two errors of the transport (12.15) are no
+`PageError`, because the page makes them in the form of such an error: the end of the time for a request, and an answer that the page cannot read.
 
 The next click does not send the first write again, whatever refused or failed the second request:
 
@@ -16076,9 +16095,6 @@ The next click does not send the first write again, whatever refused or failed t
   the channel, and then `Create channel "<slug>"` asks for one again.
 - A choice that is not in the list yet stands there with its slug, or with `#` and its name.
 - When both requests end well, the form is empty, as before.
-
-When another project has the slug before the second request, the sentence of 12.106 stays. The card outside of the rows then shows the id of the new
-channel.
 
 #### The kept sentence and a newer report
 
@@ -16112,6 +16128,9 @@ the whole sentence.
 | `` a second click on `Add project` after the client was created `` | 2 |
 | `` a second click in the form of a channel after the channel was created `` | 2 |
 | `` a second click in the form of a channel after the server found an older channel `` | 2 |
+| `` a client `aborted` or a channel `build-aborted` in the sentence of a refused form `` | 2 |
+| `` another project gets the slug before the second request of a new channel `` | 2 |
+| `` the host changes before the second request of a form goes out again over HTTP `` | 2 |
 | `` a newer report of a move takes the kept sentence away `` | 3 |
 | `` the kept sentence does not come back when a later page cannot read the last move `` | 3 |
 
@@ -16123,7 +16142,7 @@ the whole sentence.
 | 12.119 | `` the page and the settings are closed, and the host changes between the two requests of a new channel `` | The new sentence. |
 | 12.119 | `` the host changes between the two requests of `Add project` with a new client `` | The new sentence, and the new client is the choice. |
 | 12.116 | `` the window shows another host between two requests of one form `` | The new sentence in the form of a channel. |
-| 12.99 | another project gets the slug between the two requests of a new channel | The card shows the id of the new channel. |
+| 12.99 | another project gets the slug between the two requests of a new channel | The card shows the id of the new channel, and says that it was created. |
 | 12.96 | `` one request after a double click, and no promise before it is sent `` | The page stays open during the read. |
 
 Not run live at the time of writing: a change of the host, or a closed page, in the real app during one of these requests.
