@@ -5899,7 +5899,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
         if (during === 'closed') await back(h, [], withFresh)
         await serve(h, 1, [], withFresh)
         assert.equal(isOpen(), during === 'form open again' ? 'fresh' : null, during)
-        assert.equal(pageText().includes('Project fresh was added.'), during !== 'closed', during)
+        assert.ok(pageText().includes('Project fresh was added.'), during) // also in a page that opens later (12.130)
         if (isOpen()) await click('Back to projects')
         assert.ok(projectButton('fresh'), during + ': the list is read again')
         await click('Add project'); assert.deepEqual([addForm(), alerts(), pageText().includes('Sending…')], [NO_ADD, [], false], during)
@@ -6183,7 +6183,186 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       }
     }
 
-    for (const [section, scenario, all] of [['12.116', 'pageState', cases], ['12.119', 'otherHost', others], ['12.124', 'moveShows', starts]]) {
+    // ---- contract 12.130: the result of a write is kept when its page was closed. The contract names each case ----
+    const results = {}
+    const ADD_WARNING = 'The channel has no topic yet.', RESTART = 'hermes gateway restart'
+    const ADD_RESULT = { project: w('fresh', 'acme'), warnings: [ADD_WARNING], gateway: { restart: true, command: RESTART } }
+    const ADD_BOX = `Project fresh was added. Close A new Discord route applies after the gateway is restarted (${RESTART}). ${ADD_WARNING}`
+    // The whole box of the last add, once for each time that it is on the page.
+    const addBoxes = () => findAll('div', n => n.kids.length && flat(textOf(n.kids[0])).startsWith('Project fresh was added.') && n.kids[0].tag === 'div').map(n => flat(textOf(n)))
+    const hostTo = async (h, atom, value, other = {}) => { await go(atom, value); await serve(h, 1, [], other) }
+    // An add that ends after its page was closed.
+    const closedAdd = async (value = ADD_RESULT) => {
+      const h = await open(); await typeAdd(); await click('Add project'); leave()
+      await end(posts(h, '/projects').at(-1), value); return h
+    }
+    results['an add with a warning and a restart ends after the page was closed'] = async () => {
+      const h = await closedAdd(); await back(h, [], withFresh)
+      assert.deepEqual([addBoxes(), isOpen(), alerts()], [[ADD_BOX], null, []])
+      // Until `Close`, also when the operator goes elsewhere before.
+      leave(); await back(h, [], withFresh); assert.deepEqual(addBoxes(), [ADD_BOX])
+      await click('Close'); assert.deepEqual(addBoxes(), [])
+      leave(); await back(h, [], withFresh); assert.deepEqual(addBoxes(), [], 'it does not come back')
+    }
+    results['an add ends after the page was closed, with only a warning, only a restart, or none'] = async () => {
+      const { gateway, ...warned } = ADD_RESULT
+      for (const [value, says] of [[warned, `Project fresh was added. Close ${ADD_WARNING}`], [{ ...ADD_RESULT, warnings: [] }, ADD_BOX.slice(0, -ADD_WARNING.length - 1)],
+        [{ project: ADD_RESULT.project }, 'Project fresh was added. Close']]) {
+        const h = await closedAdd(value); await back(h, [], withFresh); assert.deepEqual(addBoxes(), [says])
+      }
+    }
+    results['the next add takes the kept result of an add away'] = async () => {
+      for (const works of [true, false]) {
+        const h = await closedAdd(); await back(h, [], withFresh); assert.deepEqual(addBoxes(), [ADD_BOX])
+        await typeAdd(); await type('ifp-slug', 'newer'); await type('ifp-folder', '/src/newer'); await click('Add project'); assert.deepEqual(addBoxes(), [])
+        leave(); await end(posts(h, '/projects').at(-1), works ? { project: w('newer', 'acme'), warnings: [] } : LOST); await back(h, [], withFresh)
+        assert.deepEqual([addBoxes(), pageText().includes('Project newer was added.')], [[], works])
+      }
+    }
+    results['another host or profile does not show the kept result of an add'] = async () => {
+      for (const [atom, there, here] of PLACES) {
+        // The page is closed, and the window shows the other host before the add ends or after it.
+        for (const when of ['before', 'after']) {
+          const h = await open(); await typeAdd(); await click('Add project'); leave()
+          if (when === 'before') atom.set(there)
+          await end(posts(h, '/projects')[0], ADD_RESULT); atom.set(there)
+          await back(h); assert.deepEqual([addBoxes(), pageText().includes(ADD_WARNING)], [[], false], there + ', ' + when)
+          await hostTo(h, atom, here, withFresh); assert.deepEqual(addBoxes(), [ADD_BOX], there + ', ' + when)
+          atom.set(here)
+        }
+        // The change of the host closes the page.
+        const h = await open(); await typeAdd(); await click('Add project'); await hostTo(h, atom, there)
+        await end(posts(h, '/projects')[0], ADD_RESULT); await serve(h); assert.deepEqual(addBoxes(), [])
+        await hostTo(h, atom, here, withFresh); assert.deepEqual([addBoxes(), !!projectButton('fresh')], [[ADD_BOX], true])
+        atom.set(here)
+      }
+    }
+
+    const OWNER = '/projects/widgets/owner', OWNER_WARNING = 'The guide of the channel stays.', GATEWAY = 'Restart the gateway of this machine.'
+    const NAMED = { ...BOTH, ...alone([{ ...local(1), owner: 'lab' }]) }, OWNER_RESULT = { warnings: [OWNER_WARNING], gateway: { restart: true, command: RESTART } }
+    // What the open project says about the choice of the owner, in its order.
+    const ownerSays = () => findAll('div').map(n => flat(textOf(n))).filter(text => [OWNER_WARNING, GATEWAY].includes(text))
+    const inWidgets = async () => { let says; await visitProject('widgets', () => { says = ownerSays() }); return says }
+    const sentOwner = async () => { const { h, call, value } = await clicked('owner'); await end(call, value); return { h, post: posts(h, OWNER).at(-1) } }
+    const closedOwner = async (value = OWNER_RESULT) => { const { h, post } = await sentOwner(); leave(); await end(post, value); return h }
+    results['the choice of an owner with a warning and a restart ends after the page was closed'] = async () => {
+      const h = await closedOwner(); await back(h, [], NAMED)
+      assert.equal(isOpen(), 'widgets'); assert.deepEqual(ownerSays(), [OWNER_WARNING, GATEWAY])
+      // As in an open page: the list and the way back keep it, and it goes away with the page that has shown it.
+      await click('Back to projects'); assert.ok(pageText().includes('Check move details.')); assert.deepEqual(await inWidgets(), [OWNER_WARNING, GATEWAY])
+      leave(); await back(h, [], NAMED); assert.ok(!pageText().includes('Check move details.')); assert.deepEqual(await inWidgets(), [], 'it does not come back')
+    }
+    results['the choice of an owner ends after the page was closed, with only a warning, only a restart, or none'] = async () => {
+      for (const [value, says] of [[{ warnings: [OWNER_WARNING] }, [OWNER_WARNING]], [{ gateway: OWNER_RESULT.gateway }, [GATEWAY]], [{ warnings: [] }, []]]) {
+        const h = await closedOwner(value); await back(h, [], NAMED); assert.deepEqual(ownerSays(), says)
+      }
+    }
+    results['the kept result of an owner waits until a page shows the project'] = async () => {
+      const { h, post } = await sentOwner(); await click('Back to projects'); leave(); await end(post, OWNER_RESULT)
+      for (let i = 0; i < 2; i++) { await back(h, [], NAMED); assert.equal(isOpen(), null); assert.ok(pageText().includes('Check move details.'), 'page ' + i); leave() }
+      await back(h, [], NAMED); assert.deepEqual(await inWidgets(), [OWNER_WARNING, GATEWAY])
+      leave(); await back(h, [], NAMED); assert.deepEqual(await inWidgets(), [])
+    }
+    results['the next choice of an owner, or a move, takes the kept result of an owner away'] = async () => {
+      for (const works of [true, false]) {
+        const h = await closedOwner(); await back(h, [], BOTH); assert.deepEqual(ownerSays(), [OWNER_WARNING, GATEWAY])
+        await click('It runs on lab'); await click('Confirm'); await serve(h, 1, [], BOTH); const post = posts(h, OWNER).at(-1); assert.ok(!post.done)
+        assert.deepEqual(ownerSays(), []); leave(); await end(post, works ? { warnings: [] } : LOST)
+        await back(h, [], NAMED); assert.deepEqual(ownerSays(), [], 'works: ' + works)
+      }
+      const h = await closedOwner(); await back(h, [], NAMED); assert.deepEqual(ownerSays(), [OWNER_WARNING, GATEWAY])
+      await click('Bring to this machine'); await click('Show what will happen'); await end(posts(h, MOVES[0]).at(-1), { ...PREVIEW, slug: 'widgets' })
+      await click('Move the project'); await click('Confirm'); await serve(h, 1, [], NAMED); assert.ok(!posts(h, MOVES[0]).at(-1).options.body.dryRun)
+      assert.deepEqual(ownerSays(), [])
+    }
+    results['another host, another profile or another project does not show the kept result of an owner'] = async () => {
+      for (const [atom, there, here] of PLACES) {
+        for (const when of ['before', 'after']) {
+          const { h, post } = await sentOwner(); leave(); if (when === 'before') atom.set(there)
+          await end(post, OWNER_RESULT); atom.set(there)
+          await back(h, [], NAMED); assert.ok(!pageText().includes('Check move details.')); assert.deepEqual(await inWidgets(), [], there + ', ' + when)
+          await hostTo(h, atom, here, NAMED); assert.equal(isOpen(), 'widgets'); assert.deepEqual(ownerSays(), [OWNER_WARNING, GATEWAY], there + ', ' + when)
+          atom.set(here)
+        }
+      }
+      const h = await closedOwner(); await back(h, [], alone([{ ...local(1), owner: 'lab', key: 'another' }]))
+      assert.ok(!pageText().includes('Check move details.')); assert.deepEqual(await inWidgets(), [])
+    }
+
+    // A backend with the RPC methods (12.15). After 20 seconds it gives a job, and the page asks for the answer with `wait`.
+    const viaJobs = async run => {
+      const log = globalThis.__host, body = value => ({ done: true, status: 200, body: value }), JOB = 'c'.repeat(32), RUNNING = { done: false, job: JOB }
+      const answer = async (other = {}) => {
+        for (let round = 0; round < 20; round++) {
+          const reads = log.requests.filter(r => !r.done && r.params.method === 'GET'); if (!reads.length) return
+          reads.forEach(r => r.resolve(body(answerOf(r.params.path, 1, other)))); await settle()
+        }
+        throw new Error('the page asks without an end')
+      }
+      const waits = () => log.requests.filter(r => r.method === 'plugin.issue-flow-projects.wait')
+      const settleWait = async value => { const call = waits().at(-1); assert.ok(!call.done); if (value instanceof Error) call.reject(value); else call.resolve(value); await settle() }
+      log.rpc = true; log.requests = []
+      try {
+        startTab = 'projects'; const h = makeCtx(); mountRoot(h); await answer(); await typeAdd(); await click('Add project')
+        const [add] = log.requests.filter(r => r.params.method === 'POST'); assert.equal(add.params.path, '/projects')
+        add.resolve(RUNNING); await settle(); assert.deepEqual(waits().map(r => r.params), [{ job: JOB }])
+        await run({ h, JOB, RUNNING, body, answer, waits, settleWait })
+        assert.equal(h.calls.length, 0); assert.ok(waits().every(r => r.params.job === JOB))
+        assert.equal(log.requests.filter(r => r.params.method === 'POST').length, 1, 'one add')
+      } finally { log.rpc = false; log.requests = [] }
+    }
+    const SENDS = 'Sending… Creating the repository, cloning and creating the board can take a minute.'
+    // What the `wait` of that moment ends with when the window goes to another host: the route still runs, or the connection is closed.
+    const CUT = new Error('Hermes gateway unavailable')
+    results['the window shows another host or profile during an add of more than 20 seconds'] = async () => {
+      for (const [atom, there, here] of PLACES) {
+        for (const cut of [false, true]) {
+          for (const closed of [false, true]) {
+            await viaJobs(async ({ h, RUNNING, body, answer, waits, settleWait }) => {
+              const note = [there, cut, closed].join(', ')
+              if (closed) { leave(); atom.set(there) } else { await go(atom, there); await answer() }
+              await settleWait(cut ? CUT : RUNNING); time += 700000; await settle()
+              assert.equal(waits().length, 1, note + ': the other host gets no `wait`')
+              // The app names the first host again before its connection is open.
+              gateway.set('connecting'); await go(atom, here); assert.equal(waits().length, 1, note + ': not before the connection is open')
+              gateway.set('open'); await settle(); if (closed) { root = h.registered.find(c => c.area === sdk.ROUTES_AREA).render(); render() }
+              await answer(); assert.equal(waits().length, 2, note)
+              assert.deepEqual(addBoxes(), []); await click('Add project'); assert.ok(pageText().includes(SENDS) && buttonDisabled('Add project'), note); assert.deepEqual(alerts(), [])
+              await click('Hide the form')
+              await settleWait(body(ADD_RESULT)); await answer(withFresh)
+              assert.deepEqual([addBoxes(), alerts(), !!projectButton('fresh')], [[ADD_BOX], [], true], note)
+            })
+          }
+        }
+      }
+    }
+    results['the window goes to another host twice during an add of more than 20 seconds'] = async () => {
+      await viaJobs(async ({ RUNNING, body, answer, waits, settleWait }) => {
+        for (const count of [1, 2]) {
+          await go(connectionId, 'server'); await answer(); await settleWait(RUNNING); assert.equal(waits().length, count)
+          await go(connectionId, 'local'); await answer(); assert.equal(waits().length, count + 1)
+        }
+        await settleWait(body(ADD_RESULT)); await answer(withFresh); assert.deepEqual(addBoxes(), [ADD_BOX])
+      })
+    }
+    results['the answer of an add is gone after the return to its host'] = async () => {
+      const GONE_ANSWER = 'the answer of this request is gone (the gateway restarted, or it was fetched already); reload the page to see what it did'
+      for (const [atom, there, here] of PLACES) {
+        await viaJobs(async ({ RUNNING, answer, waits, settleWait }) => {
+          await go(atom, there); await answer(); await settleWait(RUNNING); assert.equal(waits().length, 1); assert.ok(!pageText().includes(GONE_ANSWER))
+          await go(atom, here); await answer(); assert.equal(waits().length, 2)
+          await settleWait({ done: true, status: 410, body: { detail: GONE_ANSWER } }); await answer()
+          await click('Add project'); assert.deepEqual([addForm(), alerts(), addBoxes(), buttonDisabled('Add project')], [ADD, [GONE_ANSWER], [], false])
+        })
+      }
+    }
+    results['an error of the connection at the same host ends the request as before'] = async () => {
+      await viaJobs(async ({ waits, settleWait }) => {
+        await settleWait(CUT); assert.deepEqual([alerts(), waits().length], [['Hermes gateway unavailable'], 1])
+      })
+    }
+
+    for (const [section, scenario, all] of [['12.116', 'pageState', cases], ['12.119', 'otherHost', others], ['12.124', 'moveShows', starts], ['12.130', 'keptResult', results]]) {
       const failures = []
       for (const [name, run] of Object.entries(all)) {
         try { await run() } catch (error) { failures.push(name + ': ' + String(error.message).slice(0, 300) + (/driver\.mjs:[56]\d+:\d+/.exec(error.stack) || [''])[0]) }
