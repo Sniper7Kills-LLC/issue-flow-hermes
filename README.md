@@ -377,9 +377,11 @@ have (memory is off for every card role). It prints what is left to do by hand:
    consent, without a message:
    `HERMES_HOME=~/.hermes/profiles/<role> hermes config set hooks_auto_accept true`,
    then `hermes hooks doctor` for that profile after its first card.
-2. Set `kanban.review_dispatch: false` on the profile whose gateway runs the Kanban
-   dispatcher (the default profile). The loop needs a card to stay in `review` until the
-   PM acts.
+2. Set `kanban.review_dispatch: false` and `kanban.auto_decompose: false` on the profile
+   whose gateway runs the Kanban dispatcher (the default profile). The loop needs a card to
+   stay in `review` until the PM acts. It also needs a card in `triage` to stay as it is
+   until the PM acts. Run `hermes -p default config set kanban.review_dispatch false`.
+   Run `hermes -p default config set kanban.auto_decompose false`.
 3. Choose the PM's model: `hermes -p if-pm config set model <model>`.
 
 `./install.sh --uninstall` removes the skills, the guard and the plugin for the Discord channels. It leaves
@@ -834,11 +836,14 @@ Before the first transfer, do these steps in this order.
    - It has the profile `if-pm`. Step 1 makes it.
    - Its forge credentials work without a terminal. For GitHub, `gh auth status` shows a login.
      `gh auth setup-git` gives that login to `git`.
-   - Its default profile does not start reviewers. The source needs this setting too. Without it,
-     `transfer` refuses a project with a card in `review`:
+   - Its default profile does not start reviewers, and does not change a card in `triage`. It is
+     the profile whose gateway runs the Kanban dispatcher. The source needs both settings too.
+     Without `kanban.review_dispatch: false`, `transfer` refuses a project with a card in
+     `review`. `transfer` does not read `kanban.auto_decompose`:
 
    ```bash
    hermes -p default config set kanban.review_dispatch false
+   hermes -p default config set kanban.auto_decompose false
    ```
 
    - For a project with a Discord channel, it has the bot token and `gateway.multiplex_profiles: true`

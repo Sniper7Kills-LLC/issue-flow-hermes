@@ -294,6 +294,9 @@ merge commit is on no remote, so remove that tree with `git worktree remove -f -
   no rule covers it; a committed `.gitignore` line is better for every operator.
 - `kanban.review_dispatch: false` (host-wide). Without it, Hermes starts its own reviewer on
   every card in `review`, and `review` no longer means "waiting for the PM gate".
+- `kanban.auto_decompose: false` on the profile whose gateway runs the dispatcher. Without it,
+  Hermes takes a card out of `triage` by itself, writes a new text for it and can split it into
+  other cards. Set it with `hermes -p default config set kanban.auto_decompose false`.
 - `kanban.max_in_progress` (host-wide) caps running cards across every board on the host.
   It is a backstop; the PM enforces `concurrency` per repository itself.
 - The Claude Code settings `worktree.baseRef`, `worktree.symlinkDirectories`,

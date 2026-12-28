@@ -352,7 +352,12 @@ is an accelerator, never a dependency.
      `hermes -p default config get kanban.review_dispatch`. The value on `if-pm` or on a
      card profile does not count; a worker card that leaves
      `review` without a command of yours is the symptom that it is missing. Stop and tell
-     the operator.
+     the operator. The loop needs `kanban.auto_decompose: false` there, too: check it with
+     `hermes -p default config get kanban.auto_decompose`. When the value is not `false`, do not
+     stop. Park one card `OPS: set kanban.auto_decompose to false` (*Unattended run* point 4),
+     and name it in the digest. Its text says what the setting changes: with `false`, Hermes no
+     longer takes a card out of `triage` by itself, also not one that a person made for that.
+     Never write the setting yourself.
 2. **Detect the remote name.** `git remote` — use the actual name (usually `origin`, never hardcode) for all fetch/branch/push. Call it `<remote>`.
 3. **Label bootstrap.** Ensure the standard labels exist (idempotent). See [references/labels.md](references/labels.md). Create missing ones with `forge.label.create`; never delete/rename labels the project already uses.
 4. **Foundation check — is there a project to build in?** Before anything else, look at
