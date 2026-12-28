@@ -210,10 +210,9 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    `repair round <k> of <max>: ...`, `worker moved to the standard tier: ...` or `escalated: ...`. Take the first
    case that fits:
 
-   - Read with `kanban_show` the card of each comment `worker launched: <card id>` that is newer than the comment
-     of the round. The round has its card when one of these cards, open or ended, has the line `previousCard: `
-     with the id of the line `card: ` in its body. This holds for the three kinds of comment. For a repair round,
-     the line `repairRound: <k> of <max>` is enough, too.
+   - **When a comment `worker launched: <card id>` (`fix worker launched: <card id>` for a fix worker) is newer than
+     the comment of the round, the round is over, and nothing is missing.** Go on with the card that the newest such
+     comment names. The round still counts. For a fix worker, only the comments for the cards of its branch count.
    - When the card in the line `card: ` has more runs than the line `runs: ` says, `cards.py` started it again.
      The round has its card.
    - When the card in the line `card: ` is `archived`, `cards.py` stopped after the archive. Its new card can run
