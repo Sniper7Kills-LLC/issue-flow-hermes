@@ -13688,6 +13688,8 @@ The sources precede `Refresh` and `Add project`. Only an empty registry gives `A
 The second heading and the introduction go away.
 
 **List.** Each client heading precedes one button per project. Its name for a screen reader is `<project>, open project`.
+The button includes the space above and below the text. Its description links to the machine,
+counts, questions and short line, in that order. The driver checks the padding and the linked text.
 The underlined name, `Runs on <machine>`, counts and questions form columns at 1280 pixels.
 At 400 pixels the questions stand beside the name. The machine and counts follow on separate lines.
 The tabs, row, `Answer` and `Back to projects` have visible focus and at least 44 pixels of height.

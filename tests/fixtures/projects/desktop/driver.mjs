@@ -322,6 +322,7 @@ const later = (ms = 31000) => { ahead += ms }
 
 import assert from 'node:assert/strict'
 const projectButton = slug => findButtons(n => n.props['aria-label'] === slug + ', open project')[0]
+const rowDescription = row => row.props['aria-describedby']?.split(' ').map(id => textOf(byId(id)).trim())
 async function openProject(slug) {
   const row = projectButton(slug)
   assert.ok(row, 'The list has a button for ' + slug)
@@ -345,6 +346,10 @@ async function visitProject(slug, check) {
   const rows = () => ['widgets', 'gadgets'].map(slug => textOf(projectButton(slug)).trim())
   const path = '/projects/gadgets/remote?digest=false'
   assert.deepEqual(rows(), ['widgets Runs on this machine todo 1 1 question', 'gadgets Runs on lab loading…'])
+  assert.deepEqual(rowDescription(projectButton('widgets')), ['Runs on this machine', 'todo 1', '1 question'])
+  assert.deepEqual(rowDescription(projectButton('gadgets')), ['Runs on lab', 'loading…'])
+  assert.deepEqual(findAll('div', n => n.props['data-ifp-row']).map(n => n.props.style.padding), [0, 0])
+  assert.equal(projectButton('widgets').props.style.padding, '15px 10px')
   await fail(h, path, new Error('offline'))
   assert.equal(rows()[1], 'gadgets Runs on lab unavailable')
   await click('Retry')
@@ -3158,6 +3163,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await click('Back to projects')
     const row = projectButton('widgets')
     assert.deepEqual(row.kids.filter(k => k?.tag === 'strong').map(textOf), expected ? [expected] : [])
+    assert.deepEqual(rowDescription(row), row.kids.slice(1).filter(Boolean).map(k => textOf(k).trim()))
     await openProject('widgets')
   }
   const complete = more => worldOf('local', { ...doneIn, result: { ...doneIn.result, ...more } })
