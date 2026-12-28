@@ -17464,3 +17464,19 @@ refused command or tool call prevents could also end in `broken`, and the except
 - `python3 scripts/upstream_sync.py --check` exits 0.
 
 **Limits.** No test runs a verifier or an explorer with a refused command. The rules are texts of the skills.
+
+### 12.137 A revert after a merged hotfix is not lost at the next promotion
+
+Reserved for issue #319. Not built yet.
+
+### 12.138 The mark of a parked fix worker ends, and its counts are its own
+
+Reserved for issue #320. Not built yet.
+
+### 12.139 A check that a refused command stopped comes back
+
+Reserved for issue #321. Not built yet.
+
+### 12.140 The result of an owner belongs to one entry of the registry
+
+Reserved for issue #322. Not built yet.
