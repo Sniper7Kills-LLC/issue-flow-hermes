@@ -250,13 +250,33 @@ Git counts the reverted commits as merged, so a second merge of their branch doe
 back ([git-revert, `-m`](https://git-scm.com/docs/git-revert)). So the hotfix also reverts the revert. On
 the branch of the hotfix, in this order:
 
-1. Merge the deploy branch into it.
+1. Merge the deploy branch into it, after a fetch: `git merge <remote>/<deploy-branch>`.
 2. Then run `git revert <commit of the revert on the deploy branch>`. Add `-m 1` when that commit is a
    merge commit.
 3. Add the fix.
 
 Write this into the hotfix issue. A worker that runs already does not know it, so do the steps of
 [Corrections reach work in flight](collaboration.md#corrections-reach-work-in-flight), too.
+
+**Write the reverted work into the hotfix issue as an acceptance criterion, before the check:** `The
+branch brings the work of the reverted merge <sha> back. The edits of tests in that merge belong to this
+criterion.` `<sha>` is the commit of the reverted merge. The diff of the hotfix can show the whole old
+batch. Without this criterion, the checker gives `unmet` to each edit of a test in it.
+
+**Merge the pull request of such a hotfix with a merge commit, and never with a squash.** With dev and
+live as two branches, a squash leaves the revert out of the history of dev. The next promotion then
+removes the reverted work again, with no message. The rule also holds with one branch, where a squash
+loses nothing.
+
+1. Before the merge, run `git merge-base --is-ancestor <commit of the revert> <head of the hotfix>`. It
+   must exit 0. For exit 1, do not merge: the branch does not have step 1 above, so send it back.
+2. Merge the tested head with the flags of a batch PR (SKILL.md Stage C2 step 5): the subject, an empty
+   body and `--merge`. Keep the branch, as for each standalone PR. When a person merges, tell them to
+   use a merge commit.
+3. After the merge, run
+   `git fetch <remote> <dev> && git merge-base --is-ancestor <commit of the revert> <remote>/<dev>`. It
+   must exit 0. For exit 1, promote nothing. Do steps 1 and 2 of the hotfix again on a new branch from
+   dev, and merge its pull request with a merge commit.
 
 ## Starting a deploy that never started
 

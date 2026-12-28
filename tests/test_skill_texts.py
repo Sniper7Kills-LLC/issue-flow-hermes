@@ -4642,6 +4642,176 @@ class RevertOfferTest(TextCase):
         ])
 
 
+class LandAgainTest(TextCase):
+    """Reverted work comes back with the hotfix and stays at the next promotion (12.131)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+        cls.deploy = read("issue-flow-pm/references/deploy.md")
+        cls.again = between(cls.deploy, "### Land the reverted work again", "## Starting a deploy")
+
+    def run_text(self, cwd, command, names, check=True):
+        """Run a command of the text in `cwd`, with a value in place of each `<name>`."""
+        for name, value in names.items():
+            command = command.replace(f"<{name}>", value)
+        self.assertNotRegex(command, r"<[^>]+>")
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_EDITOR="true",
+                   GIT_AUTHOR_NAME="T", GIT_AUTHOR_EMAIL="t@example.invalid",
+                   GIT_COMMITTER_NAME="T", GIT_COMMITTER_EMAIL="t@example.invalid")
+        result = subprocess.run(["bash", "-ec", command], cwd=cwd, env=env, capture_output=True, text=True)
+        if check:
+            self.assertEqual(result.returncode, 0, command + "\n" + result.stdout + result.stderr)
+            return result.stdout.strip()
+        return result.returncode
+
+    def command(self, text):
+        """Return `text`, which must be a command of the section."""
+        self.assertIn(f"`{text}`", flat(self.again))
+        return text
+
+    def failed_promotion(self):
+        """Return a clone in which a promotion failed and its revert is on live, and the names for the commands."""
+        tmp = tempfile.TemporaryDirectory(prefix="land-again-")
+        self.addCleanup(tmp.cleanup)
+        repo = Path(tmp.name) / "repo"
+
+        def git(command):
+            return self.run_text(repo, command, {})
+
+        self.run_text(tmp.name, "git init -q --bare -b dev origin.git && git clone -q origin.git repo", {})
+        git("git switch -q -c dev && echo base > base.txt && git add . && git commit -q -m base "
+            "&& git push -q origin dev dev:live")
+        git("echo work > work.txt && echo test > test_work.txt && git add . && git commit -q -m work "
+            "&& git push -q origin dev")
+        promotion = self.promote(repo)
+        # The whole block of commands of the offer makes the revert.
+        block = re.search(r"```bash\n(.*?)```", between(self.deploy, "### Make the pull request", "### Ask"), re.S)[1]
+        names = {"remote": "origin", "deploy-branch": "live", "dev": "dev", "n": "7", "slug": "work"}
+        self.run_text(repo, block, {**names, "sha": promotion})
+        self.land(repo, "live", "revert/7-work", "--squash")
+        revert = git("git rev-parse origin/live")
+        self.assertEqual(self.files(repo, "origin/live"), ["base.txt"])
+        return repo, {**names, "commit of the revert": revert, "commit of the revert on the deploy branch": revert}
+
+    def land(self, repo, base, head, style):
+        """Merge the remote branch `head` into the remote branch `base`, as the forge does. Return the new head."""
+        self.run_text(repo, f"git fetch -q origin && git switch -q --detach origin/{base} "
+                            f"&& git merge -q {style} origin/{head} -m '{head}'", {})
+        if style == "--squash":
+            self.run_text(repo, f"git commit -q -m '{head} (squash)'", {})
+        return self.run_text(repo, f"git push -q origin HEAD:{base} && git fetch -q origin && git rev-parse HEAD", {})
+
+    def promote(self, repo):
+        return self.land(repo, "live", "dev", "--no-ff")
+
+    def files(self, repo, commit):
+        return self.run_text(repo, f"git ls-tree --name-only {commit}", {}).split("\n")
+
+    def bring_back(self, repo, names, branch):
+        """Do steps 1 and 2 of the section on a new branch from dev."""
+        self.run_text(repo, f"git fetch -q origin && git switch -q --no-track -c {branch} origin/dev", {})
+        self.run_text(repo, self.command("git merge <remote>/<deploy-branch>"), names)
+        self.run_text(repo, self.command("git revert <commit of the revert on the deploy branch>"), names)
+
+    def hotfix(self, repo, names):
+        """Do the three steps of the section, and return the names with the head of the hotfix."""
+        self.bring_back(repo, names, "hotfix")
+        head = self.run_text(repo, "echo fix > fix.txt && git add . && git commit -q -m fix "
+                                   "&& git push -q origin hotfix && git rev-parse HEAD", {})
+        return {**names, "head of the hotfix": head}
+
+    BEFORE = "git merge-base --is-ancestor <commit of the revert> <head of the hotfix>"
+    AFTER = "git fetch <remote> <dev> && git merge-base --is-ancestor <commit of the revert> <remote>/<dev>"
+    ALL = ["base.txt", "fix.txt", "test_work.txt", "work.txt"]
+
+    def test_the_next_promotion_keeps_the_work_with_a_merge_commit_and_loses_it_with_a_squash(self):
+        for style, exit_code, promoted in [("--no-ff", 0, self.ALL), ("--squash", 1, ["base.txt", "fix.txt"])]:
+            with self.subTest(style=style):
+                repo, names = self.failed_promotion()
+                names = self.hotfix(repo, names)
+                self.assertEqual(self.run_text(repo, self.command(self.BEFORE), names, check=False), 0)
+                self.land(repo, "dev", "hotfix", style)
+                # The work is on dev in both cases, so only the check shows the fault.
+                self.assertEqual(self.files(repo, "origin/dev"), self.ALL)
+                self.assertEqual(self.run_text(repo, self.command(self.AFTER), names, check=False), exit_code)
+                self.assertEqual(self.files(repo, self.promote(repo)), promoted)
+
+    def test_after_a_squash_the_same_steps_on_a_new_branch_repair_dev(self):
+        repo, names = self.failed_promotion()
+        names = self.hotfix(repo, names)
+        self.land(repo, "dev", "hotfix", "--squash")
+        self.bring_back(repo, names, "repair")
+        self.run_text(repo, "git push -q origin repair", {})
+        self.land(repo, "dev", "repair", "--no-ff")
+        self.assertEqual(self.run_text(repo, self.command(self.AFTER), names, check=False), 0)
+        self.assertEqual(self.files(repo, self.promote(repo)), self.ALL)
+
+    def test_a_hotfix_without_the_revert_fails_the_check_before_the_merge(self):
+        repo, names = self.failed_promotion()
+        head = self.run_text(repo, "git rev-parse origin/dev", {})
+        names = {**names, "head of the hotfix": head}
+        self.assertEqual(self.run_text(repo, self.command(self.BEFORE), names, check=False), 1)
+
+    def test_the_section_asks_for_a_merge_commit_and_two_checks(self):
+        self.assert_rules(self.again, [
+            "**Merge the pull request of such a hotfix with a merge commit, and never with a squash.** With dev and "
+            "live as two branches, a squash leaves the revert out of the history of dev. The next promotion then "
+            "removes the reverted work again, with no message. The rule also holds with one branch, where a squash "
+            "loses nothing.",
+            f"1. Before the merge, run `{self.BEFORE}`. It must exit 0. For exit 1, do not merge: the branch does not "
+            "have step 1 above, so send it back.",
+            "2. Merge the tested head with the flags of a batch PR (SKILL.md Stage C2 step 5): the subject, an empty "
+            "body and `--merge`. Keep the branch, as for each standalone PR. When a person merges, tell them to use a "
+            "merge commit.",
+            f"3. After the merge, run `{self.AFTER}`. It must exit 0. For exit 1, promote nothing. Do steps 1 and 2 of "
+            "the hotfix again on a new branch from dev, and merge its pull request with a merge commit.",
+        ])
+
+    def test_the_reverted_work_is_a_criterion_of_the_hotfix(self):
+        self.assert_rules(self.again, [
+            "**Write the reverted work into the hotfix issue as an acceptance criterion, before the check:** `The "
+            "branch brings the work of the reverted merge <sha> back. The edits of tests in that merge belong to this "
+            "criterion.` `<sha>` is the commit of the reverted merge.",
+            "Without this criterion, the checker gives `unmet` to each edit of a test in it.",
+        ])
+
+    def test_the_two_places_with_a_squash_name_the_exception(self):
+        self.assert_rules(between(self.skill, "  **Standalone/hotfix (`ci: run`)", "  **When this merge into dev"), [
+            "**The one exception to `--squash` is a hotfix that brings reverted work back: merge it with a merge "
+            "commit, and do the two checks of [deploy.md](references/deploy.md#land-the-reverted-work-again).**",
+            "Before the merge, run the criteria check of step 1c on the PR head, with `base` set to dev.",
+        ])
+        gate = between(self.skill, "### C2 —", "### Promotion to live")
+        self.assert_rules(gate[gate.index("5. **Before each merge into dev"):], [
+            "Standalone/hotfix PRs: `--squash`. **A hotfix that brings reverted work back gets `--merge` and never "
+            "`--squash`, because the next promotion loses the work after a squash** "
+            "([deploy.md](references/deploy.md#land-the-reverted-work-again)).",
+        ])
+
+    def test_the_rule_for_the_merge_message_names_the_exception(self):
+        self.assert_rules(self.skill, [
+            "and the same flags with `--squash` for a standalone (never for a hotfix that brings reverted work back) or "
+            "a project whose visible style demands it",
+        ])
+
+    def test_the_row_of_a_ready_verdict_names_the_exception(self):
+        table = read("issue-flow-pm/references/issue-worker.md")
+        row = next(line for line in table.splitlines() if line.startswith("| `ready-to-merge` |"))
+        self.assert_rules(row[row.index("Standalone/hotfix: gate the PR"):], [
+            "merge `--squash` without `--delete-branch` (a hotfix that brings reverted work back gets `--merge` and "
+            "never `--squash`: [deploy.md](deploy.md#land-the-reverted-work-again)), **close the issue**",
+        ])
+
+    def test_another_number_of_criteria_needs_both_checks_again(self):
+        self.assert_rules(between(self.skill, "  1c. **Independent criteria check.**", "  2. **Conflict vs"), [
+            "When it demands less, a verdict that met the stricter text stays. **When the number of the criteria "
+            "changes, run both checks again, also when the new text demands less.** An example is a ruling that you "
+            "add as a new criterion. `cards.py merge` refuses two verdicts with a different number of criteria.",
+        ])
+
+
 class ReworkLineTest(TextCase):
     """A type of defect that comes back leads to one proposed check (12.128)."""
 
