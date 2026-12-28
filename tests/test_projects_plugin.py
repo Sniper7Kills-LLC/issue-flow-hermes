@@ -1767,8 +1767,8 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.10.0")
-        self.assertIn('\nversion: "0.10.0"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.11.0")
+        self.assertIn('\nversion: "0.11.0"\n', (PLUGIN / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
         m = self.manifest
@@ -2213,6 +2213,7 @@ class DesktopHalf(unittest.TestCase):
         self.out = json.loads(r.stdout)
         self.sc = self.out["scenarios"]
         self.check_contract()
+        self.check_page_state()
         # Contract 12.99: each source went through each row of the table. The driver compares the texts.
         self.assertEqual(self.sc["sources"], [[name, [1, 2, 1, 3, 4, 5, 4, 3]] for name in (
             "list", "machines", "channel names", "board", "board, no answer of the backend", "digest")])
@@ -2265,6 +2266,12 @@ class DesktopHalf(unittest.TestCase):
         # Contract 12.106 has the cases on the identity of a project. Each name is in its section.
         section = contract.split("\n### 12.106 ", 1)[1].split("\n### ", 1)[0]
         self.assertEqual(re.findall(r"(?m)^\| `` (.+?) `` \|", section), self.sc["identity"])
+
+    def check_page_state(self):
+        """Contract 12.116: the driver asserted each case. This says that the contract names each one, and no other."""
+        contract = (ROOT / "docs" / "phase2-contract.md").read_text(encoding="utf-8")
+        section = contract.split("\n### 12.116 ", 1)[1].split("\n### ", 1)[0]
+        self.assertEqual(re.findall(r"(?m)^\| `` (.+?) `` \|", section), self.sc["pageState"])
 
     def check_version(self):
         """Contract 12.68: the notices stand between the head of the panel and the list, the line at its foot."""
@@ -2838,7 +2845,9 @@ class DesktopHalf(unittest.TestCase):
             self.assertIn(text, hand["stays"]["text"])
         self.assertEqual(hand["stays"]["amend"], "Keep this text.")
         self.assertFalse(hand["stays"]["disabled"])
-        self.assertEqual(hand["stays"]["calls"], [preview, ["POST", "/ideas/stock/amend", {"text": "Keep this text."}, 200000]])
+        # Contract 12.116: a write that failed can have worked, so the page reads the idea again for `Needs you`.
+        read = ["GET", "/ideas/stock", None, 130000]
+        self.assertEqual(hand["stays"]["calls"], [preview, ["POST", "/ideas/stock/amend", {"text": "Keep this text."}, 200000], read])
         self.assertTrue(hand["replaced"]["create"])
         for text in (stopped, "Push failed.", "Plan not readable."):
             self.assertNotIn(text, hand["replaced"]["text"])
@@ -2873,7 +2882,7 @@ class DesktopHalf(unittest.TestCase):
             self.assertIn("Change the spec", case["failed"][1])
             self.assertIn("The team revises the plan and asks you about what is open. Then you approve it again. "
                           "The projects keep working until you update them.", case["failed"][1])
-            self.assertEqual(case["calls"], [amend, amend, ["GET", "/ideas/stock", None, 130000]])
+            self.assertEqual(case["calls"], [amend, read, amend, read])
             self.assertEqual(case["after"], [True, False])
         t = self.sc["ideaProcess"]
         stages = ["Idea", "Clarifications", "Review", "Plan", "Projects", "Issue-flow launch"]
