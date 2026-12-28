@@ -13717,6 +13717,14 @@ For example: `Move failed. Two owners.` Omit an empty line.
 `Back to projects` precedes the larger project heading. It restores the list position and focus on the row.
 The project page hid the only control to refresh the boards. Put `Refresh` at the right end of the same line as `Back to projects`.
 It starts the same reads as `Refresh` on the list. The driver checks that only `Refresh`, not a visit, starts the reads.
+The list alone reported failed reads. Beside the counts, show the state of the list for this machine or the board for another machine.
+An open `PM digest` shows its own state. The driver checks these states for each read:
+
+- First read: `loading…`. Later read: `Updating`. Success: no message.
+- Failure with an answer: `Offline. Last checked <time>.` Keep the counts and cards with this warning.
+- Failure without an answer: `Board unavailable.` or `PM digest unavailable.`
+- After either failure, put `Retry` beside the message. Keep the error inside a closed `Reasons` part. Retry only that read.
+
 The heading gets focus unless `Answer` opens the card and targets its field (12.100). A move disables that route.
 Keep the open project by key across visits. Keep drafts, requests and move checks across a return to the list.
 If the project leaves, show the list with `Project <name> is not in the registry any more.` and `Close`.

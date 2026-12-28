@@ -2587,7 +2587,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   await openProject('gadgets')
   assert.deepEqual([digestDetails().props.open, textOf(digestDetails()), reads(digestPath)], [false, 'PM digest', []])
   await toggle(true); await toggle(true)
-  assert.equal(textOf(digestDetails()), 'PM digest')
+  assert.equal(textOf(digestDetails()), 'PM digest loading…')
   await click('Back to projects')
   assert.deepEqual([textOf(byId('ifp-sources')), reads(digestPath)], ['PM digest gadgets: loading…', [['GET', digestPath, null]]])
   await openProject('gadgets')
@@ -4464,10 +4464,10 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   }
 
   // ---- the table: each row for each source ----
-  async function checkBoard(read) {
+  async function checkBoard(read, state = '') {
     assert.equal(textOf(projectButton('gadgets')).trim(), `gadgets Runs on lab ${read ? '' : 'Last known: '}blocked 1`)
     await openProject('gadgets')
-    assert.equal(row(), `Runs on lab blocked 1 Waiting for you OPS: Choose blocked · age unknown Project details Repository github acme/gadgets Folder /src/gadgets Board if-gadgets ${read ? `Read at ${read} ` : ''}PM digest Bring to this machine`)
+    assert.equal(row(), `Runs on lab blocked 1 ${state}Waiting for you OPS: Choose blocked · age unknown Project details Repository github acme/gadgets Folder /src/gadgets Board if-gadgets ${read ? `Read at ${read} ` : ''}PM digest Bring to this machine`)
     await click('Back to projects')
   }
   const lost = new Error('It broke.')
@@ -4491,6 +4491,15 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const prefix = label || (path === BOARD ? 'Board gadgets: ' : path === DIGEST ? 'PM digest gadgets: ' : 'Projects: ')
     const is = async (number, text, answer) => {
       assert.equal(head(), text, name + ', row ' + number)
+      if ([BOARD, DIGEST].includes(path) || (path === LIST && answer !== null)) {
+        await visitProject(path === LIST ? 'widgets' : 'gadgets', () => {
+          const unavailable = path === DIGEST ? 'PM digest unavailable.' : 'Board unavailable.'
+          const states = ['', 'loading…', unavailable, '', 'Updating', `Offline. Last checked ${number === 5 ? first : ''}.`]
+          const status = findAll('div', n => n.props['data-ifp-read'])
+          assert.deepEqual(status.map(n => flat(textOf(n))), number === 3 ? [] : [states[number] + ([2, 5].includes(number) ? ` Retry Reasons ${error}` : '')])
+          if ([2, 5].includes(number)) assert.deepEqual(sourceReasons(), [error])
+        })
+      }
       const project = path === DIGEST ? 'gadgets' : [MACHINES, NAMES].includes(path) ? 'widgets' : null
       if (project) await openProject(project)
       for (const n of [1, 2]) if (path !== MACHINES || answer === null) assert.equal(has(n), n === answer, `${name}, row ${number}, answer ${n}`)
@@ -4512,9 +4521,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     if (path === BOARD) await checkBoard(first)
     time += 40000; await click('Refresh'); await serve(h, 1, [path])
     await is(4, 'Updating', 1)
-    if (path === BOARD) await checkBoard(first)
+    if (path === BOARD) await checkBoard(first, 'Updating ')
     time += 1000; await broken(h); await is(5, `${offline} Last checked ${first}. Retry`, 1)
-    if (path === BOARD) await checkBoard('')
+    if (path === BOARD) await checkBoard('', `Offline. Last checked ${first}. Retry Reasons ${error} `)
     assert.deepEqual(sourceReasons(), [error])
     await click('Retry'); await is(4, 'Updating', 1)
     await serve(h, 2); await is(3, '', 2)
@@ -4528,7 +4537,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await fail(h, LIST, lost); await serve(h, 1, [], quick)
     assert.equal(head(), 'No answer: Projects. Retry'); assert.deepEqual(sourceReasons(), [text])
     assert.ok(pageText().includes('widgets') && pageText().includes('unavailable') && !pageText().includes('todo'))
-    await click('Retry'); await serve(h, 3); assert.ok(pageText().includes('todo 3')); const checked = localMinute()
+    await openProject('widgets')
+    assert.deepEqual(findAll('div', n => n.props['data-ifp-read']).map(n => flat(textOf(n))), [`Board unavailable. Retry Reasons ${text}`])
+    await click('Retry'); await serve(h, 3); await click('Back to projects'); assert.ok(pageText().includes('todo 3')); const checked = localMinute()
     time += 1000; await click('Refresh'); await serve(h, 3, [LIST]); await fail(h, LIST, lost); await serve(h, 3, [], quick)
     assert.equal(head(), `No answer: Projects. Last checked ${checked}. Retry`); assert.deepEqual(sourceReasons(), [text])
     assert.ok(pageText().includes('todo 3') && pageText().includes('fresh') && pageText().includes('unavailable'))
@@ -4909,7 +4920,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await click('Refresh'); await serve(h, 2, [BOARD, DIGEST], swapped)
     assert.equal(textOf(projectButton('gadgets')).trim(), 'gadgets Runs on lab loading… No confirmed owner.')
     await openProject('gadgets')
-    assert.equal(row(), 'Runs on lab lab does not count as owner now, and no machine that answered does. No PM works on this project. To name this machine, run here: projects.py set --slug gadgets --owner local Project details Repository github acme/gadgets Folder /src/gadgets Board if-gadgets PM digest')
+    assert.equal(row(), 'Runs on lab loading… lab does not count as owner now, and no machine that answered does. No PM works on this project. To name this machine, run here: projects.py set --slug gadgets --owner local Project details Repository github acme/gadgets Folder /src/gadgets Board if-gadgets PM digest loading…')
     await click('Back to projects')
     assert.equal(head(), 'Board gadgets: loading… PM digest gadgets: loading…')
     await serve(h, 3, [], swapped); await visitProject('gadgets', () => assert.ok(row().includes('blocked 3') && digestText().includes('Digest 3')))

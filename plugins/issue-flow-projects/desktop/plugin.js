@@ -3172,6 +3172,17 @@ function ParkedCard({ card, project, api, drafts, onSend, onSent, onRefused }) {
     h(ErrorBox, { text: error || refusal }))
 }
 
+function ProjectRead({ source, name }) {
+  if (!source.run && !source.error) return null
+  const known = source.at !== null
+  const props = { style: S.row, 'data-ifp-read': name }
+  if (source.run) return h('div', props, span(S.quiet, known ? 'Updating' : 'loading…'))
+  return h('div', props,
+    h('span', { role: 'status', style: S.problem }, known ? 'Offline. Last checked ' + localTime(source.time) + '.' : name + ' unavailable.'),
+    sbtn('Retry', () => readSource(source)),
+    h('details', { style: S.problem }, h('summary', null, 'Reasons'), h('div', null, source.error)))
+}
+
 function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow, says, next, controls, panels, manage, channelNames, loading, navigation }) {
   const remoteRow = useRef(null)
   const row = localRow || remoteRow
@@ -3241,6 +3252,7 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
       moving ? null : metadata,
       remote ? h('details', { key: 'digest', open: digestOpen, onToggle: e => toggleDigest(e.currentTarget.open) },
         h('summary', { style: { ...S.title, cursor: 'pointer' } }, 'PM digest'),
+        digestOpen ? h(ProjectRead, { source: digest, name: 'PM digest' }) : null,
         digestOpen && note ? div(S.row, span(S.quiet, note.updatedAt), /^https?:\/\//i.test(note.url)
           ? h('a', { href: note.url, target: '_blank', rel: 'noopener noreferrer', style: { color: 'var(--ui-accent)' } }, 'Open issue') : null) : null,
         digestOpen && note ? div(S.text, note.text) : null,
@@ -3265,7 +3277,8 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
     // Keep the forms mounted while the operator visits the list.
     div(navigation.current ? { ...S.panel, gap: '8px' } : { display: 'none' },
       div(S.row, span(S.chip, 'Runs on ' + machine),
-        remote && !report ? null : h(CardCounts, { cards: remote ? report.counts : project.cards, loading })),
+        remote && !report ? null : h(CardCounts, { cards: remote ? report.counts : project.cards, loading }),
+        h(ProjectRead, { source: remote ? board : navigation.list, name: 'Board' })),
       h(ProjectBody, { project, api, moves, view, content }),
       moving ? metadata : manage,
       moving ? says : null))
