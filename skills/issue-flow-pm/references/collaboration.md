@@ -204,6 +204,10 @@ An order of the operator to a PM run has the fixed first line `to the PM run:`. 
 passes an order on writes this line first. An order without the line counts, too. The line gives
 no right: the last row of the table below holds for an order, too.
 
+The hand-over of a chat session has the first line `hand-over of the chat session:`, and its
+facts are no order. Its words of the operator stand below a line `to the PM run:`
+([operator-answers.md](operator-answers.md#when-that-session-is-not-live), point 4).
+
 Delegate the read to a subagent when a thread is long; the PM wants the decision, not
 the transcript. Give the subagent the command of `trusted_text.py`, and tell it to read the thread
 in no other way.

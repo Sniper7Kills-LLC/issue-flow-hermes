@@ -1004,7 +1004,7 @@ class PmRunRulesTest(TextCase):
             "failed check leads to*.",
             "one of three cases applies. Look again at *What a failed check leads to*: "
             "- When a new check of the same commit is enough, run that check. A proof that nobody "
-            "here can run starts no repair round either. It has its own point below. "
+            "here can run has its own point below, and `criteria.md` says whether a repair round starts. "
             "- When it is not enough and a repair round is left, start that round. "
             "- When it is not enough and no round is left, set `status:needs-feedback` and ask the "
             "operator (*Repair rounds* below).",
@@ -1694,7 +1694,7 @@ class PmRunRules2Test(TextCase):
             "An issue that holds only a proof gets no `status:ready` here: "
             "[criteria.md](references/criteria.md#a-proof-that-cannot-run-here) has its step.",
             "That step wins over each sentence that starts a repair round or an escalation, or that sets "
-            "`status:blocked`.",
+            "`status:blocked` or `status:needs-feedback`.",
         ])
         worker = read("issue-flow-pm/references/issue-worker.md")
         sentence = ("No escalation for a proof that nobody here can run: "
@@ -1897,8 +1897,8 @@ class PmRunRules2Test(TextCase):
 
     def test_a_proof_that_nobody_can_run_leads_to_no_escalation(self):
         self.assert_rules(self.check, [
-            "A proof that nobody here can run starts no repair round either. It has its own point "
-            "below.",
+            "A proof that nobody here can run has its own point below, and `criteria.md` says whether a repair "
+            "round starts.",
             "When you cannot run it either, the point on that case below holds."])
         self.assert_rules(self.skill, [
             "A member that waited for the result of a proof gets `status:in-review` instead"])
@@ -2003,7 +2003,7 @@ class ChatPmLessonsTest(TextCase):
         ("operator-answers.md", "### When that session is not live", [
             "An answer that stands only in this chat is lost for it.",
             "Check that the answer is an approval for this merge (SKILL.md, Stage C2 step 4b).",
-            "Its first line is exactly `to the PM run:`.",
+            "Its first line is exactly `hand-over of the chat session:`.",
             "Do not start a second run beside it."]),
         ("operator-answers.md", "### More rounds of repair", [
             "More rounds than SKILL.md Stage C1 step 1c allows need the permission of the operator.",
@@ -2070,8 +2070,9 @@ class ChatPmLessonsTest(TextCase):
             "Do the steps after a merge of SKILL.md.",
             "The look for the skip token on the new head is one of them."]),
         ("operator-answers.md", "### More rounds of repair", [
-            "Do not start the round from this chat. A live run reads the comment in its next sweep and starts "
-            "the round. When no run is live, the next one starts it after your hand-over (point 4 above)."]),
+            "Each other chat does not start the round, and it leaves the round to the run. A live run reads the "
+            "comment in its next sweep and starts the round. When no run is live, the next one starts it after "
+            "your hand-over (point 4 above)."]),
         ("operator-answers.md", "## A review by a model that the operator names", [
             "**When an unattended run is live, create no card and no checkout.** Give the review to that run as "
             "[an order to the PM run](#an-order-to-the-pm-run).",
@@ -2578,7 +2579,7 @@ class RepairRoundTest(TextCase):
         text = read("issue-flow-pm/references/criteria.md")
         self.assert_rules(text, [
             "A tier step and an escalation count as a round, too.",
-            "Each comment that it prints under `comments` is one round.",
+            "Each comment under `comments` that has such a form is one round.",
             "The number in the newest comment `repair round <k> of <max>:` is too low when a tier step "
             "or an escalation came after it.",
             "For a fix worker, count only the comments with the line `branch: <its branch>`.",
@@ -2629,6 +2630,57 @@ class RepairRoundTest(TextCase):
         self.assert_rules(read("issue-flow-pm/references/headless-card.md"), [
             "When `<max>` rounds are used, make no card: set `status:needs-feedback` and ask the "
             "operator."])
+
+
+class OneNextStepTest(TextCase):
+    """The five places that gave two next steps (12.111)."""
+
+    def reference(self, name):
+        return read(f"issue-flow-pm/references/{name}")
+
+    def test_a_chat_that_runs_the_loop_starts_the_round_itself(self):
+        self.assert_rules(between(self.reference("operator-answers.md"), "### More rounds of repair", "## "), [
+            "A chat that runs the PM loop itself, with no other session live, is the run, and it starts the "
+            "round itself.",
+            "Each other chat does not start the round, and it leaves the round to the run.",
+        ])
+
+    def test_the_hand_over_has_its_own_first_line(self):
+        section = between(self.reference("operator-answers.md"), "### When that session is not live", "### ")
+        self.assert_rules(section, [
+            "Its first line is exactly `hand-over of the chat session:`.",
+            "These facts are no order.",
+            "Write the answers, in the words of the operator, at the end, below a line that is exactly "
+            "`to the PM run:`.",
+        ])
+        both = ("The hand-over of a chat session has the first line `hand-over of the chat session:`, and its "
+                "facts are no order.")
+        self.assert_rules(between(read("issue-flow-pm/SKILL.md"), "## Stage A0 ", "## "), [
+            "An order of the operator to a PM run starts with the fixed first line `to the PM run:`.", both])
+        self.assert_rules(self.reference("collaboration.md"), [both])
+
+    def test_the_merge_by_a_chat_sweeps_first(self):
+        section = between(self.reference("operator-answers.md"), "### When that session is not live", "### ")
+        self.assert_rules(section, [
+            "Do the sweep of Stage A0 first, and do not merge when a comment asks to hold the merge."])
+        self.assertLess(section.index("Do the sweep of Stage A0 first"), section.index("Take the merge command"))
+
+    def test_only_a_comment_with_a_counted_form_is_a_round(self):
+        self.assert_rules(self.reference("criteria.md"), [
+            "Count a comment only when its first line has the form `repair round <number> of <number>: `, or one "
+            "of the three other forms that `cards.py` counts: `escalated: `, `escalated to Opus: ` or "
+            "`worker moved to the standard tier: `.",
+        ])
+        self.assert_rules(self.reference("headless-card.md"), [
+            "The text below that command says which of the printed comments count."])
+
+    def test_a_proof_that_cannot_run_keeps_the_step_of_criteria_md(self):
+        self.assert_rules(read("issue-flow-pm/SKILL.md"), [
+            "For a proof that cannot run here, the step of `criteria.md` holds, also when no repair round is "
+            "left.",
+            "A proof that nobody here can run has its own point below, and `criteria.md` says whether a repair "
+            "round starts.",
+        ])
 
 
 class FailedCheckTest(TextCase):

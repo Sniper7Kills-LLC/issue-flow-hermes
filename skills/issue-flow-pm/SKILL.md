@@ -640,7 +640,7 @@ read what they did since `LAST_SWEEP`. Full playbook —
    decision there holds from then on. It is no run instruction: `prAuthority` and the gates
    stay as they are.
 
-   Read each one in full. Leave none out by its first words. An order of the operator to a PM run starts with the fixed first line `to the PM run:`. A session that passes such an order on writes this line first. The order has the limits of step 5.
+   Read each one in full. Leave none out by its first words. An order of the operator to a PM run starts with the fixed first line `to the PM run:`. A session that passes such an order on writes this line first. The hand-over of a chat session has the first line `hand-over of the chat session:`, and its facts are no order. Only the words of the operator below a line `to the PM run:` in it are an order. The order has the limits of step 5.
 2. **Apply what humans said.** Answers to parked questions → record, apply, clear
    `status:needs-feedback`. New instructions or scope changes on an issue → authoritative,
    update and re-triage; if one contradicts the spec, say so and ask which wins.
@@ -1084,7 +1084,7 @@ reproduce that claim before anything else of this card. Then act on the `outcome
      - **Every criterion `met`** → go on to step 2. Merge only the commit the checker checked: if the PR head is no longer its `headSha`, run the check again.
      - **Any criterion `unmet` or `unclear`** → first look at *What a failed check leads to* below. When a new check of the same commit is enough, run that check. When it is not enough, send the member back to the worker for its next **repair round** (*Repair rounds* below). Quote each such criterion with the checker's `status` and `evidence` (see "Anything that goes back to the worker" below). Do not change the label. When the worker returns `ready-to-merge` again, run the whole gate again, with a new check on the new head.
      - **The re-check after a repair round still has a criterion `unmet` or `unclear`** → one of three cases applies. Look again at *What a failed check leads to*:
-       - When a new check of the same commit is enough, run that check. A proof that nobody here can run starts no repair round either. It has its own point below.
+       - When a new check of the same commit is enough, run that check. A proof that nobody here can run has its own point below, and `criteria.md` says whether a repair round starts.
        - When it is not enough and a repair round is left, start that round.
        - When it is not enough and no round is left, set `status:needs-feedback` and ask the operator (*Repair rounds* below).
      - **No verdict JSON** → archive the checker card (`hermes kanban --board <slug> archive <card>`) and run the same check command once more, with `--second` when that card had it. The archive is required: at the same SHA, the command returns the old card until it is archived, and after the archive the same command makes a new card. If this check also returns no verdict, do not merge. Keep the member `status:in-review` and name it in the next digest.
@@ -1129,7 +1129,7 @@ reproduce that claim before anything else of this card. Then act on the `outcome
      - In the third case the code already follows the rule, so it is no product question. Write the condition of the rule into the criterion ([criteria.md](references/criteria.md#after-a-verdict)).
      - **The checker could not run something.** Run it yourself at the same commit. Write the whole output to a file. The next check brief names the file. It also says that you ran it. The verdict says so, too ([criteria.md](references/criteria.md#after-a-verdict)).
        - Before the new check, archive the card of the old check. Until then, `cards.py check` returns the old card.
-       - **When you cannot run it either, do not merge the member on that criterion:** [criteria.md](references/criteria.md#a-proof-that-cannot-run-here) has the next step. That step wins over each sentence that starts a repair round or an escalation, or that sets `status:blocked`.
+       - **When you cannot run it either, do not merge the member on that criterion:** [criteria.md](references/criteria.md#a-proof-that-cannot-run-here) has the next step. For a proof that cannot run here, the step of `criteria.md` holds, also when no repair round is left. That step wins over each sentence that starts a repair round or an escalation, or that sets `status:blocked` or `status:needs-feedback`.
      - **A repair round holds the criteria that failed, and nothing else.** Add no new criterion to it. A side note of a checker becomes its own issue when it passes the filing gate, or a pending repair.
      - **When a repair finds another path of the same rule,** the next findings ask for one place that covers all paths.
      - **Before round 2, look whether the new gap is of the same kind as the first one.** Then audit that kind before the repair ([criteria.md](references/criteria.md#when-a-member-comes-back-again)).

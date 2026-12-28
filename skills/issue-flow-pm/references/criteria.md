@@ -222,7 +222,12 @@ python3 ${HERMES_SKILL_DIR}/scripts/forge.py comments <n> --prefix "repair round
   --prefix "escalated: " --prefix "escalated to Opus: "
 ```
 
-- Each comment that it prints under `comments` is one round. The next round has the number after it.
+Count a comment only when its first line has the form `repair round <number> of <number>: `, or one
+of the three other forms that `cards.py` counts: `escalated: `, `escalated to Opus: ` or
+`worker moved to the standard tier: `. The command also prints a comment such as
+`repair round 1 is over`, and that comment is no round.
+
+- Each comment under `comments` that has such a form is one round. The next round has the number after it.
 - The number in the newest comment `repair round <k> of <max>:` is too low when a tier step or an
   escalation came after it.
 - For a fix worker, count only the comments with the line `branch: <its branch>`.
