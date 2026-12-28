@@ -8,8 +8,9 @@ occurs in the joined argv), prs ({number: {state, draft, branch, headSha, base, 
 the form of `forge.pr_view`; `gone` true: the head branch is deleted).
 
 For the reads of trusted_text.py: permissions ({login: permission}, default `write`; null: the
-lookup fails), author (of the issue, default `pm`), title, events (the history of the labels and
-the title, in the form of the forge), edits (list of {editor, at}).
+lookup fails; an object: the whole answer), teams (the answer of Gitea, default: the repository of
+a user), assignees (list of logins), author (of the issue, default `pm`), title, events (the
+history of the labels and the title, in the form of the forge), edits (list of {editor, at}).
 """
 import json
 import os
@@ -59,7 +60,13 @@ def rest(state, path):
     parts = path.split("/")[3:]  # without repos/{owner}/{repo}
     if parts[:1] == ["collaborators"]:
         permission = state.get("permissions", {}).get(parts[1], "write")
+        if isinstance(permission, dict):
+            return permission
         return {"permission": permission} if permission else {"message": "Not Found"}
+    if parts == ["teams"]:
+        return state.get("teams", {"message": "repo is not owned by an organization"})
+    if parts == ["assignees"]:
+        return [{"login": login} for login in state.get("assignees", [])]
     if parts[:1] == ["issues"] and parts[2:] in (["events"], ["timeline"]):
         return state.get("events", []) if query.endswith("page=1") else []
     if parts[:1] == ["issues"] and len(parts) == 2:

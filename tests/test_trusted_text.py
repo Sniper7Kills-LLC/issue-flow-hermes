@@ -1059,5 +1059,79 @@ class Faults(unittest.TestCase):
                                  f"the teams are not readable: {text}")
 
 
+class Unread(unittest.TestCase):
+    """`unread` keeps a failed lookup apart from an answer (port only, contract 12.113)."""
+
+    READ = json.dumps({"permission": "read"})
+
+    def unread(self, forge="gitea", **answers):
+        """Look up `out`. `answers` maps the end of a path to the result of the call."""
+        defaults = {"permission": (0, self.READ, ""), "user": (0, '{"login": "bot"}', ""),
+                    "teams": (0, USER_OWNED, ""), "assignees": (0, "[]", "")}
+
+        def run(args):
+            return {**defaults, **answers}.get(args[-1].rsplit("/", 1)[1], (1, "", "boom"))
+
+        reader = tt.Reader(forge, run=run)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(reader.can_write("out"))
+        return reader.unread
+
+    def test_an_answer_is_no_failed_lookup(self):
+        gone = "gh: out is not a user (HTTP 404)"
+        for name, forge, answers in (
+                ("read", "github", {}), ("read", "gitea", {}),
+                ("no account", "github", {"permission": (1, message("out is not a user"), gone)}),
+                ("no account", "gitea",
+                 {"permission": (0, message("user does not exist [uid: 0, name: out]"), "")}),
+                ("not in the list", "gitea", {"permission": (0, REFUSED, "")}),
+                ("the own login", "gitea", {"user": (0, '{"login": "Out"}', ""),
+                                            "{repo}": (0, '{"permissions": {"push": false}}', "")}),
+                ("the own login after a refusal", "gitea",
+                 {"permission": (0, REFUSED, ""), "teams": (0, "[]", ""),
+                  "user": (0, '{"login": "out"}', ""),
+                  "{repo}": (0, '{"permissions": {"push": false}}', "")})):
+            with self.subTest(name=name, forge=forge):
+                self.assertEqual(self.unread(forge, **answers), {})
+
+    def test_a_failed_lookup_can_work_later(self):
+        for forge, answers in (
+                ("github", {"permission": (1, "", "gh: Not Found (HTTP 404)")}),
+                ("github", {"permission": (1, "", "gh: Bad Gateway (HTTP 502)")}),
+                ("github", {"permission": (127, "", "timeout")}),
+                ("gitea", {"permission": (0, message(""), "")}),
+                ("gitea", {"permission": (0, REFUSED, ""), "teams": (1, "", "boom")}),
+                ("gitea", {"permission": (0, REFUSED, ""), "assignees": (1, "", "boom")}),
+                # `read` can be the answer for the token itself, whose team can write.
+                ("gitea", {"user": (1, "", "boom")}),
+                ("gitea", {"user": (0, '{"login": "out"}', ""), "{repo}": (1, "", "boom")})):
+            with self.subTest(forge=forge, answers=answers):
+                self.assertEqual(self.unread(forge, **answers), {"out": False})
+
+    def test_a_refusal_in_a_repository_of_an_organization_is_for_good(self):
+        self.assertEqual(self.unread(permission=(0, REFUSED, ""), teams=(0, '[{"name": "Owners"}]', "")),
+                         {"out": True})
+
+
+class ReviewCommit(unittest.TestCase):
+    """A review shows the commit that it was given for (port only, contract 12.113)."""
+
+    def test_a_review_has_its_commit_and_its_time_on_both_forges(self):
+        url = "https://forge.example/acme/widgets/pull/5#review-7"
+        review = {"id": 7, "user": {"login": "kim"}, "body": "", "state": "APPROVED", "html_url": url,
+                  "commit_id": "a" * 40, "submitted_at": AFTER}
+        held = {**review, "id": 8, "user": {"login": "out"}}
+        for forge in ("github", "gitea"):
+            for change, commit in (({}, "a" * 40), ({"commit_id": None}, None)):
+                with self.subTest(forge=forge, commit=commit):
+                    result = read(Fake(issue("boss", pr=True), reviews=[{**review, **change}]), forge)
+                    self.assertEqual(result["comments"], [
+                        {"author": "kim", "kind": "review", "url": url, "body": "", "state": "APPROVED",
+                         "commit": commit, "at": AFTER}])
+        result = read(Fake(issue("boss", pr=True), reviews=[held]))
+        self.assertEqual((result["comments"], result["heldBack"]),
+                         ([], [{"author": "out", "kind": "review", "url": url}]))
+
+
 if __name__ == "__main__":
     unittest.main()
