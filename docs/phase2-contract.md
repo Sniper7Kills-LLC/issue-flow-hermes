@@ -16611,3 +16611,7 @@ real board.
 ### 12.128 Upstream: port issue-flow 0.22.0
 
 Reserved for issue #289. Not built yet.
+
+### 12.129 A new launch ends an old stopped step, and a card without a branch has a way out
+
+Reserved for issue #297. Not built yet.
