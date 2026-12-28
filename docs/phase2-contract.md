@@ -6641,7 +6641,8 @@ step 5). Comments on the promotion pull request make the hold visible:
 The newest of these two comments counts. A promotion pull request that is open and has neither comment
 does not hold dev. Batches go into dev, and the pull request grows.
 
-**Before each merge into dev** (Stage C2 step 5, and Phase 4 step 3 of `project-review`). In Stage C2,
+**Before each merge into dev** (Stage C2 step 5, and Phase 4 step 3 of `project-review`). 12.117 adds
+the merge of an import, *Mode: import*, step 4 of `repo-mirror`. In Stage C2,
 the look stands at the start of step 5: before the change of the bases of the open pull requests, and
 before each merge of the batch pull request, also the one on Gitea. The PM looks
 for an open pull request from dev to live, and for its hold. The command for GitHub is
@@ -14552,4 +14553,26 @@ archive, on a real board.
 
 ### 12.117 The import of repo-mirror looks for the hold on dev
 
-Reserved for issue #264. Not built yet.
+Issue #264. This section extends 12.62. It is text of the skill `repo-mirror` only. No script and no plugin
+changes, and the plugin version does not change.
+
+**Cause.** 12.62 says that the PM looks for a hold before each merge into dev. *Mode: import* of
+`repo-mirror`, step 4, merges a pull request of the private repo with `gh pr merge --rebase` and did not
+look. When the target branch is dev and dev is on hold, the reviewed head moves. The review is then lost.
+
+**Behaviour** (`skills/repo-mirror/SKILL.md`, *Mode: import*, step 4). The rule stands before the merge
+command:
+
+- When the target branch is dev and live is another branch, the reader first looks for a hold on dev.
+- In the private repo, the reader looks for an open pull request from dev to live with the comment
+  `dev is on hold at <sha>: ...`.
+- A newer comment `dev is not on hold: ...` ends the hold.
+- When dev and live are one branch, there is nothing to look for.
+- The step names the skill `issue-flow-pm`, *Promotion to live*, point 4, which describes the hold. The
+  step is also clear without that skill.
+- While dev is on hold, the reader does not merge. The pull request of the import stays open. Its title
+  starts with `HELD until #<promotion pull request> is merged: `.
+
+**Tests.** `tests/test_skill_texts.py` `MirrorImportHoldTest` asserts each new sentence whole. It asserts
+that the rule of the hold stands before the merge command. `python3 scripts/upstream_sync.py --check`
+exits 0.

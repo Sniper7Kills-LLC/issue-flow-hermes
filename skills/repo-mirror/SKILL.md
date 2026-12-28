@@ -283,7 +283,13 @@ A PR opened on the public mirror:
    commits, `git rebase --exec` the same command). Write the public PR fully qualified —
    a bare `#n` is rewritten to point at the private repo.
 3. Open the PR in the private repo, with `<public>#<n>` in its title and body.
-4. **Merge it with rebase** (`gh pr merge --rebase`), not squash. A squash merge makes
+4. When the target branch is dev and live is another branch, first look for a hold on dev.
+   In the private repo, look for an open pull request from dev to live with the comment `dev is on hold at <sha>: ...`.
+   A newer comment `dev is not on hold: ...` ends the hold. When dev and live are one branch, there is nothing to look for.
+   The skill `issue-flow-pm` describes the hold in *Promotion to live*, point 4.
+   While dev is on hold, do not merge. The pull request of the import stays open.
+   Its title starts with `HELD until #<promotion pull request> is merged: `.
+   **Merge it with rebase** (`gh pr merge --rebase`), not squash. A squash merge makes
    the merger the author, demotes the contributor to a `Co-authored-by` trailer, and
    replaces the commit message — the trailer goes with it.
 5. After the mirror syncs, comment on the public PR with the mirror commit that carries
