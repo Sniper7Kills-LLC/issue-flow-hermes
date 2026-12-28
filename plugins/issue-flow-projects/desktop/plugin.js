@@ -232,6 +232,25 @@ function appPlace() {
   return connection || socket === undefined || socket === 'open' ? placeName(connection, read('gatewayProfile')) : null
 }
 
+// The job of a request belongs to the host and profile that the request went to (contract 12.130). `null` is a place that nobody
+// knew, so it stops nothing.
+const isShown = place => place === null || appPlace() === place
+
+// Resolves when the app names `place` again and its connection is open. It listens to the app, because the page can be closed.
+function shownAgain(place) {
+  return new Promise(resolve => {
+    const atoms = ['connectionId', 'gatewayProfile', 'gateway'].map(name => host?.state?.[name]).filter(Boolean)
+    const look = () => {
+      const socket = host?.state?.gateway?.get()
+      if (!isShown(place) || (socket !== undefined && socket !== 'open')) return
+      stops.forEach(stop => stop())
+      resolve()
+    }
+    const stops = atoms.map(atom => atom.listen(look))
+    look() // the app can be back already
+  })
+}
+
 const NO_CHANGE = ', so nothing changed here.'
 const ANOTHER_PLACE = 'The window is connected to another host or profile now' + NO_CHANGE
 const ANOTHER_PROJECT = 'This is another project now' + NO_CHANGE
@@ -4461,7 +4480,7 @@ export default {
     const viaRpc = async (method, path, body, timeoutMs) => {
       const deadline = now() + (timeoutMs || 30 * 1000)
       const first = { method, path }
-      const from = appPlace()
+      const from = appPlace() ?? api.sources.place()
       if (body !== undefined) first.body = body
       let answer
       try {
@@ -4475,12 +4494,20 @@ export default {
         return viaRest(method, path, body, timeoutMs)
       }
       while (answer && answer.done === false && typeof answer.job === 'string') {
-        if (now() > deadline) {
+        if (!isShown(from)) {
+          // Another host does not know the job. The answer can be there after the return, also when the time is over then.
+          await shownAgain(from)
+          if (!isShown(from)) continue
+        } else if (now() > deadline) {
           const late = new Error('aborted: no answer in time')
           late.name = 'AbortError'
           throw late
         }
-        answer = await host.request(RPC_WAIT, { job: answer.job }, RPC_MS)
+        try {
+          answer = await host.request(RPC_WAIT, { job: answer.job }, RPC_MS)
+        } catch (error) {
+          if (isShown(from)) throw error // else the change of the host has ended this request, and not the job
+        }
       }
       if (!answer || answer.done !== true || typeof answer.status !== 'number') {
         // `unread`: this is no answer of the route, so nobody knows what the route did.
