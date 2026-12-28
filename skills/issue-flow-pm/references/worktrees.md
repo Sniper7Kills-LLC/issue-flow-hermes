@@ -169,6 +169,10 @@ same card again:
 Every run is a fresh process with an empty context. That is what a `checkpoint` asks for,
 and the comment thread carries what a rework needs.
 
+**For a failed criterion on a card in `triage`, post the comment of the repair round yourself, and then use
+`cards.py answer` with the findings.** `cards.py rework` cannot take this card. SKILL.md Stage C1 step 1c, "Repair
+rounds", has the steps.
+
 A card that is `done` or `archived` cannot run again. When an issue has no open card (a
 card archived by hand, or an earlier session's card that ended), archive a `done` card
 first (`hermes kanban --board <slug> archive <card>`): `cards.py launch` refuses while the
