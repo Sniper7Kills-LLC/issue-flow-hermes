@@ -3061,6 +3061,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     startTab = 'projects'
     const h = makeCtx('pending', opts); mountRoot(h)
     await serve(h, world)
+    await openProject('widgets')
     return h
   }
   const poll = async (h, world) => {
@@ -3068,7 +3069,12 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const [fn] = h.polls
     h.polls.delete(fn); fn(); await settle(); await serve(h, world)
   }
-  const refresh = async (h, world) => { await click('Refresh'); await serve(h, world) }
+  const startRefresh = async () => {
+    await click('Back to projects')
+    await click('Refresh')
+    await openProject('widgets')
+  }
+  const refresh = async (h, world) => { await startRefresh(); await serve(h, world) }
   const post = h => h.calls.find(c => !c.done && c.options.method === 'POST')
   const posts = h => h.calls.filter(c => c.options.method === 'POST').map(c => [c.path, c.options.body])
   const settlePost = async (h, value) => { const call = post(h); if (value instanceof Error) call.reject(value); else call.resolve(value); await settle() }
@@ -3586,7 +3592,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     },
     'a registry from before the end of a move': async () => {
       const world = worldOf('lab', none, { lab: null, box: false })
-      const h = await open(world); await click('Refresh')
+      const h = await open(world); await startRefresh()
       world.move = file(in_, 'release', 'stopped'); await reply(h, path, world.move)
       await reply(h, '/projects?cards=true&open=true', { projects: [w('widgets', 'acme', { owner: 'lab' })] })
       world.owner = 'local'; await serve(h, world)
@@ -3613,7 +3619,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     'the owner in the row changes during the read before a move': async () => {
       const world = worldOf('lab', file(in_, 'push', 'failed'), { lab: true })
       const h = await open(world), last = world.move
-      await click('Refresh'); await reply(h, path, last)
+      await startRefresh(); await reply(h, path, last)
       await click(CONTINUE)
       world.owner = 'local'; world.move = HOLD; await serve(h, world)
       world.move = offline(); await fail(h, path, offline()); await serve(h, world)
@@ -3677,9 +3683,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   {
     // Another window moves the project and closes its report. Both windows have one storage.
     const store = new Map(), world = worldOf('local', none, { lab: false })
-    const h = await open(world, { store }); await click('Ideas')
+    const h = await open(world, { store }); await click('Back to projects'); await click('Ideas')
     world.move = doneOut; world.owner = 'lab'; world.owns.lab = true; store.set('closedMoves', JSON.stringify([['widgets', doneOut.at]]))
-    later(); await click('Projects'); await serve(h, world); is([], [BRING])
+    later(); await click('Projects'); await serve(h, world); await openProject('widgets'); is([], [BRING])
   }
   {
     // The text on a choice that changed nothing goes away with the next Refresh.
@@ -3693,7 +3699,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const world = worldOf('local', file({ from: 'desk', to: 'local' }, 'push', 'failed'), { lab: false, box: false, desk: HOLD }, { machines: HOLD })
     const h = await open(world); assert.ok(pending(h, '/machines/desk/projects'))
     world.machines = machines; await serve(h, world); world.owns.desk = null; await serve(h, world)
-    assert.ok(!pageText().includes('desk did not answer')); is([at('push', 'failed'), BACK, PUSH_IN], [CONTINUE, CLOSE])
+    await click('Back to projects')
+    assert.ok(!pageText().includes('desk did not answer'))
+    await openProject('widgets'); is([at('push', 'failed'), BACK, PUSH_IN], [CONTINUE, CLOSE])
   }
   {
     // The registry cannot be read after a failure. A third machine that counts as owner is still named.
@@ -3709,7 +3717,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const world = worldOf('local', none, { lab: false, box: false })
     const h = await open(world); is([], [MOVE])
     world.owns.lab = true; const before = h.calls.length
-    await click('Refresh'); await noList(h); await serve(h, world)
+    await startRefresh(); await noList(h); await serve(h, world)
     const asked = h.calls.slice(before).map(c => c.path)
     for (const id of ['lab', 'box']) assert.equal(asked.filter(p => p === `/machines/${id}/projects`).length, 1, id + ' is asked once')
     is([T2('lab')], [MOVE, ...both], 'the registry cannot be read')
@@ -3827,7 +3835,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     }
     const push = way === out_ ? PUSH(HERE) : PUSH_IN
     await again('inspect', null, [INSPECT, TR])
+    await click('Back to projects')
     assert.ok(lines().includes('lab did not answer, so the page cannot say whether it has the same projects.'))
+    await openProject('widgets')
     await again('push', null, [push, TR])
     await refresh(h, world); is([at('push', 'failed'), BACK, push, TR], [CONTINUE, CLOSE])
     // A list of machines that cannot be read again changes nothing.
@@ -3856,8 +3866,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     // The line under the table is there after a read that failed, and not while the page waits for an answer.
     const quiet = 'lab did not answer, so the page cannot say whether it has the same projects.'
     const world = worldOf('local', none, { lab: null, box: false })
-    const h = await open(world); assert.ok(lines().includes(quiet))
-    world.owns.lab = HOLD; await refresh(h, world); assert.ok(!lines().includes(quiet))
+    const h = await open(world); await click('Back to projects'); assert.ok(lines().includes(quiet))
+    world.owns.lab = HOLD; await click('Refresh'); await serve(h, world); assert.ok(!lines().includes(quiet))
+    await openProject('widgets')
     world.owns.lab = true; await serve(h, world); is([T2('lab')], [MOVE, ...both])
     // A later read of the list of machines that fails keeps the list, and the page asks its machines again.
     world.machines = offline(); world.owns.lab = false; await refresh(h, world); is([], [MOVE])
@@ -3902,7 +3913,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   {
     // The same, but the page reads an old registry while the state is new already. It reads the registry once more after that.
     const world = worldOf('local', none, { lab: true })
-    const h = await open(world); await click('Refresh')
+    const h = await open(world); await startRefresh()
     await reply(h, path, doneOut); assert.ok(pending(h, '/projects?cards=true&open=true'))
     await reply(h, '/projects?cards=true&open=true', { projects: [w('widgets', 'acme', { owner: 'local' })] })
     assert.ok(pending(h, '/projects?cards=true&open=true'))
@@ -4179,7 +4190,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
         const shown = note => { is([at('push', state), ...(state === 'running' ? [MINUTES] : [BACK, PUSH(HERE)])], state === 'running' ? [] : [CONTINUE, CLOSE], `${order}, ${state}: ${note}`); assert.ok(!lines().includes('The first reason.')) }
         if (order.startsWith('`Refresh`')) {
           // The two reads overlap: the one of `Continue` gives the run on the screen, and the later one gives the other run.
-          world.move = HOLD; await click(CONTINUE); await click('Refresh')
+          world.move = HOLD; await click(CONTINUE); await startRefresh()
           const reads = h.calls.filter(c => !c.done && c.path === path); assert.equal(reads.length, 2)
           reads[0].resolve(first); await settle(); assert.deepEqual(posts(h).map(p => p[1]), sentFirst)
           world.move = other; await serve(h, world); shown('before the refusal')
@@ -4197,46 +4208,49 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       }
       // The later read answers first. The page has seen the other run then, so it does not send a POST that the command refuses.
       const first = file(out_, 'take', 'failed'), world = worldOf('local', first, { lab: false }), h = await open(world)
-      world.move = HOLD; await click(CONTINUE); await click('Refresh')
+      world.move = HOLD; await click(CONTINUE); await startRefresh()
       const reads = h.calls.filter(c => !c.done && c.path === path); reads[1].resolve(file(out_, 'push', 'failed')); await settle(); reads[0].resolve(first); await settle()
       assert.deepEqual(posts(h), []); is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE])
     },
     'an older backend': async () => {
       const text = 'The backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.'
       const count = () => pageText().split(text).length - 1
-      const quiet = note => {
+      const quiet = async note => {
+        await click('Back to projects')
         assert.equal(count(), 1, note)
+        assert.equal(textOf(findAll('div', n => n.props.role === 'alert')[0]), text)
+        assert.ok(!pageText().includes('did not answer'))
+        await openProject('widgets')
         for (const blame of ['did not answer', 'does not count', UNKNOWN, UNSENT]) assert.ok(!pageText().includes(blame), blame)
       }
       for (const old of [new Error('404: {"detail":"Not Found"}'), new Error('404: no JSON'), new Error('Error invoking remote method \'hermes:api\': Error: 404: {"detail":"Plugin not found"}')]) {
         for (const [owner, usual] of [['local', MOVE], ['lab', BRING]]) {
           const world = worldOf(owner, old, { lab: old, box: old })
-          const h = await open(world); is([], [usual]); quiet('the first load')
-          assert.ok(textOf(findAll('div', n => n.props.role === 'alert')[0]) === text)
-          await refresh(h, world); is([], [usual]); quiet('after Refresh')
+          const h = await open(world); is([], [usual]); await quiet('the first load')
+          await refresh(h, world); is([], [usual]); await quiet('after Refresh')
           await click(usual); await click('Show what will happen'); await settlePost(h, { ...preview, ...(owner === 'local' ? {} : in_) })
           await click('Move the project'); await click('Confirm'); await serve(h, world)
-          assert.equal(posts(h).length, 1, 'the preview only'); assert.ok(lines().includes('Nothing was sent.')); quiet('after Confirm')
+          assert.equal(posts(h).length, 1, 'the preview only'); assert.ok(lines().includes('Nothing was sent.')); await quiet('after Confirm')
           // The registry gives the same sentence, so it is not there twice.
-          world.registry = old; await refresh(h, world); quiet('also the registry')
+          world.registry = old; await refresh(h, world); await quiet('also the registry')
           // The gateway was restarted.
           delete world.registry; world.move = none; world.owns = { lab: owner === 'lab', box: false }
-          await refresh(h, world); is([], [usual]); assert.equal(count(), 0)
+          await refresh(h, world); is([], [usual]); await click('Back to projects'); assert.equal(count(), 0)
         }
       }
       // An older backend after an answer: the question on the owner, a first read that failed, and a move that ran.
       const old = new Error('404: {"detail":"Not Found"}')
       const world = worldOf('local', none, { lab: true, box: false })
       const h = await open(world); await click(RUN_ON('lab')); world.owns.lab = old; await click('Confirm'); await serve(h, world)
-      assert.deepEqual(posts(h), []); assert.ok(lines().includes('Nothing changed here.')); quiet('the question')
+      assert.deepEqual(posts(h), []); assert.ok(lines().includes('Nothing changed here.')); await quiet('the question')
       const failed = worldOf('local', offline(), { lab: false }), f = await open(failed); is([UNKNOWN], [MOVE])
-      Object.assign(failed, { move: old, owns: { lab: old, box: old } }); await refresh(f, failed); is([], [MOVE]); quiet('after a failed read')
+      Object.assign(failed, { move: old, owns: { lab: old, box: old } }); await refresh(f, failed); is([], [MOVE]); await quiet('after a failed read')
       const runs = worldOf('local', file(out_, 'push', 'running'), { lab: false }), r = await open(runs)
-      for (const gone of [new Error('404: no JSON'), old]) { runs.move = gone; await poll(r, runs); is([at('push', 'running'), MINUTES], []); quiet('during a move') }
+      for (const gone of [new Error('404: no JSON'), old]) { runs.move = gone; await poll(r, runs); is([at('push', 'running'), MINUTES], []); await quiet('during a move') }
       // A lost connection does not say that the backend is a new one. A 404 of projects.py is no older backend.
-      await poll(r, { ...runs, move: offline() }); is([at('push', 'running'), MINUTES, LOST], []); assert.equal(count(), 1)
+      await poll(r, { ...runs, move: offline() }); is([at('push', 'running'), MINUTES, LOST], []); await click('Back to projects'); assert.equal(count(), 1)
       const answered = new Error('404: ' + JSON.stringify({ detail: 'projects.py: no project with slug \'widgets\'' }))
-      await open(worldOf('local', answered, { lab: answered, box: false })); is([UNKNOWN], [MOVE]); assert.equal(count(), 0)
+      await open(worldOf('local', answered, { lab: answered, box: false })); is([UNKNOWN], [MOVE]); await click('Back to projects'); assert.equal(count(), 0)
       assert.ok(pageText().includes('lab ' + QUIET))
     }
   }
