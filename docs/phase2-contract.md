@@ -13738,3 +13738,6 @@ These driver cases now open a project for its controls or text:
 - `ownership`, the remote board, PM digest, parked cards and the read-only specification. The list shows the source while the digest loads.
 - The move cases of 12.92: preview, refusal, progress, stop, failure, continue, success, two owners, old reports and special names. The driver reads a running move on the list and checks its steps after it opens the project again.
 - The table of 12.96, the choice of owner, the checks before a move, closed reports, lost replies, the old failure of 12.109 and `Continue` of 12.106. The driver starts `Refresh` on the list. It opens the project before the replies arrive. It checks a machine that did not answer and an older backend on the list.
+- The two projects that share an owner read, and the replacement project before a preview, `Confirm` or `Continue`.
+- The source table of 12.99, the empty digest, the 30-second read, the oldest time and the replacement board and digest.
+- The cards outside `Needs you`, the details during a move and the usage request that finishes during a move.

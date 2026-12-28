@@ -328,6 +328,12 @@ async function openProject(slug) {
   render(); await settle()
 }
 
+async function visitProject(slug, check) {
+  await openProject(slug)
+  await check()
+  await click('Back to projects')
+}
+
 // Only a blocked WILL card adds a question to the row (12.112).
 {
   const cards = ['OPS', 'WILL', 'AIBOX', 'WILL'].map((parked, i) => ({
@@ -3074,7 +3080,11 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await click('Refresh')
     await openProject('widgets')
   }
-  const refresh = async (h, world) => { await startRefresh(); await serve(h, world) }
+  const refresh = async (h, world) => {
+    await startRefresh(); await serve(h, world)
+    // A change of key returns to the list. Check the action on the replacement project.
+    if (projectButton('widgets')) await openProject('widgets')
+  }
   const post = h => h.calls.find(c => !c.done && c.options.method === 'POST')
   const posts = h => h.calls.filter(c => c.options.method === 'POST').map(c => [c.path, c.options.body])
   const settlePost = async (h, value) => { const call = post(h); if (value instanceof Error) call.reject(value); else call.resolve(value); await settle() }
@@ -3274,9 +3284,11 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await reply(h, '/projects/two/transfer', failed)
     assert.equal(lab().length, asked)
     lab().at(-1).resolve(says(false)); await settle()
-    assert.equal(lines().filter(t => t === TN('lab')).length, 1); assert.equal(lines().filter(t => t === TR).length, 1)
+    await visitProject('one', () => assert.equal(lines().filter(t => t === TN('lab')).length, 1))
+    await openProject('two')
+    assert.equal(lines().filter(t => t === TR).length, 1)
     // `two` still knows that both machines counted as owner: `Continue` fails in `inspect`, and lab is silent.
-    button(CONTINUE, 1).props.onClick(); render(); await settle()
+    button(CONTINUE).props.onClick(); render(); await settle()
     await reply(h, '/projects/two/transfer', failed)
     await settlePost(h, refusal('projects.py: The whole reason.'))
     assert.equal(lines().filter(t => t === TR).length, 1); assert.ok(lines().includes(INSPECT))
@@ -4300,7 +4312,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const open = async (held = [], other = {}, digest = false) => {
     startTab = 'projects'
     const h = makeCtx(); mountRoot(h); await serve(h, 1, held, other)
-    if (digest) { await toggle(true); await serve(h, 1, held, other) }
+    if (digest) await visitProject('gadgets', async () => { await toggle(true); await serve(h, 1, held, other) })
     return h
   }
   const since = (h, from) => h.calls.slice(from).map(c => c.path).filter(p => every.includes(p) || p === QUICK).sort()
@@ -4318,7 +4330,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const h = await open(['/ideas/road'], { [LIST]: { projects: [here, remote] }, '/ideas': { ideas: [i] },
       [BOARD]: { ...answerOf(BOARD, 1, {}), cards: [{ ...will, title: 'WILL: Check' }] } })
     assert.equal(needs(), 'Needs you (2) Decide widgets on this machine Answer Check gadgets on lab Answer Asking the idea Road')
-    assert.ok(hasButton('OPS: Choose') && hasButton('AIBOX: Build'))
+    await visitProject('widgets', () => assert.ok(hasButton('OPS: Choose') && hasButton('AIBOX: Build')))
     await reply(h, '/ideas/road', { idea: i, process: { action: 'answer', openQuestions: 1 } })
     assert.equal(needs(), 'Needs you (3) Decide widgets on this machine Answer Check gadgets on lab Answer Road: 1 question Idea Answer')
     assert.deepEqual(findButtons(b => textOf(b) === 'Answer').map(b => b.props['aria-label']), ['Answer: Decide', 'Answer: Check', 'Answer: Road'])
@@ -4428,32 +4440,35 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const seen = []
     // The text of the state alone, without the answer and without `Read at`.
     const prefix = label || (path === BOARD ? 'Board gadgets: ' : path === DIGEST ? 'PM digest gadgets: ' : 'Projects: ')
-    const is = (number, text, answer) => {
+    const is = async (number, text, answer) => {
       assert.equal(head(), text, name + ', row ' + number)
+      const project = path === DIGEST ? 'gadgets' : [MACHINES, NAMES].includes(path) ? 'widgets' : null
+      if (project) await openProject(project)
       for (const n of [1, 2]) if (path !== MACHINES || answer === null) assert.equal(has(n), n === answer, `${name}, row ${number}, answer ${n}`)
       if (path === MACHINES && answer !== null) assert.ok(has())
+      if (project) await click('Back to projects')
       seen.push(number)
     }
     const calls = () => h.calls.filter(c => c.path === path).length
-    is(1, prefix + 'loading…', null)
+    await is(1, prefix + 'loading…', null)
     const offline = 'No answer: ' + prefix.slice(0, -2) + '.'
-    await broken(h); is(2, offline + ' Retry', null)
+    await broken(h); await is(2, offline + ' Retry', null)
     assert.deepEqual(sourceReasons(), [error])
     const from = calls(), retry = button('Retry').props.onClick
     retry(); retry(); render(); await settle()
     assert.equal(calls(), from + 1, 'a read that runs is not started a second time')
-    is(1, prefix + 'loading…', null)
+    await is(1, prefix + 'loading…', null)
     const first = localMinute()
-    await serve(h, 1); is(3, '', 1)
+    await serve(h, 1); await is(3, '', 1)
     if (path === BOARD) await checkBoard(first)
     time += 40000; await click('Refresh'); await serve(h, 1, [path])
-    is(4, 'Updating', 1)
+    await is(4, 'Updating', 1)
     if (path === BOARD) await checkBoard(first)
-    time += 1000; await broken(h); is(5, `${offline} Last checked ${first}. Retry`, 1)
+    time += 1000; await broken(h); await is(5, `${offline} Last checked ${first}. Retry`, 1)
     if (path === BOARD) await checkBoard('')
     assert.deepEqual(sourceReasons(), [error])
-    await click('Retry'); is(4, 'Updating', 1)
-    await serve(h, 2); is(3, '', 2)
+    await click('Retry'); await is(4, 'Updating', 1)
+    await serve(h, 2); await is(3, '', 2)
     out.scenarios.sources.push([name, seen])
   }
 
@@ -4475,10 +4490,11 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     // A repository without a digest is an answer, too.
     const h = await open([], { [DIGEST]: { slug: 'gadgets', digest: null } })
     assert.deepEqual(since(h, 0).filter(p => p === DIGEST), [], 'a closed digest is not read')
-    await toggle(true); await serve(h, 1, [], { [DIGEST]: { slug: 'gadgets', digest: null } })
+    await openProject('gadgets'); await toggle(true); await serve(h, 1, [], { [DIGEST]: { slug: 'gadgets', digest: null } })
     assert.equal(digestText(), 'PM digest This repository has no PM digest.')
+    await click('Back to projects')
     time += 1000; let from = h.calls.length; await click('Refresh'); assert.ok(since(h, from).includes(DIGEST), 'open: Refresh reads it')
-    await serve(h); await toggle(false)
+    await serve(h); await visitProject('gadgets', () => toggle(false))
     from = h.calls.length; await click('Refresh'); assert.ok(!since(h, from).includes(DIGEST), 'closed: Refresh does not')
   }
 
@@ -4554,11 +4570,13 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const running = { [MOVES[0]]: { slug: 'widgets', from: 'local', to: 'lab', state: 'running', step: 'push', message: null, result: null } }
     const here = { ...local(1), openCards: [{ ...card, parked: 'WILL', title: 'WILL: Decide' }] }
     const h = await open([], { ...running, [LIST]: { projects: [here, remote] } })
+    assert.equal(needs(), 'Needs you (1) Decide widgets on this machine A move of this project runs.')
+    await openProject('widgets')
     const details = ['Repository', 'Folder', 'Board', 'Discord channel']
     const hidden = findAll('div', n => n.props.style?.display === 'none').map(textOf).join(' ')
     const widgets = textOf(findAll('div', n => n.props['data-ifp-row'] === 'widgets')[0])
-    assert.deepEqual([needs(), details.filter(label => hidden.includes(label) || !widgets.includes(label))],
-      ['Needs you (1) Decide widgets on this machine A move of this project runs.', []])
+    assert.deepEqual(details.filter(label => hidden.includes(label) || !widgets.includes(label)), [])
+    await click('Back to projects')
     await click('Clients'); time += 1000; const from = h.calls.length; await click('Projects')
     assert.deepEqual(since(h, from), [OWNS])
     const [poll] = h.polls
@@ -4588,7 +4606,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       time = Date.parse('2026-12-28T04:59:57Z')
       const h = await open([NAMES, BOARD]), read = '2026-12-27 23:59', slow = answerOf(BOARD, 1, {})
       time += 5000; await serve(h, 1, [BOARD])
-      time += 5000; await reply(h, BOARD, slow); assert.ok(row().includes('Read at ' + read))
+      time += 5000; await reply(h, BOARD, slow); await visitProject('gadgets', () => assert.ok(row().includes('Read at ' + read)))
       time += 40000; await click('Refresh'); await serve(h, 1, [NAMES, BOARD])
       await fail(h, NAMES, lost); await fail(h, BOARD, lost)
       assert.equal(head(), `No answer: Channel names, Board gadgets. Last checked ${read}. Retry`)
@@ -4599,9 +4617,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       const running = { [MOVES[0]]: { slug: 'widgets', from: 'local', to: 'lab', state: 'running', step: 'push', message: null, result: null } }
       const h = await open()
       const texts = () => { const all = flat(textOf(findAll('div', n => n.props['data-ifp-row'] === 'widgets')[0])); return [LOADING, NOTE, 'It broke.'].map(text => all.split(text).length - 1) }
-      await click('Edit channel'); await serve(h); await click('Unbind the channel'); await reply(h, '/projects/widgets', { project: local(1) }); await serve(h)
+      await openProject('widgets'); await click('Edit channel'); await serve(h); await click('Unbind the channel'); await reply(h, '/projects/widgets', { project: local(1) }); await serve(h)
       await click('Usage'); assert.deepEqual(texts(), [1, 1, 0])
-      await click('Refresh'); await serve(h, 1, [USAGE], running)
+      await click('Back to projects'); await click('Refresh'); await openProject('widgets'); await serve(h, 1, [USAGE], running)
       assert.ok(!hasButton('Usage') && !hasButton('Edit channel')); assert.deepEqual(texts(), [1, 1, 0], 'during the move')
       await fail(h, USAGE, lost); assert.deepEqual(texts(), [0, 1, 1], 'an error during the move')
       const [poll] = h.polls; h.polls.delete(poll); poll(); await settle(); await serve(h)
@@ -4824,7 +4842,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   }
   {
     // Another project has the slug now (12.106). No kept answer of the old project is on its row.
-    const h = await open([], {}, true); assert.ok(row().includes('blocked 1') && digestText().includes('Digest 1'))
+    const h = await open([], {}, true); await visitProject('gadgets', () => assert.ok(row().includes('blocked 1') && digestText().includes('Digest 1')))
     const swapped = alone([{ ...local(1), key: 'another' }, { ...remote, key: 'another' }])
     await click('Refresh'); await serve(h, 2, [BOARD, DIGEST], swapped)
     assert.equal(textOf(projectButton('gadgets')).trim(), 'gadgets Runs on lab loading…')
@@ -4832,7 +4850,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.equal(row(), 'Runs on lab lab does not count as owner now, and no machine that answered does. No PM works on this project. To name this machine, run here: projects.py set --slug gadgets --owner local Project details Repository github acme/gadgets Folder /src/gadgets Board if-gadgets PM digest')
     await click('Back to projects')
     assert.equal(head(), 'Board gadgets: loading… PM digest gadgets: loading…')
-    await serve(h, 3, [], swapped); assert.ok(row().includes('blocked 3') && digestText().includes('Digest 3'))
+    await serve(h, 3, [], swapped); await visitProject('gadgets', () => assert.ok(row().includes('blocked 3') && digestText().includes('Digest 3')))
     await click('Refresh'); await serve(h, 3, [LIST], swapped); await fail(h, LIST, lost)
     await serve(h, 3, [], { [QUICK]: { projects: [{ ...local(0), cards: undefined, key: 'a third one' }, remote] } })
     assert.ok(pageText().includes('unavailable') && !pageText().includes('todo 1'), 'the counts are of the old project')
