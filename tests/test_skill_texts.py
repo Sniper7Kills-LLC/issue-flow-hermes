@@ -4679,7 +4679,7 @@ class NextStepPerCaseTest(TextCase):
              "`cards.py answer` with the label the worker had. A fix worker gets it without `--status`, and you "
              "set no label for it |"),
             (between(worktrees, "### Parked standalone worktrees", "## "),
-             "A fix worker gets `cards.py answer` without `--status`, and you set no label for it, also after "
+             "For a fix worker, run `cards.py answer` without `--status`. Set no label for it, also after "
              "`cards.py checkpoint`."),
         ]:
             with self.subTest(sentence=sentence):

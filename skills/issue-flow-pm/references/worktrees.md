@@ -243,7 +243,7 @@ For a failed criterion that the answer keeps, use `cards.py rework`
 ([collaboration.md](collaboration.md#an-answer-to-a-parked-question)). Only the operator can allow another round after the last one.
 For each other answer or a blocker that is gone, follow the same reference. From `blocked`, use
 `cards.py answer` with the label the worker had. From `review`, use `cards.py checkpoint`, then set `status:in-review`.
-A fix worker gets `cards.py answer` without `--status`, and you set no label for it, also after `cards.py checkpoint`.
+For a fix worker, run `cards.py answer` without `--status`. Set no label for it, also after `cards.py checkpoint`.
 
 A parked card that nobody will answer this session holds one tree on disk. List the parked
 issues in the digest. When the operator drops such an issue, archive its card

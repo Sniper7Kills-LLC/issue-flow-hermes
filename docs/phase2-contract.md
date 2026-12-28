@@ -17199,7 +17199,7 @@ the owner. The new text has none of them.
 - `collaboration.md`, "Corrections reach work in flight": `a fix worker gets `cards.py answer` without `--status`, and you set no
   label for it`.
 - `worktrees.md`, row "answer after `blocked`": `A fix worker gets it without `--status`, and you set no label for it`.
-- `worktrees.md`, "Parked standalone worktrees": `A fix worker gets `cards.py answer` without `--status`, and you set no label for
+- `worktrees.md`, "Parked standalone worktrees": `For a fix worker, run `cards.py answer` without `--status`. Set no label for
   it, also after `cards.py checkpoint`.`
 - SKILL.md, Phase 0 step 12: `The hotfix is merged and its deploy is green (`verified`) → do *Deploy failed* step 4. It closes a
   revert pull request that is still open, and then this is the one next step.` The line `it waits for the operator` holds only
