@@ -16615,3 +16615,7 @@ Reserved for issue #289. Not built yet.
 ### 12.129 A new launch ends an old stopped step, and a card without a branch has a way out
 
 Reserved for issue #297. Not built yet.
+
+### 12.130 The result of a write is kept when its page was closed
+
+Reserved for issue #298. Not built yet.
