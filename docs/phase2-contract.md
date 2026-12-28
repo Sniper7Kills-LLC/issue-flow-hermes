@@ -14473,3 +14473,7 @@ the comments `worker launched:`, so it is the same key, and Hermes gives the sam
 
 `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a rerun on a real board, and a repair
 round in a session of a card whose card was missing.
+
+### 12.115 Three rests of a stopped command
+
+Reserved for issue #255. Not built yet.
