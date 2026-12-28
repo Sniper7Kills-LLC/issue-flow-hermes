@@ -2937,10 +2937,11 @@ class OneLaunchTest(TextCase):
             "the comment of a round and before its card. Do this look when the newest comment that counts is `repair "
             "round <k> of <max>: ...`, `worker moved to the standard tier: ...` or `escalated: ...`. Take the first "
             "case that fits:",
-            "Read with `kanban_show` the card of each comment `worker launched: <card id>` that is newer than the "
-            "comment of the round. The round has its card when one of these cards, open or ended, has the line "
-            "`previousCard: ` with the id of the line `card: ` in its body. This holds for the three kinds of "
-            "comment. For a repair round, the line `repairRound: <k> of <max>` is enough, too.",
+            # Contract 12.129: a new launch ends a step that stopped, whatever its card has in its body.
+            "**When a comment `worker launched: <card id>` (`fix worker launched: <card id>` for a fix worker) is "
+            "newer than the comment of the round, the round is over, and nothing is missing.** Go on with the card "
+            "that the newest such comment names. The round still counts. For a fix worker, only the comments for "
+            "the cards of its branch count.",
             "When the card in the line `card: ` has more runs than the line `runs: ` says, `cards.py` started it "
             "again. The round has its card.",
             "When the card in the line `card: ` is `archived`, `cards.py` stopped after the archive. Its new card can "
@@ -4485,6 +4486,25 @@ class NextCardTest(TextCase):
             "**Use `--status status:in-review` for a member only.** For a fix worker, leave it out, because its "
             "tracking issue keeps its label.",
         ])
+
+
+class NewLaunchTest(TextCase):
+    """A new launch ends an old stopped step (12.129). `NewLaunchTest` in test_cards.py goes this way."""
+
+    def test_a_session_of_a_card_looks_for_a_new_launch_first(self):
+        section = flat(between(read("issue-flow-pm/references/headless-card.md"), "## Send a worker back", "## "))
+        first = section.index("Take the first case that fits: - **When a comment `worker launched: <card id>`")
+        self.assertLess(first, section.index("When the card in the line `card: ` is `archived`"))
+
+    def test_a_restart_runs_no_command_again_after_a_new_launch(self):
+        recovery = flat(between(read("issue-flow-pm/SKILL.md"), "12. **State recovery.**", "13. "))
+        rule = (
+            "**When a comment `worker launched: <card id>` (`fix worker launched: <card id>` for a fix worker) is newer "
+            "than the comment of a repair round, of a tier step or of an escalation, that step is over, and nothing is "
+            "missing.** Go on with the card that the newest such comment names. The step still counts as a repair "
+            "round. For a fix worker, only the comments for the cards of its branch count.")
+        self.assert_rules(recovery, [rule])
+        self.assertLess(recovery.index(rule), recovery.index("**When the newest comment that counts is `repair round"))
 
 
 class AutoDecomposeTest(TextCase):

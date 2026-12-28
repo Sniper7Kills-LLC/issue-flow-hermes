@@ -6,7 +6,7 @@
 Commands: launch (also --fix), check, check-verdict, rework, checkpoint, escalate, step-up,
 answer, block-reason, merge, finish, verify, verify-verdict, review-card, wait, sweep, requeue.
 See docs/phase2-contract.md sections 5, 8.1, 9.1, 12.25, 12.26, 12.27, 12.41, 12.43, 12.110,
-12.113, 12.114, 12.115, 12.118, 12.120, 12.121, 12.122, 12.123 and 12.127.
+12.113, 12.114, 12.115, 12.118, 12.120, 12.121, 12.122, 12.123, 12.127 and 12.129.
 Success: exit 0 and one JSON object on one line.
 Failure: one line on stderr that starts with `cards.py: ` and names the failed step.
 Exit codes: 0 done, 1 error, 2 the card is not in a state the command accepts,
@@ -1045,11 +1045,16 @@ def with_cross_check(brief, comments):
 
 
 def worker_branch(args, task):
-    """Return the branch of the card. Fail when it is not the branch of a worker."""
+    """Return the branch of the card. Fail when it is not the branch of a worker.
+
+    Without any branch, exit code 2 and the message name the next step (contract 12.129).
+    """
     branch = card_branch(task)
+    if not branch:
+        fail(args.command, f"card {args.card} has no branch and no line \"branch: \" in its brief; "
+                           "archive it and launch the issue again", 2)
     if not branch.startswith(("issue/", "fix/")):
-        fail(args.command, f"card {args.card} has the branch {branch or 'none'}, "
-                           "not the branch of a worker")
+        fail(args.command, f"card {args.card} has the branch {branch}, not the branch of a worker")
     return branch
 
 

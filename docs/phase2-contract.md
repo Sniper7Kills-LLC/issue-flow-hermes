@@ -14557,7 +14557,8 @@ no second comment and makes no second card. This holds for `rework`, `escalate` 
 **Round 3**, in order. A refusal in steps 1 to 3 writes nothing. Since 12.122, `answer`, `step-up` and `escalate` use the steps 2 to 6 for a
 card in `triage`, too.
 
-1. The branch starts with `issue/` or `fix/`, and it has an open pull request.
+1. The branch starts with `issue/` or `fix/`, and it has an open pull request. For a card with no branch at all, 12.129 has the
+   message and exit code 2.
 2. The new brief is the old one and these lines. It has at most 8192 characters. The newest card comment that starts with
    `crossCheck: ` takes the place of the line `crossCheck:` of the old brief (12.113).
 
@@ -14636,7 +14637,7 @@ Exit 1:
 ```
 cards.py: escalation: the card t_w runs on openai-codex; escalate sets a model of the main provider
 cards.py: rework: rework needs designWorker with model and provider in .issue-flow.hermes.json
-cards.py: rework: card t_w has the branch none, not the branch of a worker
+cards.py: rework: card t_w has the branch review/x, not the branch of a worker
 cards.py: rework: card t_w has the branch issue/13-y, not a branch of issue #12
 cards.py: rework: branch issue/12-x has no open pull request
 cards.py: rework: the new brief has 8193 characters; the limit is 8192; shorten the findings or the body of card t_w
@@ -15185,14 +15186,13 @@ A session of a card sees with `kanban_show` whether the newest round has its car
 
 | What it finds | Meaning |
 |---|---|
-| A card with the line `repairRound: <k> of <max>` of this round, named by a comment `worker launched: <card id>` that is newer than the comment of the round | The round has its card |
+| A comment `worker launched: <card id>` that is newer than the comment of the round (12.129) | The round is over, and nothing is missing |
 | The card in the line `card: ` of the comment has more runs than its line `runs: ` says | The round has its card: `cards.py rework` started the same card again |
 | The card in the line `card: ` is `archived` | `cards.py rework` stopped in round 3. Its new card has the key `if-issue:<n>:round3`, and the session cannot see it. It makes no card, and gives the operator the same `cards.py rework` command |
 | None of these | The round has no card. The session makes it without a second comment |
 
-The session reads each newer card and not only the newest one, because a card for a checkpoint or an answer can come after the
-card of the round. Section 12.123 extends this look to a tier step and an escalation. Since then, the line `previousCard: ` with
-the id of the line `card: ` shows the card of a round, too. For the case `archived`, the comment `continued on a new card: ` on the
+Section 12.123 extends this look to a tier step and an escalation. Since 12.129, the body of the newer card does not count, only
+its comment. For the case `archived`, the comment `continued on a new card: ` on the
 old card can name another command than `cards.py rework` (12.123).
 
 **The comment of a repair round from a session of a card** has the lines `card: `, `branch: ` and `runs: ` of 12.110. So when no
@@ -15876,7 +15876,8 @@ check of the command stays: the model, the provider, the count of the rounds and
 needs no assignee, because the new card gets `if-worker`. Then the command does these steps. A refusal in steps 1 to 3 writes
 nothing.
 
-1. The branch of the card starts with `issue/<n>-` or `fix/<n>-`. Since 12.127, the commands check this for a card in `review` and
+1. The branch of the card starts with `issue/<n>-` or `fix/<n>-`. A card with no branch and no line `branch: ` gives exit code 2, and
+   its message names the way out (12.129). Since 12.127, the commands check the branch for a card in `review` and
    `blocked`, too. No other open worker card has this work (12.121). A card in
    `triage` counts as open.
 2. The new brief is the old one and the lines below. It has at most 8192 characters. The newest card comment that starts with
@@ -15975,7 +15976,7 @@ and `checkpoint` keep their text for each other status.
 Exit 1. The messages of round 3 (12.110) start with the name of the command. For `answer`, one of them names the answer:
 
 ```
-cards.py: <command>: card <id> has the branch none, not the branch of a worker
+cards.py: <command>: card <id> has the branch review/x, not the branch of a worker
 cards.py: <command>: card <id> has the branch issue/13-y, not a branch of issue #12
 cards.py: <command>: the new brief has 8193 characters; the limit is 8192; shorten the findings or the body of card <id>
 cards.py: answer: the new brief has 8193 characters; the limit is 8192; shorten the answer or the body of card <id>
@@ -16017,6 +16018,7 @@ an older card". The new card has no prior attempt, so the worker would take it f
 - The look at the open cards is a look and not a lock, as in 12.113.
 - A card can leave `triage` by another way after a command stopped on it, and come back later. The old comment of step 5 still
   counts then. Run the command that it names. When that command refuses the card, too, archive the card and launch the issue again.
+  The new launch ends the step (12.129).
 
 **Tests.**
 
@@ -16078,15 +16080,14 @@ three kinds of comment. The first case that fits holds:
 
 | What the session finds | Meaning |
 |---|---|
-| A card of a newer comment `worker launched: <card id>`, open or ended. Its body has `previousCard: ` with the id of the line `card: `. For a repair round, `repairRound: <k> of <max>` is enough, too | The round has its card |
+| A comment `worker launched: <card id>` that is newer than the comment of the round, whatever the body of its card has (12.129) | The round is over, and nothing is missing. The session goes on with the card of that comment |
 | The card in the line `card: ` has more runs than the line `runs: ` says | `cards.py` started it again. The round has its card |
 | The card in the line `card: ` is `archived` | `cards.py` stopped after the archive. The session makes no card, and gives the operator the same command. The comment `continued on a new card: cards.py <command>` on that card names it. Without this comment, it is `rework`, `step-up` or `escalate`, as the comment of the round says |
 | The comment of a tier step or an escalation has no line `runs: ` | An older version wrote it. The round is over |
 | None of these | The session makes the card, without a second comment |
 
-The line `previousCard: ` counts for a repair round because of point 6. There, the PM posts the comment of the round, and
-`cards.py answer` makes a card without the line `repairRound: `. Without this rule, the session took the third case. It then named
-`cards.py rework` with the id of the archived card, and that command exits 2.
+Before 12.129, the first case needed the line `previousCard: ` or `repairRound: ` in the body of the newer card. A card of a new
+launch has neither of them, so the session took the third case.
 
 **A card in `triage` in a session of a card.** The session goes on from it with a new card, as from a `blocked` card. "Send a worker
 back", point 1, says so. "Launch a worker", points 1 and 6, "Wait for a card" and SKILL.md Phase 0 step 12 name `triage`, too. The
@@ -16188,7 +16189,7 @@ cards.py: show: cards.py <step-up or escalate> stopped before its end on card <i
 
 - `rework` that stopped after its comment does not hold the card. The round counts, and the PM runs the same command again (12.110).
 - The command that stopped can refuse the card, for example after a change of the model settings. Then archive the card and launch the
-  issue again.
+  issue again. The new launch ends the step (12.129).
 - A checkpoint of the old version that stopped half-way counts as finished. The next try is a new checkpoint.
 - The comment of a checkpoint from a session of a card has no line `runs: `. So it counts as finished, too.
 
@@ -16619,7 +16620,89 @@ Reserved for issue #289. Not built yet.
 
 ### 12.129 A new launch ends an old stopped step, and a card without a branch has a way out
 
-Reserved for issue #297. Not built yet.
+Issue #297. This section extends 12.110, 12.114, 12.118, 12.122, 12.123 and 12.127. It changes `headless-card.md`, SKILL.md of the PM and
+`cards.py`. No plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
+the owner. The new text has none of them.
+
+**Causes.** The review of #295 named them:
+
+1. A repair round, a tier step or an escalation posts its comment and stops. The operator then archives the card and launches the
+   issue again, as the limits of 12.122 and 12.123 say. The card of that launch has no line `previousCard: ` and no line
+   `repairRound: `. So a later session of a card did not take it for the card of the step. It found the archived card, made no card,
+   and gave the operator the old command. That command exits 2, each time.
+2. A card in `triage` had no branch of its own and no line `branch: ` in its brief. `answer`, `step-up` and `escalate` then exited 1
+   with `has the branch none, not the branch of a worker`. This message names no step.
+
+**1. A new launch ends a step that stopped.** When a comment `worker launched: <card id>` is newer than the comment of the step, the
+step is over, and nothing is missing. For a fix worker, the comment is `fix worker launched: <card id>`.
+
+- The session goes on with the card that this comment names. With more than one such comment, it is the newest one.
+- The step still counts as a repair round.
+- For a fix worker, only the comments for the cards of its branch count. A tracking issue can have more than one fix worker.
+- `headless-card.md`, "Send a worker back", point 2, has this as the first case of the look. It takes the place of the case that
+  read the body of the newer card. A step that made its card in the right way has such a comment, too, and the comment names the
+  card of the step. That section calls each step a round.
+- The look for the comment `continued on a new card: cards.py <command>` (12.127) stays before this look. With that comment and no newer
+  launch, nothing changes.
+
+**2. SKILL.md Phase 0 step 12 has the same rule,** for a session that uses `cards.py`. Before, only two places there looked for a newer
+launch: the one for the comment `continued on a new card: `, and the one for a repair round. A tier step and an escalation had no
+such text.
+
+`cards.py` does not change for points 1 and 2. `rework` with the new card already gives the next round its right number, because the
+comment of the old step names another card.
+
+**3. A card with no branch at all has a way out.** Such a card has no branch of its own, and no line `branch: ` in its brief. A line
+in the text of a person does not count (12.122). Each command that needs the branch of a worker card to go on with a new card exits
+2, writes nothing and says:
+
+```
+cards.py: <command>: card <id> has no branch and no line "branch: " in its brief; archive it and launch the issue again
+```
+
+| Command | When it needs the branch |
+|---|---|
+| `answer`, `step-up`, `escalate` | The card is in `triage` |
+| `rework` | Round 3 |
+
+- One function, `worker_branch`, decides this for the four commands.
+- In each other case, these commands and `checkpoint` start the same card again. They need no branch for it, and they do not change.
+- A card with another branch, for example `review/x`, keeps its message and exit code 1.
+- `merge` and `finish --status status:batched` keep their messages, too. They read only the branch of the card itself, also when the
+  brief has the line (12.118). They come after the work, and the pull request can be merged already. A new launch would then do
+  the work again.
+
+**Exact texts.**
+
+- `headless-card.md`, "Send a worker back", point 2: `**When a comment `worker launched: <card id>` (`fix worker launched: <card id>` for
+  a fix worker) is newer than the comment of the round, the round is over, and nothing is missing.** Go on with the card that the
+  newest such comment names. The round still counts. For a fix worker, only the comments for the cards of its branch count.`
+- SKILL.md Phase 0 step 12: `**When a comment `worker launched: <card id>` (`fix worker launched: <card id>` for a fix worker) is newer
+  than the comment of a repair round, of a tier step or of an escalation, that step is over, and nothing is missing.** Go on with the
+  card that the newest such comment names. The step still counts as a repair round. For a fix worker, only the comments for the cards
+  of its branch count.`
+
+**Limit.** The findings of the old step do not come into the brief of the new launch by themselves. The one who launches puts them
+there, as Phase 0 step 12 says.
+
+**Tests.**
+
+- `tests/test_cards.py` `NewLaunchTest`:
+  - `escalate`, `step-up` and `rework` stop after their comment on the issue, for a card in `review` and in `blocked`. Then come the
+    archive, a new launch and `rework` with the new card. It is round 2, with one comment. The old command exits 2 and writes no
+    comment.
+  - `answer`, `step-up` and `escalate` stop after the archive of a card in `triage`. After the new launch, the old command exits 2 with
+    the whole message of 12.127. `rework` with the new card has the right number and posts one comment.
+  - The whole message of point 3 with exit code 2, for `answer`, `step-up` and `escalate` in `triage` and for round 3 of `rework`. The
+    board and the issue do not change. One brief has the line `branch: ` only in the text of a person.
+  - The way out: after the archive and the new launch, the card has a branch, and `answer` takes it.
+- `tests/test_skill_texts.py`: `OneLaunchTest` has the whole text of point 1. `NewLaunchTest` has its place before the other cases, and
+  the whole text and the place of point 2.
+
+`python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a new launch after a step that stopped, on a
+real board.
 
 ### 12.130 The result of a write is kept when its page was closed
 
