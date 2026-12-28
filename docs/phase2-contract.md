@@ -16683,7 +16683,8 @@ No text of the port on the merges of an unattended run, on `prAuthority` or on `
   ([deploy.md](references/deploy.md#revert-offer)). Never merge it on your own authority, with any `prAuthority`. In one comment
   on the tracking issue, name the hotfix issue and the revert pull request, and ask the operator to choose. When the merge holds a
   migration, say that the revert does not undo it. The hotfix goes on at the same time. With no operator, the choice is an
-  operator step (*Unattended run* point 4).` Step 4 ends with `A green deploy of the revert does not clear it.`
+  operator step (*Unattended run* point 4).` Step 4 ends with `A green deploy of the revert does not clear it. After the hotfix
+  is `verified`, close a revert pull request that is still open ([deploy.md](references/deploy.md#after-the-choice)).`
 - The same file, Phase 0 step 12: `A comment `revert offer: #<pr>`, and that pull request is open → it waits for the operator. Name
   it in the digest.` and `An open hotfix issue, and no comment `revert offer: ` → do the revert offer of *Deploy failed* step 3
   now.`

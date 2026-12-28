@@ -4570,7 +4570,8 @@ class RevertOfferTest(TextCase):
             "goes on at the same time.",
             "With no operator, the choice is an operator step (*Unattended run* point 4).",
             "**`config` / `secret` / `quota` / `infra`** (not a code fix) → prepare no revert. This needs human input.",
-            "A green deploy of the revert does not clear it.",
+            "A green deploy of the revert does not clear it. After the hotfix is `verified`, close a revert pull request "
+            "that is still open ([deploy.md](references/deploy.md#after-the-choice)).",
         ])
 
     def test_a_later_session_finds_the_offer(self):

@@ -1598,7 +1598,7 @@ Run these steps in order.
      **not** in the `status:needs-feedback` gather at Stage A step 4, so it reaches the user
      only through the feedback-policy surfacing above. Do that surfacing; nothing else will.
 4. **Clear it when the fix deploys.** When the hotfix's own Stage D returns `verified`,
-   remove `status:deploy-failed` from the tracking issue and comment the resolution. Then do Stage C2 step 6 for that tracking issue. A green deploy of the revert does not clear it.
+   remove `status:deploy-failed` from the tracking issue and comment the resolution. Then do Stage C2 step 6 for that tracking issue. A green deploy of the revert does not clear it. After the hotfix is `verified`, close a revert pull request that is still open ([deploy.md](references/deploy.md#after-the-choice)).
 
 A deploy is **done only when verified** (or parked for the user) — not when the build
 merely succeeds. Report a deploy that another role ran as "live, checks open" until its checks
