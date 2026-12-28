@@ -789,12 +789,15 @@ def other_provider(ctx, provider):
     return ctx.other_vendor("designWorker", "rework")
 
 
-def refuse_round(ctx, step, issue, used, provider):
+def refuse_round(ctx, step, issue, used, provider, branch):
     """Fail with exit code 3 when the issue has had its last round. Return the last number."""
     limit = 3 if other_provider(ctx, provider) else 2
     if used >= limit:
-        fail(step, f"#{issue} has had {used} of {limit} repair rounds; set status:needs-feedback "
-                   "and ask the operator", 3)
+        # The issue of a fix worker is the tracking issue, and its label is the one of the batch.
+        label = ("keep the label of the tracking issue" if branch.startswith("fix/")
+                 else "set status:needs-feedback")
+        fail(step, f"#{issue} has had {used} of {limit} repair rounds; {label} and ask the "
+                   "operator", 3)
     return limit
 
 
@@ -964,7 +967,7 @@ def cmd_rework(ctx, args):
     refuse_open_card(ctx, args, task,
                      lambda c: resumed and k > 2 and is_round_card(c, args.card, k))
     if not args.conflict:
-        limit = refuse_round(ctx, "rework", args.issue, k - 1, provider)
+        limit = refuse_round(ctx, "rework", args.issue, k - 1, provider, branch)
     findings = read_text("findings", args.findings_file).strip()
     if len(findings) > COMMENT_LIMIT:
         fail("findings", f"{len(findings)} characters; the limit is {COMMENT_LIMIT}")
@@ -1139,7 +1142,7 @@ def other_provider_round(ctx, args, data, k, limit, findings, resumed):
     # Without it, only the trace is missing, whatever the new card did.
     if made:
         if complete and made["status"] in READY_STATUSES:
-            refuse_round(ctx, "rework", args.issue, k, task.get("provider_override"))
+            refuse_round(ctx, "rework", args.issue, k, task.get("provider_override"), branch)
         if not complete and not branch.startswith("fix/"):
             set_in_progress(ctx, args.issue)
     forge_call(forge.comment, ctx.project, args.issue, trace, once=True)
@@ -1260,7 +1263,8 @@ def cmd_escalate(ctx, args):
         and is_half_step(data, done[0], "escalate", f"escalated: {args.reason}", target))
     if not resumed:
         # First: after the last round the next step is the question to the operator.
-        refuse_round(ctx, "escalation", args.issue, len(rounds), provider)
+        refuse_round(ctx, "escalation", args.issue, len(rounds), provider,
+                     card_branch(data["task"]))
     if done and not resumed:
         raise CardsError(f"forge: issue {args.issue} was already escalated", 3)
     if not from_triage:
@@ -1315,7 +1319,7 @@ def cmd_step_up(ctx, args):
                          f"not modelLight", 2)
     if not resumed:
         refuse_round(ctx, "tier step", args.issue, len(rounds),
-                     data["task"].get("provider_override"))
+                     data["task"].get("provider_override"), card_branch(data["task"]))
     note = None if resumed else round_text(
         data, f"worker moved to the standard tier: {args.reason}")
     if from_triage:

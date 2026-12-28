@@ -1797,7 +1797,8 @@ class PmRunRules2Test(TextCase):
         self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
             "a deployment failed and its fix never landed. Check for the hotfix issue: "
             "- An open hotfix issue that nobody works on → schedule it. "
-            "- The hotfix is merged and its deploy is green → do *Deploy failed* step 4. "
+            "- The hotfix is merged and its deploy is green (`verified`) → do *Deploy failed* step 4. It closes a revert "
+            "pull request that is still open, and then this is the one next step. "
             "- No hotfix issue, and a comment `needs human input:`"])
         self.assert_gone(self.skill, ["open and unworked → schedule it",
                                       "merged and deployed green → clear the label and comment"])
@@ -4583,10 +4584,11 @@ class RevertOfferTest(TextCase):
 
     def test_a_later_session_finds_the_offer(self):
         self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
-            "- A comment `revert offer: #<pr>`, that pull request is open, and the issue has no choice of the operator → "
-            "it waits for the operator. Name it in the digest.",
-            "- A comment `revert offer: #<pr>`, that pull request is open, and the issue has the choice of the operator → "
-            "do not ask again. Go on with [After the choice](references/deploy.md#after-the-choice).",
+            "- A comment `revert offer: #<pr>`, that pull request is open, the issue has no choice of the operator, and "
+            "the deploy of the hotfix is not `verified` → it waits for the operator. Name it in the digest.",
+            "- A comment `revert offer: #<pr>`, that pull request is open, the issue has the choice of the operator, "
+            "and the deploy of the hotfix is not `verified` → do not ask again. Go on with [After the "
+            "choice](references/deploy.md#after-the-choice).",
             "- A comment `revert offer: #<pr>`, and that pull request is merged, also by a person → do "
             "[Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and watch the deploy of "
             "that merge as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, or the "
@@ -4639,6 +4641,106 @@ class RevertOfferTest(TextCase):
             "back",
             "run `git revert <commit of the revert on the deploy branch>`",
             "Write this into the hotfix issue.",
+        ])
+
+
+class NextStepPerCaseTest(TextCase):
+    """One next step for each case, and three rules for the PM (12.133)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+        cls.references = {name: read(f"issue-flow-pm/references/{name}.md")
+                          for name in ("headless-card", "issue-worker", "collaboration", "worktrees")}
+
+    def test_a_tree_of_a_fix_worker_is_made_again_from_its_own_branch(self):
+        section = between(self.references["headless-card"], "## Send a worker back", "## ")
+        self.assert_rules(section, ["For a fix worker, the base is `<remote>/fix/<n>-<slug>`."])
+
+    def test_a_stopped_escalation_goes_on_with_the_same_command(self):
+        self.assert_rules(self.references["issue-worker"], [
+            "When the escalation of that comment stopped before its end, the same command goes on.",
+            "Only for a finished escalation, it exits 3 with `was already escalated`, and the issue then goes to "
+            "`status:blocked` with the findings instead.",
+        ])
+        self.assertNotIn("exits 3 with `was already escalated` when the issue has",
+                         flat(self.references["issue-worker"]))
+
+    def test_four_places_give_a_fix_worker_the_answer_without_a_status(self):
+        collaboration, worktrees = self.references["collaboration"], self.references["worktrees"]
+        for place, sentence in [
+            (between(collaboration, "### An answer to a parked question", "### "),
+             "**For a fix worker, set no label in any step below, and give `cards.py answer` no `--status`.**"),
+            (between(collaboration, "### Corrections reach work in flight", "#"),
+             "(its card is `blocked`: `cards.py answer` with `--status` set to the label the worker had — SKILL.md "
+             "C1, `needs-feedback`; a fix worker gets `cards.py answer` without `--status`, and you set no label "
+             "for it)"),
+            (between(worktrees, "| answer after `blocked`", ""),
+             "`cards.py answer` with the label the worker had. A fix worker gets it without `--status`, and you "
+             "set no label for it |"),
+            (between(worktrees, "### Parked standalone worktrees", "## "),
+             "For a fix worker, run `cards.py answer` without `--status`. Set no label for it, also after "
+             "`cards.py checkpoint`."),
+        ]:
+            with self.subTest(sentence=sentence):
+                self.assert_rules(place, [sentence])
+
+    def test_five_places_give_a_fix_worker_no_label_after_the_last_round(self):
+        worker = self.references["issue-worker"]
+        step = "set no label: post the findings or the `blocker` on the tracking issue, and ask the operator."
+        for place, sentence in [
+            (between(self.skill, "  **Third, is the blocker technical?**", "- **`checkpoint`** →"),
+             f"not escalate: set `status:needs-feedback` and ask the operator. For a fix worker, {step}"),
+            (between(self.skill, "  **Escalation to the strong tier.**", "  **A `light` worker goes to"),
+             "**For a fix worker, each step of this section that sets `status:blocked` or `status:needs-feedback` "
+             "sets no label: post the findings or the `blocker` on the tracking issue, and ask the operator.** This "
+             "holds for both messages of exit 3."),
+            (between(worker, "| `blocked` |", "| *escalation* |"),
+             "When no repair round is left, set `status:needs-feedback` and ask the operator instead. For a fix "
+             f"worker, {step}"),
+            (between(worker, "| *escalation* |", "| *(no verdict)* |"),
+             f"For a fix worker, after each of the two messages of exit 3, {step}"),
+            (between(worker, "2. Write the same findings to a file", "3. A fresh run"),
+             "After the last round it exits 3. Then set `status:needs-feedback` and ask the operator. For a fix "
+             f"worker, {step}"),
+        ]:
+            with self.subTest(sentence=sentence):
+                self.assert_rules(place, [sentence])
+
+    def test_a_verified_hotfix_closes_the_open_revert_pull_request(self):
+        step = between(self.skill, "   - Tracking issues labeled **`status:deploy-failed`**",
+                       "   - Issues `status:in-progress`")
+        self.assert_rules(step, [
+            "- The hotfix is merged and its deploy is green (`verified`) → do *Deploy failed* step 4. It closes a "
+            "revert pull request that is still open, and then this is the one next step.",
+            "- A comment `revert offer: #<pr>`, that pull request is open, the issue has no choice of the operator, "
+            "and the deploy of the hotfix is not `verified` → it waits for the operator.",
+        ])
+
+    def test_a_hotfix_that_a_person_merged_gets_the_check_after_the_merge(self):
+        self.assert_rules(self.skill, [
+            "For a hotfix that brings reverted work back, first do point 3 of [Land the reverted work again]"
+            "(references/deploy.md#land-the-reverted-work-again).",
+        ])
+
+    def test_each_digest_reads_the_status_issue_too(self):
+        section = between(self.skill, "## Unattended run", "## ")
+        self.assert_rules(section[section.index("5. **The run instructions can change"):], [
+            "Read the new comments of your own `flow:status` issue then, too.",
+        ])
+
+    def test_workers_start_before_a_long_command(self):
+        stage = between(self.skill, "## Stage B", "3. **Plan + claim")
+        self.assert_rules(stage[stage.index("2. **Fill the pipeline"):], [
+            "**First start each worker that can go on, and then start a scan, a suite or another long command.** "
+            "Run the long command in the background, and handle the other cards meanwhile.",
+        ])
+
+    def test_a_script_of_the_pm_reads_tracker_text_with_the_one_command(self):
+        sweep = between(self.skill, "## Stage A0", "2. **Apply what humans said.**")
+        self.assert_rules(sweep, [
+            "**A script that you write for yourself, such as one that waits, reads tracker text with "
+            "`trusted_text.py`, too.** The guard sees only the name of such a script, and not the commands in it.",
         ])
 
 
@@ -4723,8 +4825,27 @@ class LandAgainTest(TextCase):
         return {**names, "head of the hotfix": head}
 
     BEFORE = "git merge-base --is-ancestor <commit of the revert> <head of the hotfix>"
-    AFTER = "git fetch <remote> <dev> && git merge-base --is-ancestor <commit of the revert> <remote>/<dev>"
+    FETCH = "git fetch <remote> <dev>"
+    AFTER = "git merge-base --is-ancestor <commit of the revert> <remote>/<dev>"
     ALL = ["base.txt", "fix.txt", "test_work.txt", "work.txt"]
+
+    def check_after(self, repo, names):
+        """Do the two commands of point 3, and return the exit code of the check."""
+        self.run_text(repo, self.command(self.FETCH), names)
+        return self.run_text(repo, self.command(self.AFTER), names, check=False)
+
+    def test_an_unknown_commit_gives_neither_of_the_two_answers(self):
+        repo, names = self.failed_promotion()
+        names = self.hotfix(repo, names)
+        names = {**names, "commit of the revert": "0" * 40}
+        for code in (self.run_text(repo, self.command(self.BEFORE), names, check=False),
+                     self.check_after(repo, names)):
+            self.assertEqual(code, 128)
+        self.assert_rules(self.again, [
+            "**For each other exit code of `git merge-base`, git gave no answer.** An unknown commit gives 128. "
+            "Then run `git fetch <remote>`, take the full commit from the forge, and run the same command again. "
+            "Until it exits 0 or 1, merge nothing (point 1) and promote nothing (point 3).",
+        ])
 
     def test_the_next_promotion_keeps_the_work_with_a_merge_commit_and_loses_it_with_a_squash(self):
         for style, exit_code, promoted in [("--no-ff", 0, self.ALL), ("--squash", 1, ["base.txt", "fix.txt"])]:
@@ -4735,7 +4856,7 @@ class LandAgainTest(TextCase):
                 self.land(repo, "dev", "hotfix", style)
                 # The work is on dev in both cases, so only the check shows the fault.
                 self.assertEqual(self.files(repo, "origin/dev"), self.ALL)
-                self.assertEqual(self.run_text(repo, self.command(self.AFTER), names, check=False), exit_code)
+                self.assertEqual(self.check_after(repo, names), exit_code)
                 self.assertEqual(self.files(repo, self.promote(repo)), promoted)
 
     def test_after_a_squash_the_same_steps_on_a_new_branch_repair_dev(self):
@@ -4745,7 +4866,7 @@ class LandAgainTest(TextCase):
         self.bring_back(repo, names, "repair")
         self.run_text(repo, "git push -q origin repair", {})
         self.land(repo, "dev", "repair", "--no-ff")
-        self.assertEqual(self.run_text(repo, self.command(self.AFTER), names, check=False), 0)
+        self.assertEqual(self.check_after(repo, names), 0)
         self.assertEqual(self.files(repo, self.promote(repo)), self.ALL)
 
     def test_a_hotfix_without_the_revert_fails_the_check_before_the_merge(self):
@@ -4765,8 +4886,9 @@ class LandAgainTest(TextCase):
             "2. Merge the tested head with the flags of a batch PR (SKILL.md Stage C2 step 5): the subject, an empty "
             "body and `--merge`. Keep the branch, as for each standalone PR. When a person merges, tell them to use a "
             "merge commit.",
-            f"3. After the merge, run `{self.AFTER}`. It must exit 0. For exit 1, promote nothing. Do steps 1 and 2 of "
-            "the hotfix again on a new branch from dev, and merge its pull request with a merge commit.",
+            f"3. After the merge, first run `{self.FETCH}`. It must exit 0. Until it does, promote nothing. Then run "
+            f"`{self.AFTER}`. It must exit 0. For exit 1, promote nothing. Do steps 1 and 2 of the hotfix again on "
+            "a new branch from dev, and merge its pull request with a merge commit.",
         ])
 
     def test_the_reverted_work_is_a_criterion_of_the_hotfix(self):
@@ -5037,6 +5159,108 @@ class AutoDecomposeTest(TextCase):
             "by itself, also not one that a person made for that.",
             "Never write the setting yourself.",
         ])
+
+
+class FixWorkerLabelTest(TextCase):
+    """The tracking issue of a fix worker keeps its label in each step (12.134)."""
+
+    def paragraphs(self, name, start, end):
+        return [flat(p).strip() for p in between(read(name), start, end).split("\n\n")]
+
+    def test_stage_c1_has_one_rule_for_each_step_of_a_fix_worker(self):
+        paragraphs = self.paragraphs("issue-flow-pm/SKILL.md", "### C1 ", "### C2 ")
+        place = [i for i, p in enumerate(paragraphs)
+                 if p.startswith("**Each sentence below on a `blocked` worker card holds for a card in `triage`, too")]
+        self.assertEqual(len(place), 1)
+        self.assertEqual(
+            paragraphs[place[0] + 1],
+            "**For a fix worker, each step of this skill that sets or removes a status label on the issue of the "
+            "worker leaves the label as it is, and `cards.py answer` gets no `--status`.** A fix worker is a card "
+            "whose branch starts with `fix/`. Its issue is the tracking issue of the batch, and that issue keeps "
+            "its label. Do the rest of the step: post the question, the findings or the `blocker` on the tracking "
+            "issue, name it in the digest, and ask the operator when the step says so. The one exception is Stage "
+            "C2 step 3: when no change of code can repair the failure, the tracking issue gets `status:blocked`. "
+            "When the cause is gone, `forge.py status-clear` removes that label (Stage C2 step 3), and this "
+            "removal is a part of the exception. **When the step parks a fix worker, the comment on the tracking "
+            "issue starts with the line `fix worker parked: <card id>`.** The question, the findings or the "
+            "`blocker` stands below it. The card is parked until its next run starts. This comment does what a "
+            "label does for a member: the card holds no slot (Stage B step 2), its verdict is gated already "
+            "(Phase 0 step 12), and its question is in the list of the open questions (Stage A step 4).")
+        self.assertTrue(paragraphs[place[0] + 2].startswith("- **`needs-feedback`** → "))
+
+    def test_the_rule_stands_directly_above_the_table_of_the_verdicts(self):
+        paragraphs = self.paragraphs("issue-flow-pm/references/issue-worker.md",
+                                     "## How the PM reacts to each verdict", "**Before the merge of a member")
+        self.assertEqual(
+            paragraphs[1],
+            "For a fix worker, no row sets or removes a status label, and `cards.py answer` gets no `--status` "
+            "(SKILL.md Stage C1).")
+        self.assertTrue(paragraphs[2].startswith("| outcome | PM action (the gate) |"))
+
+
+class ParkedFixWorkerTest(TextCase):
+    """A parked fix worker has a mark that each step reads (12.135)."""
+
+    NEW_CARD = ("For a fix worker, run `cards.py launch --fix` with the same `--slug` and with "
+                "`--base <remote>/fix/<n>-<slug>`.")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+        cls.issue_worker = read("issue-flow-pm/references/issue-worker.md")
+
+    def test_each_reader_of_a_status_label_names_the_comment(self):
+        for start, end, rule in (
+                ("2. **Fill the pipeline", "3. **Plan + claim",
+                 "For a fix worker, the comment `fix worker parked: <card id>` on the tracking issue parks it, too, "
+                 "as long as the card had no run after it."),
+                ("12. **State recovery.**", "## Stage A0 ",
+                 "unless its issue is already parked on that verdict. For a fix worker, the comment "
+                 "`fix worker parked: <card id>` on the tracking issue says so, too, as long as the card had no run "
+                 "after it."),
+                ("4. **Feedback policy", "5. If nothing is workable",
+                 "For a fix worker, the comment `fix worker parked: <card id>` on the tracking issue counts, too, "
+                 "as long as the card had no run after it.")):
+            with self.subTest(step=start):
+                self.assert_rules(between(self.skill, start, end), [rule])
+
+    def test_the_label_of_the_exception_goes_away_before_the_fix_worker_goes_on(self):
+        self.assert_rules(between(self.skill, "### C2 ", "### Promotion to live"), [
+            "When the cause is gone, run `forge.py status-clear <tracking issue>` first, and then send the fix "
+            "worker the answer. The next gate of the batch sets its label.",
+        ])
+
+    def test_a_blocked_fix_worker_on_the_last_tier_gets_no_label(self):
+        row = [line for line in self.issue_worker.splitlines() if line.startswith("| *escalation* |")]
+        self.assertEqual(len(row), 1)
+        self.assert_rules(row[0], [
+            "A fix worker on `strong` or on another provider with a round left gets no label: post the `blocker` "
+            "on the tracking issue, and ask the operator.",
+        ])
+        self.assert_rules(read("issue-flow-worker/SKILL.md"), [
+            "is left. For a fix worker, the PM sets no label.",
+        ])
+
+    def test_a_new_card_of_a_fix_worker_starts_from_its_own_branch(self):
+        for name, text, start, end in (
+                ("SKILL.md", self.skill, "  **Anything that goes back to the worker**",
+                 "  **Escalation to the strong tier.**"),
+                ("issue-worker.md", self.issue_worker, "## Rework", "## Return contract"),
+                ("worktrees.md", read("issue-flow-pm/references/worktrees.md"),
+                 "A card that is `done` or `archived`", "## ")):
+            with self.subTest(place=name):
+                self.assert_rules(between(text, start, end), [self.NEW_CARD])
+
+    def test_a_verified_hotfix_with_an_open_revert_fits_one_line(self):
+        lines = [line.strip() for line in self.skill.splitlines()
+                 if line.strip().startswith("- A comment `revert offer: #<pr>`, that pull request is open")]
+        self.assertEqual(len(lines), 2)
+        self.assertIn(
+            "- A comment `revert offer: #<pr>`, that pull request is open, the issue has the choice of the operator, "
+            "and the deploy of the hotfix is not `verified` → do not ask again. Go on with [After the "
+            "choice](references/deploy.md#after-the-choice).", lines)
+        for line in lines:
+            self.assertIn("the deploy of the hotfix is not `verified` → ", line)
 
 
 if __name__ == "__main__":

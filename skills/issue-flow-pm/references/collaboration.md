@@ -244,6 +244,9 @@ even when the author is a collaborator.
 Do these steps also when a blocker is gone and the issue has an open card (SKILL.md, Stage A
 step 3). What changed is then the answer.
 
+**For a fix worker, set no label in any step below, and give `cards.py answer` no `--status`.**
+Its issue is the tracking issue, and that issue keeps its label.
+
 1. With `accepted: false`, do only the steps of
    [An answer for an issue that is not accepted](#an-answer-for-an-issue-that-is-not-accepted).
 2. For the result of a proof, do only the step of
@@ -317,7 +320,7 @@ of it.
 
 What is worth pushing: an answer to a question the worker parked (its card is `blocked`:
 `cards.py answer` with `--status` set to the label the worker had — SKILL.md C1,
-`needs-feedback`), a scope
+`needs-feedback`; a fix worker gets `cards.py answer` without `--status`, and you set no label for it), a scope
 change or new
 constraint on that issue, a human review comment on its PR, a decision that invalidates the
 plan it was handed, and a sibling's discovery that breaks an assumption it is working from
