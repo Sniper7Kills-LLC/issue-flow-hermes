@@ -16472,3 +16472,7 @@ not change (12.110).
 - `RepairRoundTest` and `SixFaultsTest` have the new sentences of point 1.
 
 `python3 scripts/upstream_sync.py --check` exits 0.
+
+### 12.127 A card session and cards.py find the same next card
+
+Reserved for issue #288. Not built yet.
