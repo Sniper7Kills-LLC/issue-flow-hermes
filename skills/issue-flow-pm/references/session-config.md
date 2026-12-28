@@ -91,7 +91,10 @@ keeps only upstream keys, in the upstream format.
   | `pluginVersion` | The version that last ran this project under Hermes (see below). |
   | `modelLight` | The model of the `light` tier. Missing: `cards.py launch --tier light` and `cards.py step-up` fail. |
   | `modelStandard` | The model of the `standard` tier. Missing: `cards.py launch --tier standard`, `cards.py check --tier standard` and `cards.py step-up` fail. |
-  | `modelStrong` | The model of the `strong` tier. Missing: `cards.py launch --tier strong`, `cards.py check --tier strong` and `cards.py escalate` fail. |
+  | `modelStrong` | The model of the `strong` tier. Missing: `cards.py launch --tier strong`, `cards.py check --tier strong`, `cards.py escalate` and repair round 2 of `cards.py rework` fail. |
+  | `secondCheck` | Optional. The `model` and the `provider` of the second check, on another provider. |
+  | `designWorker` | Optional. The `model` and the `provider` of a design worker. Repair round 3 uses it, too. Missing: an issue has two repair rounds and not three. |
+  | `textPaths` | Optional. A list of files that count as texts, each by its exact path from the root. A member that changes only texts can merge with one check. Files that end in `.md` or `.rst` are texts without it. An example is a test that only asserts texts. Each path must be below a folder `test` or `tests`. Another path stops `cards.py merge` with one check. `cards.py merge` reads this key from the base branch, so a member cannot add a path for itself. A file `.issue-flow*` is never a text. The operator decides what goes in. |
 
   ```json
   { "pluginVersion": "<version>", "modelLight": "<model>", "modelStandard": "<model>", "modelStrong": "<model>" }
@@ -213,10 +216,12 @@ Rules:
   never blocks.
 - The next point is for a PR that needs an approval. Under `propose-only`, a person merges the PR.
 - The PM merges only on an actual **approving review** on the forge from a human other than
-  itself, plus green checks and no unresolved threads. A thumbs-up reaction or a
+  itself, plus green checks and no unresolved threads. SKILL.md, *Hard rules*, has the exception for a
+  CI that never ran. A thumbs-up reaction or a
   "looks good" comment is not an approval; a comment that says "approved, merge it" from
   a repo collaborator counts only if the PM records it as the authorization in a PR
-  comment.
+  comment. The `commit` of the review in the output of `trusted_text.py` must be the present
+  head of the pull request (SKILL.md Stage C2 step 4b).
 - **Same login.** When the PR was opened by the forge login that the PM uses, the forge
   cannot record an approving review from that login. Then an explicit approval from the
   operator in the PM session, or a PR comment from another login, counts as the human
@@ -234,7 +239,7 @@ Rules:
   branch, CI-free draft sub-PRs, one CI run per batch.
 - `per-issue`: no integration branch. Every issue gets its own worker branch off dev, a
   **normal (non-draft) PR into dev with `ci: run`**, and its own CI run; the worker
-  watches CI itself. Stage C1 becomes the only merge gate and Stage C2 is skipped;
+  watches CI itself. In a repository with no CI, it runs the full local suite. Stage C1 becomes the only merge gate and Stage C2 is skipped;
   conflicts are resolved per PR against dev rather than once per batch.
 
   Epics still exist as trackers, and an epic still closes when its last child does. The one

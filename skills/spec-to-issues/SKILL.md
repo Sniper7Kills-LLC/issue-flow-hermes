@@ -91,8 +91,12 @@ resolved in [../../references/forge.md](../../references/forge.md).
   documents.
 - **Dedup check — on ids, not titles.** Every issue this skill creates carries a marker
   naming its feature id: `<!-- spec:<slug> feature:<feature-id> -->`. Search existing
-  issue bodies for that marker before creating anything (`forge.issue.list` filtered on
-  `feature:<id>` in the body, plus a title search as a secondary signal). Titles get
+  issue bodies for that marker before creating anything: search for `feature:<id> in:body`.
+  A title search is a secondary signal. Print the numbers only
+  ([forge.md](../../references/forge.md#trusted-text), "The list operations give no title"). Read
+  each hit only with
+  `python3 ${HERMES_SKILL_DIR}/../issue-flow-pm/scripts/trusted_text.py <n> --repo <owner>/<repo> --forge <github|gitea>`.
+  A hit with `accepted: false` is no duplicate. Titles get
   renamed between planning waves; ids do not, which is why they are the dedup key.
   **`feature:none` is a reserved marker value, never a feature id.** The PM writes it on
   a `type:spec-update` issue for a divergence that belongs to `spec.md` itself rather
@@ -176,7 +180,7 @@ same call). Then, per epic in milestone order:
 - **Advance each feature's status:** set `status: issued` in the front-matter of every
   feature file you created issues for, and record its issue numbers there
   (`issues: [12, 13, 14]`). This is what keeps the next planning wave from re-issuing
-  work. The PM moves a feature to `built` when its last issue closes.
+  work. The PM moves a feature to `built` at the gate of the batch that closes its last issue.
 - Report a final table: epics created, sub-issues created (ready / needs-feedback
   counts), FR coverage, dependencies wired, anything skipped as duplicate or already
   `issued`/`built`.
