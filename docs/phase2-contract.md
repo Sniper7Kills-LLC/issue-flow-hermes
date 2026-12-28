@@ -14135,3 +14135,7 @@ the owner. The new text has none of them.
 - `ChatPmLessonsTest`, `RepairRoundTest` and the test of the other steps for a proof have the new sentences.
 
 `python3 scripts/upstream_sync.py --check` exits 0. No PM session has used these texts yet.
+
+### 12.113 Six faults between the new rules and the scripts
+
+Reserved for issue #250. Not built yet.
