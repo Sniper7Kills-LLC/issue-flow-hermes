@@ -13414,6 +13414,7 @@ bot, so it is not enough. `Guild.self_role` (`discord/guild.py`) uses the same c
 - `NoThread`: a role with the name of the bot, the role of another bot, another role, `@everyone`, `@here`, and a role
   that is not in the cache. It also has a reply, a message in a thread, a command and a bot, each with the role of the bot.
 - The four tests of `AMentionOfTheRoleOfTheBot` fail on the code before the change.
+
 ### 12.106 A project has an identity, and Continue keeps the options of a move
 
 Issue #228. It has four findings of the last audit of #192, and one of its own review (cause 5). It extends 12.20, 12.23, 12.88, 12.91, 12.92,
