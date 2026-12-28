@@ -15574,3 +15574,7 @@ on a real board.
 ### 12.119 A write of the page never goes to another host, and Add project keeps its text
 
 Reserved for issue #267. Not built yet.
+
+### 12.120 escalate and step-up look for another open card, too
+
+Reserved for issue #272. Not built yet.
