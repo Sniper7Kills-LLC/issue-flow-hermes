@@ -51,6 +51,7 @@ tool with `curl -sI <url>` and `curl -s <url>`, or to `web_extract`, for at leas
 HTTP-status + basic-content check, and say so in `detail`. A fallback check cannot see the
 console or render, so you must not return `verified` from it unless `expect` was given and
 found in the body; otherwise return `broken` or `unreachable` as the facts allow, and say what you could not check.
+When a refused command or tool call prevents the check, the outcome is `unreachable` and never `broken`.
 
 ## Scratch directory
 

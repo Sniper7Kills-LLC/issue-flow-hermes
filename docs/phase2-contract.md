@@ -17442,6 +17442,21 @@ evidence names the exact command.` The rule that names the command in `notes` st
   issue stops as `blocked`.` It is in the part on Claude Code.
 - `README.md` and the example `pluginVersion` in `session-config.md` name 0.22.2.
 
+#### 8. Older texts on a deploy that is not verified
+
+Two texts gave each deploy that is not verified the label `status:deploy-failed`, and so contradicted point 3. A check that a
+refused command or tool call prevents could also end in `broken`, and the exception of the PM then did not fit.
+
+**Exact texts:**
+
+- `skills/issue-flow-pm/references/deploy.md`, "PM reaction (Stage D)": `The one exception is an `unreachable` from a refused
+  command or tool call, which keeps `status:deploying`: see [SKILL.md Stage
+  D](../SKILL.md#stage-d--monitor-deployment-post-merge).`
+- `skills/issue-flow-pm/references/labels.md`, at `deploying` → `deploy-failed`: `The one exception is an `unreachable` from a
+  refused command or tool call, which keeps `status:deploying`.`
+- `skills/issue-flow-verifier/SKILL.md`, at the fallback without a browser: `When a refused command or tool call prevents the
+  check, the outcome is `unreachable` and never `broken`.`
+
 **Tests.**
 
 - `tests/test_skill_texts.py` `RefusedCommandTest`: one whole sentence for each changed text of a skill.

@@ -5301,6 +5301,25 @@ class RefusedCommandTest(TextCase):
             f"The exception is an `unreachable` from a refused command or tool call: see {self.STAGE_D}.",
         ])
 
+    def test_the_reaction_of_the_pm_keeps_the_label_of_a_refused_check(self):
+        section = between(read("issue-flow-pm/references/deploy.md"), "## PM reaction (Stage D)", "| verdict |")
+        self.assert_rules(section, [
+            "The one exception is an `unreachable` from a refused command or tool call, which keeps "
+            f"`status:deploying`: see {self.STAGE_D}.",
+        ])
+
+    def test_the_label_reference_keeps_the_label_of_a_refused_check(self):
+        self.assert_rules(read("issue-flow-pm/references/labels.md"), [
+            "The one exception is an `unreachable` from a refused command or tool call, which keeps "
+            "`status:deploying`.",
+        ])
+
+    def test_a_refused_check_of_the_verifier_is_never_broken(self):
+        self.assert_rules(read("issue-flow-verifier/SKILL.md"), [
+            "When a refused command or tool call prevents the check, the outcome is `unreachable` and never "
+            "`broken`.",
+        ])
+
     def test_a_blocked_explorer_from_a_refused_command_is_no_finding(self):
         self.assert_rules(between(read("project-review/SKILL.md"), "# Phase 2", "# Phase 3"), [
             "A `blocked` from a refused command or tool call is no finding. Give the exact command or tool call "

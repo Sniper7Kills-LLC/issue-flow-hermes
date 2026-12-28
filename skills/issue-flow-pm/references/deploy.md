@@ -139,6 +139,7 @@ Every non-verified terminal outcome first gets **`status:deploy-failed`** on the
 issue (replacing `status:deploying`), then routes by cause. That label is what Phase 0
 recovery looks for when it re-adopts a deployment whose hotfix never landed. The PM
 removes it when the fix deploys and verifies.
+The one exception is an `unreachable` from a refused command or tool call, which keeps `status:deploying`: see [SKILL.md Stage D](../SKILL.md#stage-d--monitor-deployment-post-merge).
 
 | verdict | PM action |
 |---|---|
