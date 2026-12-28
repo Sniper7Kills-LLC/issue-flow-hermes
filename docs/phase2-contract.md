@@ -15261,6 +15261,11 @@ A project with another `key` still closes the page.
 
 The slug is always equal, too. A draft that is not of this project stands outside of the rows with its sentence, as in 12.99.
 
+A draft that began without a `key` used to keep that null value. Another clone could then get its text with the same slug and `addedAt`.
+Now the draft takes the `key` of the same project as soon as a refresh supplies it, even before the operator types.
+The draft never loses or changes that `key`. This rule also applies when the operator opens or edits the form and when a request starts or ends.
+The driver checks each text after a change of `key` and after the same `key` goes away and comes back.
+
 **The notice.** `Project <name> is not in the registry any more.` goes away when the list has a project with this slug again.
 
 **Another host or profile.** It has its own open project. Without one, the page shows the list and no notice. On the way back the project is open again.
@@ -15315,6 +15320,9 @@ cases. `check_page_state` compares their names with this table.
 | `` a move makes the clone, so the `key` comes while the project is open `` | 3 |
 | `` the clone goes away and comes back, so the `key` does, too `` | 3 |
 | `` a move out of this machine ends, well or not, and the `key` goes away while the project is open `` | 3 |
+| `` a card answer keeps the first `key` that a refresh supplies `` | 3 |
+| `` a channel id keeps the first `key` that a refresh supplies `` | 3 |
+| `` a spec comment keeps the first `key` that a refresh supplies `` | 3 |
 | `` a text of a project without a `key`, and another project with its slug `` | 3 |
 | `` the notice on a project that left goes away when its slug is back `` | 4 |
 | `` an idea of another window after a write on a project `` | 5 |

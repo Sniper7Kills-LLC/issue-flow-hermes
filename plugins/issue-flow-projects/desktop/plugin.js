@@ -3075,20 +3075,29 @@ const asText = value => (value === undefined || typeof value === 'string' ? valu
 // The drafts: each open form with its `text`, `sending`, the `error` of its last request, and more fields of the form. A form with
 // several fields has an object as its `text`. `kept`: the store of the host and profile (`api.sources.kept`). Without it the
 // drafts go away with this part of the page.
-// `rowOf(slug)`: the row that has this slug now. When it is of another project, `send` sends nothing. The same holds for an idea,
+// `list` holds the current rows. When another project has the slug, `send` sends nothing. The same holds for an idea,
 // by `api.ideaIds`.
-function useDrafts(api, kept, rowOf) {
+function useDrafts(api, kept, list) {
+  const rowOf = slug => list?.answer?.find(p => p.slug === slug)
   const values = useBySlug(kept?.drafts)
   // By `placeOf`: what a row says after a request, also when the row was away at that moment.
   const notes = useBySlug(kept?.notes) // a channel was changed
   const answered = useBySlug(kept?.answered) // an answer was sent
-  // The `key` of a project can come or go while its form is open. The draft keeps the one that it began with.
   const get = form => values.get(draftKey(form)) || (form.of === undefined
     ? values.all().find(d => d.of === undefined && d.owner === form.owner && d.card.id === form.card.id && isOf(d, { ...form, key: form.project })) : undefined)
-  const keep = (form, change) => {
-    const next = { ...form, ...get(form), ...change }
-    values.set(draftKey(next), next)
+  // Without a change, a refresh only supplies a missing key. The clone can change again before the next edit.
+  const store = (draft, change) => {
+    const row = draft.of === undefined && !draft.project && rowOf(draft.slug)
+    if (row?.key && isOf(draft, row)) {
+      values.drop(draftKey(draft))
+      draft = { ...draft, project: row.key }
+    } else if (!change) return
+    values.set(draftKey(draft), { ...draft, ...change })
   }
+  const keep = (form, change) => store(get(form) || form, change)
+  useEffect(() => {
+    if (list?.answer) for (const draft of values.all()) store(draft)
+  }, [list?.answer])
   const drop = form => { const draft = get(form); if (draft) values.drop(draftKey(draft)) }
   // False while the window shows another host or profile than the one of these drafts. A request then goes to the wrong one.
   const isHere = () => !kept || api.sources.place() === kept.place
@@ -3096,9 +3105,9 @@ function useDrafts(api, kept, rowOf) {
   function refusal(form) {
     if (!isHere()) return ANOTHER_PLACE
     if (form.idea !== undefined) return api.ideaIds.get(form.idea) === form.of ? '' : ANOTHER_IDEA
-    if (form.of !== undefined || !rowOf) return ''
+    if (form.of !== undefined || !list) return ''
     const row = rowOf(form.slug)
-    return row && isOf(form, row) ? '' : ANOTHER_PROJECT
+    return row && isOf(get(form) || form, row) ? '' : ANOTHER_PROJECT
   }
   // The only place that sends a form. The result is true, false after a failure, or null when nothing was sent. A request that
   // gives false has sent nothing.
@@ -3989,7 +3998,7 @@ function ProjectsPage({ api }) {
     again: () => { if (list.run) doubted.current = true; else load() }
   }, machines.answer)
   // `list` and not `shownRows`: a request can ask after its page is gone, and only the source has the newest list then.
-  const drafts = useDrafts(api, kept, slug => (list.answer || []).find(p => p.slug === slug))
+  const drafts = useDrafts(api, kept, list)
   const ideaQuestions = api.ideaQuestions = useBySlug()
   const checkedIdeas = useRef(new Map()).current
   // A read in `pending` is { answer, start }. `start` is null when the read has begun.

@@ -5510,6 +5510,49 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
         assert.ok(!pageText().includes('is not in the registry any more'))
       }
     }
+    for (const kind of ['card answer', 'channel id', 'spec comment']) {
+      cases['a ' + kind + ' keeps the first `key` that a refresh supplies'] = async () => {
+        const answer = kind === 'card answer', channel = kind === 'channel id'
+        const slug = answer ? 'gadgets' : 'widgets', spec = '/projects/widgets/spec'
+        const row = key => answer ? alone([local(1), lab(key)]) : {
+          ...alone([{ ...local(1), key, addedAt: lab(null).addedAt, state: { exists: true, configured: true, spec: true } }, remote]),
+          [spec]: SPEC, [spec + '/page?path=spec.html']: { path: 'spec.html', html: '<p>x</p>', warnings: [] }
+        }
+        const action = answer ? card.title : channel ? 'Edit channel' : 'Spec'
+        const submit = answer ? 'Send answer' : channel ? 'Use this id' : 'Add comment'
+        const id = key => answer ? field : channel ? 'ifp-channel-' + (key || slug) : 'ifp-spec-project-' + (key || slug) + '-text'
+        const text = channel ? '600000000000000099' : 'Text of A'
+        const outside = answer ? field : 'ifp-answer-widgets-' + (channel ? 'channel' : 'spec')
+        const sentence = answer ? GONE : 'This is another project now, so nothing changed here.'
+        for (const scenario of ['edit', 'return', 'refresh alone']) {
+          const h = await open([], row(null))
+          const load = async key => {
+            await serve(h, 2, [NAMES], row(key))
+            while (pending(h, NAMES)) await fail(h, NAMES, lost)
+          }
+          const refresh = async key => { await click('Refresh'); await load(key) }
+          await openProject(slug); await click(action); await load(null)
+          // A spec comment has no draft until the first letter. The last pass has no edit after the refresh.
+          if (scenario === 'refresh alone') await type(id(null), text)
+          else if (kind === 'spec comment') await type(id(null), 'T')
+          await refresh('A')
+          if (scenario !== 'refresh alone') await type(id('A'), text)
+          if (scenario === 'return') {
+            await refresh(null); assert.equal(val(id(null)), text)
+            await refresh('A'); assert.equal(val(id('A')), text)
+          }
+          const send = button(submit).props.onClick
+          await refresh('B')
+          assert.deepEqual([val(outside), byId(outside).props.readOnly, pageText().includes(sentence)], [text, true, true], kind)
+          await openProject(slug)
+          if (kind !== 'spec comment' || !buttonDisabled(action)) await click(action)
+          await load('B')
+          assert.equal(val(id('B')), '')
+          send(); await settle()
+          assert.deepEqual(h.calls.filter(c => c.options.method !== 'GET'), [])
+        }
+      }
+    }
     cases['a text of a project without a `key`, and another project with its slug'] = async () => {
       const h = await open([], alone([local(1), lab(null)]))
       await openProject('gadgets'); await click(card.title); await serve(h); await type(field, 'My answer'); await click('Back to projects')
