@@ -17293,3 +17293,7 @@ says so in the same list. The sentences of 12.133 and the older ones stay.
 **Tests.** `tests/test_skill_texts.py` `FixWorkerLabelTest` asserts the whole paragraph and its place between the paragraph on
 `triage` and the first outcome. It asserts the whole sentence of `issue-worker.md` and its place directly above the table.
 `python3 scripts/upstream_sync.py --check` exits 0.
+
+### 12.135 A parked fix worker has a mark that each step reads
+
+Reserved for issue #312. Not built yet.
