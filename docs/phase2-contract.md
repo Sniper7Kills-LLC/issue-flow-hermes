@@ -14954,7 +14954,7 @@ stands above it. `<what>` is one of these:
 
 | Case | Next step |
 |---|---|
-| A card in `review` or `blocked`, a failed criterion, the answer keeps the criterion | With a round left, use `cards.py rework`. Otherwise, ask the operator. If the operator allows one more round, use `cards.py checkpoint` from `review` or `cards.py answer` with `--status status:in-review` from `blocked`. |
+| A card in `review` or `blocked`, a failed criterion, the answer keeps the criterion | With a round left, use `cards.py rework`. Otherwise, ask the operator. If the operator allows one more round, use `cards.py checkpoint` from `review` or `cards.py answer` with `--status status:in-review` from `blocked` or `triage` (12.126). |
 | The same, and the answer changes the criterion | no worker; the check runs again on the same commit |
 | A card in `review`, each other answer, or a blocker that is gone | `cards.py checkpoint`, then `status:in-review` |
 | A card in `blocked`, each other answer, or a blocker that is gone | `cards.py answer`, with the label that the worker had |
@@ -15578,7 +15578,8 @@ change.
 **Exact text** of `headless-card.md`:
 
 - `**The body of each new card has the lines `previousCard: <old card id>` and `branch: <its branch>`.** Each stands on a line of
-  its own, above the line `findings:` or `escalation:`. When the brief has the field `branch:` already, that field is the line.`
+  its own, above the text of a person. When the brief has the field `branch:` already, that field is the line.` Section 12.127
+  puts both lines into a new block of the brief.
 
 **Limits.**
 
@@ -15802,6 +15803,9 @@ exits 2 and writes nothing. `<command>` is the name of the command:
 cards.py: <command>: issue #<n> has the open card <id> in <status>; write its missing comment first, as SKILL.md Phase 0 step 12 says
 ```
 
+Since 12.127, this message comes only when the comment of the open card is missing. When it is there, the five commands have
+another message, which names the way out.
+
 The exceptions of 12.118 hold for each of the five:
 
 - A card in `review`, `blocked` or `triage` (12.123) that the given card replaced does not stop the command.
@@ -15811,7 +15815,8 @@ The exceptions of 12.118 hold for each of the five:
 - Since 12.122, `answer`, `escalate` and `step-up` make a new card for a card in `triage`. That card does not stop the rerun of the
   same command. Each other card in `triage` counts as open and stops it, except one that the given card replaced.
 
-**Which message wins.** For `answer` and `checkpoint`, the look comes after the checks of the text, the status and the assignee.
+**Which message wins.** For `answer` and `checkpoint`, the look comes after the checks of the text, the status and the assignee, and since 12.127 after the
+one of the issue.
 It comes before the worker limit (12.49) and before the count of the checkpoints. The order of `rework` (12.118) and the one of
 `escalate` and `step-up` (12.120) stay. After a step that stopped, the look comes first, before the check of the status (12.123).
 
@@ -15867,7 +15872,8 @@ check of the command stays: the model, the provider, the count of the rounds and
 needs no assignee, because the new card gets `if-worker`. Then the command does these steps. A refusal in steps 1 to 3 writes
 nothing.
 
-1. The branch of the card starts with `issue/<n>-` or `fix/<n>-`. No other open worker card has this work (12.121). A card in
+1. The branch of the card starts with `issue/<n>-` or `fix/<n>-`. Since 12.127, the commands check this for a card in `review` and
+   `blocked`, too. No other open worker card has this work (12.121). A card in
    `triage` counts as open.
 2. The new brief is the old one and the lines below. It has at most 8192 characters. The newest card comment that starts with
    `crossCheck: ` takes the place of the line `crossCheck:`, as in round 3. An answer that starts with `crossCheck: ` counts as the
@@ -15880,7 +15886,7 @@ nothing.
 7. Create the card for `if-worker`, with the title, the branch and the time limit of the old card. The key is
    `if-issue:<n>:after:<old card id>`, or `if-fix:<n>:<slug>:after:<old card id>`. For `step-up`, the model is `modelStandard`. For
    `escalate`, it is `--model` or `modelStrong`. For `answer`, the model and the provider stay.
-8. `answer` with `--status` sets the label. The other two set none.
+8. `answer` with `--status` sets the label. The other two set none. Since 12.127, `answer` refuses `--status` for a fix worker.
 9. Post `worker launched: <card id>`, or `fix worker launched: <card id>`.
 
 The lines at the end of the new brief:
@@ -15930,7 +15936,8 @@ texts of a person. Such a text can quote a mark, and the quote never counts:
   of a line.
 - **In an older brief, and in one of a session of a card,** the text has no such spaces. So the lines below `findings:`,
   `escalation:`, `tier step:` or `answer:` are no marks. The next block of the script ends such a text. It starts with `This is not a
-  first run. Continue the branch`, and its second line is `repairRound: ` or `previousCard: `.
+  first run. Continue the branch`, and its second line is `repairRound: ` or `previousCard: `. Since 12.127, a session of a card
+  writes such a block, too, with the two spaces.
 - **In the issue comment of a round,** each further line of the reason has the two spaces. The first line of each kind counts. A
   session of a card writes the findings below these lines.
 - **On the old card,** the comment of step 5 counts only when it was read from the board. An answer with the same words does not take
@@ -15974,7 +15981,8 @@ cards.py: <command>: the branch issue/12-x has 1 commit not on origin; push firs
 cards.py: <command>: the branch issue/12-x is not on origin and not in this repository
 ```
 
-**5. The skills.** SKILL.md names `triage` beside `blocked` for a worker card. **Exact texts:**
+**5. The skills.** SKILL.md names `triage` beside `blocked` for a worker card. Section 12.126 adds it for a further round that
+the operator allowed. **Exact texts:**
 
 - Phase 0 step 12: `**Look at the old card first: the one that the last line `previousCard: ` of the card body names, or the newest
   archived worker card of an issue without an open card. When the old card has the comment `continued on a new card: cards.py
@@ -15989,7 +15997,8 @@ cards.py: <command>: the branch issue/12-x is not on origin and not in this repo
   worktree, and the answer is at the end of its brief.`
 - The runbook of the worker: `**When your brief has more than one block that starts with `This is not a first run.`, only the last
   block says which kind of run this is.**` The new brief of a card of round 3 keeps `repairRound:` and `findings:`. So without this
-  rule, the points "Repair round on a new card" and "Run that goes on from an older card" both fit.
+  rule, the points "Repair round on a new card" and "Run that goes on from an older card" both fit. Since 12.127, the rule holds
+  only for the first run of a card.
 
 Stage A step 1 names `triage`, too: such an issue gets no new launch. The runbook of the worker has the point "Run that goes on from
 an older card". The new card has no prior attempt, so the worker would take it for a first run without this point.
@@ -16081,7 +16090,8 @@ session cannot archive the old card, so it stays in `triage`. In `refuse_open_ca
 newer one, as one in `review` or `blocked` (12.118). This holds for the five commands.
 
 **2. The case `archived` can be reached.** "Send a worker back", point 1, names it first and points to that look. "Launch a worker",
-point 1, launches no plain card when the newest comment of a round has no card.
+point 1, launches no plain card when the newest comment of a round has no card. Since 12.127, both points first look for the
+comment `continued on a new card: ` on the archived card, because `answer` posts no comment of a round.
 
 **3. A checkpoint counts once.** The comment on the issue is now:
 
@@ -16137,7 +16147,8 @@ tracking issue. Without this, no command would take the card.
 
 1. Post the comment `repair round <k> of <max>: <model of the card>` with the three lines. `<k>` is 1 more than the number of the
    rounds that count. When the comment is there with the present number of runs, post no second one.
-2. Run `cards.py answer` with the findings and `--status status:in-review`. The model of the card stays.
+2. Run `cards.py answer` with the findings and `--status status:in-review`. The model of the card stays. For a fix worker, leave
+   out `--status` (12.127).
 
 When no round is left, the PM asks the operator, as for each other card. SKILL.md Stage C1 step 1c has the steps. `worktrees.md`
 ("Rework and re-spawn") and `collaboration.md` ("An answer to a parked question", step 5) name the two steps and point to it.
@@ -16154,7 +16165,7 @@ cards.py: show: cards.py <step-up or escalate> stopped before its end on card <i
 
 - `headless-card.md`, "Send a worker back": `**Put three more lines into the comment of a repair round, of a tier step and of an
   escalation:** `card: <old card id>`, `branch: <its branch>` and `runs: <number of runs of the old card>`, each on a line of its own.`
-- The same section, point 1: `When it is `archived`, a command of `cards.py` can have stopped after the archive. So first look whether
+- The same section, point 1: `When the old card is `archived`, a command of `cards.py` can have stopped after the archive. So first look whether
   the newest round has its card (point 2). That look has the step for this case. Go on only when it is `review`, `blocked` or
   `triage`. Two cards must never work in one tree. Hermes puts a card that blocks twice for the same reason into `triage`. Go on
   from it with a new card, as from a `blocked` card.`
@@ -16163,7 +16174,8 @@ cards.py: show: cards.py <step-up or escalate> stopped before its end on card <i
   escalation.`
 - SKILL.md Phase 0 step 12: `**When a command that you run again in this step exits 2 with `launch the issue again or ask the
   operator`, do that, because its new card is `done` or `archived`.** Launch the issue with `--base <remote>/issue/<n>-<slug>`, and
-  put the answer or the findings into the brief. When you do not know why the new card ended, ask the operator.`
+  put the answer or the findings into the brief. When you do not know why the new card ended, ask the operator.` Section 12.126
+  adds the launch of a fix worker, and says for `escalate` when it goes on and when it exits 3.
 - "Launch a worker", point 1: `**Launch no plain card when the newest comment of a round has no card.**`
 - SKILL.md Stage C1 step 1c: `**When a criterion failed and the card is in `triage`, send the findings with `cards.py answer` and
   `--status status:in-review`, because `cards.py rework` cannot take this card.**`
@@ -16413,3 +16425,185 @@ of a worker, or start work that no PM launched, before `cards.py` acts.
   `config set` command.
 
 `python3 scripts/upstream_sync.py --check` exits 0.
+
+### 12.126 Three texts of the skill name the command that fits
+
+Issue #285. This section extends 5, 12.110, 12.118, 12.122 and 12.123. It changes SKILL.md of the PM and `collaboration.md`.
+No script and no plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
+the owner. The new text has none of them.
+
+**Causes.** Both checks of #277 named them. Three places of the skill named a command that does not fit one case:
+
+1. A further round that the operator allowed had `cards.py checkpoint` for `review` and `cards.py answer` for `blocked`. No
+   text named `triage` there. `cards.py checkpoint` refuses a card in `triage` (12.122).
+2. SKILL.md Phase 0 step 12 sends a stopped step to a new launch with `--base <remote>/issue/<n>-<slug>`. A fix worker has
+   another command and another branch.
+3. SKILL.md, "Escalation to the strong tier", said that `cards.py escalate` exits 3 when one escalation comment exists. The
+   command goes on with a step that stopped (12.118, 12.123).
+
+**1. A further round for a card in `triage`.** **Exact texts:**
+
+- SKILL.md Stage C1 step 1c: `For a card in `blocked` or `triage`, use `cards.py answer` with `--status status:in-review`.`
+- `collaboration.md`, "An answer to a parked question", step 6: `With that permission, use `cards.py checkpoint` from `review`
+  or `cards.py answer` with `--status status:in-review` from `blocked` or `triage`.`
+
+**2. A fix worker is launched again as a fix worker.** **Exact text** of SKILL.md Phase 0 step 12:
+`For a fix worker, run `cards.py launch --fix` with the same `--slug` and with `--base <remote>/fix/<n>-<slug>`, the branch
+that has its work.`
+
+`cards.py launch --fix` does not refuse the old branch of the same fix worker as its base. The paths are of
+`skills/issue-flow-pm/scripts/`:
+
+- The branch of the card is `fix/<n>-<slug>`, from `--issue` and `--slug` (`cards.py:595`). So the same slug gives the old
+  branch.
+- The command makes the worktree with `ensure_worktree` (`cards.py:624`). A worktree that is still there on this branch is
+  used as it is, and the base only has to name a commit (`cards.py:218-229`).
+- Without the worktree, `worktree.py` fetches the remote and reads the base (`worktree.py:67-68`). A local branch of this
+  name is used as it is (`worktree.py:83-84`). Without one, the branch starts at the base (`worktree.py:86`).
+- The output `baseSha` is then the head of the old branch, not a commit of the integration branch.
+
+**3. An escalation that stopped before its end.** **Exact text** of SKILL.md, "Count first": `When the escalation of that
+comment stopped before its end, the same `cards.py escalate` command goes on, and it exits 3 only for a finished one. For a
+finished one it changes nothing: the attempt that just failed was the strong attempt.` The message on the repair rounds does
+not change (12.110).
+
+**Limits.**
+
+- When the worker pushed nothing, the remote has no `fix/<n>-<slug>`. Then `launch --fix` exits 1 at the base
+  (`worktree.py:68`, or `cards.py:229` with a worktree). The integration branch as `--base` works then, because a local branch
+  is used as it is. The skill text does not name this case. The launch of an issue worker has the same limit.
+- Not run live at the time of writing: a `launch --fix` with the old branch as its base, on a real board.
+
+**Tests.** `tests/test_skill_texts.py`:
+
+- `CommandThatFitsTest`: one whole sentence for each of the four texts, each in its own section.
+- `RepairRoundTest` and `SixFaultsTest` have the new sentences of point 1.
+
+`python3 scripts/upstream_sync.py --check` exits 0.
+
+### 12.127 A card session and cards.py find the same next card
+
+Issue #288. This section extends 5, 8.1, 12.89, 12.118 and 12.120 to 12.123. It changes `cards.py`, `headless-card.md`, SKILL.md
+of the PM and the runbook of the worker. No plugin changes, and the plugin version does not change.
+
+**Readers:** each PM and each worker that has these skills; must not see: a name of a machine, a person, a customer, a
+channel or a project of the owner. The new text has none of them.
+
+**Causes.** The audit of batch #286 named them:
+
+1. A session of a card put `previousCard: ` and `branch: ` above the new findings in the old brief. When that brief had
+   `findings:` or `answer:` already, `cards.py` took the new lines for the text of a person (12.122). It then did not see that
+   the new card replaced the old one. All five commands refused the new card, for good.
+2. The refusal of 12.121 named a missing comment. When the comment was there, the PM had no next step.
+3. `cards.py answer` for a card in `triage` posts no comment of a round. When it stopped after it made the new card, a session of
+   a card found only the archived card. Its look at the rounds found nothing, and a plain launch started a second worker.
+4. The brief of a card that goes on from an older one ends with the old answer for good. When the card ran again, the runbook of
+   the worker still pointed at that answer, and not at the new comment.
+5. `answer`, `checkpoint`, `escalate` and `step-up` compared the card with `--issue` only for a card in `triage`. From `review` and
+   `blocked`, a wrong number wrote to the other issue.
+6. SKILL.md Stage C1 step 1c named `--status status:in-review` for each card. For a fix worker, `--issue` is the tracking issue of
+   the batch, so the command changed the label of the batch.
+
+**1. Each new card of a session starts a new block.** The block stands at the end of the brief. It starts with the sentence that
+`cards.py` looks for (12.122). `headless-card.md`, "Send a worker back", point 3, has one whole example:
+
+```
+This is not a first run. Continue the branch and its pull request.
+repairRound: <k> of <max>
+previousCard: <old card id>
+branch: <its branch>
+pullRequest: #<pr>
+findings:
+  Criterion 2 is unmet: the list shows no text when it is empty.
+  The test of the list does not look at an empty one.
+```
+
+- This holds for a repair round, a checkpoint, an answer, a tier step, an escalation and each other run of the table there.
+- `repairRound: ` or `previousCard: ` stands directly below the sentence. Only a repair round has the line `repairRound: `.
+- Without an open pull request, the sentence is `This is not a first run. Continue the branch.`, and `pullRequest: ` is not there.
+- The text of a person has two spaces before each line.
+- The line above that text is `findings:` for a repair round, `tier step: <reason>` for a tier step and `escalation: <reason>` for an
+  escalation. It is `answer:` for each other run, also for a checkpoint. The worker and `cards.py` know these four already.
+- `mark_lines` in `cards.py` does not change. A line of a person never counts as a mark.
+
+**2. The refusal has a way out.** When the issue has the comment `worker launched: <id>` or `fix worker launched: <id>` of the other
+open card, `rework`, `checkpoint`, `answer`, `step-up` and `escalate` exit 2, write nothing and say:
+
+```
+cards.py: <command>: issue #<n> has the open card <id> in <status>, and its comment is there; archive the one of the two cards that does not go on
+```
+
+Without that comment, the message of 12.121 stays. When the access of the author of such a comment cannot be read, the command
+exits 1, as in 12.113. It writes nothing then, too.
+
+**3. A session looks for the mark of an archived card first.** "Launch a worker", point 1, and "Send a worker back", point 1, have
+this step before each other case. The command can have made its new card already, and a session cannot see that card.
+
+**4. The newest text wins for the worker.** The rules on the last block (12.122) hold only for the first run of a card. When a first
+run ended without a verdict and the PM wrote no comment, the worker does the work of that block.
+
+There is one exception. A worker of a repair round can ask a question before its findings are done. The answer is then the newest
+comment, and it does not repeat the findings. So the work is what the earlier run did not finish, with this answer. Findings of the
+last block that are still open stay a part of it. Without this, a worker could skip them, and a round would be lost.
+
+**5. A wrong `--issue` writes nothing.** The four commands call the function of `rework`, `refuse_other_issue`, directly after they read
+the card. So the message comes in each status, with exit 1:
+
+```
+cards.py: <command>: card <id> has the branch issue/13-y, not a branch of issue #12
+```
+
+**6. A step for a fix worker leaves the label alone.** A fix worker is a card with a branch `fix/`. A card without a branch of its own is
+one when its brief has the line `branch: fix/...`. `answer` with `--status` for such a card exits 2 and writes nothing:
+
+```
+cards.py: answer: card <id> is a fix worker, so its tracking issue keeps its label; run the command without --status
+```
+
+The message comes before the check of the status of the card. The messages of a command that stopped (12.122, 12.123) win over it.
+
+The same holds for a session of a card, which sets the label itself. `headless-card.md`, "Send a worker back", sets a label in
+point 2, when no round is left, and in point 6. Both points say that the label is for a member only.
+
+**Exact texts.**
+
+- `headless-card.md`, "Send a worker back", point 3: `**Put these lines into a new block at the end of the brief, and start the block
+  with the sentence `This is not a first run. Continue the branch and its pull request.`**` and `**Put two spaces before each
+  line of the text of a person.**`
+- The same file, "Launch a worker", point 1, and "Send a worker back", point 1: `**When the newest card of the issue is `archived` and
+  has the comment `continued on a new card: cards.py <command>`, and the issue has no newer comment `worker launched: <card id>`
+  or `fix worker launched: <card id>`, make no card.** Give the operator that command with the id of the archived card, in a comment
+  on the issue and in the result, and stop the work on this issue. For a fix worker, only the cards of its branch and their
+  comments count.`
+- The runbook of the worker: `**When this card has an earlier run of its own, the newest comment of the PM on the card is the work,
+  and the last block of the brief is history.** The rules on the last block hold only for the first run of a card.`
+- The same place, for the exception: `**One exception: when the newest comment answers a question of yours, the work is what the
+  earlier run did not finish, with this answer.** Findings of the last block that are still open stay a part of it.`
+- `headless-card.md`, "Send a worker back", points 2 and 6: `**Set a status label for a member only.** A fix worker keeps the label
+  of its tracking issue.`
+- SKILL.md Stage C1 step 1c: `**Use `--status status:in-review` for a member only.** For a fix worker, leave it out, because its
+  tracking issue keeps its label.` The point on a further round says: `For a fix worker, set no label and leave out `--status`.`
+
+**Limits.**
+
+- A card that a session made before this change can have its lines below the text of a person. The commands still refuse it.
+  The message of point 2 then names the way: archive the old card.
+- The other places of the skills that name `answer` with `--status` do not name the fix worker. The message of point 6 says what to do.
+
+**Tests.**
+
+- `tests/test_cards.py` `NextCardTest`:
+  - The test reads the example out of `headless-card.md`. It builds the second and the third card of a session, over an old brief with
+    `findings:` and one with `answer:`. Each of the five commands accepts both cards in each status that it takes.
+  - The block with each of the four lines above the text, with and without `repairRound: `. A quote of a mark in it does not count.
+  - The whole message of point 2 for the five commands, for a member and a fix worker. Without the comment, the one of 12.121.
+  - The whole message of point 5 for `review`, `blocked` and `triage`, and the one of point 6 for `blocked` and `triage`. Each with a branch of
+    the card and with the line `branch: `. The board and the issue do not change.
+- `tests/test_cards.py` `TriageTest`: an answer to a fix worker goes without `--status`, and the label stays.
+- `tests/test_skill_texts.py` `NextCardTest`: the whole sentences of points 1, 3, 4 and 6, and the place of points 3 and 4. One
+  test has the exception of point 4, and one has the label in points 2 and 6 of "Send a worker back".
+
+`python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a second new card of a session, on a
+real board.

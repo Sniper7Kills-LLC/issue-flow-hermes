@@ -6,7 +6,7 @@
 Commands: launch (also --fix), check, check-verdict, rework, checkpoint, escalate, step-up,
 answer, block-reason, merge, finish, verify, verify-verdict, review-card, wait, sweep, requeue.
 See docs/phase2-contract.md sections 5, 8.1, 9.1, 12.25, 12.26, 12.27, 12.41, 12.43, 12.110,
-12.113, 12.114, 12.115, 12.118, 12.120, 12.121 and 12.122.
+12.113, 12.114, 12.115, 12.118, 12.120, 12.121, 12.122, 12.123 and 12.127.
 Success: exit 0 and one JSON object on one line.
 Failure: one line on stderr that starts with `cards.py: ` and names the failed step.
 Exit codes: 0 done, 1 error, 2 the card is not in a state the command accepts,
@@ -901,8 +901,14 @@ def refuse_open_card(ctx, args, task, own=lambda card: False):
         # A card that this script made has a branch of its own.
         if card.get("branch_name") and own(card):
             continue
-        fail(command, f"issue #{issue} has the open card {card['id']} in {card['status']}; write its "
-                      "missing comment first, as SKILL.md Phase 0 step 12 says", 2)
+        found = f"issue #{issue} has the open card {card['id']} in {card['status']}"
+        # With its comment, no step of Phase 0 is left, so that message would lead nowhere (12.127).
+        traces = (f"worker launched: {card['id']}", f"fix worker launched: {card['id']}")
+        if any(c["body"].strip() in traces for c in forge_call(
+                forge.comments, ctx.project, issue, traces, f'the comment "{traces[0]}"')):
+            fail(command, f"{found}, and its comment is there; archive the one of the two cards that "
+                          "does not go on", 2)
+        fail(command, f"{found}; write its missing comment first, as SKILL.md Phase 0 step 12 says", 2)
 
 
 def refuse_stopped_step(ctx, args, data):
@@ -1147,7 +1153,6 @@ def card_after(ctx, args, data):
     made = next_card(ctx, args)
     if made:
         branch = worker_branch(args, data["task"])
-        refuse_other_issue(args, branch)
         # `done` and `archived` come first, so the message does not depend on the last comment.
         card_that_can_run(args.command, [made], f"that goes on for card {args.card}")
         if made["status"] in READY_STATUSES and launch_trace(ctx, args, branch, made["id"])[1]:
@@ -1168,7 +1173,6 @@ def go_on_from_triage(ctx, args, data, made, text, model, provider=None, note=No
     """
     task, old = data["task"], args.card
     branch = worker_branch(args, task)
-    refuse_other_issue(args, branch)
     refuse_open_card(ctx, args, task, lambda c: is_next_card(c, old))
     if made:
         card = made["id"]
@@ -1203,6 +1207,7 @@ def cmd_checkpoint(ctx, args):
     if "\n" in text or "\r" in text:
         fail("remaining", "TEXT must be one line")
     data = ctx.show(args.card)
+    refuse_other_issue(args, card_branch(data["task"]))
     refuse_half_done(ctx, args, data)
     refuse_stopped_step(ctx, args, data)
     require_status(data, args.card, ("review",))
@@ -1228,6 +1233,7 @@ def cmd_checkpoint(ctx, args):
 
 def cmd_escalate(ctx, args):
     data = ctx.show(args.card)
+    refuse_other_issue(args, card_branch(data["task"]))
     refuse_half_done(ctx, args, data)
     refuse_stopped_step(ctx, args, data)
     from_triage = needs_new_card(data, "escalate")
@@ -1280,6 +1286,7 @@ def cmd_step_up(ctx, args):
     if not light or not standard:
         fail("model", "step-up needs modelLight and modelStandard in .issue-flow.hermes.json")
     data = ctx.show(args.card)
+    refuse_other_issue(args, card_branch(data["task"]))
     refuse_half_done(ctx, args, data)
     refuse_stopped_step(ctx, args, data)
     from_triage = needs_new_card(data, "step-up")
@@ -1328,11 +1335,17 @@ def cmd_answer(ctx, args):
         fail("answer", f"write the pull request as #{url.group(1)}; a full URL stops the card "
                        "from starting")
     data = ctx.show(args.card)
+    task = data["task"]
+    branch = card_branch(task)
+    refuse_other_issue(args, branch)
     if len(text) > COMMENT_LIMIT:
         fail("answer", f"{len(text)} characters; the limit is {COMMENT_LIMIT}")
     refuse_half_done(ctx, args, data)
     refuse_stopped_step(ctx, args, data)
-    task = data["task"]
+    # The issue of a fix worker is the tracking issue, and its label is the one of the batch.
+    if args.status and branch.startswith("fix/"):
+        fail("answer", f"card {args.card} is a fix worker, so its tracking issue keeps its label; "
+                       "run the command without --status", 2)
     if needs_new_card(data, "answer"):
         card = go_on_from_triage(ctx, args, data, card_after(ctx, args, data), f"answer:\n{text}",
                                  task.get("model_override"), task.get("provider_override"),

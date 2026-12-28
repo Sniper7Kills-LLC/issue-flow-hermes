@@ -2379,7 +2379,7 @@ class PmInACardTest(TextCase):
             ("idempotency_key", "`if-issue:<n>`"),
         ])
         self.assert_rules(section, [
-            "When it is `ready` or `running`, create nothing.",
+            "When that card is `ready` or `running`, create nothing.",
             "The base of a batch member is `<remote>/<integration-branch>`.",
             "**Always use `dir`, never `worktree`.** `kanban_create` has no parameter for the branch.",
             "**Leave out `parents`.** A card whose parent is this card starts only after this card "
@@ -2410,7 +2410,7 @@ class PmInACardTest(TextCase):
             "rework, a checkpoint, an escalation, a tier step and an answer.",
             "Go on only when it is `review`, `blocked` or `triage`. Two cards must never work in one tree.",
             "Count the earlier comments before you post.",
-            "Add this sentence: `This is not a first run. Continue the branch and its pull request.`",
+            "start the block with the sentence `This is not a first run. Continue the branch and its pull request.`",
             "**Keep the worktree and the branch.** Remove nothing, and do not reset the branch.",
             "`<k>` is 1 more than the number of comments `worker launched:` on the issue.",
             "`replaced by <new card id>; do not run this card again`",
@@ -2557,7 +2557,7 @@ class RepairRoundTest(TextCase):
     def test_a_round_that_the_operator_allowed_has_a_way_with_and_without_the_command(self):
         self.assert_rules(self.step, [
             "Then start the round with `cards.py checkpoint`, whose `--remaining` names the comment "
-            "with the findings, and set `status:in-review` directly after it. For a `blocked` card, "
+            "with the findings, and set `status:in-review` directly after it. For a card in `blocked` or `triage`, "
             "use `cards.py answer` with `--status status:in-review`.",
         ])
         self.assert_rules(read("issue-flow-pm/references/headless-card.md"), [
@@ -2721,7 +2721,7 @@ class SixFaultsTest(TextCase):
             "failed criterion and the answer to that card with `cards.py rework`. It counts the repair round. "
             "When no round is left, only the operator can allow one more (SKILL.md C1 step 1c). "
             "With that permission, use `cards.py checkpoint` from `review` or `cards.py answer` with "
-            "`--status status:in-review` from `blocked`. "
+            "`--status status:in-review` from `blocked` or `triage`. "
             "- **The card waits because of a failed criterion, and the answer changes the criterion:** start no "
             "worker yet. The check runs again on the same commit (SKILL.md C1 step 1c, *What a failed check "
             "leads to*). "
@@ -2960,7 +2960,8 @@ class OneLaunchTest(TextCase):
         # Contract 12.123. Point 1 stopped for such a card, and a plain launch ran beside the new card.
         section = between(self.headless, "## Send a worker back", "## ")
         self.assert_rules(between(section, "1. **Read the old card", "2. "), [
-            "When it is `archived`, a command of `cards.py` can have stopped after the archive. So first look whether "
+            "When the old card is `archived`, a command of `cards.py` can have stopped after the archive. So first "
+            "look whether "
             "the newest round has its card (point 2). That look has the step for this case. Go on only when it is "
             "`review`, `blocked` or `triage`. Two cards must never work in one tree. Hermes puts a card that blocks "
             "twice for the same reason into `triage`. Go on from it with a new card, as from a `blocked` card.",
@@ -3011,7 +3012,7 @@ class OneLaunchTest(TextCase):
         self.assert_rules(between(section, "3. **Write the new brief.**", "4. "), [
             "Add the pull request as `#<pr>`, and the findings, the answer or what remains.",
             "**The body of each new card has the lines `previousCard: <old card id>` and `branch: <its branch>`.** "
-            "Each stands on a line of its own, above the line `findings:` or `escalation:`. When the brief has the "
+            "Each stands on a line of its own, above the text of a person. When the brief has the "
             "field `branch:` already, that field is the line. By the first line, `cards.py rework` in a later "
             "session finds this card, and starts no second worker beside it. By the second line, `cards.py` knows "
             "the branch, because `kanban_create` gives the card none.",
@@ -4378,6 +4379,112 @@ class TriageCardTest(TextCase):
             "blocks still hold: fix each finding that the branch does not meet yet.")
         self.assert_rules(text, [rule])
         self.assertLess(flat(text).index(rule), flat(text).index("- **First run.**"))
+
+
+class CommandThatFitsTest(TextCase):
+    """Three texts name the command that fits one case (12.126)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+
+    def test_a_further_round_in_triage_goes_with_answer(self):
+        self.assert_rules(between(self.skill, "  1c. **Independent criteria check.**", "  2. **Conflict vs"), [
+            "For a card in `blocked` or `triage`, use `cards.py answer` with `--status status:in-review`.",
+        ])
+
+    def test_an_answer_after_a_further_round_in_triage_goes_with_answer(self):
+        section = between(read("issue-flow-pm/references/collaboration.md"),
+                          "### An answer to a parked question", "### ")
+        self.assert_rules(section, [
+            "With that permission, use `cards.py checkpoint` from `review` or `cards.py answer` with "
+            "`--status status:in-review` from `blocked` or `triage`.",
+        ])
+
+    def test_a_fix_worker_is_launched_again_as_a_fix_worker(self):
+        self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
+            "For a fix worker, run `cards.py launch --fix` with the same `--slug` and with "
+            "`--base <remote>/fix/<n>-<slug>`, the branch that has its work.",
+        ])
+
+    def test_an_escalation_that_stopped_goes_on(self):
+        self.assert_rules(between(self.skill, "  **Escalation to the strong tier.**", "### C2"), [
+            "When the escalation of that comment stopped before its end, the same `cards.py escalate` command "
+            "goes on, and it exits 3 only for a finished one.",
+        ])
+
+
+class NextCardTest(TextCase):
+    """A card session and `cards.py` find the same next card (12.127)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.headless = read("issue-flow-pm/references/headless-card.md")
+        cls.worker = read("issue-flow-worker/SKILL.md")
+
+    def test_each_new_card_of_a_session_starts_a_new_block(self):
+        # `NextCardTest` in test_cards.py gives the example of this section to the five commands.
+        section = between(self.headless, "## Send a worker back", "## ")
+        self.assert_rules(between(section, "3. **Write the new brief.**", "4. "), [
+            "**Put these lines into a new block at the end of the brief, and start the block with the sentence `This "
+            "is not a first run. Continue the branch and its pull request.`** This holds for a repair round, a "
+            "checkpoint, an answer, a tier step, an escalation and each other run of the table.",
+            "Directly below the sentence stands the line `repairRound: ` or `previousCard: `, without an empty line "
+            "between them.",
+            "**Put two spaces before each line of the text of a person.**",
+            "| Repair round | `findings:` |",
+            "| Tier step | `tier step: <reason>` |",
+            "| Escalation | `escalation: <reason>` |",
+            "| Each other run | `answer:` |",
+        ])
+
+    def test_a_session_of_a_card_looks_for_a_command_that_stopped_first(self):
+        rule = (
+            "**When the newest card of the issue is `archived` and has the comment `continued on a new card: cards.py "
+            "<command>`, and the issue has no newer comment `worker launched: <card id>` or `fix worker launched: "
+            "<card id>`, make no card.** Give the operator that command with the id of the archived card, in a "
+            "comment on the issue and in the result, and stop the work on this issue. For a fix worker, only the "
+            "cards of its branch and their comments count.")
+        for start, end, later in (
+                ("1. **Look for a card first.**", "2. ", "When that card is `ready` or `running`, create nothing."),
+                ("1. **Read the old card", "2. ", "So first look whether the newest round has its card")):
+            with self.subTest(start=start):
+                point = flat(between(self.headless, start, end))
+                self.assert_rules(point, [rule])
+                self.assertLess(point.index(rule), point.index(later))
+
+    def test_the_newest_comment_wins_for_a_card_with_an_earlier_run(self):
+        rule = (
+            "**When this card has an earlier run of its own, the newest comment of the PM on the card is the work, and "
+            "the last block of the brief is history.** The rules on the last block hold only for the first run of a "
+            "card.")
+        self.assert_rules(self.worker, [rule])
+        text = flat(self.worker)
+        self.assertLess(text.index(rule), text.index("**When your brief has more than one block"))
+
+    def test_an_answer_to_a_question_keeps_the_open_findings(self):
+        exception = (
+            "**One exception: when the newest comment answers a question of yours, the work is what the earlier run did "
+            "not finish, with this answer.** Findings of the last block that are still open stay a part of it.")
+        text = flat(self.worker)
+        self.assert_rules(text, [exception])
+        self.assertLess(text.index("the last block of the brief is history.**"), text.index(exception))
+        self.assertLess(text.index(exception), text.index("**When your brief has more than one block"))
+
+    def test_a_session_of_a_card_leaves_the_label_of_a_tracking_issue_alone(self):
+        rule = "**Set a status label for a member only.** A fix worker keeps the label of its tracking issue."
+        section = between(self.headless, "## Send a worker back", "## ")
+        for start, end in (("2. **Post the reason", "3. **Write the new brief.**"),
+                           ("6. **Write the trace.**", "For a fix worker, the key is")):
+            with self.subTest(start=start):
+                self.assert_rules(between(section, start, end), [rule])
+
+    def test_the_label_of_a_tracking_issue_stays(self):
+        step = between(read("issue-flow-pm/SKILL.md"), "  1c. **Independent criteria check.**", "  2. **Conflict vs")
+        self.assert_rules(step, [
+            "**Use `--status status:in-review` for a member only.** For a fix worker, leave it out, because its "
+            "tracking issue keeps its label.",
+        ])
 
 
 class AutoDecomposeTest(TextCase):
