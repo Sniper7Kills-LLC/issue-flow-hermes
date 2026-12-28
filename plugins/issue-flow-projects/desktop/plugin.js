@@ -3233,11 +3233,13 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
       span(S.quiet, 'Runs on ' + machine),
       span(null, rowCounts(remote ? report?.counts : project.cards, remote ? board : navigation.list)),
       questions ? span({ ...S.title, textAlign: 'right', gridArea: 'questions' }, questions === 1 ? '1 question' : questions + ' questions') : null),
-    div(navigation.current ? S.row : { display: 'none' }, span(S.chip, 'Runs on ' + machine),
-      remote && !report ? null : h(CardCounts, { cards: remote ? report.counts : project.cards, loading })),
-    h(ProjectBody, { project, api, moves, view, content }),
-    moving ? metadata : manage,
-    moving ? says : null)
+    // Keep the forms mounted while the operator visits the list.
+    div(navigation.current ? { ...S.panel, gap: '8px' } : { display: 'none' },
+      div(S.row, span(S.chip, 'Runs on ' + machine),
+        remote && !report ? null : h(CardCounts, { cards: remote ? report.counts : project.cards, loading })),
+      h(ProjectBody, { project, api, moves, view, content }),
+      moving ? metadata : manage,
+      moving ? says : null))
 }
 
 function Project(props) {
@@ -3716,6 +3718,7 @@ function ProjectsPage({ api }) {
   useEffect(() => {
     if (!selection || !projects || current) return
     reportMissing(selection.slug)
+    api.focusTab()
     VIEW.project = null
     select(null)
     aim(null)

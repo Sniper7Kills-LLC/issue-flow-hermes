@@ -13732,7 +13732,7 @@ The PM checks both pages at 400 and 1280 pixels.
 
 These driver cases now open a project for its controls or text:
 
-- `remove`, `channel`, `channelFallback`, `usage`, `nextStep`, `nextStepNoChannel` and `freshRepo`.
+- `loading` (repository, folder, board and channel), `remove`, `channel`, `channelFallback`, `usage`, `nextStep`, `nextStepNoChannel` and `freshRepo`.
 - `channelNames`, `channelNamesFail` and `buttonKinds`. The source errors and `Refresh` stay on the list.
 - The specification cases (control, view, comments, notices, failed read and large page) and the PM conversation cases.
 - `ownership`, the remote board, PM digest, parked cards and the read-only specification. The list shows the source while the digest loads.
@@ -13741,3 +13741,6 @@ These driver cases now open a project for its controls or text:
 - The two projects that share an owner read, and the replacement project before a preview, `Confirm` or `Continue`.
 - The source table of 12.99, the empty digest, the 30-second read, the oldest time and the replacement board and digest.
 - The cards outside `Needs you`, the details during a move and the usage request that finishes during a move.
+- The drafts of 12.99: an answer, a channel, a remove and a specification comment. The driver checks each draft during a read, a move or a write. It checks the old draft on the list when the project leaves or another project takes its name.
+- The checks before a write to the board or a change of owner, and the channel name after a new connection.
+- The remove question, channel errors, focus after a late reply, focus for a move and a change of owner, unknown ages and a board from another owner (12.101).

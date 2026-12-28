@@ -3123,9 +3123,11 @@ class DesktopHalf(unittest.TestCase):
         done = steps["counts"]["text"]
         self.assertEqual([c[1] for c in steps["counts"]["calls"]],
                          first + [f"/projects/{slug}/{what}" for slug in ("widgets", "gadgets", "zed") for what in ("transfer", "pm-session")])
-        for word in ("widgets", "gadgets", "zed", "acme (2)", "zeta (1)", "github acme/widgets", "/src/widgets",
-                     "if-widgets", "123456789012345678"):
+        for word in ("widgets", "gadgets", "zed", "acme (2)", "zeta (1)"):
             self.assertIn(word, done)
+        for word in ("github acme/widgets", "/src/widgets", "if-widgets", "123456789012345678"):
+            self.assertNotIn(word, done)
+            self.assertIn(word, self.sc["loading"]["details"])
         self.assertLess(done.index("acme (2)"), done.index("zeta (1)"), "grouped by client, sorted")
         self.assertIn("todo 2", done)
         self.assertIn("done 1", done)
