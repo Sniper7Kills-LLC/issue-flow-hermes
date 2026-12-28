@@ -16182,20 +16182,29 @@ of a worker, or start work that no PM launched, before `cards.py` acts.
 1. The loop needs `kanban.auto_decompose: false`, as it needs `kanban.review_dispatch: false`: on the profile whose gateway runs
    the dispatcher. README.md names both, with the two `config set` commands, at each place that named the first one.
    `references/worktrees.md` names it, too.
-2. SKILL.md Phase 0 step 1 reads both settings with `hermes -p default config get <name>`. When `kanban.auto_decompose` is not
-   `false`, the PM does not stop. It parks one card and names it in the digest.
-3. The plugin and its scripts never write this setting. The PM never writes it.
+2. SKILL.md Phase 0 step 1 reads both settings with `hermes -p default config get <name>`, and then it acts. When
+   `kanban.auto_decompose` is not `false`, the PM does not stop for it. It parks one card and names it in the digest. A session of
+   a card cannot park it, so the step stands in the result (`headless-card.md`, *What Hermes permits in a card*, point 6). Then,
+   when `kanban.review_dispatch` is not `false`, the PM stops and tells the operator. So it does both when both values are wrong.
+3. The plugin and its scripts never write this setting. The PM never writes it. The operator sets each of the two settings.
+   `references/worktrees.md` says this for both.
 
 **Exact texts.**
 
 - SKILL.md Phase 0 step 1: `The loop needs `kanban.auto_decompose: false` there, too: check it with
-  `hermes -p default config get kanban.auto_decompose`. When the value is not `false`, do not stop. Park one card
-  `OPS: set kanban.auto_decompose to false` (*Unattended run* point 4), and name it in the digest. Its text says what the setting
-  changes: with `false`, Hermes no longer takes a card out of `triage` by itself, also not one that a person made for that.
-  Never write the setting yourself.`
+  `hermes -p default config get kanban.auto_decompose`. Read both values first, then act. When `kanban.auto_decompose` is not
+  `false`, do not stop for it. Park one card `OPS: set kanban.auto_decompose to false` (*Unattended run* point 4), and name it in
+  the digest. Its text says what the setting changes: with `false`, Hermes no longer takes a card out of `triage` by itself, also
+  not one that a person made for that. A session of a card cannot park it, so the step stands in the result
+  ([headless-card.md](references/headless-card.md#what-hermes-permits-in-a-card), point 6). Never write the setting yourself.
+  Then, when `kanban.review_dispatch` is not `false`, stop and tell the operator.`
+- `references/worktrees.md`, the line on `review_dispatch`, at its end: `The operator sets it, with
+  `hermes -p default config set kanban.review_dispatch false`. The PM stops and tells the operator (SKILL.md Phase 0 step 1) and
+  never writes the setting.`
 - `references/worktrees.md`: `- `kanban.auto_decompose: false` on the profile whose gateway runs the dispatcher. Without it,
-  Hermes takes a card out of `triage` by itself, writes a new text for it and can split it into other cards. Set it with
-  `hermes -p default config set kanban.auto_decompose false`.`
+  Hermes takes a card out of `triage` by itself, writes a new text for it and can split it into other cards. The operator sets
+  it, with `hermes -p default config set kanban.auto_decompose false`. The PM parks the card of Phase 0 step 1 (SKILL.md) and
+  never writes the setting.`
 - README.md, the steps after the installer: `2. Set `kanban.review_dispatch: false` and `kanban.auto_decompose: false` on the
   profile whose gateway runs the Kanban dispatcher (the default profile). The loop needs a card to stay in `review` until the PM
   acts. It also needs a card in `triage` to stay as it is until the PM acts. Run
@@ -16214,7 +16223,8 @@ of a worker, or start work that no PM launched, before `cards.py` acts.
 **Tests.**
 
 - `tests/test_skill_texts.py` `AutoDecomposeTest`: the whole sentences of the two places of README.md, of
-  `references/worktrees.md` and of SKILL.md Phase 0 step 1.
+  `references/worktrees.md` and of SKILL.md Phase 0 step 1. In SKILL.md they also assert the order: both reads, the card,
+  then the stop.
 - `tests/test_projects.py` `ReadmeTwoMachines`: the list of the commands of the README part on two machines has the second
   `config set` command.
 

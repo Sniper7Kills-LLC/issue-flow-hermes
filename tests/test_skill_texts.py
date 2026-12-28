@@ -4345,7 +4345,33 @@ class AutoDecomposeTest(TextCase):
         self.assert_rules(read("issue-flow-pm/references/worktrees.md").split("\n## Related settings\n")[1], [
             "- `kanban.auto_decompose: false` on the profile whose gateway runs the dispatcher. Without it, Hermes "
             "takes a card out of `triage` by itself, writes a new text for it and can split it into other cards. "
-            f"Set it with `{self.COMMAND}`.",
+            f"The operator sets it, with `{self.COMMAND}`. "
+            "The PM parks the card of Phase 0 step 1 (SKILL.md) and never writes the setting.",
+        ])
+
+    def test_the_reference_on_worktrees_says_who_sets_review_dispatch(self):
+        self.assert_rules(read("issue-flow-pm/references/worktrees.md").split("\n## Related settings\n")[1], [
+            "The operator sets it, with `hermes -p default config set kanban.review_dispatch false`. "
+            "The PM stops and tells the operator (SKILL.md Phase 0 step 1) and never writes the setting.",
+        ])
+
+    def test_phase_0_reads_both_values_before_it_acts(self):
+        step = between(read("issue-flow-pm/SKILL.md"), "1. **Repo and forge check.**", "2. ")
+        rules = [
+            "`hermes -p default config get kanban.auto_decompose`.",
+            "Read both values first, then act.",
+            "When `kanban.auto_decompose` is not `false`, do not stop for it.",
+            "Then, when `kanban.review_dispatch` is not `false`, stop and tell the operator.",
+        ]
+        self.assert_rules(step, rules)
+        places = [flat(step).index(rule) for rule in rules]
+        self.assertEqual(places, sorted(places))
+
+    def test_phase_0_says_what_a_session_of_a_card_does(self):
+        step = between(read("issue-flow-pm/SKILL.md"), "1. **Repo and forge check.**", "2. ")
+        self.assert_rules(step, [
+            "A session of a card cannot park it, so the step stands in the result "
+            "([headless-card.md](references/headless-card.md#what-hermes-permits-in-a-card), point 6).",
         ])
 
     def test_phase_0_checks_it_and_parks_a_card(self):
@@ -4354,7 +4380,7 @@ class AutoDecomposeTest(TextCase):
             "check it with `hermes -p default config get kanban.review_dispatch`.",
             "The loop needs `kanban.auto_decompose: false` there, too: check it with "
             "`hermes -p default config get kanban.auto_decompose`.",
-            "When the value is not `false`, do not stop.",
+            "When `kanban.auto_decompose` is not `false`, do not stop for it.",
             "Park one card `OPS: set kanban.auto_decompose to false` (*Unattended run* point 4), and name it in "
             "the digest.",
             "Its text says what the setting changes: with `false`, Hermes no longer takes a card out of `triage` "
