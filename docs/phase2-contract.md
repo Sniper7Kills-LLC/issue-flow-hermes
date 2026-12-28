@@ -13882,8 +13882,9 @@ When it left the registry of its own host meanwhile, the notice says so.
 
 #### The reads of the ideas
 
-- After each good read of the list of ideas, the page reads the state of each idea that has no count. `Refresh` and `Retry` still read each idea again,
-  also when a newer read of the list takes the place of theirs. The tab `Ideas` still reads its own rows.
+- After each good read of the list of ideas, the page reads the state of each idea that has no count. An idea whose read failed keeps its sentence and
+  its `Retry` instead (12.100). `Refresh` and `Retry` of the list still read each idea again, also when a newer read of the list takes the place of
+  theirs. The tab `Ideas` still reads its own rows.
 - `Asking the idea <name>` stands there only while the read of this idea runs or waits for its turn.
 - An answer that comes after its row or its view was closed still counts for `Needs you`. A second read of the same idea does not start meanwhile.
 - After each write on an idea that ended, the page reads the state of the idea once, also when no view shows it. This holds for a write that failed,

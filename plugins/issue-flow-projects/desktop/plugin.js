@@ -3115,7 +3115,7 @@ function useDrafts(api, kept, rowOf) {
     ofProjects: () => values.all().filter(draft => draft.of === undefined),
     // A form whose request runs stays, so its end finds it.
     close: form => { if (!get(form)?.sending) drop(form) },
-    // The idea or the client is gone, and its forms with it.
+    // The idea is gone, and its forms with it.
     forget: of => values.all().filter(draft => draft.of === of).forEach(drop)
   }
 }
