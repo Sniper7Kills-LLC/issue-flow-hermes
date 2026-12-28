@@ -15988,7 +15988,8 @@ an older card". The new card has no prior attempt, so the worker would take it f
     output. With and without an open pull request, and with a branch that was never pushed. A stop after each write and the same
     command again: one new card, one archived card and one comment of each kind. The refusals write nothing. The count of the
     rounds. The new card comes into `triage` again. The whole message of `rework` and `checkpoint`.
-  - `TriageTest`, for the marks: each mark in the answer, in the findings and in the reason, with a rerun after the new card. An
+  - `TriageTest`, for the marks: each mark in the answer and in the findings, with a rerun after the new card. The lines `runs: `,
+    `branch: ` and `previousCard: ` in the reason. An
     answer with the words of step 5 and a stop before and after the archive. Such a text on a `blocked` and a `review` card. A
     quote of `runs: ` in the comment of a round. A brief without the two spaces.
   - `TriageTest`, for a command that stopped in `triage`, after the archive and before its last comment: each other command gives the
