@@ -14576,3 +14576,7 @@ command:
 **Tests.** `tests/test_skill_texts.py` `MirrorImportHoldTest` asserts each new sentence whole. It asserts
 that the rule of the hold stands before the merge command. `python3 scripts/upstream_sync.py --check`
 exits 0.
+
+### 12.118 Three gaps between a card session and cards.py, and two rests
+
+Reserved for issue #266. Not built yet.
