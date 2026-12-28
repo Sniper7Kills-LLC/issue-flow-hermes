@@ -2370,7 +2370,7 @@ function moveView({ slug, owner, move, hidden, released, answers, machines, noti
       (!view.report || view.report.denied) && saved(id) ? { on: id } : {}))
     if (!owners.length) {
       say(`${owner} does not count as owner now, and no machine that answered does. No PM works on this project.`)
-      say(`To name this machine, run here: projects.py set --slug ${slug} --owner local`)
+      if (state !== 'running') say(`To name this machine, run here: projects.py set --slug ${slug} --owner local`)
     }
     return view
   }

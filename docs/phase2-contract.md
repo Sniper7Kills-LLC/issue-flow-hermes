@@ -13766,6 +13766,10 @@ The driver checks this order in both directions and the description of `Confirm`
 Card changes keep the open specification, channel form, usage and move form with their text and focus.
 `Last checked` and `Read at` use local time: `19:19` today or `2026-12-26 19:19` otherwise. Keep command and report text intact.
 
+The command to change the owner can conflict with a running move. While the move runs, keep the owner warning.
+Do not show `To name this machine, run here: projects.py set --slug <slug> --owner local`.
+The driver checks both rules when no machine confirms ownership.
+
 The page keeps hidden specifications open. Each specification form uses the project key or the idea slug in its field and note IDs.
 The labels `Section` and `Comment` point to fields in that form. The hint or error describes only its own `Comment` field.
 

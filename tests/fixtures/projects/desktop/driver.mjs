@@ -3218,6 +3218,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   }
   const finished = ['widgets runs on lab now.', `Finished at ${doneOut.at}.`]
   for (const [world, line, messages, offers] of [
+    [worldOf('lab', file(in_, 'push', 'running'), { lab: false }),
+      'Move in progress. No confirmed owner.', [at('push', 'running'), MINUTES, NOBODY[0]], []],
     [worldOf('lab', { ...doneOut, result: { ...doneOut.result, gateway: {}, warnings: [] } }, { lab: false }),
       'No confirmed owner.', [...finished, ...NOBODY], [CLOSE]],
     [worldOf('lab', { ...doneOut, result: { ...doneOut.result, warnings: [] } }, { lab: false }),
@@ -3322,7 +3324,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   }
   for (const way of [out_, in_]) for (const owned of [true, false, HOLD]) {
     const world = worldOf('lab', file(way, 'take', 'running'), { lab: owned })
-    const warnings = owned === false ? NOBODY : []
+    const warnings = owned === false ? [NOBODY[0]] : []
     const h = await plain('17', world, [at('take', 'running'), MINUTES, ...warnings], [])
     world.move = offline(); await poll(h, world)
     is([at('take', 'running'), MINUTES, LOST, ...warnings], [], '17')
