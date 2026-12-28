@@ -4665,6 +4665,18 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       if (text) { input().props.onChange({ target: { value: text } }); render() }
       return h
     }
+    // The registry loses the open project. Closing the notice keeps the draft.
+    const loss = await open()
+    await click('Refresh'); await openProject('widgets'); await click('Edit channel')
+    await fail(loss, NAMES, lost); await fail(loss, NAMES, lost)
+    input().props.onChange({ target: { value: typed } }); render()
+    await serve(loss, 2, [], alone([remote]))
+    assert.ok(projectButton('gadgets') && !hasButton('Back to projects'))
+    const notice = 'Project widgets is not in the registry any more.'
+    assert.ok(findAll('div', n => n.props.role === 'status' && flat(textOf(n)) === notice + ' Close').length)
+    await click('Close'); assert.ok(!pageText().includes(notice)); assert.equal(val(id), typed)
+    await click('Refresh'); await serve(loss, 2)
+    assert.ok(projectButton('widgets'), 'The project does not open again by itself.')
     const h = await editing()
     await click('Refresh'); await serve(h, 2); assert.equal(input().props.value, typed, 'the project is still here')
     await click('Refresh'); await serve(h, 2, [], other)

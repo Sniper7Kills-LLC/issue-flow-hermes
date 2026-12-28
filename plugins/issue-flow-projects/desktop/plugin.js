@@ -3698,7 +3698,16 @@ function ProjectsPage({ api }) {
   const settingsSource = useSource(api, 'settings', () => askSettings(call))
   const projects = list.answer === undefined ? null : list.answer
   const [selection, select] = useState(VIEW.project)
+  const [missingProject, reportMissing] = useState('')
   const current = selection && projects?.find(p => p.slug === selection.slug && p.key === selection.key)
+  useEffect(() => {
+    if (!selection || !projects || current) return
+    reportMissing(selection.slug)
+    VIEW.project = null
+    select(null)
+    aim(null)
+    scroller.current.scrollTop = 0
+  }, [selection, projects, current])
   const heading = useRef(null), row = useRef(null), previous = useRef(null)
   const scroller = useRef(null)
   const navigation = { current, row, returnTo: previous.current?.project, open(project) {
@@ -3716,7 +3725,9 @@ function ProjectsPage({ api }) {
     if (!pendingProject || list.stamp === pendingProject.stamp) return
     waitForProject(null)
     const project = projects.find(p => p.slug === pendingProject.slug)
-    if (project && tab === 'projects') navigation.open(project)
+    if (tab !== 'projects') return
+    if (project) navigation.open(project)
+    else reportMissing(pendingProject.slug)
   }, [list.stamp, pendingProject])
   function backToProjects() {
     aim(null)
@@ -4012,6 +4023,8 @@ function ProjectsPage({ api }) {
         moves.oldBackend || saysOldBackend ? h(ErrorBox, { text: OLD_BACKEND }) : null
       ),
       ...(current ? [] : noticesOf(version)).map(notice => h('div', { key: notice, role: 'status', style: S.box }, notice)),
+      !current && missingProject ? h('div', { role: 'status', style: S.row },
+        `Project ${missingProject} is not in the registry any more.`, sbtn('Close', () => reportMissing(''))) : null,
       added && (!current || current.slug === added.slug)
         ? div(
             S.box,
