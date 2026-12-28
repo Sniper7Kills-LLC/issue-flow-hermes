@@ -184,9 +184,9 @@ missing steps. On failure the stderr line names the step that failed.
 | `launch --issue N --slug S --base REF --brief-file F [--tier light\|standard\|strong \| --model M] [--title T] [--max-runtime D] [--remote origin]` | 1. Refuse a brief over 8192 characters, an empty one and an unfilled placeholder (12.27). Then refuse an issue that has an open card, with exit code 2 (12.113). 2. `worktree.py create --task worker_<N> --branch issue/<N>-<S> --base REF`; when `.worktrees/worker_<N>` already is a worktree on that branch, reuse it. 3. Create the card (a returned card that is `done` or `archived` is an error: archive it first): assignee `if-worker`, `--workspace worktree:<path>`, `--branch issue/<N>-<S>`, `--skill issue-flow-worker`, `--idempotency-key if-issue:<N>`, title default `#<N> <issue title>`, else `#<N> <S>` (12.27), model from the tier (section 3) or `--model`; a tier without a model is an error (12.27). 4. `status-set N status:in-progress`. 5. Issue comment `worker launched: <card id>`, once. When a launch failed part-way and its card is open, the same command does only steps 4 and 5, and step 4 leaves a label other than `status:ready` (12.114). | `{"card", "issue", "branch", "worktree", "baseSha", "model"}` |
 | `check --issue N --head-sha SHA --brief-file F [--tier standard\|strong \| --model M]` | 1. Refuse a brief over 8192 characters and refuse tier `light`; refuse an empty or unfilled brief, a brief without the head SHA or numbered criteria, and a tier without a model (12.27). Then refuse a card of this commit that has another brief (12.41). 2. When `.worktrees/check_<N>` exists, remove it with `git worktree remove -f -f`. 3. `worktree.py create --task check_<N> --detach SHA`. 4. Create the card: assignee `if-checker`, `--workspace dir:<path>`, `--skill issue-flow-checker`, `--idempotency-key if-check:<N>:<SHA>`, title `check #<N> @<first 7 of SHA>`. No forge write. | `{"card", "issue", "worktree", "headSha", "model"}`, and `warnings` when there is one (12.27) |
 | `check-verdict --issue N --card ID` | 1. `show --json`. Status not `done`: exit 2, no change. 2. Take `metadata` of the last run. 3. Remove `.worktrees/check_<N>` with `git worktree remove -f -f` when it exists. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "verdict": <metadata>, "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) or the `summary` is not the neutral one (12.53) |
-| `rework --issue N --card ID --findings-file F [--conflict] [--remote origin]` | The next repair round of the issue, or with `--conflict` a return that is no round. Card status must be `review` or `blocked`, else exit 2. Refuse findings over 2048 characters. Section 12.110 has the steps, the models and the count. No label change, except when round 3 runs again for its missing comment (12.114). | `{"card", "issue", "requeued": true}`, and for a round the further keys of 12.110 |
-| `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. 2. `k` = 1 + the number of issue comments that start with `checkpoint `. 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"` (12.27). No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
-| `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M]` | It counts as one repair round, after the last round it exits 3, and it refuses a card on another provider (12.110). 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: exactly one such comment, which names this card, and the card did not run since then (12.110); then continue. 2. Card status must be `review` or `blocked`, else exit 2. Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. 4. Issue comment `escalated: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
+| `rework --issue N --card ID --findings-file F [--conflict] [--remote origin]` | The next repair round of the issue, or with `--conflict` a return that is no round. Card status must be `review` or `blocked`, else exit 2. For `triage`, the message names `answer` (12.122). Another open worker card of the issue: exit 2, no change (12.118). Refuse findings over 2048 characters. Section 12.110 has the steps, the models and the count. No label change, except when round 3 runs again for its missing comment (12.114). | `{"card", "issue", "requeued": true}`, and for a round the further keys of 12.110 |
+| `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. For `triage`, the message names `answer` (12.122). Another open worker card of the issue: exit 2, no change (12.121). A step of `step-up` or `escalate` that stopped: exit 2, no change (12.123). 2. `k` = 1 + the number of issue comments that start with `checkpoint `. When one of them names this card with its present number of runs, `k` is its number, and step 3 is done (12.123). 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`, with the lines of 12.110. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"` (12.27). No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
+| `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M] [--remote origin]` | It counts as one repair round, after the last round it exits 3, and it refuses a card on another provider (12.110). 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: one such comment names this card, and the card did not run since then (12.110, 12.123), or the only one is a comment of an older version whose step did not reach the card (12.118); then continue. 2. Card status must be `review`, `blocked` or `triage`, else exit 2. For `triage`, a new card takes the place of the steps 5 to 7 (12.122). Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. Another open worker card of the issue: exit 2, no change (12.120). 4. Issue comment `escalated: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
 | `wait --card ID [--card ID ...] [--timeout S] [--interval S] [--seen TEXT]` | Read only. See 12.25 and 12.41. | `{"reason", "cards", "parked", "seen", "waited"}` |
 | `requeue --card ID` | Free a `ready` card that the guard `active_pr` holds. Status not `ready`: exit 2. See 12.41. | `{"card", "requeued": true}` |
 | `merge --issue N --card ID --pr P --check ID [--check2 ID] --title T [--remote origin]` | Merge one member with green checks on its head commit, then `finish` it, which removes the scratch directory of the card (12.43). See 12.26. | `{"card", "issue", "pr", "headSha", "mergeSha", "base", "criteria", ...}` and the keys of `finish` |
@@ -226,7 +226,7 @@ Facts verified against the real CLI on 2026-12-01 (Hermes v0.23.5):
   `model_override`, `skills`, `created_at`, `started_at`, `completed_at` and more. Two
   calls with no change between them print the same bytes.
 - A blocked card: the block reason is `runs[-1].summary` of `show --json`, and also the
-  `reason` of the last `blocked` event (`events[].payload.reason`). Hermes also adds the
+  `reason` of the last `blocked` or `block_loop_detected` event (`events[].payload.reason`, 12.122). Hermes also adds the
   card comment `BLOCKED: <reason>`.
 - After `hermes kanban --board B archive <id>`, `create` with the same
   `--idempotency-key` makes a new card. So "archive, then launch or check again" works.
@@ -237,9 +237,9 @@ Facts verified against the real CLI on 2026-12-01 (Hermes v0.23.5):
 
 | Command | Steps, in order | stdout JSON |
 |---|---|---|
-| `step-up --issue N --card ID --reason TEXT [--findings-file F]` | For a `light` worker that is `blocked` for a technical reason. It counts as one repair round, and after the last round it exits 3 (12.110). 1. `modelLight` and `modelStandard` must be set, else exit 1. 2. Card status must be `review` or `blocked`, else exit 2. Refuse a `blocked` card that nothing can be assigned to (12.27). 3. The card's `model_override` must equal `modelLight`, else exit 2. In a rerun after a failure part-way (12.110), it can be `modelStandard`. 4. Issue comment `worker moved to the standard tier: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <modelStandard>`. 6. Card comment `tier step: <TEXT>` and the findings when given (2048 limit; the message names the room for the file, 12.27). 7. `reopen-review` or `unblock` (with a PR URL in a comment, `assign` first, 12.27), reason `tier step`. No label change. This is not the escalation and writes no `escalated: ` comment. | `{"card", "issue", "model", "requeued": true}` |
-| `answer --issue N --card ID --text-file F [--status status:in-progress\|status:in-review]` | For a card the worker blocked with `needs-feedback` or `blocked`. 1. Refuse a text with a full PR URL (12.27). 2. Card status must be `blocked`, else exit 2. Refuse a card that nothing can be assigned to (12.27). 3. Refuse text over 2048 characters. 4. Card comment: the text. 5. `unblock ID --reason answered`; with a PR URL in a comment, `assign` first (12.27). 6. With `--status`: `status-set N <status>`. | `{"card", "issue", "requeued": true, "status"}` |
-| `block-reason --card ID` | Read only. Card status must be `blocked`, else exit 2. Prints the block reason; when it parses as a JSON object, also as `verdict`. | `{"card", "reason", "verdict": <object or null>}` |
+| `step-up --issue N --card ID --reason TEXT [--findings-file F] [--remote origin]` | For a `light` worker that is `blocked` for a technical reason. It counts as one repair round, and after the last round it exits 3 (12.110). 1. `modelLight` and `modelStandard` must be set, else exit 1. 2. Card status must be `review`, `blocked` or `triage`, else exit 2. For `triage`, a new card takes the place of the steps 5 to 7 (12.122). Refuse a `blocked` card that nothing can be assigned to (12.27). 3. The card's `model_override` must equal `modelLight`, else exit 2. In a rerun after a failure part-way (12.110), it can be `modelStandard`. Another open worker card of the issue: exit 2, no change (12.120). 4. Issue comment `worker moved to the standard tier: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <modelStandard>`. 6. Card comment `tier step: <TEXT>` and the findings when given (2048 limit; the message names the room for the file, 12.27). 7. `reopen-review` or `unblock` (with a PR URL in a comment, `assign` first, 12.27), reason `tier step`. No label change. This is not the escalation and writes no `escalated: ` comment. | `{"card", "issue", "model", "requeued": true}` |
+| `answer --issue N --card ID --text-file F [--status status:in-progress\|status:in-review] [--remote origin]` | For a card the worker blocked with `needs-feedback` or `blocked`. 1. Refuse a text with a full PR URL (12.27). 2. Card status must be `blocked` or `triage`, else exit 2. For `triage`, a new card takes the place of the steps 4 and 5 (12.122). Refuse a card that nothing can be assigned to (12.27). 3. Refuse text over 2048 characters. Another open worker card of the issue: exit 2, no change (12.121). 4. Card comment: the text, below a line `answer:` when it looks like a mark (12.122). 5. `unblock ID --reason answered`; with a PR URL in a comment, `assign` first (12.27). 6. With `--status`: `status-set N <status>`. | `{"card", "issue", "requeued": true, "status"}` |
+| `block-reason --card ID` | Read only. Card status must be `blocked` or `triage` (12.122), else exit 2. Prints the block reason; when it parses as a JSON object, also as `verdict`. | `{"card", "reason", "verdict": <object or null>}` |
 | `launch ... --fix` | A fix worker on the integration branch (PM skill Stage C2 step 3). Same as `launch`, with: `--issue` is the tracking issue; an open card counts only on the same branch or in the same worktree (12.113); branch `fix/<N>-<S>`; worktree task `fix_<N>_<S>`; idempotency key `if-fix:<N>:<S>`; title default `fix #<N> <S>`; no `status-set`; issue comment `fix worker launched: <card id>`, once. | as `launch` |
 | `verify --issue T --sha SHA --url URL --brief-file F [--tier standard\|strong \| --model M]` | The deploy verifier card. 1. Refuse a brief over 8192 characters, an empty or unfilled one (12.27) and tier `light`. 2. Create the card: assignee `if-verifier`, no `--workspace` flag (Hermes gives it a scratch directory), `--skill issue-flow-verifier`, `--idempotency-key if-verify:<T>:<SHA>`, title `verify #<T> @<first 7 of SHA>`. The URL is passed only inside the brief; the script checks that the brief contains it. No forge write. | `{"card", "issue", "sha", "url", "model"}` |
 | `verify-verdict --card ID` | Status not `done`: exit 2. Prints the `metadata` of the last run. Removes the scratch directory of the card (12.43), unless it holds the `verdictFile` of the verdict (12.46). | `{"card", "verdict", "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
@@ -611,7 +611,8 @@ accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreat
   editable; Discord, one of "none", "existing channel" (a choice from `GET /discord/channels`,
   channels bound to another project shown as taken), "new channel" (name default = slug,
   under the client's category). A failing Discord or GitHub lookup shows its error beside
-  that part and leaves the rest of the form usable.
+  that part and leaves the rest of the form usable. Section 12.119: the fields are a draft, so
+  they stay when the operator leaves the page.
 - For a project on another machine, see section 12.24.
 - **After a project is added**, and on each local project row: a "Next step" text that depends on
   `state`: no `.issue-flow.json` and no spec: planning. It shows the prompt to give the PM
@@ -1951,7 +1952,8 @@ agent.
 - When the first `call` RPC fails with JSON-RPC error `-32601` (an older backend, or the
   plugin is switched off), nothing ran: the request goes to `ctx.rest`, and so does every
   later request of that page load. Any other RPC failure is the error of the request. A
-  write is never sent a second time.
+  write is never sent a second time. When the window shows another host or profile since the
+  RPC, a write does not go to `ctx.rest` either (12.119).
 - A host without `host.request` uses `ctx.rest` only.
 
 #### 12.15.3 Limits
@@ -2766,7 +2768,7 @@ sessions each wrote their own script for this.
 The command only reads. It blocks until one of these is true, then prints one JSON line and
 exits 0:
 
-- A named card is in `review`, `blocked`, `done` or `archived`. This also ends it when the
+- A named card is in `review`, `blocked`, `triage` (12.122), `done` or `archived`. This also ends it when the
   card is so at the start.
 - A named card is in `ready`, and the guard `active_pr` holds it (12.41).
 - A parked card changed. A parked card has no assignee, and its title starts with `WILL:`,
@@ -2789,7 +2791,7 @@ Output:
 ```
 
 - `cards` holds each named card, in the order given. `ready` says whether the card has one
-  of the four statuses. A held card also has `"held": true` (12.41).
+  of the five statuses. A held card also has `"held": true` (12.41).
 - `parked` holds only the changed parked cards. `from` is null for a new card. `to` is null
   for a card that is gone. A card that gets an assignee is no longer a parked card, so it
   counts as gone.
@@ -5369,7 +5371,8 @@ before its first write, with exit code 4.
 
 - `concurrency` comes from `.issue-flow.local.json` when that file has the key, else from
   `.issue-flow.json`. Both files are in the `--project` directory. Without the key there is no
-  limit, and the command does not list the board for it. `launch` always lists it (12.113).
+  limit, and the command does not list the board for it. `launch` (12.113), `rework` (12.118), `escalate` and `step-up` (12.120),
+  and `answer` and `checkpoint` (12.121) always list it. An `answer` that only sets the label does not.
 - A command that would not queue a card is not refused. This is a `launch` that failed part-way
   and runs again: its card is on the board already, and the command does not call `create` (12.114). Each other `launch` beside an open card gets
   the message of 12.113, before the limit. A `launch` of a `done` card gives its own message, too.
@@ -6656,7 +6659,8 @@ step 5). Comments on the promotion pull request make the hold visible:
 The newest of these two comments counts. A promotion pull request that is open and has neither comment
 does not hold dev. Batches go into dev, and the pull request grows.
 
-**Before each merge into dev** (Stage C2 step 5, and Phase 4 step 3 of `project-review`). In Stage C2,
+**Before each merge into dev** (Stage C2 step 5, and Phase 4 step 3 of `project-review`). 12.117 adds
+the merge of an import, *Mode: import*, step 4 of `repo-mirror`. In Stage C2,
 the look stands at the start of step 5: before the change of the bases of the open pull requests, and
 before each merge of the batch pull request, also the one on Gitea. The PM looks
 for an open pull request from dev to live, and for its hold. The command for GitHub is
@@ -11754,7 +11758,7 @@ work to a session that does not exist.
 
 **Limits.**
 
-- The old cards of a rework stay in `review` or `blocked` until a session outside a card completes or archives them.
+- The old cards of a rework stay in `review`, `blocked` or `triage` until a session outside a card completes or archives them.
 - `cards.py merge` refuses a worker card that `kanban_create` made. The operator merges with the command of the text.
 - The PM card counts the workers itself. Nothing refuses one card too many.
 
@@ -12478,6 +12482,9 @@ review found one more order that it did not handle. These rules hold for all of 
 
 1. **Read before each move.** `Confirm` and `Continue` read the state of the last move first, each time. Before, the page read it only when it
    knew none. So it could show the failure of another window as its own, and `Continue` then sent the target of the other window.
+   - When the window shows another host or profile after the read, the page sends nothing and says so after the return (12.119). This wins over the
+     next points.
+   - When the page was closed since the click, it sends nothing, and the next page says so (12.124). This wins over the next points, too.
    - When the read fails, the page sends no move. It says `The state of the last move is not known, so nothing was sent.` until the next
      `Refresh`, the next click on a control of the row, or a new end of a move.
    - When a move runs already, the page shows that move and sends nothing.
@@ -12559,7 +12566,9 @@ then the owner in the row can be old.
 7. **The answers on the owners.** Before, only a row of this machine used them. A row of `<M>` offered `Bring to this machine` also when `<M>` did
    not count as owner. Now both kinds of row use them. An answer of the other machine wins over a sentence of the page.
 8. **Two people who each name the other machine.** Before, the project was then without an owner. Now `Confirm` of `It runs on <M>` asks
-   `GET /machines/{machine}/projects` of that machine first. The answer counts only for the same `key` (12.106). In these three cases the page sends no POST:
+   `GET /machines/{machine}/projects` of that machine first. The answer counts only for the same `key` (12.106). In these five cases the page sends no POST:
+   - The window shows another host or profile after the read. The sentence of 12.119 shows after the return.
+   - The page was closed since the click. The next page shows the sentence of 12.124.
    - The row has another `key` than at the click on `It runs on <M>`: `This is another project now, so nothing changed here.`
    - It does not count as owner: `<M> does not count as owner now, so nothing changed here.`
    - It does not answer: `<M> did not answer, so nothing changed here.`
@@ -13084,9 +13093,10 @@ gone when it does not wait any more, when its project has another owner, and whe
    the click.
 5. A draft never shows in the row of another `key`. When another project has the slug, the page shows the draft outside of the rows, with its title,
    its text and `Close`. For the channel form, the question on a remove and the comment on a spec the sentence is
-   `This is another project now, so nothing changed here.` For an answer it is `This card is not open any more.`
+   `This is another project now, so nothing changed here.` For an answer it is `This card is not open any more.` A channel form that has created or
+   found a channel says that instead (12.124).
 6. A form sends only for the `key` that it was opened for. `Create channel "<slug>"` has two requests, and the page compares the `key` before each one.
-   When it differs before the second one, the new channel is not bound, and the sentence of point 5 stands there.
+   When it differs before the second one, the new channel is not bound, and a sentence of 12.124 stands there.
 7. `Close` of the Spec view during the request only hides the view. After a failure the text is there when the view opens again.
 
 The forms of the ideas and of the clients follow the points 1 to 3, too (12.116). The comment on the plan of an idea stays when its view is closed.
@@ -13098,6 +13108,7 @@ When the row of an open form is away, the page shows the draft like the answer t
 - The channel form and the question on a remove stay in the same way. The card has the title `Channel of <slug>` or `Remove <slug>`, and `Close`. Its
   sentence is `This project runs on <owner>. Change its channel there.` or `This project runs on <owner>. Remove it there.` For a project that is not in
   the registry it is the sentence above. The label `Channel id` stands before the id that the operator typed or chose. Nothing is sent.
+  The id of a channel that the form has just created counts as chosen (12.124).
   - When the project comes back to this machine before `Close`, its form or its question is open again.
   - The card is not there while a request of the form runs. After it worked, the card is there only for another text (point 3). After a failure it is
     there.
@@ -13735,6 +13746,10 @@ It stops the usual direct read. It is no sandbox. It does not see:
 - a GraphQL query from a variable, a substitution or a file, because it can be a mutation;
 - the first characters of a text that `jq` quotes in an error;
 - an MCP tool, a browser, `curl`, and each other program that asks the forge;
+- the event feeds of an organisation and of a user: `gh api orgs/<org>/events`, `gh api users/<login>/events` and `gh api users/<login>/received_events`;
+- the discussions: `gh api repos/<owner>/<repo>/discussions`, and their comments;
+- the commit comments: `gh api repos/<owner>/<repo>/comments` and `gh api repos/<owner>/<repo>/commits/<sha>/comments`;
+- a call behind a wrapper that the guard does not know, such as `uv run gh issue view 5` (the last four points: 12.118);
 - a repository whose folder is none of the four above, for example after a `cd` in an earlier command of a chat.
 
 #### `install.sh`
@@ -13986,7 +14001,7 @@ The operator decides on the project and on the report that the page shows. Both 
 `Move to another machine`, `Bring to this machine` or `Continue`. When the row has another `key` later, these clicks send no POST. The question or
 the preview closes, and the row says `This is another project now, so nothing changed here.`:
 
-- `Confirm` of `It runs on <M>`. The page looks at the `key` after the newest answer of `<M>`. This sentence wins over the other two of 12.96, point 8.
+- `Confirm` of `It runs on <M>`. The page looks at the `key` after the newest answer of `<M>`. This sentence wins over the last two of 12.96, point 8.
 - `Show what will happen` and `Check again`. A preview is a POST, too.
 - `Confirm` of a move. The page looks at the `key` after the read of the state (12.96, rule 1).
 - `Continue`, after the same read. The report of a refusal can stay in the row when the slug goes to another project. For it, the page takes the
@@ -14490,7 +14505,7 @@ issue after a failed check. It counts the round and gives it its model:
   is the main one, with `modelStrong`.
 - **The limit** is 3. It is 2 when the configuration names no other provider.
 - Round 2 takes the place of the escalation after a failed check. `light` goes to `strong` in round 2, too.
-- The card is in `review` or `blocked`, else exit 2.
+- The card is in `review` or `blocked`, else exit 2. A card in `triage` goes on with `cards.py answer` (12.122).
 
 **The count.** Each round posts one comment on the issue before it changes the card:
 
@@ -14506,7 +14521,8 @@ runs: <number of runs that the card had until then>
   `worker moved to the standard tier: `. Each is one round. Only the comments of people with write access count (12.103).
   When the access of an author could not be read, the command stops before it writes (12.113).
 - A card without a model shows as `the model of the profile`.
-- `escalate` and `step-up` write the same three lines below their first line.
+- `escalate` and `step-up` write the same three lines below their first line. Since 12.123, `checkpoint` writes them, too. A
+  session of a card writes them for a repair round, a tier step and an escalation.
 - The issue of a fix worker is the tracking issue, which has the rounds of other workers, too. So for a branch `fix/...`, only
   the comments with the line `branch: <its branch>` count.
 
@@ -14514,22 +14530,30 @@ runs: <number of runs that the card had until then>
 no second comment and makes no second card. This holds for `rework`, `escalate` and `step-up`:
 
 - The newest comment that counts is open when it names this card and the card has no new run: `runs:` is still its number of
-  runs. Then the card did not start, and the command goes on with that round. In each other case, the next round begins.
+  runs. Then the card did not start, and the command goes on with that round. In each other case, the next round begins. Since
+  12.122, the first line of each kind counts: `card: `, `branch: ` and `runs: `.
 - For `escalate`, that comment is the one escalation of the issue. The comment of another card is never open, also not with the
-  same reason. So an older tier step with the same reason counts.
+  same reason. So an older tier step with the same reason counts. Since 12.123, an open comment of this card counts also beside
+  the escalation of another card.
 - No comment on the card decides. Hermes writes the comment `UNBLOCK: <reason>` before it unblocks the card
   (`hermes_cli/kanban.py`, `_commented`). So the comment is there also after an `unblock` that failed.
 - A card that is `ready` or `running` has started. `rework` and `step-up` then exit 2. `escalate` exits 2 for `ready`, and 3 for
   `running`.
 - When another command starts the card after a failure, the round still counts. But the card then runs without the model of the
-  round. So the PM runs the same command again, and no other one.
-- An `escalated:` or `worker moved to the standard tier:` comment of an older version has no `runs:` line. It is never open.
+  round. So the PM runs the same command again, and no other one. Since 12.123, each other command refuses the card after a
+  `step-up` or an `escalate` that stopped. After a `rework` that stopped, no script checks it.
+- An `escalated:` or `worker moved to the standard tier:` comment of an older version has no `runs:` line. Then the model and
+  the status of the card decide whether the same command goes on (12.118).
+- `rework` starts nothing beside another open worker card of the issue. It exits 2 (12.118). `escalate` and `step-up` do the
+  same (12.120).
+- A card that a session of a card made has no branch of its own. The line `branch: ` of its body then gives the branch (12.118).
 
 **Output** of a round: `{"card", "issue", "requeued": true, "round", "of", "model", "provider"}`. Round 3 adds
 `"previousCard"`, `"branch"`, `"pr"` and `"worktree"`, and `card` is the new card. The reason of the new start is
 `repair round <k> of <max>`.
 
-**Round 3**, in order. A refusal in steps 1 to 3 writes nothing.
+**Round 3**, in order. A refusal in steps 1 to 3 writes nothing. Since 12.122, `answer`, `step-up` and `escalate` use the steps 2 to 6 for a
+card in `triage`, too.
 
 1. The branch starts with `issue/` or `fix/`, and it has an open pull request.
 2. The new brief is the old one and these lines. It has at most 8192 characters. The newest card comment that starts with
@@ -14541,7 +14565,7 @@ no second comment and makes no second card. This holds for `rework`, `escalate` 
    pullRequest: #<pr>
    previousCard: <old card id>
    findings:
-   <the findings file>
+     <the findings file, with two spaces before each line (12.122)>
    ```
 3. The worktree is on the branch. It has no change that is not committed, and the branch has no commit that is not on the
    remote. The worker limit holds (12.49).
@@ -14552,7 +14576,9 @@ no second comment and makes no second card. This holds for `rework`, `escalate` 
 7. Post `worker launched: <card id>`, or `fix worker launched: <card id>`. No label changes, except in a rerun for this missing
    comment (12.114). When only this step failed, the same
    command posts the comment and ends with exit 0, also when the new card ran already. When the comment is there and the new
-   card has ended its run, the command exits 3, because round 3 is over.
+   card has ended its run, the command exits 3, because round 3 is over. When the new card is `archived` or `done`, the command
+   exits 2 in both cases (12.123). When the command stopped after step 4 and made no
+   card, SKILL.md Phase 0 step 12 has the step for a later session (12.115).
 
 **`rework --conflict`** is for a return only for a merge conflict. It posts no comment on the issue, does not count and changes
 no model. It works after the last round, too. The reason of the new start is `merge conflict`. The output is
@@ -14631,7 +14657,7 @@ the skills gives one next step for each of these cases:
 
 | Case | Command or label |
 |---|---|
-| A criterion failed, and a round is left | `cards.py rework`, for a card in `review` and for a `blocked` card |
+| A criterion failed, and a round is left | `cards.py rework`, for a card in `review` and for a `blocked` card. For a card in `triage`: the comment of the round by hand, then `cards.py answer` (12.123) |
 | `blocked` for a technical reason, and a round is left | `cards.py step-up` from `light`, `cards.py escalate` from `standard`. On `strong`, on another provider or after the escalation: `status:blocked` |
 | A criterion failed or `blocked` for a technical reason, and no round is left | `status:needs-feedback`, and the question to the operator |
 | `blocked` for another reason | `status:blocked`. When the blocker is gone: `cards.py answer`, and not `status:ready` (12.113) |
@@ -14891,7 +14917,8 @@ tell. The output of the script does not change by this.
 
 - `forge.comments` with first words fails when a comment with these words has an author in `Reader.unread`. Another comment
   never makes it fail. An answer does not either: such a comment does not count, as before.
-- `rework`, `escalate`, `step-up`, `checkpoint` and `merge` with one check count before they write. So they fail before they
+- `rework`, `escalate`, `step-up`, `checkpoint` and `merge` with one check count before they write. Since 12.123, `answer` and
+  `rework --conflict` read these comments, too. So they fail before they
   write anything, with exit code 1. When the lookup works again, the same command goes on with the right number.
 - `forge.py comment --once`, and each trace of `cards.py`, fails and posts nothing when the same text is there from such an
   author. When a person with write access posted it, too, that is enough.
@@ -14915,7 +14942,7 @@ stands above it. `<what>` is one of these:
 
 | `<what>` | Command |
 |---|---|
-| `the repair rounds` | `rework`, `escalate`, `step-up`, `merge` with one check |
+| `the repair rounds` | `rework`, `escalate`, `step-up`, `merge` with one check. Since 12.123, `answer` and `checkpoint`, too |
 | `the escalations` | `escalate`, when only its second look fails |
 | `the checkpoints` | `checkpoint` |
 | `the comment "<first line>"` | A trace, for example `the comment "worker launched: t_x"`, and `forge.py comment --once` |
@@ -14963,7 +14990,8 @@ The result of a proof keeps its own step (12.97, `criteria.md`). Stage A step 4,
 `status:ready` and launches nothing. Stage C1 has the next step of the card.
 
 The comment `worker launched: <card id>` tells this case from a launch that failed part-way. With the comment, the launch
-reached its end, and Stage A step 1 holds. Without it, the PM looks for the line `repairRound: ` in the card body.
+reached its end, and Stage A step 1 holds. Without it, the PM writes the comment itself for a card without a branch (12.120). For
+a card with a branch, the PM looks for the line `repairRound: ` in the card body.
 With that line, the PM repeats `cards.py rework` with the old card id. Otherwise it repeats `cards.py launch` with the
 same brief. Each command writes the missing comment and starts no second card. Section 12.114 has these steps, also for a
 card without a branch and for Phase 0.
@@ -14987,11 +15015,13 @@ cards.py: launch: issue #<n> has the open card <id> in <status>; send it the ans
 - A card is open in each status except `done` and `archived`. A `done` card keeps its own message (5).
 - A card belongs to the issue when its branch starts with `issue/<n>-`, or when it works in `.worktrees/worker_<n>`. So the
   card of round 3 and a card that a session of a card made count, too. For `--fix`, it is a card on the same branch or in the
-  same worktree, because one tracking issue can have more than one fix worker.
+  same worktree, because one tracking issue can have more than one fix worker. Since 12.118, the line `branch: ` of the body
+  counts for a card without a branch, and a card of another profile than `if-worker` does not count.
 - **A line that starts with `repairRound: ` in the card body rules out a partial launch.** Round 3 uses another key.
   Even with the same brief and no trace, `launch` refuses the open card. Only `rework` with the old id finishes the round.
 - **A launch that failed part-way goes on.** Its last step is the trace `worker launched: <id>`. For a card without that
-  line, the branch and the brief must match and the trace must be absent. The board does not print the key of a card
+  line, the branch and the brief must match and the trace must be absent. Line ends at the end of the brief do not count
+  (12.115). The board does not print the key of a card
   (`hermes_cli/kanban_output.py`, `_TASK_DICT_FIELDS`). Section 12.114 says what the command then does.
 - A complete launch that runs a second time is refused. Before, it gave the same output again.
 - The look comes after the check of the brief and of the model, and before the worker limit (12.49). It lists the board. So
@@ -15034,7 +15064,8 @@ GitHub answered `Must have push access to view collaborator permission.` with HT
 #### 5. Round 3 keeps the cross-check
 
 The newest card comment that starts with `crossCheck: ` takes the place of the line `crossCheck:` in the new brief. Only its
-first line counts. When the old brief has no such line, the line comes after the old brief. The limit of 8192 characters holds
+first line counts. When the old brief has no such line, the line comes after the old brief. Since 12.122, it comes above the first
+text of a person, when the old brief has one, and a line in such a text does not count. The limit of 8192 characters holds
 for the changed brief. In a session of a card, `headless-card.md` has the same rule.
 
 #### 6. A repair round in a session of a card
@@ -15090,7 +15121,8 @@ channel or a project of the owner. The new text has none of them.
    counted, and it had no worker.
 
 **`launch` goes on with the card that it finds.** This holds for `launch --fix`, too. The command finds the card by the rule of
-12.113: an open card with the same branch and the same brief, without the line `repairRound: ` and without its comment. It then
+12.113: an open card with the same branch and the same brief, without the line `repairRound: ` and without its comment. Line ends
+at the end of the brief do not count (12.115). It then
 does these steps:
 
 1. For a launch without `--fix`, set `status:in-progress`, but only when the issue has `status:ready` or no `status:` label.
@@ -15124,17 +15156,19 @@ step of Stage B:
 
 | Card | Step |
 |---|---|
-| No branch (`branch_name` is null). A session of a card made it with `kanban_create`, and `launch` refuses it (12.113) | The PM writes the comment itself, with the steps of `headless-card.md` |
-| The line `repairRound: ` in its body | The same `cards.py rework`, with the id of the old card. The line `previousCard: ` has this id |
+| No branch (`branch_name` is null), also with the line `repairRound: ` (12.120). A session of a card made it with `kanban_create`, and `launch` refuses it (12.113) | The PM writes the comment itself, with the steps of `headless-card.md` |
+| A branch, and the line `repairRound: ` in its body | The same `cards.py rework`, with the id of the old card. The line `previousCard: ` has this id |
 | Each other card | The same `cards.py launch`, with the same brief. The brief is the body of the card |
 
 Then the PM goes on with the state of the card, as before: `running` and `ready` keep their slot, `review` and `blocked` have a
 verdict to read. The first row is there because `cards.py rework` with the id of the old card would start that card again beside
-the new one. Stage A step 1 points to these steps, too.
+the new one. Since 12.118, `rework` refuses that with exit code 2 and points to this step. Stage A step 1 points to these steps,
+too. Section 12.115 adds the step for a round 3 that has no card at all. Section 12.122 adds the step for a card that goes on for one
+in `triage`. That step comes first.
 
 **In a session of a card,** `cards.py launch` and `cards.py rework` cannot run. `headless-card.md`, "A comment of a launch that is
 missing", has the label and the comment as two steps by hand. The session finds the card with `kanban_create`, because the same
-key gives it back.
+key gives it back. Since 12.115, "Launch a worker" leads a card in `ready` to these steps, too.
 
 **Four more places:**
 
@@ -15155,7 +15189,9 @@ A session of a card sees with `kanban_show` whether the newest round has its car
 | None of these | The round has no card. The session makes it without a second comment |
 
 The session reads each newer card and not only the newest one, because a card for a checkpoint or an answer can come after the
-card of the round.
+card of the round. Section 12.123 extends this look to a tier step and an escalation. Since then, the line `previousCard: ` with
+the id of the line `card: ` shows the card of a round, too. For the case `archived`, the comment `continued on a new card: ` on the
+old card can name another command than `cards.py rework` (12.123).
 
 **The comment of a repair round from a session of a card** has the lines `card: `, `branch: ` and `runs: ` of 12.110. So when no
 card came after it, `cards.py rework` in a later session goes on with the round, and does not count one more.
@@ -15177,6 +15213,80 @@ the comments `worker launched:`, so it is the same key, and Hermes gives the sam
 
 `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a rerun on a real board, and a repair
 round in a session of a card whose card was missing.
+
+### 12.115 Three rests of a stopped command
+
+Issue #255. This section extends 5, 8.1, 12.89, 12.110, 12.113 and 12.114. It changes the comparison of the brief in
+`cards.py launch`, and texts of the PM skill. No plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
+the owner. The new text has none of them.
+
+**Causes.** The checks of #253 named three rests. None of them starts a second worker:
+
+1. Round 3 of `cards.py rework` posts its comment, archives the old card and then makes the new one (12.110). When it stops
+   between the last two steps, the round counts and the issue has no open card. SKILL.md Phase 0 step 12 then launched a
+   plain card, and its brief did not have the findings.
+2. `cards.py launch` compared the brief with the body of the card byte for byte. SKILL.md takes the brief from the body of the
+   card, and a PM that writes this file can lose or add line ends at its end. `launch` then refused its own card.
+3. In a session of a card, `headless-card.md` led a card in `ready` past the steps for a missing launch comment. "Launch a
+   worker", step 7, then set `status:in-progress` over a newer label, for example `status:in-review`.
+
+**1. A round that stopped after the archive.** `rework` could finish such a round already, so the script does not change. Phase 0
+step 12 now has the step. The card of the round is missing when all of this holds:
+
+- The newest comment that counts (12.110) is `repair round <k> of <max>: ...`.
+- The card in its line `card: ` is `archived`.
+- The issue has no open worker card.
+- No comment `worker launched: <card id>` is newer than the comment of the round.
+
+For a fix worker, only the cards of its branch and their comments `fix worker launched: <card id>` count here. The tracking
+issue can have more than one fix worker.
+
+The PM then runs the same `cards.py rework` with the id of the archived card:
+
+| Result | Meaning |
+|---|---|
+| Exit 0 | The round has its one new card and the comment `worker launched: <card id>`. There is no second comment for the round |
+| Exit 2, with `cards.py: show: card <id> is archived; expected review or blocked` | The round did not stop there. Examples are round 1 or 2, whose card a person archived later, and a card that ran after the comment. The command changes nothing, and the PM goes on with the next steps of Phase 0 |
+| Exit 2, with `cards.py: rework: the card <id> of repair round <k> is <status>; launch the issue again or ask the operator` | The round has its new card, and that card is `archived` or `done` (12.123). The command changes nothing, and the PM does what the message says, as Phase 0 step 12 has it |
+
+The rule stands before the steps for a leftover tree, because these end with a plain launch. In a session of a card, the case
+`archived` of "Send a worker back" holds, as before (12.114). Since 12.123, point 1 of that section leads to this case.
+
+**2. Line ends at the end of a brief.** `launch`, also with `--fix`, compares the two texts without the line ends (`\n` and `\r`)
+at their end. Each other difference is another brief, also one space or one more line with a text. The card keeps its body.
+`check` still compares the whole text (12.41).
+
+**3. A card in `ready`.** `headless-card.md`, "Launch a worker", step 6, names `ready` beside `running`, `review` and `blocked`. A
+new card is `ready`, too. The steps fit it, because its issue has `status:ready` or no `status:` label, and then they set
+`status:in-progress`. Each other label stays.
+
+**Messages.** There is no new one. For another brief, `launch` exits 2 with the message of 12.113, as before:
+
+```
+cards.py: launch: issue #<n> has the open card <id> in <status>; send it the answer, or archive it first
+```
+
+**Exact texts.**
+
+- SKILL.md Phase 0 step 12: `**When the newest comment that counts is `repair round <k> of <max>: ...` and its card is missing,
+  run the same `cards.py rework` again with the id of the archived card, before you do a step below for its tree.**`
+- `headless-card.md`: `When it is `ready`, `running`, `review`, `blocked` or `triage`, do the steps of [A comment of a launch that is
+  missing](#a-comment-of-a-launch-that-is-missing) in place of step 7.` Section 12.123 added `triage`.
+
+**Tests.**
+
+- `tests/test_cards.py`:
+  - `LaunchTest`: `launch` goes on with its card for each pair of no, one or two line ends, and of `\r\n`, at the end of the
+    brief and of the body. It writes only the comment and the label. Six other differences are refused without a write.
+  - `OtherProviderRoundTest`: `create` fails after the archive. The same `rework` with the id of the archived card makes one card
+    and no second round comment. An archived card of a round that did not stop there gives exit 2 without a write.
+- `tests/test_skill_texts.py` `OneLaunchTest`: the whole text of points 1 and 3, and the place of point 1 before the steps for a
+  leftover tree.
+
+`python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a round 3 that stopped after the
+archive, on a real board.
 
 ### 12.116 Nine faults between the parts of the new Projects page
 
@@ -15206,6 +15316,8 @@ The store of 12.99 for the drafts is now beside the sources, in `api.sources`. I
 
 - the drafts, with their text, the state of their request and their last error
 - what a row says after a request, for example `Answer sent to <owner>.`
+- why a row sent no move and named no owner after a change of the host (12.119) or after its page was closed (12.124)
+- each move whose request still waits for its answer (12.124)
 - the open project
 
 These forms are drafts, too, and follow the rule of 12.99 for each open form:
@@ -15213,6 +15325,7 @@ These forms are drafts, too, and follow the rule of 12.99 for each open form:
 | Form | Belongs to | What empties it, beside a request that ended well |
 |---|---|---|
 | `Plan an idea with the team` | the host and profile | `Cancel` |
+| `Add project` (12.119) | the host and profile | `Cancel` |
 | the answers and the note for the team | the idea | the remove of the idea |
 | the comment on the plan of an idea | the idea | `Close` of the plan, the remove of the idea |
 | `Change the spec` of an idea | the idea | the remove of the idea |
@@ -15227,7 +15340,8 @@ These forms are drafts, too, and follow the rule of 12.99 for each open form:
   into the list and nothing opens. This holds also when the page was closed before the answer came and is opened again after it.
 - On another host or profile the page shows none of these texts. On the way back they are there again.
 - A form with two requests sends the second one only to the host and profile of the first one. Else nothing is sent, and the form says after the return:
-  `The window is connected to another host or profile now, so nothing changed here.`
+  `The window is connected to another host or profile now, so nothing changed here.` Section 12.119 extends this rule to the moves and to the owner, and
+  to a page that is closed. When the first request was a write, the form says what that one has done (12.124).
 
 #### The same idea
 
@@ -15278,8 +15392,8 @@ hidden, too. So the page was empty. Now one function changes both, and they neve
 - When another tab is selected, no project is open.
 - An add or a move can end when another host, another profile or another page of the app shows. Then it changes neither the tab nor the open project.
 
-**An add that ends.** The new project opens only when no other project is open. Else the list has its row and the notice
-`Project <slug> was added.`, and the project, its texts and the focus stay.
+**An add that ends.** The new project opens only when the page still shows the form (12.119) and no other project is open. Else the list has its row and
+the notice `Project <slug> was added.`, and the project, its texts and the focus stay.
 
 #### The reads of the ideas
 
@@ -15352,4 +15466,950 @@ after a write that failed. The driver answers that read, and the texts and the c
 | `Start the team` | `POST /ideas/{slug}/start` |
 | `Add the challenger` | `POST /ideas/{slug}/members` |
 
-The plugin version is `0.11.0` in `plugin.yaml` and `dashboard/manifest.json`.
+The plugin version is `0.11.0` in `plugin.yaml` and `dashboard/manifest.json` (12.119 raises it to `0.12.0`).
+
+### 12.117 The import of repo-mirror looks for the hold on dev
+
+Issue #264. This section extends 12.62. It is text of the skill `repo-mirror` only. No script and no plugin
+changes, and the plugin version does not change.
+
+**Cause.** 12.62 says that the PM looks for a hold before each merge into dev. *Mode: import* of
+`repo-mirror`, step 4, merges a pull request of the private repo with `gh pr merge --rebase` and did not
+look. When the target branch is dev and dev is on hold, the reviewed head moves. The review is then lost.
+
+**Behaviour** (`skills/repo-mirror/SKILL.md`, *Mode: import*, step 4). The rule stands before the merge
+command:
+
+- When the target branch is dev and live is another branch, the reader first looks for a hold on dev.
+- In the private repo, the reader looks for an open pull request from dev to live with the comment
+  `dev is on hold at <sha>: ...`.
+- A newer comment `dev is not on hold: ...` ends the hold.
+- When dev and live are one branch, there is nothing to look for.
+- The step names the skill `issue-flow-pm`, *Promotion to live*, point 4, which describes the hold. The
+  step is also clear without that skill.
+- While dev is on hold, the reader does not merge. The pull request of the import stays open. Its title
+  starts with `HELD until #<promotion pull request> is merged: `.
+
+**Tests.** `tests/test_skill_texts.py` `MirrorImportHoldTest` asserts each new sentence whole. It asserts
+that the rule of the hold stands before the merge command. `python3 scripts/upstream_sync.py --check`
+exits 0.
+
+### 12.118 Three gaps between a card session and cards.py, and two rests
+
+Issue #266. This section extends 5, 12.49, 12.89, 12.104, 12.110, 12.113 and 12.114. It changes `cards.py`,
+`headless-card.md` and the list of 12.104. No plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
+the owner. The new text has none of them.
+
+**Causes.** The review of #263 named them:
+
+1. A session of a card posts the comment of a repair round, makes a new card and then posts `worker launched: <card id>`. When
+   it stopped before the last step, a later `cards.py rework` with the old card did not see the new one. It queued the old
+   card, or made one more card in round 3. Two workers were then in one worktree.
+2. The new card of a session named its old card in no fixed form. So no script could find it by the old card.
+3. `kanban_create` has no parameter for the branch. So a fix worker of a session had no branch for `cards.py`. The rounds of
+   each other fix worker of the tracking issue counted for it, and round 3 stopped with `has the branch none`.
+4. Before 12.110, the comment of `escalate` and of `step-up` had no line `runs: `. When such a command stopped after its
+   comment, `escalate` was refused for good, and `step-up` posted a second comment.
+5. The list of 12.104 did not name four reads that the guard does not see.
+
+**1. `rework` looks for another open worker card.** It looks after the check of its own card and before its first write, also
+with `--conflict`. When there is one, it exits 2 and writes nothing:
+
+```
+cards.py: rework: issue #<n> has the open card <id> in <status>; write its missing comment first, as SKILL.md Phase 0 step 12 says
+```
+
+- A card is open in each status except `done` and `archived`. `launch` and `rework` use the same function for this.
+- Since 12.120, `escalate` and `step-up` look for another open worker card, too, with the same rules and the same message. Since
+  12.121, `answer` and `checkpoint` do it, too.
+- A card counts when one of these holds: its branch starts with `issue/<n>-`, it works in the worktree of the old card, or its
+  body has the line `previousCard: <id of the old card>`.
+- For a fix worker, only the same branch, the same worktree or that line counts. So a fix worker of another branch does not
+  stop it.
+- Only a card of `if-worker`, or one without an assignee, counts by its branch or its worktree. The brief of a checker can name
+  the branch, too.
+
+Three cards do not stop the command:
+
+| Card | Reason |
+|---|---|
+| The card that the command gets | It is the one to start |
+| The new card that `rework` itself made for a round 3 that stopped half-way. It has a branch of its own, the line `previousCard: <id of the old card>` and the line `repairRound: 3 of <max>` | The same command finishes that round (12.110) |
+| A card in `review`, `blocked` or, since 12.123, `triage` that the given card replaced, by its lines `previousCard: ` and the ones of the replaced cards | A session of a card cannot archive a card, so the old one stays open for good. Without this rule, no card of a session could get a further round. In `ready` or `running` it stops the command |
+
+In round 3, only a card with both lines, `previousCard: ` and `repairRound: 3 of <max>`, is the card of the round. A card for a
+checkpoint or an answer names the old card, too, and it is none.
+
+**2. The line `previousCard: <old card id>`.** `headless-card.md`, "Send a worker back", point 3, asks for it in the body of each
+new card, whatever the reason of the run is.
+
+**3. The line `branch: <branch>`.** The same point asks for it. The field `branch:` of a brief is this line.
+
+- `cards.py` reads it only when the card has no branch of its own. It takes the first word after `branch:`.
+- It takes the first such line. It leaves out the text of a person, because the findings can quote a line of another brief. Section
+  12.122 says where such a text starts and ends.
+- `launch`, `rework`, `escalate` and `step-up` use it: for the count, for the line `branch: ` of the comment of a round, for the
+  look at the open cards and for round 3. Since 12.121, `answer` and `checkpoint` use it for that look, too. The new card of
+  round 3 has a branch of its own.
+- `merge` and `finish` do not use it. For such a card, the steps of `headless-card.md` stay (12.89).
+
+**4. A step of the old version that stopped half-way.** The same `escalate` or `step-up` goes on and posts no second comment
+when all of this holds:
+
+- The first line of the comment has the same reason. The comment has no line `runs: `, and no line `card: ` with another card.
+- It is the newest comment that counts as a round. A later round started the card.
+- The card is in `review`, `blocked` or `triage` (12.122).
+- The card does not have the new model: `--model` or `modelStrong` for `escalate`, `modelStandard` for `step-up`.
+- The issue has no other open worker card. A session of a card writes such a comment, too, and then makes a new card (12.120).
+
+Since 12.123, a session of a card writes the line `runs: `, too. Then the number of runs decides, and the reason can have other
+words.
+
+A finished step has changed the model. So `escalate` exits 3 with `issue <n> was already escalated`, and `step-up` exits 2 with
+`card <id> runs on <model>, not modelLight`, as before. The limit of the rounds does not stop a step that goes on, because its
+comment counts already.
+
+**5. The list "What the guard does not see"** of 12.104 names the event feeds of an organisation and of a user, the discussions,
+the commit comments and an unknown wrapper. Each of these commands passed the guard in a run on 2026-12-28. The guard does not
+change.
+
+**Exact text** of `headless-card.md`:
+
+- `**The body of each new card has the lines `previousCard: <old card id>` and `branch: <its branch>`.** Each stands on a line of
+  its own, above the line `findings:` or `escalation:`. When the brief has the field `branch:` already, that field is the line.`
+
+**Limits.**
+
+- A card that a session made before this change has no line `previousCard: `. The old card in `review` or `blocked` then stops
+  `rework`, since 12.120 `escalate` and `step-up`, and since 12.121 `answer` and `checkpoint`, for the newer card. Archive the
+  old card, and run the command again.
+- The look is a look and not a lock, as in 12.113.
+- A step of the old version that stopped after it changed the model looks like a finished one, and is refused.
+- The comment of the old version names no card. A step of an older card with the same reason looks like the one of the present
+  card, when that card has the old model.
+- For a fix worker, such a comment has no line `branch: `, so it never counts for its branch. `escalate` is refused, and
+  `step-up` posts its own comment, as before.
+
+**Tests.**
+
+- `tests/test_cards.py`:
+  - `SessionCardTest`: an open card of a session in `ready`, `running`, `review` and `blocked`, for round 1, for round 3 and with
+    `--conflict`. The whole message, exit 2, and no change of the board and the issue. Each mark of such a card alone. The cards
+    that do not count, a fix worker of another branch and a replaced card. A fix worker without a branch gets its own count and
+    all three rounds, with a line `branch: ` of another worker in its findings.
+  - `HalfStepOfTheOldVersionTest`: both commands go on after the comment of the old version, from `review` and from `blocked`,
+    with one comment and the exact writes. A finished one, a started card, another reason and a later round are refused.
+  - `OtherProviderRoundTest` still finishes a round 3 that stopped half-way.
+- `tests/test_skill_texts.py` `OneLaunchTest`: the whole sentences of `headless-card.md`.
+
+`python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a `rework` beside a card of a session,
+on a real board.
+
+### 12.119 A write of the page never goes to another host, and Add project keeps its text
+
+Issue #267. The review of #263 found points 1 and 3. A check of #256 found point 2. This section describes the desktop half, which the Webapp shows too.
+It extends 12.116 and overrides sentences of 11.6, 12.15, 12.96 and 12.116. Each of them names this section. The reader is the operator on the
+Projects page. No text of this section holds a token.
+Section 12.124 overrides sentences of this section, where they name it.
+
+**Cause.**
+
+1. `Confirm` and `Continue` of a move, and `Confirm` of `It runs on <M>`, read first and then send. Only the forms of 12.116 compared the host between
+   the two. When the window showed another host or profile meanwhile, the write went there.
+2. The check of 12.116 compared the store of the page. Only a drawn page, or drawn settings, tell the store which host the window shows. When both were
+   closed, the store did not see the new host. So the second request of `Save client` went there.
+3. `Add project` kept its text in the form itself. The text, the state of the request and its error went away with the page.
+
+#### One check before a write
+
+A control with two or more requests sends the next one only to the host and profile of the first one. Otherwise nothing is sent.
+One function decides this, `refusal` of `api.sources`:
+
+- It asks the app at that moment, with `connectionId`, `gatewayProfile` and `gateway` of `host.state`. The SDK reference gives `get()` for a read outside
+  of a drawing. So the check also works while the page and the settings are closed.
+- When the connection is not open and the app names no host, the last known host counts. That is a pause, as in 12.99.
+- When the app names another host already and its connection is not open yet, nothing is sent.
+- When the host is the same, a closed page does not stop the write of a form. It stops a move and the choice of an owner (12.124).
+
+After the return to the first host and profile, this sentence shows:
+`The window is connected to another host or profile now, so nothing changed here.`
+When the first request of a form was a write, the form has another sentence (12.124).
+
+- A form shows it as its error, with its text.
+- A row shows it in the place of the other sentences of 12.96, rule 1. It wins over each of them. The move has not started: the row says no
+  `Move in progress.`, and the preview or the question is closed. The report of a `Continue` stands as before, with `Continue`.
+- The store of 12.116 keeps the sentence of a row for its host and profile, so a new page shows it, too. It belongs to one project: the slug and the `key`
+  are compared as for the open project (12.116).
+- It goes away with the next click on a control of the row, with `Refresh`, and with the end of a move that the page saw run. A newer report of a move
+  of this project takes it away, too (12.124).
+
+**Each control of `plugin.js` that sends more than one request, with a write after the first one:**
+
+| Control | Requests | Place of the check |
+|---|---|---|
+| `Confirm` of a move | `GET /projects/{slug}/transfer`, `POST /projects/{slug}/transfer` | `run` of `useMoves`, after the read |
+| `Continue` of a move | `GET /projects/{slug}/transfer`, `POST /projects/{slug}/transfer` | `run` of `useMoves`, after the read |
+| `Confirm` of `It runs on <M>` | `GET /machines/{machine}/projects` once or more, `POST /projects/{slug}/owner` | `nameOwner` of `useMoves`, after each read |
+| `Save client` | `GET /clients/full`, `PATCH /clients/{slug}` | `save` of `ClientRow`, after the read |
+| `Create channel "<slug>"` | `POST /discord/channels`, `PATCH /projects/{slug}` | `createNew` of `ChannelEditor`, after the first request |
+| `Add project` with `New client…` | `POST /clients`, `POST /projects` | `submit` of `AddForm`, after the first request |
+| each write to a backend without the RPC methods (12.15) | the RPC, then the same request over HTTP | `viaRpc`, before the HTTP request |
+
+The forms ask through `refusal` of `useDrafts`, which also compares the project or the idea. The moves and the owner ask through `mustStop` of
+`useMoves`, which also asks whether the page was closed (12.124). `viaRpc` asks `api.sources` directly.
+
+Each other control sends one write at most, and no write after another request:
+
+- After a write, the page reads its sources again. These requests only read, so they have no check.
+- `Refresh`, `Retry`, `Reload`, and the controls that open a form, a card or a plan only read.
+- The preview of a move or of a hand-off and its `Confirm` are two controls. Another host or profile gets a new page without the preview.
+- `Open a new chat with this text`, `Ask for a revision` and the other controls for a conversation call the app and no route of this plugin.
+
+#### `Add project` is a draft
+
+The form is one more row in the table of 12.116. It belongs to the host and profile.
+
+- The text is there when the form opens again after a visit elsewhere. The form itself is closed then, as `Plan an idea with the team`.
+- `Hide the form` keeps the text. `Cancel` empties it.
+- While the request runs, the form says
+  `Sending… Creating the repository, cloning and creating the board can take a minute.` It says so also when it opens again, and it sends nothing a
+  second time. Before, the text began with `Working.`
+- After a failure the form has the text and the error.
+- After a success the form is empty. A page that is open says `Project <slug> was added.` and reads the list. The new project opens only when this page
+  still shows the form and no other project is open. A page that opens later reads the list and says nothing.
+
+#### Tests
+
+`DesktopHalf.test_stub_sdk_run` in `tests/test_projects_plugin.py` runs `tests/fixtures/projects/desktop/driver.mjs`. Its block "contract 12.119" has these
+cases. `check_page_state` compares their names with this table. Each case on a host checks that no write goes out and that the whole sentence shows after
+the return.
+
+| Case | Point |
+|---|---|
+| `` the window shows another host or profile during the read of `Confirm` of a move `` | 1 |
+| `` the page is closed during the read of `Confirm` of a move, and the host changes or not `` | 1, 2 |
+| `` the window shows another host or profile during the read of `Continue` of a move `` | 1 |
+| `` the page is closed during the read of `Continue` of a move, and the host changes or not `` | 1, 2 |
+| `` the window shows another host or profile during the read of `Confirm` of `It runs on <M>` `` | 1 |
+| `` the page is closed during the read of `Confirm` of `It runs on <M>`, and the host changes or not `` | 1, 2 |
+| `` the sentence of a move that was not sent goes away with `Refresh`, and belongs to one project `` | 1 |
+| `` the page and the settings are closed, and the host changes between the two requests of `Save client` `` | 2 |
+| `` the page and the settings are closed, and the host changes between the two requests of a new channel `` | 2 |
+| `` the connection is lost between the two requests of `Save client` `` | 2 |
+| `` the host changes before the page sends a request a second time over HTTP `` | 1 |
+| `` the text of `Add project` after the page was closed and opened again `` | 3 |
+| `` an add that is on its way when the page is closed `` | 3 |
+| `` the form of `Add project` is hidden while its request runs `` | 3 |
+| `` an add that fails after the page was closed `` | 3 |
+| `` the host changes between the two requests of `Add project` with a new client `` | 1, 3 |
+
+**Changed case.** `addRepo` now looks for the new text of a running add. Section 12.124 changed some cases of this table, and lists them.
+
+Not run live at the time of writing: a change of the host in the real app during one of these requests.
+
+The plugin version is `0.12.0` in `plugin.yaml` and `dashboard/manifest.json` (12.124 raises it to `0.13.0`).
+
+### 12.120 escalate and step-up look for another open card, too
+
+Issue #272. This section extends 5, 12.49, 12.110, 12.114 and 12.118. It changes `cards.py` and SKILL.md Phase 0 step 12. No
+plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
+the owner. The new text has none of them.
+
+**Causes.** Both checks of #266 named the first one:
+
+1. A session of a card posts `escalated: <reason>`, or the comment of the tier step, without a line `runs: `. Then it makes its
+   new card. When it stopped before `worker launched: <card id>`, a later `escalate` or `step-up` with the old card and the same
+   reason took this for a half-done step of the old version (12.118, point 4). It queued the old card beside the new one. Two
+   workers were then in one worktree.
+2. SKILL.md Phase 0 step 12 sent each card with the line `repairRound: ` to `cards.py rework`. For a card that a session made,
+   that command exits 2 since 12.118 and points back to the same step. So the PM had no next step.
+
+**1. `escalate` and `step-up` look for another open worker card.** They call the same function as `rework`, before their first
+write. The rules of 12.118, point 1, say which card counts. When there is one, the command exits 2 and writes nothing:
+
+```
+cards.py: escalate: issue #<n> has the open card <id> in <status>; write its missing comment first, as SKILL.md Phase 0 step 12 says
+cards.py: step-up: issue #<n> has the open card <id> in <status>; write its missing comment first, as SKILL.md Phase 0 step 12 says
+```
+
+- The command looks also when the issue has no comment of the step. The session can stop at each point.
+- Without another open card, a half-done step of the old version still goes on, as in 12.118.
+- A card in `review`, `blocked` or `triage` (12.123) that the given card replaced does not stop the command. The exception of 12.118
+  for the new card of round 3 is only for `rework`.
+
+**Which message wins.** The look comes after each other check of the command, and before the worker limit (12.49). So these old
+messages win when the issue has another open card, too:
+
+| Case | Result |
+|---|---|
+| The escalation is finished | `escalate` exits 3 with `forge: issue <n> was already escalated` |
+| The tier step is finished | `step-up` exits 2 with `show: card <id> runs on <model>, not modelLight` |
+| The issue had its last round, and the step is a new one | Exit 3 with the message of 12.110 |
+| The given card is not in `review` or `blocked`, or the command cannot start it | The message of that check |
+
+None of them writes anything. The message of the open card wins over the one of the worker limit, because no free slot helps.
+
+**2. SKILL.md Phase 0 step 12 gives one next step for each card.** The part on a card without a branch comes first. It holds also
+for a card with the line `repairRound: `. A command runs again only for a card that has a branch. **Exact text:**
+
+- `**When the `branch_name` of the card is null, write the missing comment yourself, also for a card whose body has the line
+  `repairRound: `.** A session of a card made that card, and Stage B names the steps for the comment. Run a command again only
+  for a card that has a branch. When the body of that card has the line `repairRound: `, run the same `cards.py rework` again
+  with the id of the old card. Otherwise, run the same `cards.py launch` again with the same brief. The brief is the body of the
+  card.`
+
+**Limit.** The look is a look and not a lock, as in 12.113.
+
+Since 12.121, `answer` and `checkpoint` have the same look, too.
+
+**Tests.**
+
+- `tests/test_cards.py` `SessionCardTest`, each for both commands:
+  - An open new card of a session in `ready`, `running`, `review` and `blocked`, beside an old card in `review` and in `blocked`,
+    with and without the comment of the session. The whole message, exit 2, and no change of the board and the issue.
+  - With a new card in `done` or `archived`, the half-done step of the old version goes on with no second comment.
+  - The newer card starts beside the card that it replaced.
+  - The message of a finished step and the one of the last round win. The message of the open card wins over the worker limit.
+- `tests/test_cards.py` `HalfStepOfTheOldVersionTest` stays as it is.
+- `tests/test_skill_texts.py` `OneLaunchTest`: the whole text of point 2.
+
+`python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: an `escalate` or a `step-up` beside a
+card of a session, on a real board.
+
+### 12.121 Each command that queues a worker card looks for another open one
+
+Issue #274. This section extends 5, 8.1, 12.49, 12.118 and 12.120. It changes `cards.py`. No skill text and no plugin changes, and
+the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
+the owner. The new text has none of them.
+
+**Cause.** Both checks of #272 named it. A session of a card makes a new card for a checkpoint and for an answer, too. It can
+stop before `worker launched: <card id>`. A later `cards.py checkpoint` or `cards.py answer` with the old card then queued that
+card beside the new one. Two workers were then in one worktree. `rework` (12.118), `escalate` and `step-up` (12.120) had the
+look already. These two did not.
+
+**Behaviour.** Each command that queues a worker card again looks for another open worker card first. The commands are
+`rework`, `escalate`, `step-up`, `answer` and `checkpoint`. The look stands in one function, `refuse_open_card`, and each of
+the five calls it before its first write. The rules of 12.118, point 1, say which card counts. When there is one, the command
+exits 2 and writes nothing. `<command>` is the name of the command:
+
+```
+cards.py: <command>: issue #<n> has the open card <id> in <status>; write its missing comment first, as SKILL.md Phase 0 step 12 says
+```
+
+The exceptions of 12.118 hold for each of the five:
+
+- A card in `review`, `blocked` or `triage` (12.123) that the given card replaced does not stop the command.
+- A round 3 that `cards.py rework` made and that stopped half-way does not stop its own end. The same `rework` finishes it. The
+  other four commands take the new card of that round. They refuse the old card because of its status, as before: round 3
+  archives it before it makes the new one.
+- Since 12.122, `answer`, `escalate` and `step-up` make a new card for a card in `triage`. That card does not stop the rerun of the
+  same command. Each other card in `triage` counts as open and stops it, except one that the given card replaced.
+
+**Which message wins.** For `answer` and `checkpoint`, the look comes after the checks of the text, the status and the assignee.
+It comes before the worker limit (12.49) and before the count of the checkpoints. The order of `rework` (12.118) and the one of
+`escalate` and `step-up` (12.120) stay. After a step that stopped, the look comes first, before the check of the status (12.123).
+
+**What does not look:**
+
+- An `answer` that only sets the label. The card has the answer and is `ready` or `running` already, so the command queues
+  nothing. The worker limit has the same exception (12.49).
+- `requeue`. It is no such command: it changes no work and frees a card that Hermes holds back (12.41).
+- `launch`. It makes a first card, and it has a look and a message of its own (12.113).
+
+**Limit.** The look is a look and not a lock, as in 12.113.
+
+**Tests.** `tests/test_cards.py` `SessionCardTest`:
+
+- For `answer` and `checkpoint`:
+  - An open new card of a session in `ready`, `running`, `review` and `blocked`, with and without the comment of the checkpoint.
+    The whole message, exit 2, and no change of the board and the issue.
+  - Without such a card, and with one in `done` or `archived`: the whole output, each write on the board, the comments and the
+    label, as before.
+  - The newer card starts beside the card that it replaced. The new card of a round 3 that stopped half-way starts, too.
+  - The message of the open card wins over the worker limit. An `answer` that only sets the label is not refused.
+- One test goes through the subcommands in the parser of `cards.py`. A short list names the ones that queue no worker card
+  again. Each other one must give the whole message and write nothing. So a new subcommand fails the test until it has the look
+  or stands in the list. A second test adds such a subcommand to a copy of the script, and the same search finds it.
+
+`python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: an `answer` or a `checkpoint` beside a
+card of a session, on a real board.
+
+### 12.122 A worker card that blocks twice for one reason can go on
+
+Issue #276. This section extends 5, 8, 8.1, 12.25, 12.49, 12.110, 12.114, 12.118 and 12.121. It changes `cards.py`, SKILL.md of the PM
+and the runbook of the worker. No plugin changes, and the plugin version does not change.
+
+**Readers:** each PM and each worker that has these skills; must not see: a name of a machine, a person, a customer, a
+channel or a project of the owner. The new text has none of them.
+
+**Cause.** Hermes moves a card to `triage` when it blocks twice for the same kind (`BLOCK_RECURRENCE_LIMIT` is 2, and
+`_route_block` decides it: `hermes_cli/kanban_db.py:117` and `:3166-3190`). Only the end of the card resets this count. A worker
+blocks with `needs_input` for a question and with `capability` for a technical blocker. So two questions with an answer between
+them, or `blocked`, `step-up` and `blocked` again, put the card into `triage`. Then each command for a worker card exited 2, and
+`cards.py wait` did not end. `unblock` and `promote` refuse such a card. `specify` writes a new text for it.
+
+**Hermes can archive a card in `triage`.** `archive_task` (`hermes_cli/kanban_db.py:3738`) changes each card whose status is not
+`archived`. It then removes the worktree, but only when all of its work is on a remote. The local branch stays
+(`hermes_cli/kanban_db_workspace.py:428-436`). Read in the installed source, version 4f198968, on 2026-12-28.
+
+**1. `wait` and `block-reason`.** `cards.py wait` ends for a named card in `triage`, as for `blocked`. Its `ready` is true, and its
+`status` is `triage`. `block-reason` works for it. The event of such a block has the kind `block_loop_detected`, so the command
+reads its `reason`, too, when the last run has no summary.
+
+**2. `answer`, `step-up` and `escalate` go on with a new card.** They accept a card in `triage` with the meaning of `blocked`. Each
+check of the command stays: the model, the provider, the count of the rounds and the length of the text. A card in `triage`
+needs no assignee, because the new card gets `if-worker`. Then the command does these steps. A refusal in steps 1 to 3 writes
+nothing.
+
+1. The branch of the card starts with `issue/<n>-` or `fix/<n>-`. No other open worker card has this work (12.121). A card in
+   `triage` counts as open.
+2. The new brief is the old one and the lines below. It has at most 8192 characters. The newest card comment that starts with
+   `crossCheck: ` takes the place of the line `crossCheck:`, as in round 3. An answer that starts with `crossCheck: ` counts as the
+   newest one. The PM gives the URL this way (SKILL.md Stage C1), so this is the one text of a person that can be a mark.
+3. The worktree is on the branch. It has no change that is not committed, and the branch has no commit that is not on the remote.
+   The worker limit holds (12.49). A branch that the worker did not push yet is right, when it has no commit of its own.
+4. `step-up` and `escalate` post their comment on the issue, with the lines of 12.110. `answer` posts none.
+5. Write this comment on the old card: `continued on a new card: cards.py <command>`.
+6. Archive the old card. Make the worktree again on the branch, or use the one that is still there.
+7. Create the card for `if-worker`, with the title, the branch and the time limit of the old card. The key is
+   `if-issue:<n>:after:<old card id>`, or `if-fix:<n>:<slug>:after:<old card id>`. For `step-up`, the model is `modelStandard`. For
+   `escalate`, it is `--model` or `modelStrong`. For `answer`, the model and the provider stay.
+8. `answer` with `--status` sets the label. The other two set none.
+9. Post `worker launched: <card id>`, or `fix worker launched: <card id>`.
+
+The lines at the end of the new brief:
+
+```
+This is not a first run. Continue the branch and its pull request. Read the comments of the previous card with kanban_show, too.
+previousCard: <old card id>
+pullRequest: #<pr>
+<the text>
+```
+
+- Without an open pull request, the first line has `Continue the branch.` and the line `pullRequest: ` is not there.
+- `<the text>` of `answer` is the line `answer:` and the answer below it.
+- `<the text>` of `step-up` and `escalate` is the card comment of 8.1 and 5: `tier step: <reason>` or `escalation: <reason>`, and the
+  findings after an empty line.
+- Each line of `<the text>` but its first one has two spaces before it. An empty line stays empty.
+
+The steps 2, 3, 6 and 7 are the ones of round 3. Both ways use one function, `replace_card`. `answer`, `step-up` and `escalate` have
+`--remote` for it, with `origin` as the default.
+
+**Output.** `card` is the new card, and `previousCard` is the old one:
+
+| Command | Output |
+|---|---|
+| `answer` | `{"card", "issue", "requeued": true, "status", "previousCard"}` |
+| `step-up`, `escalate` | `{"card", "issue", "model", "requeued": true, "previousCard"}` |
+
+**3. The counts stay, and a rerun finishes the same work.** An answer counts as no repair round. `step-up` and `escalate` count as one
+round, as before. The same command goes on after a stop at each step:
+
+- An `archived` card is accepted only when it has the comment of step 5 with the same command. No other mark tells it from a card
+  that a person archived.
+- The new card is the one with a branch of its own whose last line `previousCard: ` names the old card. When it is there, the
+  command makes no second one. It writes only the label and the comment of step 9. Since 12.123, it exits 2 and writes nothing when
+  the new card is `archived` or `done`, with and without that comment.
+- The new card can have run by then. The label then stays when it is `status:in-review`, or when the new card is not in `ready` or
+  `running`. It is newer than the command.
+- When nothing is missing and the new card is in `review`, `blocked` or `triage`, the command exits 2: the new card has gone on
+  with its work. For `archived` and `done`, 12.123 has another message. Both messages come before the count of the rounds (12.123).
+- A half-done step of an old version (12.118, point 4) goes on for a card in `triage`, too, without a second comment.
+
+**A mark counts only where the script or the brief writes it.** A mark is a line that `cards.py` reads again: `previousCard: `,
+`repairRound: `, `branch:`, `crossCheck:`, `card: `, `runs: ` and the comment of step 5. The answer, the findings and the reason are
+texts of a person. Such a text can quote a mark, and the quote never counts:
+
+- **In a new brief,** also in the one of round 3, the text has two spaces before each line. `cards.py` reads a mark only at the start
+  of a line.
+- **In an older brief, and in one of a session of a card,** the text has no such spaces. So the lines below `findings:`,
+  `escalation:`, `tier step:` or `answer:` are no marks. The next block of the script ends such a text. It starts with `This is not a
+  first run. Continue the branch`, and its second line is `repairRound: ` or `previousCard: `.
+- **In the issue comment of a round,** each further line of the reason has the two spaces. The first line of each kind counts. A
+  session of a card writes the findings below these lines.
+- **On the old card,** the comment of step 5 counts only when it was read from the board. An answer with the same words does not take
+  its place. When a `blocked` or `review` card gets an answer or findings that start with `continued on a new card: cards.py `, the
+  card comment is `answer:` or `findings:`, and the text below it with the two spaces. This holds for findings that start with
+  `crossCheck: `, too.
+
+**A command that stopped keeps the card.** The comment of step 5 names its command. When the old card is in `triage` or `archived`,
+that command has its end with the comment of step 9. Before that, `rework`, `checkpoint` and each other command of point 2 exit 2,
+write nothing and name it. Else the first command would later find the card of the second one, and its own text would be lost. When
+the card has two such comments, the first one counts. Section 12.123 holds the card also between the comment on the issue (step 4)
+and this one.
+
+**4. `rework` and `checkpoint`** still exit 2 for a card in `triage`, and the message names the way. For a failed criterion, 12.123 has
+the whole next step.
+
+**Messages.** Exit 2:
+
+```
+cards.py: show: card <id> is triage; a second block for the same reason put it there, so use cards.py answer
+cards.py: show: card <old id> is archived; card <new id> has gone on with its work
+cards.py: show: card <id> is <status>; expected blocked or triage
+cards.py: show: card <id> is <status>; expected review or blocked or triage
+cards.py: show: card <id> is <triage or archived>; cards.py <command> stopped before its end, so run that command again with the same arguments
+```
+
+The third one is of `answer` and `block-reason`, the fourth one of `step-up` and `escalate`. The last one names the command that stopped.
+`requeue` gives the first one, too. `rework`
+and `checkpoint` keep their text for each other status.
+
+Exit 1. The messages of round 3 (12.110) start with the name of the command. For `answer`, one of them names the answer:
+
+```
+cards.py: <command>: card <id> has the branch none, not the branch of a worker
+cards.py: <command>: card <id> has the branch issue/13-y, not a branch of issue #12
+cards.py: <command>: the new brief has 8193 characters; the limit is 8192; shorten the findings or the body of card <id>
+cards.py: answer: the new brief has 8193 characters; the limit is 8192; shorten the answer or the body of card <id>
+cards.py: <command>: the worktree <path> is on no branch, not on issue/12-x
+cards.py: <command>: the worktree <path> has changes that are not committed; commit and push them first
+cards.py: <command>: the branch issue/12-x has 1 commit not on origin; push first
+cards.py: <command>: the branch issue/12-x is not on origin and not in this repository
+```
+
+**5. The skills.** SKILL.md names `triage` beside `blocked` for a worker card. **Exact texts:**
+
+- Phase 0 step 12: `**Look at the old card first: the one that the last line `previousCard: ` of the card body names, or the newest
+  archived worker card of an issue without an open card. When the old card has the comment `continued on a new card: cards.py
+  <command>`, and the issue has no newer comment `worker launched: <card id>` or `fix worker launched: <card id>`, run that command
+  again with the id of the old card. Do no other step for the missing comment or the missing card.**` This comes before the look for
+  the line `repairRound: `, because the new brief can have that line from the old one. Stage B points to it.
+- Stage C, "Reading a worker notification": `**Hermes puts a card that blocks twice for the same reason into `triage`. Read it and act
+  on it as on a `blocked` card.**`
+- Stage C1: `**Each sentence below on a `blocked` worker card holds for a card in `triage`, too, with one difference: `cards.py answer`,
+  `step-up` and `escalate` archive it and go on with a new card.**` The point `needs-feedback` says which card runs after an answer:
+  `The same card runs again in the same worktree and reads the answer. For a card in `triage`, it is a new card that runs in the same
+  worktree, and the answer is at the end of its brief.`
+- The runbook of the worker: `**When your brief has more than one block that starts with `This is not a first run.`, only the last
+  block says which kind of run this is.**` The new brief of a card of round 3 keeps `repairRound:` and `findings:`. So without this
+  rule, the points "Repair round on a new card" and "Run that goes on from an older card" both fit.
+
+Stage A step 1 names `triage`, too: such an issue gets no new launch. The runbook of the worker has the point "Run that goes on from
+an older card". The new card has no prior attempt, so the worker would take it for a first run without this point.
+
+**Limits.**
+
+- With `kanban.auto_decompose`, Hermes itself can take a card out of `triage` and change its text. This is on by default. When it
+  comes before the PM, the commands see another status. This change does not touch that setting. Section 12.125 makes the loop
+  need it switched off.
+- A session of a card (`headless-card.md`) and a card of a checker do not change. Since 12.123, a session of a card goes on from a
+  card in `triage`, too.
+- The look at the open cards is a look and not a lock, as in 12.113.
+- A card can leave `triage` by another way after a command stopped on it, and come back later. The old comment of step 5 still
+  counts then. Run the command that it names. When that command refuses the card, too, archive the card and launch the issue again.
+
+**Tests.**
+
+- `tests/test_cards.py`:
+  - `WaitTest`: `wait` ends at once for a card in `triage`, and when a card gets there. `BlockReasonTest`: the verdict from the last run
+    and from the event `block_loop_detected`.
+  - `TriageTest`, each for the three commands: the whole new card with its body and its model, the writes, the comments and the
+    output. With and without an open pull request, and with a branch that was never pushed. A stop after each write and the same
+    command again: one new card, one archived card and one comment of each kind. The refusals write nothing. The count of the
+    rounds. The new card comes into `triage` again. The whole message of `rework` and `checkpoint`.
+  - `TriageTest`, for the marks: each mark in the answer and in the findings, with a rerun after the new card. The lines `runs: `,
+    `branch: ` and `previousCard: ` in the reason. An
+    answer with the words of step 5 and a stop before and after the archive. Such a text on a `blocked` and a `review` card. A
+    quote of `runs: ` in the comment of a round. A brief without the two spaces.
+  - `TriageTest`, for a command that stopped in `triage`, after the archive and before its last comment: each other command gives the
+    whole message and writes nothing. Then the first one finishes its work.
+  - `OtherProviderRoundTest`: the new brief of round 3 with the two spaces, and each mark in the findings with a rerun. A
+    `crossCheck: ` never goes into the text of a person.
+- `tests/test_skill_texts.py` `TriageCardTest`: the whole sentences of point 5.
+
+The false `hermes` refuses `unblock` for a card in `triage`, as the real one. `python3 scripts/upstream_sync.py --check` exits 0. Not run
+live at the time of writing: one of the three commands for a card in `triage`, on a real board.
+
+### 12.123 A stopped step of a card session is found again, and a checkpoint counts once
+
+Issue #277. This section extends 5, 12.110, 12.113, 12.114, 12.115, 12.118, 12.121 and 12.122. It changes `cards.py`, SKILL.md of the PM,
+`headless-card.md`, `worktrees.md` and `collaboration.md`. No plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
+the owner. The new text has none of them.
+
+**Causes.** The audit of batch #259 named the first four, and a check of #276 named the other two:
+
+1. A session of a card wrote the lines `card: `, `branch: ` and `runs: ` only into the comment of a repair round. It stopped after
+   the comment of an escalation or a tier step, and before the new card. A later `escalate` with another reason then exited 3, and
+   the strong run never came. A later `step-up` posted a second comment, so one step counted as two rounds.
+2. In `headless-card.md`, "Send a worker back", point 1 stopped for an archived card. Point 2 has the step for a round 3 that stopped
+   after the archive. So no session came to it, and a plain launch could put a second worker into the worktree.
+3. `checkpoint` took its own comment on the card as the sign that this checkpoint was over. Three stops at `reopen-review` gave
+   three checkpoints, and the card never ran. The limit of three checkpoints in SKILL.md then parked the issue.
+4. The new card of a round 3 was `archived` or `done`, and its comment `worker launched: ` was missing. `rework` then wrote that
+   comment and printed `"requeued": true`, but no card was in the queue. `answer`, `step-up` and `escalate` did the same with the
+   new card for a card in `triage`.
+5. `step-up` and `escalate` post their comment on the issue first. When one stopped there, `answer` started the card. The escalation
+   was then lost, or the tier step counted without a step.
+6. The skill named `rework` for a failed criterion. It cannot take a card in `triage`, and `answer` counts no round.
+
+The checks of #277 named two more:
+
+- A session of a card had no step for a card in `triage`. One text said to make the missing card, and another one to stop. The card
+  that it replaced stayed in `triage` for good, so each command for the new card exited 2.
+- `step-up` and `escalate` counted the rounds before they looked at the new card. When that card had a later round, they exited 3,
+  and the message of point 4 never came.
+
+**1. An escalation or a tier step of a session of a card.** The comments `escalated: <reason>` and `worker moved to the standard
+tier: <reason>` of a session have the three lines of 12.110. By them, `escalate` and `step-up` go on with the step, also with other words
+in the reason. They post no second comment. A later session of a card looks whether the newest round has its card, for each of the
+three kinds of comment. The first case that fits holds:
+
+| What the session finds | Meaning |
+|---|---|
+| A card of a newer comment `worker launched: <card id>`, open or ended. Its body has `previousCard: ` with the id of the line `card: `. For a repair round, `repairRound: <k> of <max>` is enough, too | The round has its card |
+| The card in the line `card: ` has more runs than the line `runs: ` says | `cards.py` started it again. The round has its card |
+| The card in the line `card: ` is `archived` | `cards.py` stopped after the archive. The session makes no card, and gives the operator the same command. The comment `continued on a new card: cards.py <command>` on that card names it. Without this comment, it is `rework`, `step-up` or `escalate`, as the comment of the round says |
+| The comment of a tier step or an escalation has no line `runs: ` | An older version wrote it. The round is over |
+| None of these | The session makes the card, without a second comment |
+
+The line `previousCard: ` counts for a repair round because of point 6. There, the PM posts the comment of the round, and
+`cards.py answer` makes a card without the line `repairRound: `. Without this rule, the session took the third case. It then named
+`cards.py rework` with the id of the archived card, and that command exits 2.
+
+**A card in `triage` in a session of a card.** The session goes on from it with a new card, as from a `blocked` card. "Send a worker
+back", point 1, says so. "Launch a worker", points 1 and 6, "Wait for a card" and SKILL.md Phase 0 step 12 name `triage`, too. The
+session cannot archive the old card, so it stays in `triage`. In `refuse_open_card`, such a replaced card is no reason to refuse the
+newer one, as one in `review` or `blocked` (12.118). This holds for the five commands.
+
+**2. The case `archived` can be reached.** "Send a worker back", point 1, names it first and points to that look. "Launch a worker",
+point 1, launches no plain card when the newest comment of a round has no card.
+
+**3. A checkpoint counts once.** The comment on the issue is now:
+
+```
+checkpoint <k>: <TEXT>, replacement spawned
+
+card: <card id>
+branch: <branch>
+runs: <number of runs that the card had until then>
+```
+
+- `checkpoint` decides as `rework` does, with the same function. A comment that names this card with its present number of runs is
+  open. The command then goes on with its number, and posts no second comment, also when `--remaining` has other words.
+- In each other case, the next checkpoint begins. A comment without the line `runs: ` counts as finished.
+- The line `card: ` is there because two cards of one issue can have the same number of runs.
+- The comments of another fix worker on the same tracking issue do not hide the open one.
+- The comment on the card does not change. The limit in SKILL.md counts the comments on the issue, as before.
+
+**4. No command reports a queue that did not happen.** When the new card of a round 3 is `archived` or `done`, the same command writes
+nothing and exits 2. It does so with and without the comment `worker launched: `, and also when the pull request is merged. When
+the round has an open card, too, the command goes on with the open one.
+
+`answer`, `step-up` and `escalate` do the same for the new card that they made for a card in `triage` (12.122). When that card is
+`archived` or `done`, the same command writes nothing and exits 2, with and without the comment `worker launched: `. This look
+comes before the look for another open card, so the message is always the same one. The message `has gone on with its work` of
+12.122 is for a new card in `review`, `blocked` or `triage`. One function, `card_that_can_run`, decides this for
+the four commands.
+
+**The state of the new card decides before the count of the rounds.** `answer`, `step-up` and `escalate` look for the new card first,
+in one function, `card_after`. The new card can have had more rounds since then, so its rounds say nothing about this step. When the
+new card is there, neither the last round (exit 3) nor `was already escalated` (exit 3) comes. When only the comment `worker launched: `
+is missing, the command writes it.
+
+SKILL.md Phase 0 step 12 says what the PM does after `launch the issue again or ask the operator`. It launches the issue with
+`--base <remote>/issue/<n>-<slug>`, with the answer or the findings in the brief. When it does not know why the new card ended, it asks
+the operator.
+
+**5. A step that stopped holds the card.** `rework` (also with `--conflict`), `checkpoint`, `answer`, `step-up` and `escalate` look at this
+before the check of the status and before their first write. A command exits 2 and writes nothing when all of this holds:
+
+- The newest comment that counts as a round (12.110) is an `escalated: ` or a tier step.
+- It names this card with its present number of runs. So the card was not queued since then.
+- The card is in `review`, `blocked` or `triage`.
+- The comment is of another command. The same command goes on with its step.
+
+When the issue has another open worker card, the message of 12.121 comes in place of the new one. A session of a card gave the step to that
+card. For a card in `triage` that has the comment `continued on a new card: ` already, the message of 12.122 stays.
+
+`escalate` goes on with an open comment of its card also when the issue has the escalation of another card. Two fix workers have one
+tracking issue. Without this, no command would take the card.
+
+**6. A failed criterion on a card in `triage`.** When a round is left, the PM does two steps:
+
+1. Post the comment `repair round <k> of <max>: <model of the card>` with the three lines. `<k>` is 1 more than the number of the
+   rounds that count. When the comment is there with the present number of runs, post no second one.
+2. Run `cards.py answer` with the findings and `--status status:in-review`. The model of the card stays.
+
+When no round is left, the PM asks the operator, as for each other card. SKILL.md Stage C1 step 1c has the steps. `worktrees.md`
+("Rework and re-spawn") and `collaboration.md` ("An answer to a parked question", step 5) name the two steps and point to it.
+
+**Messages.** Exit 2:
+
+```
+cards.py: rework: the card <id> of repair round <k> is <archived or done>; launch the issue again or ask the operator
+cards.py: <answer, step-up or escalate>: the card <id> that goes on for card <old id> is <archived or done>; launch the issue again or ask the operator
+cards.py: show: cards.py <step-up or escalate> stopped before its end on card <id>, so run that command again with the same arguments
+```
+
+**Exact texts.**
+
+- `headless-card.md`, "Send a worker back": `**Put three more lines into the comment of a repair round, of a tier step and of an
+  escalation:** `card: <old card id>`, `branch: <its branch>` and `runs: <number of runs of the old card>`, each on a line of its own.`
+- The same section, point 1: `When it is `archived`, a command of `cards.py` can have stopped after the archive. So first look whether
+  the newest round has its card (point 2). That look has the step for this case. Go on only when it is `review`, `blocked` or
+  `triage`. Two cards must never work in one tree. Hermes puts a card that blocks twice for the same reason into `triage`. Go on
+  from it with a new card, as from a `blocked` card.`
+- The same section, point 2: `When the archived card has the comment `continued on a new card: cards.py <command>`, it is that
+  command. Otherwise, it is `cards.py rework` for a repair round, `cards.py step-up` for a tier step and `cards.py escalate` for an
+  escalation.`
+- SKILL.md Phase 0 step 12: `**When a command that you run again in this step exits 2 with `launch the issue again or ask the
+  operator`, do that, because its new card is `done` or `archived`.** Launch the issue with `--base <remote>/issue/<n>-<slug>`, and
+  put the answer or the findings into the brief. When you do not know why the new card ended, ask the operator.`
+- "Launch a worker", point 1: `**Launch no plain card when the newest comment of a round has no card.**`
+- SKILL.md Stage C1 step 1c: `**When a criterion failed and the card is in `triage`, send the findings with `cards.py answer` and
+  `--status status:in-review`, because `cards.py rework` cannot take this card.**`
+
+**Limits.**
+
+- `rework` that stopped after its comment does not hold the card. The round counts, and the PM runs the same command again (12.110).
+- The command that stopped can refuse the card, for example after a change of the model settings. Then archive the card and launch the
+  issue again.
+- A checkpoint of the old version that stopped half-way counts as finished. The next try is a new checkpoint.
+- The comment of a checkpoint from a session of a card has no line `runs: `. So it counts as finished, too.
+
+**Tests.**
+
+- `tests/test_cards.py`:
+  - `CheckpointTest`: three stops at `reopen-review` give one comment `checkpoint 1`, and the next real checkpoint gives `checkpoint 2`.
+    A comment without the line, of another card and of an earlier run. Two fix workers on one issue.
+  - `OtherProviderRoundTest`: the whole message of point 4 for `archived` and `done`, with and without the last comment, and with an open
+    and a merged pull request. Nothing is written.
+  - `TriageTest`: the whole message of point 4 for `answer`, `step-up` and `escalate`, for `archived` and `done`, with and without the last
+    comment, and with another open card. Nothing is written. The new card with more rounds since then, also after the last round and
+    with a comment of an older version: the message of each status. When only the last comment is missing, the command writes it.
+  - `SessionCardTest`: each of the five commands starts the newer card beside a replaced card in `triage`.
+  - `StoppedStepTest`: a stop of `step-up` and of `escalate` after the comment on the issue, for the three statuses. Each other command gives
+    the whole message and writes nothing. The same command then finishes the step, and the next `rework` has the right number. A stop at
+    each later write. A step after the last round. The comment of a session of a card, with other words in the reason. The cases that
+    hold no card. The open card of a session. The two steps of point 6, and then `rework` with the new card: round 2, and a
+    refusal for the archived card. A step that stopped in `triage`, and the card that a session made for it: each command takes that
+    card, and only a second `escalate` exits 3.
+  - `UnreadAccessTest`: `answer` and `rework --conflict` stop when the access of an author could not be read.
+- `tests/test_skill_texts.py`: `OneLaunchTest` has the whole sentences of points 1 and 2. `TriageCardTest` has the ones of the three places
+  of point 6, and the one of Phase 0 step 12.
+
+`python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a step that stopped, on a real board.
+
+### 12.124 A move that starts always shows, and a refused form says what was done
+
+Issue #278, from the findings 5, 6 and 8 of the audit of batch #259. This section describes the desktop half, which the Webapp shows too.
+It overrides sentences of 12.96, 12.99, 12.116 and 12.119. Each of them names this section. The reader is the operator on the Projects page.
+No text of this section holds a token.
+
+**Cause.**
+
+1. The check of 12.119 compared only the host of that moment. The operator clicked `Confirm`, changed the host and came back before the read of the
+   state ended. The old page then sent the `POST`. The new page had read the state before that, and it asks again only for an open move. So the
+   row had no `Move in progress.` and still offered the move. A page that was closed and opened again did the same.
+2. `The window is connected to another host or profile now, so nothing changed here.` was the one sentence for each form. In two forms the first
+   request is a write. The client or the channel existed then, and the next click sent the first write again.
+3. The kept sentence of 12.119 went away only with the end of a move that the page saw run. A new page finds the end of another window's move in
+   the state file. So the row said that the project runs here now, and also that nothing changed here.
+
+#### A move that starts always shows
+
+`Confirm` and `Continue` of a move, and `Confirm` of `It runs on <M>`, read first and then send. A page that was closed since the click does not send.
+This holds also when the window shows the first host and profile again. A change of the host or profile closes the page, too.
+The row of the next page says:
+
+`The page was closed before the move started, so nothing changed here.`
+
+- When the window shows another host or profile at that moment, the sentence of 12.119 wins.
+- The sentence has the place, the store and the end of the sentence of 12.119. No move runs, and the preview or the question is closed.
+- `Back to projects` and another tab of the page do not close the page. The move goes on then, and its row shows it.
+- The forms of 12.116 and `Add project` are not in this rule. Their second request goes out after the page was closed, and its end goes into the store.
+
+**A write that went out before the page was closed.** The next page reads its result again.
+
+- A move. The store of 12.116 keeps it until its request has an answer. The next page shows it from its start, with the step `inspect` as running, and
+  no other control. It reads the state at once and then every three seconds.
+  - The state file can still be from before the move. While the request runs, such a state changes nothing in the row.
+  - After the request has ended, the rule of 12.96 for a lost request holds. When three answers in a row have the old state, the step `inspect` is
+    failed with the message `The move did not start.` and `Continue`.
+- The choice of an owner. When its request ends, well or not, the page that is open reads the registry again.
+
+#### A refused form says what was done
+
+When the second request is refused because of the host or profile, the form says after the return:
+
+| Form | First request | Sentence |
+|---|---|---|
+| `Add project` with `New client…` | `POST /clients` | `The window is connected to another host or profile now. The client <slug> was created, and the project was not.` |
+| `Create channel "<slug>"` | `POST /discord/channels` | `The window is connected to another host or profile now. The channel <name> was created, and it is not linked yet.` |
+
+`POST /discord/channels` can find a channel with this name in the category of the client. It then gives back that channel with
+`created.channel: false`. That channel can be linked already, so the sentence is:
+
+`The window is connected to another host or profile now. The channel <name> was there already, and this form linked nothing.`
+
+An answer without `created.channel` counts as a new channel. `POST /clients` never gives back an older client: it fails with
+`client '<slug>' already exists`.
+
+`<name>` is the name in the answer to the first request. `Save client` keeps the sentence of 12.119, because its first request only reads.
+
+**The refusal before the HTTP request.** When the backend does not know the RPC methods, the page sends a request a second time over HTTP. The check
+of 12.119 can refuse the second request of a form there, too. The form then has the same sentence.
+
+**Another project has the slug.** When another project has the slug before the second request of `Create channel "<slug>"`, the page shows the form
+outside of the rows (12.99). The card has the id of the channel and one of these sentences, in place of the sentence of 12.106:
+
+- `This is another project now. The channel <name> was created, and it is not linked yet.`
+- `This is another project now. The channel <name> was there already, and this form linked nothing.`
+
+The card says so also when the host was refused first, and another project gets the slug later. When the second request went out and failed, the card
+says `This is another project now.` and then the error of that request. A form without such a channel keeps the sentence of 12.106.
+`Add project` has no such sentence: its project has no row before the second request, so the page compares only the host and profile.
+
+**No filter changes a sentence of the page.** The page makes `No answer within <n> seconds.` out of an error with the word `aborted`. A client `aborted`
+or a channel `build-aborted` has this word in its name. So an error whose text the page writes for the operator has its own class, `PageError`.
+`messageOf` gives its text back as it is. The filters stay for the errors of the network and of the server. Two errors of the transport (12.15) are no
+`PageError`, because the page makes them in the form of such an error: the end of the time for a request, and an answer that the page cannot read.
+
+The next click does not send the first write again, whatever refused or failed the second request:
+
+- As soon as the first request ended well, the form takes the new client or the channel of the answer as its choice. This comes before the check
+  of the second request. The choice replaces what the operator chose during the first request.
+- `Add project` then has the new client in the list `Client`, and the fields for a new client are gone. The page reads the clients again after
+  the failure.
+- The channel form has the new channel in its list. `Use this channel` and `Create channel "<slug>"` both send only the `PATCH`. `Cancel` forgets
+  the channel, and then `Create channel "<slug>"` asks for one again.
+- A choice that is not in the list yet stands there with its slug, or with `#` and its name.
+- When both requests end well, the form is empty, as before.
+
+#### The kept sentence and a newer report
+
+The kept sentence is the one of 12.119 or the one above. The page keeps with it the last move that the row knew at the click. The sentence goes away as
+soon as the page knows another state of the last move: a move that runs, or another end. It does not matter which of the two came first.
+
+- It goes away for good: the page drops it from the store of 12.116. A later page that cannot read the last move does not show it again.
+- An end that the row knew at the click stands beside the sentence, for example the failure of a `Continue`.
+- When the row knew no state at the click, the page compares with the first state that it reads after it.
+- A move that this window sends takes the sentence away, too. So a read of an older page that ends later says nothing beside the move.
+
+#### Tests
+
+`DesktopHalf.test_stub_sdk_run` in `tests/test_projects_plugin.py` runs `tests/fixtures/projects/desktop/driver.mjs`. Its block "contract 12.124" has these
+cases. `check_page_state` compares their names with this table. Each case of point 1 before a write checks that no `POST` goes out, and that the row has
+the whole sentence.
+
+| Case | Point |
+|---|---|
+| `` the window shows another host or profile and then the first one again, during the read of `Confirm` of a move `` | 1 |
+| `` the page is closed and opened again during the read of `Confirm` of a move `` | 1 |
+| `` the window shows another host or profile and then the first one again, during the read of `Continue` of a move `` | 1 |
+| `` the page is closed and opened again during the read of `Continue` of a move `` | 1 |
+| `` the window shows another host or profile and then the first one again, during the read of `Confirm` of `It runs on <M>` `` | 1 |
+| `` the page is closed and opened again during the read of `Confirm` of `It runs on <M>` `` | 1 |
+| `` the page is closed after `Confirm` of a move sent its request `` | 1 |
+| `` the page is closed after `Continue` of a move sent its request `` | 1 |
+| `` the page is closed after a move sent its request, and the move does not start `` | 1 |
+| `` the page is closed after `Confirm` of `It runs on <M>` sent its request `` | 1 |
+| `` the read of a closed page ends after the next page sent the move `` | 1, 3 |
+| `` a second click on `Add project` after the client was created `` | 2 |
+| `` a second click in the form of a channel after the channel was created `` | 2 |
+| `` a second click in the form of a channel after the server found an older channel `` | 2 |
+| `` a client `aborted` or a channel `build-aborted` in the sentence of a refused form `` | 2 |
+| `` another project gets the slug before the second request of a new channel `` | 2 |
+| `` the host changes before the second request of a form goes out again over HTTP `` | 2 |
+| `` a newer report of a move takes the kept sentence away `` | 3 |
+| `` the kept sentence does not come back when a later page cannot read the last move `` | 3 |
+
+**Changed cases.**
+
+| Section | Case | Now |
+|---|---|---|
+| 12.119 | the three cases `` the page is closed during the read of … `` | The same host gets no write either, and the next page has the new sentence. |
+| 12.119 | `` the page and the settings are closed, and the host changes between the two requests of a new channel `` | The new sentence. |
+| 12.119 | `` the host changes between the two requests of `Add project` with a new client `` | The new sentence, and the new client is the choice. |
+| 12.116 | `` the window shows another host between two requests of one form `` | The new sentence in the form of a channel. |
+| 12.99 | another project gets the slug between the two requests of a new channel | The card shows the id of the new channel, and says that it was created. |
+| 12.96 | `` one request after a double click, and no promise before it is sent `` | The page stays open during the read. |
+
+Not run live at the time of writing: a change of the host, or a closed page, in the real app during one of these requests.
+
+The plugin version is `0.13.0` in `plugin.yaml` and `dashboard/manifest.json`.
+
+### 12.125 The loop needs kanban.auto_decompose switched off
+
+Issue #281. Section 12.122 names the setting as a limit.
+
+**Cause.** Hermes has the setting `kanban.auto_decompose`, and it is on by default. With it, Hermes takes a card out of `triage`
+by itself. A worker card gets into `triage` when it blocks twice for the same reason (12.122). Then Hermes can change the brief
+of a worker, or start work that no PM launched, before `cards.py` acts.
+
+**The Hermes source** (commit `4f19896848cf7d09d934ec99c12f1c2e6c7de6ec`, v1.1.1):
+
+- The default: `hermes_cli/config_defaults.py:1872` has `"auto_decompose": True`. `load_config` merges the defaults
+  (`hermes_cli/config.py:1775-1777`). So `config get` prints a value also when no file sets it.
+- The read: `gateway/kanban_watchers_common.py:75-96` reads the setting again at each tick of the dispatcher. A missing value
+  counts as `true`. A configuration that cannot be read counts as `false`.
+- The call: `gateway/kanban_watchers.py:308-315` runs `auto_decompose_tick` before the dispatch.
+- The cards: `gateway/kanban_watchers_dispatcher.py:346-379` takes the cards in `triage` of every board, at most
+  `auto_decompose_per_tick` (3) in a tick. It does not look at the assignee or at who made the card.
+- A card in `triage`: `hermes_cli/kanban_decompose.py:303-336` asks a model. Without a model or a usable reply, the card stays.
+- With one task as the reply, `hermes_cli/kanban_decompose.py:221-239` writes a new title and body. The card goes to `todo`
+  (`hermes_cli/kanban_db.py:3681`).
+- With more tasks as the reply, `hermes_cli/kanban_db_graph.py:90-160` makes the new cards. The old card goes to `todo` and waits
+  for them. Its assignee can change.
+
+**Behaviour.**
+
+1. The loop needs `kanban.auto_decompose: false`, as it needs `kanban.review_dispatch: false`: on the profile whose gateway runs
+   the dispatcher. README.md names both, with the two `config set` commands, at each place that named the first one.
+   `references/worktrees.md` names it, too.
+2. SKILL.md Phase 0 step 1 reads both settings with `hermes -p default config get <name>`, and then it acts. When
+   `kanban.auto_decompose` is not `false`, the PM does not stop for it. It parks one card and names it in the digest. A session of
+   a card cannot park it, so the step stands in the result (`headless-card.md`, *What Hermes permits in a card*, point 6). Then,
+   when `kanban.review_dispatch` is not `false`, the PM stops and tells the operator. So it does both when both values are wrong.
+3. The plugin and its scripts never write this setting. The PM never writes it. The operator sets each of the two settings.
+   `references/worktrees.md` says this for both.
+
+**Exact texts.**
+
+- SKILL.md Phase 0 step 1: `The loop needs `kanban.auto_decompose: false` there, too: check it with
+  `hermes -p default config get kanban.auto_decompose`. Read both values first, then act. When `kanban.auto_decompose` is not
+  `false`, do not stop for it. Park one card `OPS: set kanban.auto_decompose to false` (*Unattended run* point 4), and name it in
+  the digest. Its text says what the setting changes: with `false`, Hermes no longer takes a card out of `triage` by itself, also
+  not one that a person made for that. A session of a card cannot park it, so the step stands in the result
+  ([headless-card.md](references/headless-card.md#what-hermes-permits-in-a-card), point 6). Never write the setting yourself.
+  Then, when `kanban.review_dispatch` is not `false`, stop and tell the operator.`
+- `references/worktrees.md`, the line on `review_dispatch`, at its end: `The operator sets it, with
+  `hermes -p default config set kanban.review_dispatch false`. The PM stops and tells the operator (SKILL.md Phase 0 step 1) and
+  never writes the setting.`
+- `references/worktrees.md`: `- `kanban.auto_decompose: false` on the profile whose gateway runs the dispatcher. Without it,
+  Hermes takes a card out of `triage` by itself, writes a new text for it and can split it into other cards. The operator sets
+  it, with `hermes -p default config set kanban.auto_decompose false`. The PM parks the card of Phase 0 step 1 (SKILL.md) and
+  never writes the setting.`
+- README.md, the steps after the installer: `2. Set `kanban.review_dispatch: false` and `kanban.auto_decompose: false` on the
+  profile whose gateway runs the Kanban dispatcher (the default profile). The loop needs a card to stay in `review` until the PM
+  acts. It also needs a card in `triage` to stay as it is until the PM acts. Run
+  `hermes -p default config set kanban.review_dispatch false`. Run `hermes -p default config set kanban.auto_decompose false`.`
+- README.md, the target of a transfer: `- Its default profile does not start reviewers, and does not change a card in `triage`.
+  It is the profile whose gateway runs the Kanban dispatcher. The source needs both settings too. Without
+  `kanban.review_dispatch: false`, `transfer` refuses a project with a card in `review`. `transfer` does not read
+  `kanban.auto_decompose`:` Both `config set` commands follow it.
+
+**Limits.**
+
+- The check runs in Phase 0. A change of the setting during a run is seen by the next run.
+- `transfer`, `install.sh` and `preflight.py` do not read the setting.
+- A card that Hermes changed before the operator set the value stays changed.
+
+**Tests.**
+
+- `tests/test_skill_texts.py` `AutoDecomposeTest`: the whole sentences of the two places of README.md, of
+  `references/worktrees.md` and of SKILL.md Phase 0 step 1. In SKILL.md they also assert the order: both reads, the card,
+  then the stop.
+- `tests/test_projects.py` `ReadmeTwoMachines`: the list of the commands of the README part on two machines has the second
+  `config set` command.
+
+`python3 scripts/upstream_sync.py --check` exits 0.

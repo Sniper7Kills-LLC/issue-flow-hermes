@@ -65,10 +65,16 @@ call `kanban_show` once.
 
 A run that finds **Prior attempts** or a comment thread in its context is not a first run.
 The branch and the PR already exist. Never reset the branch, never force-push it, and never
-open a second PR. Decide which kind of run you are in:
+open a second PR. Decide which kind of run you are in.
 
-- **First run.** No prior attempts, no comments and no `repairRound:` in the brief. Do the **First action**, then the
-  runbook from step 1.
+**When your brief has more than one block that starts with `This is not a first run.`, only the last block says
+which kind of run this is.** With `repairRound:` in that block, it is a repair round on a new card. With
+`answer:`, `tier step:` or `escalation:` at its end, it is a run that goes on from an older card. Its next steps
+win over the ones of an earlier block. The findings and the answers of the earlier blocks still hold: fix each
+finding that the branch does not meet yet.
+
+- **First run.** No prior attempts, no comments, and no `repairRound:` and no `previousCard:` in the brief. Do the
+  **First action**, then the runbook from step 1.
 - **Rework run.** The newest prior attempt ended with `outcome: ready-to-merge` in its
   metadata, and the newest comment holds the PM's findings: an unevidenced or unmet
   criterion, a missed practice, a review comment, a conflict. Do the **First action**. Fix
@@ -86,6 +92,11 @@ open a second PR. Decide which kind of run you are in:
   read the branch log and the diff before you edit.
 - **Escalation run.** A comment starts `escalation:`, or your brief carries an `escalation:`
   field. Follow **Escalation** below.
+- **Run that goes on from an older card.** Your brief has the line `previousCard:` and ends with `answer:`,
+  `tier step:` or `escalation:`. An older worker blocked twice, and this card is new. So it has no prior
+  attempt. The text at the end of the brief takes the place of the newest comment. Read the card of the last
+  line `previousCard:` with `kanban_show`: it has the earlier attempts, questions and answers. Then do the run
+  after an answer, after a blocker or after an escalation. Continue the branch, and adopt the open PR when there is one.
 - **Run after an answer.** The newest prior attempt was blocked with `needs-feedback`, and a
   comment now holds the answer. Treat the answer as authoritative and continue the work. If
   the answer does not settle the question, return `needs-feedback` again with a sharper

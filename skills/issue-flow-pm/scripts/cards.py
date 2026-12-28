@@ -6,7 +6,7 @@
 Commands: launch (also --fix), check, check-verdict, rework, checkpoint, escalate, step-up,
 answer, block-reason, merge, finish, verify, verify-verdict, review-card, wait, sweep, requeue.
 See docs/phase2-contract.md sections 5, 8.1, 9.1, 12.25, 12.26, 12.27, 12.41, 12.43, 12.110,
-12.113 and 12.114.
+12.113, 12.114, 12.115, 12.118, 12.120, 12.121 and 12.122.
 Success: exit 0 and one JSON object on one line.
 Failure: one line on stderr that starts with `cards.py: ` and names the failed step.
 Exit codes: 0 done, 1 error, 2 the card is not in a state the command accepts,
@@ -30,6 +30,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 from pathlib import Path
 
@@ -56,7 +57,8 @@ POINTER_PATTERNS = (r"item \d+", r"point \d+", r"step \d+", "the finding")
 PR_URL_RE = re.compile(r"https?://github\.com/[^/\s]+/[^/\s]+/pull/(\d+)", re.IGNORECASE)
 PR_URL_WINDOW = 86400
 # `wait` (contract 12.25): the statuses that end it, and the titles of a card for the operator.
-READY_STATUSES = ("review", "blocked", "done", "archived")
+# Hermes puts a card that blocks twice for the same kind into `triage` (contract 12.122).
+READY_STATUSES = ("review", "blocked", "triage", "done", "archived")
 PARKED_PREFIXES = ("WILL:", "OPS:", "AIBOX:")
 # The form of a card id (contracts 12.41 and 12.43).
 CARD_ID = r"t_[a-z0-9]+"
@@ -73,9 +75,15 @@ SCRATCH_NAME_RE = re.compile(rf"card-([a-z0-9][a-z0-9_-]*)-({CARD_ID})")
 PROFILE_RE = re.compile(r"[a-z0-9][a-z0-9_-]*")
 # Contract 12.110. The first line of a repair round, and the other comments that count as one.
 ROUND_RE = re.compile(r"repair round \d+ of \d+: ")
+CHECKPOINT_RE = re.compile(r"checkpoint (\d+): ")
 ESCALATED_PREFIXES = ("escalated: ", "escalated to Opus: ")
 STEP_PREFIX = "worker moved to the standard tier: "
 OTHER_ROUND_PREFIXES = (*ESCALATED_PREFIXES, STEP_PREFIX)
+# Contract 12.122. A mark is a line that this script reads again. The text of a person in a brief
+# starts below one of these fields, and it is no place for a mark.
+TEXT_FIELDS = ("findings:", "escalation:", "tier step:", "answer:")
+BLOCK_START = "This is not a first run. Continue the branch"
+CONTINUED = "continued on a new card: cards.py "
 # A tool can read a `.txt` file (`requirements.txt`, `CMakeLists.txt`), so it is no text.
 TEXT_SUFFIXES = (".md", ".rst")
 # A test replaces both, so that no test sleeps.
@@ -457,15 +465,99 @@ def is_partial_launch(ctx, n, card, branch, brief, trace):
     """Return True when `card` comes from this launch, and the launch did not reach its end.
 
     The trace on the issue is the last write of a launch. The board does not print the key of a
-    card, so the branch and the brief tell this launch from another card of the issue.
+    card, so the branch and the brief tell this launch from another card of the issue. Line ends at
+    the end of the two texts do not count, because a PM can write the brief again from the card
+    (12.115).
     """
-    if card.get("branch_name") != branch or card.get("body") != brief.removeprefix("\ufeff"):
+    body = card.get("body") or ""
+    if card.get("branch_name") != branch \
+            or body.rstrip("\r\n") != brief.removeprefix("\ufeff").rstrip("\r\n"):
         return False
     # Round 3 uses another key even when the PM supplies its exact brief.
-    if any(line.startswith("repairRound: ") for line in card["body"].splitlines()):
+    if any(line.startswith("repairRound: ") for line in mark_lines(body).values()):
         return False
     return not any(c["body"].strip() == trace for c in forge_call(
         forge.comments, ctx.project, n, (trace,), f'the comment "{trace}"'))
+
+
+def indented(text):
+    """Return `text` with two spaces before each line but the first one (contract 12.122).
+
+    The first line is of this script. The rest is the text of a person, and no line of it can then
+    look like a mark. An empty line stays empty.
+    """
+    first, *rest = text.splitlines(keepends=True)
+    return first + textwrap.indent("".join(rest), "  ")
+
+
+def card_text(field, text, marks):
+    """Return `text` as a card comment. A text that starts like a mark gets the line `field` first."""
+    return indented(f"{field}\n{text}") if text.startswith(marks) else text
+
+
+def mark_lines(body):
+    """Return `{index: line}` of the lines of a brief where a mark can stand (contract 12.122).
+
+    A session of a card and an older version write the text of a person without the two spaces.
+    So the text below a field of `TEXT_FIELDS` is left out, until the next block of this script.
+    """
+    lines, found, text = (body or "").splitlines(), {}, False
+    for i, line in enumerate(lines):
+        if line.startswith(BLOCK_START) and "".join(lines[i + 1:i + 2]).startswith(
+                ("repairRound: ", "previousCard: ")):
+            text = False
+        elif line.startswith(TEXT_FIELDS):
+            text = True
+        if not text:
+            found[i] = line
+    return found
+
+
+def comment_mark(comment, name):
+    """Return the value of the first line `<name>: ` in the comment of a round, or None.
+
+    A session of a card can write the findings of a person below the lines of the script.
+    """
+    return next((line.removeprefix(f"{name}: ") for line in comment["body"].splitlines()
+                 if line.startswith(f"{name}: ")), None)
+
+
+def card_branch(task):
+    """Return the branch of a worker card, or "" when nothing names it (contract 12.118).
+
+    `kanban_create` has no parameter for the branch. So a card that a session of a card made has it
+    only in the line `branch: ` of its brief. The findings can quote such a line.
+    """
+    if task.get("branch_name"):
+        return task["branch_name"]
+    for line in mark_lines(task.get("body")).values():
+        words = line.split()
+        if line.startswith("branch:") and len(words) > 1:
+            return words[1]
+    return ""
+
+
+def same_worker(n, branch, tree):
+    """Return a function that tells whether a card is a worker card of this work.
+
+    One issue has one worker, whatever the slug. A tracking issue can have more than one fix
+    worker, so for a fix only the same branch counts. The worktree counts in both cases.
+    """
+    fix = branch.startswith("fix/") or Path(tree).name.startswith("fix_")
+
+    def same(card):
+        # The brief of a checker can name the branch, too. An unassigned worker card still counts.
+        if card.get("assignee") not in (None, "if-worker"):
+            return False
+        name = card_branch(card)
+        return ((bool(name) and name == branch) if fix else name.startswith(f"issue/{n}-")) \
+            or card.get("workspace_path") == tree
+    return same
+
+
+def open_cards(cards, same):
+    """Return each card of `cards` that `same` accepts and that can still run."""
+    return [c for c in cards.values() if same(c) and c["status"] not in ("done", "archived")]
 
 
 def open_launch(ctx, n, same_launch, branch, brief, note):
@@ -476,11 +568,9 @@ def open_launch(ctx, n, same_launch, branch, brief, note):
     the same worktree.
     """
     found = None
-    for card, task in look(ctx, "launch").items():
-        if not same_launch(task) or task["status"] in ("done", "archived"):
-            continue
-        if not is_partial_launch(ctx, n, task, branch, brief, f"{note}{card}"):
-            fail("launch", f"issue #{n} has the open card {card} in {task['status']}; "
+    for task in open_cards(look(ctx, "launch"), same_launch):
+        if not is_partial_launch(ctx, n, task, branch, brief, f"{note}{task['id']}"):
+            fail("launch", f"issue #{n} has the open card {task['id']} in {task['status']}; "
                            "send it the answer, or archive it first", 2)
         found = found or task
     return found
@@ -516,14 +606,8 @@ def cmd_launch(ctx, args):
         model, provider = ctx.other_vendor("designWorker", "--design")
     else:
         model = ctx.model_for(args.tier, args.model, required=True)
-    # One card per branch for a fix, and one per issue for a worker, whatever the slug.
-    # A card that a session of a card made has no branch, so the worktree counts, too.
     tree = str(ctx.project / ".worktrees" / task)
-
-    def same_launch(card):
-        name = card.get("branch_name") or ""
-        return (name == branch if args.fix else name.startswith(f"issue/{n}-")) \
-            or card.get("workspace_path") == tree
+    same_launch = same_worker(n, branch, tree)
     found = open_launch(ctx, n, same_launch, branch, brief, note)
     if found:
         # The card can have another key, and then `create` would make a second one (12.114).
@@ -629,8 +713,51 @@ def cmd_check_verdict(ctx, args):
 def require_status(data, card, allowed):
     status = data["task"]["status"]
     if status not in allowed:
+        if status == "triage":
+            raise CardsError(f"show: card {card} is triage; a second block for the same reason put "
+                             "it there, so use cards.py answer", 2)
         raise CardsError(f"show: card {card} is {status}; expected {' or '.join(allowed)}", 2)
     return status
+
+
+def continued_mark(command):
+    """Return the comment on a card in `triage` that `command` replaces with a new one."""
+    return f"{CONTINUED}{command}"
+
+
+def marked_command(data):
+    """Return the command whose mark the card has, or None. The first mark counts."""
+    bodies = [(c.get("body") or "").strip() for c in data.get("comments") or []]
+    return next((command for body in bodies for command in ("answer", "step-up", "escalate")
+                 if body == continued_mark(command)), None)
+
+
+def needs_new_card(data, command):
+    """Return True when `command` has to go on with a new card (contract 12.122).
+
+    Hermes cannot queue a card in `triage`. The archived card with the mark of the same command is
+    such a card, too: an earlier run of the command stopped after the archive.
+    """
+    status = data["task"]["status"]
+    return status == "triage" or status == "archived" and marked_command(data) == command
+
+
+def refuse_half_done(ctx, args, data):
+    """Fail with exit code 2 when another command stopped on this card (contract 12.122).
+
+    That command has the text of the PM for the new card. If this one took its place, a rerun of
+    the first one would find the new card and drop its text.
+    """
+    task, command = data["task"], marked_command(data)
+    if command in (None, args.command) or task["status"] not in ("triage", "archived"):
+        return
+    if task["status"] == "archived":
+        made = next_card(ctx, args)
+        # The comment `worker launched: ` is the end of the command.
+        if made and launch_trace(ctx, args, card_branch(task), made["id"])[1]:
+            return
+    raise CardsError(f"show: card {args.card} is {task['status']}; cards.py {command} stopped "
+                     "before its end, so run that command again with the same arguments", 2)
 
 
 def round_comments(ctx, issue, branch):
@@ -645,7 +772,7 @@ def round_comments(ctx, issue, branch):
              if ROUND_RE.match(c["body"]) or c["body"].startswith(OTHER_ROUND_PREFIXES)]
     # The issue of a fix worker is the tracking issue. It has the rounds of other workers, too.
     if branch.startswith("fix/"):
-        return [c for c in found if f"branch: {branch}" in c["body"].splitlines()]
+        return [c for c in found if comment_mark(c, "branch") == branch]
     return found
 
 
@@ -672,21 +799,141 @@ def refuse_round(ctx, step, issue, used, provider):
 
 
 def is_open_round(data, comment):
-    """Return True when `comment` starts a round of this card and the card did not run since then.
+    """Return True when `comment` starts a step of this card and the card did not run since then.
+
+    A step is a repair round, a tier step, an escalation or a checkpoint (contract 12.123).
 
     The number of runs decides, and no comment on the card does: Hermes writes the comment of an
     `unblock` also when that `unblock` fails.
     """
-    lines = comment["body"].splitlines()
-    return (f"card: {data['task']['id']}" in lines
-            and f"runs: {len(data.get('runs') or [])}" in lines)
+    return (comment_mark(comment, "card") == data["task"]["id"]
+            and comment_mark(comment, "runs") == str(len(data.get("runs") or [])))
 
 
 def round_text(data, first_line):
-    """Return the issue comment of a round. Its last lines tell a rerun from the next round."""
+    """Return the issue comment of a step. Its last lines tell a rerun from the next step.
+
+    `first_line` can end with the reason of a person, and a reason can have more than one line.
+    """
     task = data["task"]
-    return (f"{first_line}\n\ncard: {task['id']}\nbranch: {task.get('branch_name') or 'none'}\n"
+    return (f"{indented(first_line)}\n\ncard: {task['id']}\nbranch: {card_branch(task) or 'none'}\n"
             f"runs: {len(data.get('runs') or [])}")
+
+
+def is_half_step(data, comment, command, first_line, target):
+    """Return True when an older version posted `comment` and stopped before `set-model` (12.118).
+
+    `command` is the subcommand of the step. Its comment starts with `first_line` and has no line
+    `runs: `, so the model and the status of the card decide: a step that reached the card changed
+    its model to `target`.
+    """
+    task = data["task"]
+    return (comment["body"].strip().splitlines()[0] == first_line
+            and comment_mark(comment, "runs") is None
+            and comment_mark(comment, "card") in (None, task["id"])
+            and (task["status"] in ("review", "blocked") or needs_new_card(data, command))
+            and task.get("model_override") != target)
+
+
+def previous_cards(task):
+    """Return the ids in the lines `previousCard: ` of the card body."""
+    return [line.removeprefix("previousCard: ").strip()
+            for line in mark_lines(task.get("body")).values() if line.startswith("previousCard: ")]
+
+
+def is_round_card(card, old, k):
+    """Return True when `card` is the new card of round `k` for the card `old`."""
+    return old in previous_cards(card) and any(
+        line.startswith(f"repairRound: {k} of ") for line in mark_lines(card.get("body")).values())
+
+
+def is_next_card(card, old):
+    """Return True when this script made `card` to go on for the card `old` in `triage`.
+
+    A card that a session of a card made has no branch of its own. The brief of a card that was
+    replaced twice has two lines `previousCard: `, and the last one names the card before it.
+    """
+    return bool(card.get("branch_name")) and previous_cards(card)[-1:] == [old]
+
+
+def next_card(ctx, args):
+    """Return the card that goes on for the card of the command, or None."""
+    return next((c for c in look(ctx, args.command).values() if is_next_card(c, args.card)), None)
+
+
+def card_that_can_run(command, made, what):
+    """Return the first card of `made` that can still run, or None when `made` is empty.
+
+    `made` has the new cards of an earlier run of `command`, and `what` names their work. Fail with
+    exit code 2 when each of them is `done` or `archived`: nothing can queue such a card, so a
+    rerun must not report a queue (contract 12.123).
+    """
+    found = next((c for c in made if c["status"] not in ("done", "archived")), None)
+    if made and not found:
+        raise CardsError(f"{command}: the card {made[-1]['id']} {what} is {made[-1]['status']}; "
+                         "launch the issue again or ask the operator", 2)
+    return found
+
+
+def refuse_open_card(ctx, args, task, own=lambda card: False):
+    """Fail with exit code 2 when another open worker card has this work (contract 12.118, 12.121).
+
+    Each command that queues a worker card again calls this before its first write. A session of
+    a card gives each further run a new card. When it stopped before the comment
+    `worker launched: `, a start of the old card would put two workers into one worktree.
+    `own(card)` tells whether an earlier run of the same command made `card`. A rerun finishes it.
+    """
+    command, issue = args.command, args.issue
+    cards = look(ctx, command)
+    # Such a session cannot archive the card that it replaced, so that card stays in `review`,
+    # `blocked` or `triage` for good. It is no reason to refuse the newer card.
+    replaced, todo = set(), [task]
+    while todo:
+        new = [c for c in previous_cards(todo.pop()) if c not in replaced]
+        replaced.update(new)
+        todo += [cards[c] for c in new if c in cards]
+    tree = task.get("workspace_path") or str(ctx.project / ".worktrees" / f"worker_{issue}")
+    same = same_worker(issue, card_branch(task), tree)
+    for card in open_cards(cards, lambda c: same(c) or task["id"] in previous_cards(c)):
+        if card["id"] == task["id"] \
+                or card["id"] in replaced and card["status"] in ("review", "blocked", "triage"):
+            continue
+        # A card that this script made has a branch of its own.
+        if card.get("branch_name") and own(card):
+            continue
+        fail(command, f"issue #{issue} has the open card {card['id']} in {card['status']}; write its "
+                      "missing comment first, as SKILL.md Phase 0 step 12 says", 2)
+
+
+def refuse_stopped_step(ctx, args, data):
+    """Fail with exit code 2 when another command posted its step and stopped (contract 12.123).
+
+    `step-up` and `escalate` post their comment on the issue first. If this command started the
+    card then, the step would count and the card would never get it. The number of runs decides
+    whether the step is over, as in `is_open_round`.
+    """
+    task = data["task"]
+    if task["status"] not in ("review", "blocked", "triage"):
+        return
+    newest = round_comments(ctx, args.issue, card_branch(task))[-1:]
+    if not newest or ROUND_RE.match(newest[0]["body"]) or not is_open_round(data, newest[0]):
+        return
+    command = "step-up" if newest[0]["body"].startswith(STEP_PREFIX) else "escalate"
+    if command == args.command:
+        return
+    # A session of a card gives the step to a new card. When that card is open, it is the one to
+    # look at, and `command` would refuse the old card, too.
+    refuse_open_card(ctx, args, task)
+    raise CardsError(f"show: cards.py {command} stopped before its end on card {args.card}, so run "
+                     "that command again with the same arguments", 2)
+
+
+def refuse_other_issue(args, branch):
+    """Fail when the branch of a worker belongs to another issue than the one of the command."""
+    if (branch.startswith(("issue/", "fix/"))
+            and not branch.startswith((f"issue/{args.issue}-", f"fix/{args.issue}-"))):
+        fail(args.command, f"card {args.card} has the branch {branch}, "
+                           f"not a branch of issue #{args.issue}")
 
 
 def cmd_rework(ctx, args):
@@ -694,11 +941,10 @@ def cmd_rework(ctx, args):
     data = ctx.show(args.card)
     task = data["task"]
     model, provider = task.get("model_override"), task.get("provider_override")
-    branch = task.get("branch_name") or ""
-    if (branch.startswith(("issue/", "fix/"))
-            and not branch.startswith((f"issue/{args.issue}-", f"fix/{args.issue}-"))):
-        fail("rework", f"card {args.card} has the branch {branch}, "
-                       f"not a branch of issue #{args.issue}")
+    branch = card_branch(task)
+    refuse_other_issue(args, branch)
+    refuse_half_done(ctx, args, data)
+    refuse_stopped_step(ctx, args, data)
     k, limit, resumed = 0, 0, False
     allowed = ("review", "blocked")
     if not args.conflict:
@@ -709,6 +955,8 @@ def cmd_rework(ctx, args):
         if resumed and k > 2:
             allowed += ("archived",)  # Round 3 archives the card before it makes the new one.
     status = require_status(data, args.card, allowed)
+    refuse_open_card(ctx, args, task,
+                     lambda c: resumed and k > 2 and is_round_card(c, args.card, k))
     if not args.conflict:
         limit = refuse_round(ctx, "rework", args.issue, k - 1, provider)
     findings = read_text("findings", args.findings_file).strip()
@@ -716,6 +964,10 @@ def cmd_rework(ctx, args):
         fail("findings", f"{len(findings)} characters; the limit is {COMMENT_LIMIT}")
     if k > 2:
         return other_provider_round(ctx, args, data, k, limit, findings, resumed)
+    # Findings that quote a mark at their start are no mark on the card (contract 12.122).
+    findings = card_text("findings:", findings, (CONTINUED, "crossCheck: "))
+    if len(findings) > COMMENT_LIMIT:
+        fail("findings", f"{len(findings)} characters; the limit is {COMMENT_LIMIT}")
     if status == "blocked":
         require_profile(ctx, data, args.card, "rework")
     # A card on another provider is on the strong model of that provider already.
@@ -732,102 +984,149 @@ def cmd_rework(ctx, args):
     return {**out, "round": k, "of": limit, "model": target, "provider": provider} if k else out
 
 
-def refuse_unpushed(ctx, tree, branch, remote):
-    """Fail when the tree or the local branch has work that the remote branch does not have.
+def refuse_unpushed(ctx, step, tree, branch, remote):
+    """Fail when the tree or the local branch has work that the remote does not have.
 
-    Return the tracking branch of the remote branch.
+    Return the ref with the head of the branch: the tracking branch of the remote branch, or the
+    local branch when the worker did not push yet.
     """
-    ref = f"refs/remotes/{remote}/{branch}"
-    ctx.git("rework", "fetch", "-q", remote, f"+refs/heads/{branch}:{ref}")
+    local, ref = f"refs/heads/{branch}", f"refs/remotes/{remote}/{branch}"
+    has_local = ctx.git_ok("show-ref", "--verify", "--quiet", local).returncode == 0
+    pushed = ref
+    # Exit code 2 means that the remote answered and has no such branch.
+    if ctx.git_ok("ls-remote", "--exit-code", "--heads", remote, local).returncode == 2:
+        if not has_local:
+            fail(step, f"the branch {branch} is not on {remote} and not in this repository")
+        ref, pushed = local, f"--remotes={remote}"
+    else:
+        ctx.git(step, "fetch", "-q", remote, f"+{local}:{ref}")
     if tree.exists():
         at = ["git", "-C", str(tree)]
         # Another branch in the tree would stop this command after the archive.
-        current = run("rework", [*at, "branch", "--show-current"]).strip()
+        current = run(step, [*at, "branch", "--show-current"]).strip()
         if current != branch:
-            fail("rework", f"the worktree {tree} is on {current or 'no branch'}, not on {branch}")
-        if run("rework", [*at, "status", "--porcelain"]).strip():
-            fail("rework", f"the worktree {tree} has changes that are not committed; "
-                           "commit and push them first")
-    if ctx.git_ok("show-ref", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0:
-        count = ctx.git("rework", "rev-list", "--count", f"refs/heads/{branch}", "--not", ref)
-        if count.strip() != "0":
-            fail("rework", f"the branch {branch} has {count.strip()} "
-                           f"{'commit' if count.strip() == '1' else 'commits'} not on {remote}; "
-                           "push first")
+            fail(step, f"the worktree {tree} is on {current or 'no branch'}, not on {branch}")
+        if run(step, [*at, "status", "--porcelain"]).strip():
+            fail(step, f"the worktree {tree} has changes that are not committed; "
+                       "commit and push them first")
+    if has_local:
+        count = ctx.git(step, "rev-list", "--count", local, "--not", pushed).strip()
+        if count != "0":
+            fail(step, f"the branch {branch} has {count} "
+                       f"{'commit' if count == '1' else 'commits'} not on {remote}; push first")
     return ref
 
 
 def with_cross_check(brief, comments):
     """Return the brief with the newest `crossCheck: ` line of the card comments (12.113).
 
-    The new card has no comment of the old one, and its worker stops without this line.
+    The new card has no comment of the old one, and its worker stops without this line. When the
+    brief has no such line, the line comes above the first text of a person, else at the end.
     """
     lines = [c["body"].splitlines()[0].rstrip() for c in comments or []
              if (c.get("body") or "").startswith("crossCheck: ")]
     if not lines:
         return brief
-    # A function as the replacement, because a backslash in a text would count as a command.
-    changed, count = re.subn(r"(?m)^crossCheck:.*$", lambda _: lines[-1], brief, count=1)
-    return changed if count else f"{brief}\n{lines[-1]}"
+    rows = brief.splitlines(keepends=True)
+    for i, line in mark_lines(brief).items():
+        if line.startswith("crossCheck:"):
+            rows[i] = lines[-1] + rows[i].removeprefix(line)
+            return "".join(rows)
+    for i, row in enumerate(rows):
+        if row.startswith(TEXT_FIELDS):
+            return "".join([*rows[:i], f"{lines[-1]}\n", *rows[i:]])
+    return f"{brief}\n{lines[-1]}"
+
+
+def worker_branch(args, task):
+    """Return the branch of the card. Fail when it is not the branch of a worker."""
+    branch = card_branch(task)
+    if not branch.startswith(("issue/", "fix/")):
+        fail(args.command, f"card {args.card} has the branch {branch or 'none'}, "
+                           "not the branch of a worker")
+    return branch
+
+
+def replace_card(ctx, args, data, lines, key_end, model, provider, before, word="findings",
+                 answer=None):
+    """Archive the card and make a new one for the same work (contracts 12.110 and 12.122).
+
+    The branch, the worktree, the title and the time limit stay. The new brief is the old one and
+    `lines`. `before` writes what the command posts before the archive. `word` names the text of
+    the PM in a message. `answer` can start with the newest `crossCheck: ` line, although the card
+    does not have it as a comment. A refusal comes before the first write. Return (card id,
+    worktree).
+    """
+    task, step = data["task"], args.command
+    branch = card_branch(task)
+    name, key = f"worker_{args.issue}", f"if-issue:{args.issue}"
+    if branch.startswith("fix/"):
+        slug = branch.removeprefix(f"fix/{args.issue}-")
+        name, key = f"fix_{args.issue}_{slug}", f"if-fix:{args.issue}:{slug}"
+    old_brief = with_cross_check((task.get("body") or "").strip(),
+                                 [*(data.get("comments") or []), {"body": answer}])
+    brief = f"{old_brief}\n\n{lines}\n"
+    if len(brief) > BODY_LIMIT:
+        fail(step, f"the new brief has {len(brief)} characters; the limit is {BODY_LIMIT}; "
+                   f"shorten the {word} or the body of card {args.card}")
+    tree = ctx.project / ".worktrees" / name
+    ref = refuse_unpushed(ctx, step, Path(task.get("workspace_path") or tree), branch, args.remote)
+    check_worker_limit(ctx, args.card)
+    before()
+    if task["status"] != "archived":
+        ctx.kanban("archive", "archive", args.card)
+    # Hermes removes the tree of an archived card when its work is on the remote.
+    path, _ = ctx.ensure_worktree(name, branch, ref, args.remote)
+    # An older local branch can be there. It has no commit of its own (`refuse_unpushed`).
+    run(step, ["git", "-C", str(path), "merge", "-q", "--ff-only", ref])
+    seconds = task.get("max_runtime_seconds")
+    with tempfile.TemporaryDirectory(prefix="cards-") as tmp:
+        body = Path(tmp) / "brief.md"
+        body.write_text(brief, encoding="utf-8")
+        card = ctx.create_card(
+            task.get("title") or f"#{args.issue}", "if-worker", f"worktree:{path}", str(body),
+            "issue-flow-worker", f"{key}:{key_end}", model, branch=branch, provider=provider,
+            max_runtime=str(seconds) if seconds else None)
+    return card, path
+
+
+def launch_trace(ctx, args, branch, card):
+    """Return the last comment of a new card, and whether the issue has it already."""
+    trace = f"{'fix ' if branch.startswith('fix/') else ''}worker launched: {card}"
+    return trace, any(c["body"].strip() == trace for c in forge_call(
+        forge.comments, ctx.project, args.issue, (trace,), f'the comment "{trace}"'))
 
 
 def other_provider_round(ctx, args, data, k, limit, findings, resumed):
     """Go on with a new card on the other provider. The branch and the pull request stay."""
     task = data["task"]
-    branch = task.get("branch_name") or ""
-    if not branch.startswith(("issue/", "fix/")):
-        fail("rework", f"card {args.card} has the branch {branch or 'none'}, "
-                       "not the branch of a worker")
+    branch = worker_branch(args, task)
+    # A rerun must not make a second card, also when the first one is archived by now.
+    found = [c for c in look(ctx, "rework").values()
+             if is_round_card(c, args.card, k)] if resumed else []
+    # The pull request of a finished card can be merged by now, so this look comes before that one.
+    made = card_that_can_run("rework", found, f"of repair round {k}")
     pr = forge_call(forge.pr_of_branch, ctx.project, branch)
     if pr is None or pr["state"] != "OPEN":
         fail("rework", f"branch {branch} has no open pull request")
     model, provider = other_provider(ctx, task.get("provider_override"))
-    trace, name, key = "worker launched: ", f"worker_{args.issue}", f"if-issue:{args.issue}"
-    if branch.startswith("fix/"):
-        slug = branch.removeprefix(f"fix/{args.issue}-")
-        trace, name, key = f"fix {trace}", f"fix_{args.issue}_{slug}", f"if-fix:{args.issue}:{slug}"
-    mark = f"previousCard: {args.card}"
-    # A rerun must not make a second card, also when the first one is archived by now.
-    made = next((c for c in look(ctx, "rework").values()
-                 if mark in (c.get("body") or "").splitlines()), None) if resumed else None
     if made:
         card, path = made["id"], made.get("workspace_path")
     else:
-        old_brief = with_cross_check((task.get("body") or "").strip(), data.get("comments"))
-        brief = (f"{old_brief}\n\n"
-                 "This is not a first run. Continue the branch and its pull request.\n"
-                 f"repairRound: {k} of {limit}\npullRequest: #{pr['number']}\n{mark}\n"
-                 f"findings:\n{findings}\n")
-        if len(brief) > BODY_LIMIT:
-            fail("rework", f"the new brief has {len(brief)} characters; the limit is {BODY_LIMIT}; "
-                           f"shorten the findings or the body of card {args.card}")
-        tree = ctx.project / ".worktrees" / name
-        ref = refuse_unpushed(ctx, Path(task.get("workspace_path") or tree), branch, args.remote)
-        check_worker_limit(ctx, args.card)
-        if not resumed:
-            forge_call(forge.comment, ctx.project, args.issue,
-                       round_text(data, f"repair round {k} of {limit}: {model}"), once=True)
-        if task["status"] != "archived":
-            ctx.kanban("archive", "archive", args.card)
-        # Hermes removes the tree of an archived card when its work is on the remote.
-        path, _ = ctx.ensure_worktree(name, branch, ref, args.remote)
-        # An older local branch can be there. It has no commit of its own (`refuse_unpushed`).
-        run("rework", ["git", "-C", str(path), "merge", "-q", "--ff-only", ref])
-        seconds = task.get("max_runtime_seconds")
-        with tempfile.TemporaryDirectory(prefix="cards-") as tmp:
-            body = Path(tmp) / "brief.md"
-            body.write_text(brief, encoding="utf-8")
-            card = ctx.create_card(
-                task.get("title") or f"#{args.issue}", "if-worker", f"worktree:{path}", str(body),
-                "issue-flow-worker", f"{key}:round{k}", model, branch=branch, provider=provider,
-                max_runtime=str(seconds) if seconds else None)
-    trace += card
+        def before():
+            if not resumed:
+                forge_call(forge.comment, ctx.project, args.issue,
+                           round_text(data, f"repair round {k} of {limit}: {model}"), once=True)
+        card, path = replace_card(
+            ctx, args, data,
+            "This is not a first run. Continue the branch and its pull request.\n"
+            f"repairRound: {k} of {limit}\npullRequest: #{pr['number']}\n"
+            f"previousCard: {args.card}\n" + indented(f"findings:\n{findings}"), f"round{k}", model,
+            provider, before)
+    trace, complete = launch_trace(ctx, args, branch, card)
     # With its trace, round 3 is complete. A new card that ran since then has had its round.
     # Without it, only the trace is missing, whatever the new card did.
     if made:
-        complete = any(c["body"].strip() == trace
-                       for c in forge_call(forge.comments, ctx.project, args.issue, (trace,),
-                                           f'the comment "{trace}"'))
         if complete and made["status"] in READY_STATUSES:
             refuse_round(ctx, "rework", args.issue, k, task.get("provider_override"))
         if not complete and not branch.startswith("fix/"):
@@ -838,24 +1137,89 @@ def other_provider_round(ctx, args, data, k, limit, findings, resumed):
             "pr": pr["number"], "worktree": path}
 
 
+def card_after(ctx, args, data):
+    """Return the card that an earlier run of this command made for the card, or None (12.123).
+
+    `answer`, `step-up` and `escalate` call this before they count the rounds. The new card can
+    have had more rounds by now, and their count says nothing about this step. Fail with exit code
+    2 when the new card cannot run, or when it has gone on with its work.
+    """
+    made = next_card(ctx, args)
+    if made:
+        branch = worker_branch(args, data["task"])
+        refuse_other_issue(args, branch)
+        # `done` and `archived` come first, so the message does not depend on the last comment.
+        card_that_can_run(args.command, [made], f"that goes on for card {args.card}")
+        if made["status"] in READY_STATUSES and launch_trace(ctx, args, branch, made["id"])[1]:
+            raise CardsError(f"show: card {args.card} is archived; card {made['id']} has gone on "
+                             "with its work", 2)
+    return made
+
+
+def go_on_from_triage(ctx, args, data, made, text, model, provider=None, note=None, label=None,
+                      answer=None):
+    """Do the work of `answer`, `step-up` or `escalate` on a new card (contract 12.122).
+
+    `made` is the result of `card_after`. `text` stands at the end of the new brief. Only its first
+    line starts with a word of this script. `note` is the issue comment of the step, or None when
+    the command posts none or has posted it. `label` is the status label to set, or None. `answer`
+    is the text of `answer`. Return the id of the new card. A rerun finds the card of the earlier
+    run and writes only what is missing.
+    """
+    task, old = data["task"], args.card
+    branch = worker_branch(args, task)
+    refuse_other_issue(args, branch)
+    refuse_open_card(ctx, args, task, lambda c: is_next_card(c, old))
+    if made:
+        card = made["id"]
+    else:
+        pr = forge_call(forge.pr_of_branch, ctx.project, branch)
+        has_pr = pr is not None and pr["state"] == "OPEN"
+
+        def before():
+            if note:
+                forge_call(forge.comment, ctx.project, args.issue, note, once=True)
+            # Only this comment tells a rerun that the archived card waits for its new one.
+            ctx.card_comment(old, continued_mark(args.command), data.get("comments"))
+        card, _ = replace_card(
+            ctx, args, data,
+            f"This is not a first run. Continue the branch{' and its pull request' if has_pr else ''}."
+            " Read the comments of the previous card with kanban_show, too.\n"
+            f"previousCard: {old}\n" + (f"pullRequest: #{pr['number']}\n" if has_pr else "")
+            + indented(text), f"after:{old}", model, provider, before,
+            word="answer" if args.command == "answer" else "findings", answer=answer)
+    trace, complete = launch_trace(ctx, args, branch, card)
+    # The new card can have run since an earlier run made it. Then its worker can have opened the
+    # pull request, and `status:in-review` is newer than `label`.
+    if label and (not made or not complete and made["status"] in ("ready", "running")
+                  and "status:in-review" not in forge_call(forge.labels, ctx.project, args.issue)):
+        forge_call(forge.status_set, ctx.project, args.issue, label)
+    forge_call(forge.comment, ctx.project, args.issue, trace, once=True)
+    return card
+
+
 def cmd_checkpoint(ctx, args):
     text = args.remaining
     if "\n" in text or "\r" in text:
         fail("remaining", "TEXT must be one line")
     data = ctx.show(args.card)
+    refuse_half_done(ctx, args, data)
+    refuse_stopped_step(ctx, args, data)
     require_status(data, args.card, ("review",))
+    refuse_open_card(ctx, args, data["task"])
     check_worker_limit(ctx, args.card)
     existing = forge_call(forge.comments, ctx.project, args.issue, ("checkpoint ",),
                           "the checkpoints")
-    k = 1 + len(existing)
-    # A rerun after a failure part-way finds its own issue comment as the newest one,
-    # with no matching card comment yet.
-    if existing and existing[-1]["body"].strip() == f"checkpoint {k - 1}: {text}, replacement spawned":
-        mine = f"checkpoint {k - 1}: continue from the pushed branch. Remaining: {text}"
-        if not any((c.get("body") or "").strip() == mine for c in data.get("comments") or []):
-            k -= 1
-    forge_call(forge.comment, ctx.project, args.issue,
-               f"checkpoint {k}: {text}, replacement spawned", once=True)
+    # A rerun after a failure part-way finds the comment of this card, and the card did not run
+    # since then (contract 12.123). The tracking issue has the checkpoints of other fix workers, too.
+    mine = [m for m in (CHECKPOINT_RE.match(c["body"]) for c in existing if is_open_round(data, c))
+            if m]
+    if mine:
+        k = int(mine[-1][1])
+    else:
+        k = 1 + len(existing)
+        forge_call(forge.comment, ctx.project, args.issue,
+                   round_text(data, f"checkpoint {k}: {text}, replacement spawned"), once=True)
     ctx.card_comment(args.card, f"checkpoint {k}: continue from the pushed branch. "
                                 f"Remaining: {text}", data.get("comments"))
     requeue(ctx, args.card, "review", f"checkpoint {k}")
@@ -864,30 +1228,47 @@ def cmd_checkpoint(ctx, args):
 
 def cmd_escalate(ctx, args):
     data = ctx.show(args.card)
+    refuse_half_done(ctx, args, data)
+    refuse_stopped_step(ctx, args, data)
+    from_triage = needs_new_card(data, "escalate")
+    made = card_after(ctx, args, data) if from_triage else None
     provider = data["task"].get("provider_override")
-    rounds = round_comments(ctx, args.issue, data["task"].get("branch_name") or "")
+    rounds = round_comments(ctx, args.issue, card_branch(data["task"]))
     done = forge_call(forge.comments, ctx.project, args.issue, ESCALATED_PREFIXES,
                       "the escalations")
     text = card_note("escalation", f"escalation: {args.reason}", args.findings_file)
     # A rerun after a failure part-way finds the issue comment of this card, and the card did
-    # not run since then. Any other escalation comment means the issue had its one escalation.
-    resumed = len(done) == 1 and is_open_round(data, done[0])
+    # not run since then. Each other command points here for it (12.123), so it counts also beside
+    # the comment of another card. Else no command would take the card. Any other escalation
+    # comment means the issue had its one escalation.
+    # With its new card, the step has its comment already, whatever came after it.
+    # After a later round, the comment of an older version is over: that round started the card.
+    target = args.model or ctx.setting("modelStrong")
+    resumed = made is not None or any(is_open_round(data, c) for c in done) or (
+        len(done) == 1 and rounds[-1:] == done
+        and is_half_step(data, done[0], "escalate", f"escalated: {args.reason}", target))
     if not resumed:
         # First: after the last round the next step is the question to the operator.
         refuse_round(ctx, "escalation", args.issue, len(rounds), provider)
     if done and not resumed:
         raise CardsError(f"forge: issue {args.issue} was already escalated", 3)
-    status = require_status(data, args.card, ("review", "blocked"))
-    if status == "blocked":
-        require_profile(ctx, data, args.card, "escalation")
+    if not from_triage:
+        status = require_status(data, args.card, ("review", "blocked", "triage"))
+        if status == "blocked":
+            require_profile(ctx, data, args.card, "escalation")
     if provider:
         fail("escalation", f"the card {args.card} runs on {provider}; escalate sets a model of "
                            "the main provider")
     model = args.model or ctx.model_for("strong", None)
+    note = None if resumed else round_text(data, f"escalated: {args.reason}")
+    if from_triage:
+        card = go_on_from_triage(ctx, args, data, made, text, model, note=note)
+        return {"card": card, "issue": args.issue, "model": model, "requeued": True,
+                "previousCard": args.card}
+    refuse_open_card(ctx, args, data["task"])
     check_worker_limit(ctx, args.card)
-    if not resumed:
-        forge_call(forge.comment, ctx.project, args.issue,
-                   round_text(data, f"escalated: {args.reason}"), once=True)
+    if note:
+        forge_call(forge.comment, ctx.project, args.issue, note, once=True)
     ctx.kanban("set-model", "set-model", args.card, model)
     ctx.card_comment(args.card, text, data.get("comments"))
     requeue(ctx, args.card, status, "escalated")
@@ -899,26 +1280,40 @@ def cmd_step_up(ctx, args):
     if not light or not standard:
         fail("model", "step-up needs modelLight and modelStandard in .issue-flow.hermes.json")
     data = ctx.show(args.card)
-    status = require_status(data, args.card, ("review", "blocked"))
-    if status == "blocked":
-        require_profile(ctx, data, args.card, "tier step")
+    refuse_half_done(ctx, args, data)
+    refuse_stopped_step(ctx, args, data)
+    from_triage = needs_new_card(data, "step-up")
+    made = card_after(ctx, args, data) if from_triage else None
+    if not from_triage:
+        status = require_status(data, args.card, ("review", "blocked", "triage"))
+        if status == "blocked":
+            require_profile(ctx, data, args.card, "tier step")
     text = card_note("tier step", f"tier step: {args.reason}", args.findings_file)
     model = data["task"].get("model_override")
-    rounds = round_comments(ctx, args.issue, data["task"].get("branch_name") or "")
+    rounds = round_comments(ctx, args.issue, card_branch(data["task"]))
     # A rerun after a failure part-way finds the comment of this card, and the card did not run
-    # since then. Only then can the card be on the standard model already.
-    resumed = (bool(rounds) and rounds[-1]["body"].startswith(STEP_PREFIX)
-               and is_open_round(data, rounds[-1]))
+    # since then. Only then can the card be on the standard model already. With its new card, the
+    # step has its comment already, whatever came after it.
+    resumed = made is not None or (
+        bool(rounds) and rounds[-1]["body"].startswith(STEP_PREFIX)
+        and (is_open_round(data, rounds[-1])
+             or is_half_step(data, rounds[-1], "step-up", f"{STEP_PREFIX}{args.reason}", standard)))
     if model != light and not (resumed and model == standard):
         raise CardsError(f"show: card {args.card} runs on {model or 'no model override'}, "
                          f"not modelLight", 2)
     if not resumed:
         refuse_round(ctx, "tier step", args.issue, len(rounds),
                      data["task"].get("provider_override"))
+    note = None if resumed else round_text(
+        data, f"worker moved to the standard tier: {args.reason}")
+    if from_triage:
+        card = go_on_from_triage(ctx, args, data, made, text, standard, note=note)
+        return {"card": card, "issue": args.issue, "model": standard, "requeued": True,
+                "previousCard": args.card}
+    refuse_open_card(ctx, args, data["task"])
     check_worker_limit(ctx, args.card)
-    if not resumed:
-        forge_call(forge.comment, ctx.project, args.issue,
-                   round_text(data, f"worker moved to the standard tier: {args.reason}"), once=True)
+    if note:
+        forge_call(forge.comment, ctx.project, args.issue, note, once=True)
     if model != standard:
         ctx.kanban("set-model", "set-model", args.card, standard)
     ctx.card_comment(args.card, text, data.get("comments"))
@@ -935,15 +1330,29 @@ def cmd_answer(ctx, args):
     data = ctx.show(args.card)
     if len(text) > COMMENT_LIMIT:
         fail("answer", f"{len(text)} characters; the limit is {COMMENT_LIMIT}")
-    status = data["task"]["status"]
+    refuse_half_done(ctx, args, data)
+    refuse_stopped_step(ctx, args, data)
+    task = data["task"]
+    if needs_new_card(data, "answer"):
+        card = go_on_from_triage(ctx, args, data, card_after(ctx, args, data), f"answer:\n{text}",
+                                 task.get("model_override"), task.get("provider_override"),
+                                 label=args.status, answer=text)
+        return {"card": card, "issue": args.issue, "requeued": True, "status": args.status,
+                "previousCard": args.card}
+    # An answer can start with `crossCheck: ` on purpose. It is never the mark of a new card.
+    text = card_text("answer:", text, CONTINUED)
+    if len(text) > COMMENT_LIMIT:
+        fail("answer", f"{len(text)} characters; the limit is {COMMENT_LIMIT}")
+    status = task["status"]
     existing = data.get("comments")
     # Resume: a rerun after the unblock but before `status-set` finds the card no longer
     # blocked, with the answer already on it. Only the label is left to do.
     left_over = (status in ("ready", "running") and args.status
                  and any((c.get("body") or "").strip() == text for c in existing or []))
     if not left_over:
-        require_status(data, args.card, ("blocked",))
+        require_status(data, args.card, ("blocked", "triage"))
         require_profile(ctx, data, args.card, "answer")
+        refuse_open_card(ctx, args, data["task"])
         check_worker_limit(ctx, args.card)
         ctx.card_comment(args.card, text, existing)
         requeue(ctx, args.card, "blocked", "answered")
@@ -964,13 +1373,14 @@ def cmd_requeue(ctx, args):
 
 def cmd_block_reason(ctx, args):
     data = ctx.show(args.card)
-    require_status(data, args.card, ("blocked",))
+    require_status(data, args.card, ("blocked", "triage"))
     runs = data.get("runs") or []
     reason = runs[-1].get("summary") if runs else None
-    if not reason:  # fall back on the last `blocked` event
+    if not reason:  # fall back on the last event of a block
         for event in reversed(data.get("events") or []):
             payload = event.get("payload") or {}
-            if event.get("kind") == "blocked" and payload.get("reason"):
+            # Hermes gives the block that leads to `triage` another kind.
+            if event.get("kind") in ("blocked", "block_loop_detected") and payload.get("reason"):
                 reason = payload["reason"]
                 break
     verdict = None
@@ -1546,10 +1956,11 @@ def build_parser():
     add("rework", issue=req_int, card=req, findings_file=req, conflict={"action": "store_true"},
         remote={"default": "origin"})
     add("checkpoint", issue=req_int, card=req, remaining=req)
-    add("escalate", issue=req_int, card=req, reason=req, findings_file={}, model={})
-    add("step-up", issue=req_int, card=req, reason=req, findings_file={})
+    origin = {"default": "origin"}
+    add("escalate", issue=req_int, card=req, reason=req, findings_file={}, model={}, remote=origin)
+    add("step-up", issue=req_int, card=req, reason=req, findings_file={}, remote=origin)
     add("answer", issue=req_int, card=req, text_file=req,
-        status={"choices": ("status:in-progress", "status:in-review")})
+        status={"choices": ("status:in-progress", "status:in-review")}, remote=origin)
     add("block-reason", card=req)
     add("requeue", card=req)
     add("verify", issue=req_int, sha=req, url=req, brief_file=req,

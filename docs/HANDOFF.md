@@ -219,7 +219,7 @@ this version on both machines and before the first transfer (README, section "Tw
 
 ## The unattended run on thebeast (2026-12-25)
 
-One PM session worked the backlog of this repository. The contract sections 12.20 to 12.114 and 12.116 are built.
+One PM session worked the backlog of this repository. The contract sections 12.20 to 12.125 are built.
 
 | Batch | Contract |
 |---|---|
@@ -242,6 +242,7 @@ One PM session worked the backlog of this repository. The contract sections 12.2
 | #192 the page moves a project to another machine and tells the truth in each state of a move, nothing is written into the channel of another project, the card counts come from the board file, and the PM has the rules of the runs of 2026-12-26 | 12.87, 12.91 to 12.96, 12.98, 12.102, 12.106 |
 | #222 agents read only tracker text of a person with write access, a guard refuses a direct read, an issue has at most three repair rounds, a text-only change needs one check, and the PM has the lessons of the runs of 2026-12-27 | 12.97, 12.103 to 12.105, 12.107, 12.108, 12.110, 12.111, 12.113, 12.114 |
 | #226 the Projects page shows the last answer at once and keeps typed text, it starts with what needs the operator and what runs, and it is a short list with a page for each project | 12.99 to 12.101, 12.109, 12.112, 12.116 |
+| #259 a stopped command of the PM never starts a second worker, a write of the page never goes to another host, a worker card in `triage` can go on, and the import of `repo-mirror` looks for the hold on dev | 12.115, 12.117 to 12.125 |
 
 The Projects plugin is version 0.7.0, and the plugin `issue-flow` at the top is 0.1.0. The oversight plugin is 0.1.0 and is not enabled.
 

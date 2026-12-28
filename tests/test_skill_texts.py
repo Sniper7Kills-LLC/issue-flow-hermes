@@ -823,6 +823,7 @@ class PmNotesTest(TextCase):
             "hermes kanban", "hermes kanban list", "cards.py", "cards.py wait", "cards.py merge",
             "cards.py launch", "cards.py rework", "gh pr merge", "gh api",
             # For the operator, outside a card.
+            "cards.py step-up", "cards.py escalate",
             'gh pr merge <pr> --squash --subject "<title> (#<pr>)" --body "[skip ci]" '
             "--match-head-commit <sha>",
             "cards.py finish --issue <n> --card <card id>", "cards.py verify", "cards.py review-card",
@@ -2224,8 +2225,8 @@ class PmInACardTest(TextCase):
                 "In a session of a card, the committed configuration holds without that confirmation "
                 f"([headless-card.md](references/{ways})), and the result of the card names it.",
                 "never launch a second card for an issue whose card is open. The one exception is a "
-                "session of a card: there, a further run is a new card, when the old one is `review` "
-                f"or `blocked` ([headless-card.md](references/{back})).",
+                "session of a card: there, a further run is a new card, when the old one is `review`, "
+                f"`blocked` or `triage` ([headless-card.md](references/{back})).",
                 "**Run the same card again**, never a new card. The one exception is a session of a "
                 f"card: there, a new card runs instead ([headless-card.md](references/{back})). "
                 "The command is `python3 ${HERMES_SKILL_DIR}/scripts/cards.py checkpoint ",
@@ -2407,7 +2408,7 @@ class PmInACardTest(TextCase):
         self.assert_rules(section, [
             "So each further run of an issue is a new card in the same worktree. This holds for a "
             "rework, a checkpoint, an escalation, a tier step and an answer.",
-            "Go on only when it is `review` or `blocked`. Two cards must never work in one tree.",
+            "Go on only when it is `review`, `blocked` or `triage`. Two cards must never work in one tree.",
             "Count the earlier comments before you post.",
             "Add this sentence: `This is not a first run. Continue the branch and its pull request.`",
             "**Keep the worktree and the branch.** Remove nothing, and do not reset the branch.",
@@ -2459,7 +2460,8 @@ class PmInACardTest(TextCase):
         self.assert_rules(self.section("Wait for a card"), [
             "Run `sleep 500` in the foreground, with a terminal timeout of 600 seconds.",
             "Then call `kanban_show` with the id of each open card.",
-            "Do this again until one of the cards is `review`, `blocked`, `done` or `archived`.",
+            "Do this again until one of the cards is `review`, `blocked`, `triage`, `done` or `archived`.",
+            "For a card in `blocked` or `triage`, `cards.py block-reason --card <card id>` prints it.",
             "Call `kanban_heartbeat` at least once an hour.",
         ])
         self.assert_rules(self.section("A merge that Hermes refuses"), [
@@ -2743,7 +2745,7 @@ class SixFaultsTest(TextCase):
             "Both go to that card ([collaboration.md](collaboration.md#an-answer-to-a-parked-question)).",
         ])
         self.assert_rules(self.reference("headless-card.md"), [
-            "When it is `review` or `blocked`, do not launch: go on with \"Send a worker back\".",
+            "When it is `review`, `blocked` or `triage`, do not launch: go on with \"Send a worker back\".",
             "For an answer, or a blocker that is gone, also set the status label that the worker had. When the old "
             "card is in `review`, that is `status:in-review`.",
             "An answer that keeps a failed criterion starts a repair round: use the row of that round, and set "
@@ -2787,7 +2789,8 @@ class SixFaultsTest(TextCase):
     def test_point_2_triage_does_not_schedule_an_issue_with_a_parked_card(self):
         triage = between(between(self.skill, "## Stage A — ", "## "), "1. `forge.issue.list`", "2. **Epics")
         self.assert_rules(triage, [
-            "**It has an open card in `blocked` or `review`:** it is no new work, also with `status:ready` or with no "
+            "**It has an open card in `blocked`, `triage` or `review`:** it is no new work, also with `status:ready` or "
+            "with no "
             "`status:` label. An example is an issue whose acceptance ended and came back. Never set `status:ready` "
             "on it, and never launch it. Stage C1 has the next step of its card. This holds when the comment "
             "`worker launched: <card id>` of that card is on the issue: the launch reached its end. Without that "
@@ -2899,17 +2902,19 @@ class OneLaunchTest(TextCase):
             "**First look at each open worker card for its comment `worker launched: <card id>` on the issue** "
             "(`fix worker launched: <card id>` for a fix worker).",
             "When the comment is missing, do the step of Stage B for the card before you do anything else with it.",
-            "A card without a branch comes from a session of a card, and Stage B has a step of its own for it.",
-            "For a card whose body has the line `repairRound: `, run the same `cards.py rework` again with the id of "
-            "the old card. For each other card, run the same `cards.py launch` again with the same brief. The brief "
-            "is the body of the card.",
+            # Contract 12.120: `cards.py rework` refuses a card without a branch and points to this step.
+            "**When the `branch_name` of the card is null, write the missing comment yourself, also for a card whose "
+            "body has the line `repairRound: `.** A session of a card made that card, and Stage B names the steps for "
+            "the comment. Run a command again only for a card that has a branch. When the body of that card has the "
+            "line `repairRound: `, run the same `cards.py rework` again with the id of the old card. Otherwise, run "
+            "the same `cards.py launch` again with the same brief. The brief is the body of the card.",
         ])
 
     def test_after_the_comment_the_state_of_the_card_decides(self):
         self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
             "It starts no second card and changes no status of a card. Then go on with the state of the card:** A "
-            "card in `running` or `ready` is still in flight: leave it and count its slot. A card in `review` or "
-            "`blocked` holds a verdict that may not be gated yet:",
+            "card in `running` or `ready` is still in flight: leave it and count its slot. A card in `review`, "
+            "`blocked` or `triage` holds a verdict that may not be gated yet:",
         ])
 
     def test_worktrees_md_sends_a_card_without_its_comment_to_stage_b(self):
@@ -2922,21 +2927,50 @@ class OneLaunchTest(TextCase):
     def test_a_session_of_a_card_makes_the_card_of_a_round_without_a_second_comment(self):
         section = between(self.headless, "## Send a worker back", "## ")
         self.assert_rules(section, [
-            "**Put three more lines into the comment of a repair round:** `card: <old card id>`, `branch: <its "
-            "branch>` and `runs: <number of runs of the old card>`, each on a line of its own.",
-            "**Before you post a new round, look whether the newest round has its card.**",
+            # Contract 12.123: the lines and the look hold for the three kinds of comment.
+            "**Put three more lines into the comment of a repair round, of a tier step and of an escalation:** "
+            "`card: <old card id>`, `branch: <its branch>` and `runs: <number of runs of the old card>`, each on a "
+            "line of its own. `kanban_show` prints the runs. By these lines, `cards.py rework`, `cards.py step-up` or "
+            "`cards.py escalate` in a later session goes on with this round, also with other words in the reason, and "
+            "does not count one more.",
+            "**Before you post a new round, look whether the newest round has its card.** A session can stop after "
+            "the comment of a round and before its card. Do this look when the newest comment that counts is `repair "
+            "round <k> of <max>: ...`, `worker moved to the standard tier: ...` or `escalated: ...`. Take the first "
+            "case that fits:",
             "Read with `kanban_show` the card of each comment `worker launched: <card id>` that is newer than the "
-            "comment of the round. When the body of one has the line `repairRound: <k> of <max>`, the round has its "
-            "card.",
-            "When the card in the line `card: ` has more runs than the line `runs: ` says, `cards.py rework` started "
-            "it again. The round has its card.",
-            "When the card in the line `card: ` is `archived`, `cards.py rework` stopped in round 3. Its new card can "
-            "run already, and you cannot see it. Make no card.",
+            "comment of the round. The round has its card when one of these cards, open or ended, has the line "
+            "`previousCard: ` with the id of the line `card: ` in its body. This holds for the three kinds of "
+            "comment. For a repair round, the line `repairRound: <k> of <max>` is enough, too.",
+            "When the card in the line `card: ` has more runs than the line `runs: ` says, `cards.py` started it "
+            "again. The round has its card.",
+            "When the card in the line `card: ` is `archived`, `cards.py` stopped after the archive. Its new card can "
+            "run already, and you cannot see it. Make no card. Give the operator the same command, with the id of the "
+            "archived card, in a comment on the issue and in the result. When the archived card has the comment "
+            "`continued on a new card: cards.py <command>`, it is that command. Otherwise, it is `cards.py rework` "
+            "for a repair round, `cards.py step-up` for a tier step and `cards.py escalate` for an escalation.",
+            "When the comment of a tier step or of an escalation has no line `runs: `, an older version wrote it. Its "
+            "round is over.",
             "Otherwise, the round has no card yet, also when it is the last round. Post no second comment for it. "
-            "Make the card of round `<k>` with the steps 3 to 6.",
+            "Make the card of this round with the steps 3 to 6, and with the model of its row.",
         ])
         # The last round is no reason to stop, so the look stands before that rule.
         self.assertLess(section.index("**Before you post a new round"), section.index("When `<max>` rounds are used"))
+
+    def test_a_session_of_a_card_reaches_the_case_of_an_archived_card(self):
+        # Contract 12.123. Point 1 stopped for such a card, and a plain launch ran beside the new card.
+        section = between(self.headless, "## Send a worker back", "## ")
+        self.assert_rules(between(section, "1. **Read the old card", "2. "), [
+            "When it is `archived`, a command of `cards.py` can have stopped after the archive. So first look whether "
+            "the newest round has its card (point 2). That look has the step for this case. Go on only when it is "
+            "`review`, `blocked` or `triage`. Two cards must never work in one tree. Hermes puts a card that blocks "
+            "twice for the same reason into `triage`. Go on from it with a new card, as from a `blocked` card.",
+        ])
+        self.assert_rules(section, ["The old card stays in `review`, `blocked` or `triage`. Name it in the result."])
+        self.assert_rules(between(self.headless, "1. **Look for a card first.**", "2. "), [
+            "**Launch no plain card when the newest comment of a round has no card.** Its brief does not have the "
+            "findings. So for each other card, first do the look \"whether the newest round has its card\" of [Send a "
+            "worker back](#send-a-worker-back), point 2. When the round has no card, do what that look says.",
+        ])
 
     def test_stage_b_has_the_step_for_a_session_of_a_card(self):
         self.assert_rules(between(self.skill, "## Stage B", "## "), [
@@ -2965,9 +2999,43 @@ class OneLaunchTest(TextCase):
             "Make no second card. Go on with the state of the card.",
         ])
         self.assert_rules(between(self.headless, "## Launch a worker", "### "), [
-            "When it is `running`, `review` or `blocked`, do the steps of [A comment of a launch that is missing]"
-            "(#a-comment-of-a-launch-that-is-missing) in place of step 7.",
+            # Since 12.115, `ready` too: step 7 would write over a newer label of the issue.
+            "When it is `ready`, `running`, `review`, `blocked` or `triage`, do the steps of [A comment of a launch that is "
+            "missing](#a-comment-of-a-launch-that-is-missing) in place of step 7. A new card is `ready`, too, and "
+            "these steps fit it. Then go on with that card.",
         ])
+
+    def test_the_new_card_of_a_session_names_the_old_card_and_its_branch(self):
+        # Contract 12.118. `SessionCardTest` in test_cards.py has cards with these two lines.
+        section = between(self.headless, "## Send a worker back", "## ")
+        self.assert_rules(between(section, "3. **Write the new brief.**", "4. "), [
+            "Add the pull request as `#<pr>`, and the findings, the answer or what remains.",
+            "**The body of each new card has the lines `previousCard: <old card id>` and `branch: <its branch>`.** "
+            "Each stands on a line of its own, above the line `findings:` or `escalation:`. When the brief has the "
+            "field `branch:` already, that field is the line. By the first line, `cards.py rework` in a later "
+            "session finds this card, and starts no second worker beside it. By the second line, `cards.py` knows "
+            "the branch, because `kanban_create` gives the card none.",
+        ])
+
+    def test_a_restart_finishes_a_round_that_stopped_after_the_archive(self):
+        # Contract 12.115. `OtherProviderRoundTest` in test_cards.py runs the command in this state.
+        recovery = flat(between(self.skill, "12. **State recovery.**", "13. "))
+        rule = (
+            "**When the newest comment that counts is `repair round <k> of <max>: ...` and its card is missing, run "
+            "the same `cards.py rework` again with the id of the archived card, before you do a step below for its "
+            "tree.** [criteria.md](references/criteria.md#when-a-member-comes-back-again) says which comments count. "
+            "The card of the round is missing when three things hold. The card in the line `card: ` of that comment "
+            "is `archived`. The issue has no open worker card. No comment `worker launched: <card id>` is newer than "
+            "the comment of the round. The newest `worker launched: <card id>` before the round names the archived "
+            "card, too. For a fix worker, look only at the cards of its branch and at their comments `fix worker "
+            "launched: <card id>`. The findings file holds the findings that you posted before the "
+            "round. The command posts no second comment for the round, and makes its one card. Launch no plain card "
+            "then, because its brief does not have the findings. When the command exits 2 with another "
+            "message than `launch the issue again or ask the operator`, the round did not stop there: go on with the "
+            "steps below.")
+        self.assert_rules(recovery, [rule])
+        # The steps for a leftover tree end with a plain launch, so the rule stands before them.
+        self.assertLess(recovery.index(rule), recovery.index("A `.worktrees/worker_<n>` tree whose card is"))
 
 
 class FailedCheckTest(TextCase):
@@ -4171,6 +4239,219 @@ class TrustedTextTest(TextCase):
             "To switch the guard off for a profile, add this line to the file `.env` of the profile, for example "
             "`~/.hermes/profiles/if-pm/.env`: ``` ISSUE_FLOW_READ_GUARD=off ```",
             "`if-worker` has an `.env` of its own. To switch the guard on again, remove the line and restart the gateway.",
+        ])
+
+
+class MirrorImportHoldTest(TextCase):
+    """The import of repo-mirror looks for the hold on dev before it merges (12.117)."""
+
+    @classmethod
+    def setUpClass(cls):
+        section = between(read("repo-mirror/SKILL.md"), "## Mode: import", "## Rules")
+        cls.step4 = flat(between(section, "4. ", "5. "))
+
+    def test_step_4_says_what_to_look_for_and_what_to_do(self):
+        self.assert_rules(self.step4, [
+            "4. When the target branch is dev and live is another branch, first look for a hold "
+            "on dev.",
+            "In the private repo, look for an open pull request from dev to live with the comment "
+            "`dev is on hold at <sha>: ...`.",
+            "A newer comment `dev is not on hold: ...` ends the hold.",
+            "The skill `issue-flow-pm` describes the hold in *Promotion to live*, point 4.",
+            "While dev is on hold, do not merge.",
+            "The pull request of the import stays open.",
+            "Its title starts with `HELD until #<promotion pull request> is merged: `.",
+            "When dev and live are one branch, there is nothing to look for.",
+        ])
+
+    def test_step_4_has_the_rule_before_the_merge_command(self):
+        command = self.step4.index("`gh pr merge --rebase`")
+        self.assertLess(self.step4.index("While dev is on hold, do not merge."), command)
+        self.assertLess(
+            self.step4.index("When dev and live are one branch, there is nothing to look for."),
+            command)
+
+
+class TriageCardTest(TextCase):
+    """The texts for a worker card that blocked twice for one reason (12.122)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+
+    def test_a_restart_finishes_a_command_that_stopped(self):
+        recovery = between(self.skill, "12. **State recovery.**", "13. ")
+        rule = (
+            "**Look at the old card first: the one that the last line `previousCard: ` of the card body names, or the "
+            "newest archived worker card of an issue without an open card. When the old card has the comment `continued "
+            "on a new card: cards.py <command>`, and the issue has no newer comment `worker launched: <card id>` or "
+            "`fix worker launched: <card id>`, run "
+            "that command again with the id of the old card. Do no other step for the missing comment or the missing "
+            "card.** Give it the same arguments: the issue has the answer, the findings and the reason. The command "
+            "makes no second card.")
+        self.assert_rules(recovery, [
+            rule,
+            # Contract 12.123. `TriageTest` and `OtherProviderRoundTest` in test_cards.py have the message.
+            "**When a command that you run again in this step exits 2 with `launch the issue again or ask the "
+            "operator`, do that, because its new card is `done` or `archived`.** Launch the issue with `--base "
+            "<remote>/issue/<n>-<slug>`, and put the answer or the findings into the brief. When you do not know why "
+            "the new card ended, ask the operator.",
+            "A card in `review`, `blocked` or `triage` holds a verdict that may not be gated yet: read it per"])
+        # The body of the new card can have the line `repairRound: ` of the old one.
+        self.assertLess(flat(recovery).index(rule), flat(recovery).index("**When the `branch_name` of the card is null"))
+
+    def test_stage_b_points_to_that_step(self):
+        self.assert_rules(between(self.skill, "## Stage B", "## "), [
+            "Without that comment, look first whether its old card has the comment `continued on a new card: cards.py "
+            "<command>`: then do only the step of Phase 0 step 12 for it.",
+        ])
+
+    def test_stage_c_reads_a_card_in_triage(self):
+        self.assert_rules(between(self.skill, "### Reading a worker notification", "### C1"), [
+            "`block_loop_detected` (a second block for the same reason: the card is in `triage`)",
+            "`reason` `card`: a named card is in `review`, `blocked`, `triage`, `done` or `archived`;",
+            "Its `ready` is true when that status is `review`, `blocked`, `triage`, `done` or `archived`.",
+            "3. **A worker card in `review`, `blocked` or `triage`, or a checker card in `done`, with verdict JSON** → "
+            "read it with",
+            "**Hermes puts a card that blocks twice for the same reason into `triage`. Read it and act on it as on a "
+            "`blocked` card.**",
+        ])
+
+    def test_stage_c1_names_the_commands_and_the_new_card(self):
+        self.assert_rules(between(self.skill, "### C1", "### C2"), [
+            "**Each sentence below on a `blocked` worker card holds for a card in `triage`, too, with one difference: "
+            "`cards.py answer`, `step-up` and `escalate` archive it and go on with a new card.** The new card has the "
+            "same worktree, branch and brief, and the answer or the findings. Its id is `card` in the output: use it "
+            "from then on. `cards.py rework` and `cards.py checkpoint` refuse a card in `triage`, so use "
+            "`cards.py answer`.",
+            "It sets the label. For a `blocked` card, it adds the answer as a card comment and queues the card again with "
+            "`unblock`. The same card runs again in the same worktree and reads the answer. For a card in `triage`, it "
+            "is a new card that runs in the same worktree, and the answer is at the end of its brief. The card must be "
+            "`blocked` or `triage` (exit 2 otherwise).",
+        ])
+
+    def test_a_failed_criterion_in_triage_has_one_next_step(self):
+        # Contract 12.123. `StoppedStepTest` in test_cards.py runs this way and counts the round.
+        self.assert_rules(between(self.skill, "  1c. **Independent criteria check.**", "  2. **Conflict vs"), [
+            "Never use one of the two, or `--conflict`, for a criterion that failed. There are two exceptions: a card "
+            "in `triage` and a further round that the operator allowed (the next two points).",
+            "**When a criterion failed and the card is in `triage`, send the findings with `cards.py answer` and "
+            "`--status status:in-review`, because `cards.py rework` cannot take this card.** `answer` counts as no "
+            "repair round. So when a round is left, first post the comment `repair round <k> of <max>: <model of the "
+            "card>` on the issue yourself. Put the lines `card: `, `branch: ` and `runs: ` into it, as "
+            "[headless-card.md](references/headless-card.md#send-a-worker-back) says.",
+            "When that comment with the present number of runs is there already, post no second one. When no round is "
+            "left, the next point holds.",
+            "Only a session of a card does it, because it cannot run the command "
+            "([headless-card.md](references/headless-card.md#send-a-worker-back)), and you do it for a card in "
+            "`triage` (the point on it below).",
+        ])
+        self.assert_rules(between(read("issue-flow-pm/references/worktrees.md"), "## Rework and re-spawn", "## "), [
+            "**For a failed criterion on a card in `triage`, post the comment of the repair round yourself, and then "
+            "use `cards.py answer` with the findings.** `cards.py rework` cannot take this card. SKILL.md Stage C1 "
+            "step 1c, \"Repair rounds\", has the steps.",
+        ])
+        self.assert_rules(between(read("issue-flow-pm/references/collaboration.md"),
+                                  "5. When a `blocked` card waits", "6. "), [
+            "They hold for a card in `triage`, too, with one difference: post the comment of the repair round "
+            "yourself, and then use `cards.py answer` with the findings in place of `cards.py rework` (SKILL.md C1 "
+            "step 1c, \"Repair rounds\").",
+        ])
+
+    def test_the_worker_knows_a_run_that_goes_on_from_an_older_card(self):
+        self.assert_rules(read("issue-flow-worker/SKILL.md"), [
+            "- **First run.** No prior attempts, no comments, and no `repairRound:` and no `previousCard:` in the brief.",
+            "- **Run that goes on from an older card.** Your brief has the line `previousCard:` and ends with "
+            "`answer:`, `tier step:` or `escalation:`.",
+            "The text at the end of the brief takes the place of the newest comment. Read the card of the last line "
+            "`previousCard:` with `kanban_show`: it has the earlier attempts, questions and answers.",
+        ])
+
+    def test_the_last_block_of_the_brief_decides_the_kind_of_the_run(self):
+        # The new brief of a card of round 3 keeps the lines `repairRound:` and `findings:`.
+        text = read("issue-flow-worker/SKILL.md")
+        rule = (
+            "**When your brief has more than one block that starts with `This is not a first run.`, only the last "
+            "block says which kind of run this is.** With `repairRound:` in that block, it is a repair round on a new "
+            "card. With `answer:`, `tier step:` or `escalation:` at its end, it is a run that goes on from an older "
+            "card. Its next steps win over the ones of an earlier block. The findings and the answers of the earlier "
+            "blocks still hold: fix each finding that the branch does not meet yet.")
+        self.assert_rules(text, [rule])
+        self.assertLess(flat(text).index(rule), flat(text).index("- **First run.**"))
+
+
+class AutoDecomposeTest(TextCase):
+    """The loop needs `kanban.auto_decompose: false` (12.125)."""
+
+    COMMAND = "hermes -p default config set kanban.auto_decompose false"
+
+    def test_the_readme_names_it_in_the_steps_after_the_installer(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assert_rules(between(readme, "2. Set `kanban.review_dispatch: false`", "3. "), [
+            "2. Set `kanban.review_dispatch: false` and `kanban.auto_decompose: false` on the profile whose gateway "
+            "runs the Kanban dispatcher (the default profile).",
+            "The loop needs a card to stay in `review` until the PM acts.",
+            "It also needs a card in `triage` to stay as it is until the PM acts.",
+            "Run `hermes -p default config set kanban.review_dispatch false`.",
+            f"Run `{self.COMMAND}`.",
+        ])
+
+    def test_the_readme_names_it_for_the_target_of_a_transfer(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assert_rules(between(readme, "4. **Prepare the target**", "5. "), [
+            "- Its default profile does not start reviewers, and does not change a card in `triage`. It is the "
+            "profile whose gateway runs the Kanban dispatcher. The source needs both settings too.",
+            "Without `kanban.review_dispatch: false`, `transfer` refuses a project with a card in `review`. "
+            "`transfer` does not read `kanban.auto_decompose`:",
+            f"hermes -p default config set kanban.review_dispatch false {self.COMMAND} ```",
+        ])
+
+    def test_the_reference_on_worktrees_names_it(self):
+        # The section is the last one of the file.
+        self.assert_rules(read("issue-flow-pm/references/worktrees.md").split("\n## Related settings\n")[1], [
+            "- `kanban.auto_decompose: false` on the profile whose gateway runs the dispatcher. Without it, Hermes "
+            "takes a card out of `triage` by itself, writes a new text for it and can split it into other cards. "
+            f"The operator sets it, with `{self.COMMAND}`. "
+            "The PM parks the card of Phase 0 step 1 (SKILL.md) and never writes the setting.",
+        ])
+
+    def test_the_reference_on_worktrees_says_who_sets_review_dispatch(self):
+        self.assert_rules(read("issue-flow-pm/references/worktrees.md").split("\n## Related settings\n")[1], [
+            "The operator sets it, with `hermes -p default config set kanban.review_dispatch false`. "
+            "The PM stops and tells the operator (SKILL.md Phase 0 step 1) and never writes the setting.",
+        ])
+
+    def test_phase_0_reads_both_values_before_it_acts(self):
+        step = between(read("issue-flow-pm/SKILL.md"), "1. **Repo and forge check.**", "2. ")
+        rules = [
+            "`hermes -p default config get kanban.auto_decompose`.",
+            "Read both values first, then act.",
+            "When `kanban.auto_decompose` is not `false`, do not stop for it.",
+            "Then, when `kanban.review_dispatch` is not `false`, stop and tell the operator.",
+        ]
+        self.assert_rules(step, rules)
+        places = [flat(step).index(rule) for rule in rules]
+        self.assertEqual(places, sorted(places))
+
+    def test_phase_0_says_what_a_session_of_a_card_does(self):
+        step = between(read("issue-flow-pm/SKILL.md"), "1. **Repo and forge check.**", "2. ")
+        self.assert_rules(step, [
+            "A session of a card cannot park it, so the step stands in the result "
+            "([headless-card.md](references/headless-card.md#what-hermes-permits-in-a-card), point 6).",
+        ])
+
+    def test_phase_0_checks_it_and_parks_a_card(self):
+        step = between(read("issue-flow-pm/SKILL.md"), "1. **Repo and forge check.**", "2. ")
+        self.assert_rules(step, [
+            "check it with `hermes -p default config get kanban.review_dispatch`.",
+            "The loop needs `kanban.auto_decompose: false` there, too: check it with "
+            "`hermes -p default config get kanban.auto_decompose`.",
+            "When `kanban.auto_decompose` is not `false`, do not stop for it.",
+            "Park one card `OPS: set kanban.auto_decompose to false` (*Unattended run* point 4), and name it in "
+            "the digest.",
+            "Its text says what the setting changes: with `false`, Hermes no longer takes a card out of `triage` "
+            "by itself, also not one that a person made for that.",
+            "Never write the setting yourself.",
         ])
 
 
