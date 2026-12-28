@@ -573,6 +573,8 @@ is an accelerator, never a dependency.
      - The hotfix is merged and its deploy is green → do *Deploy failed* step 4.
      - No hotfix issue, and a comment `needs human input:` → open no hotfix issue. Name the deploy in the digest.
      - No hotfix issue and no such comment → do *Deploy failed* steps 2 and 3 now.
+     - A comment `revert offer: #<pr>`, and that pull request is open → it waits for the operator. Name it in the digest.
+     - An open hotfix issue, and no comment `revert offer: ` → do the revert offer of *Deploy failed* step 3 now.
      - Search the closed issues, too: a standalone issue closes at its merge.
    - Issues `status:in-progress` with no open card, no worktree and no PR → resume or reset to `status:ready`.
    - **After a machine restart**, look for three more things.
@@ -1231,7 +1233,7 @@ worktree, branch and brief, and the answer or the findings. Its id is `card` in 
 
   **When this merge into dev closes the last open child of an epic, do C2 step 6 for the epic.** Do it at once. Here, step 6 does not wait for Stage D. The labels of Stage D go on the closed issue, and not on the epic.
 
-  **Anything that goes back to the worker** (an unevidenced criterion, a missed practice, a review comment, a mechanical conflict) goes back to **the same card**. The one exception is repair round 3, which gets a new card (step 1c). First post it on the forge (an issue comment, or a PR comment for review feedback): the tracker stays the source of truth. Then write the same findings (at most 2048 characters) to a file and run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py rework --issue <n> --card <id> --findings-file <file>`, with `--conflict` for a merge conflict. It adds the findings as a card comment and queues the card again; a fresh run starts in the same worktree, on the same branch, with the same PR, and reads them. The card must be in `review` or `blocked` (exit 2 otherwise). The command sets no label. When the issue does not have `status:in-review`, set it. Nothing is re-pointed. Launch a new card only when the issue has no open card (Phase 0 step 12), and then pass `--base <remote>/issue/<n>-<slug>`, never the integration branch: pointing a new branch at the integration branch would drop the PR's commits. The card keeps its worktree until the issue is `status:batched` or terminally parked, `checkpoint` included. See [references/issue-worker.md](references/issue-worker.md).
+  **Anything that goes back to the worker** (an unevidenced criterion, a missed practice, a review comment, a mechanical conflict) goes back to **the same card**. The one exception is repair round 3, which gets a new card (step 1c). First post it on the forge (an issue comment, or a PR comment for review feedback): the tracker stays the source of truth. Then write the same findings (at most 2048 characters) to a file and run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py rework --issue <n> --card <id> --findings-file <file>`, with `--conflict` for a merge conflict. It adds the findings as a card comment and queues the card again; a fresh run starts in the same worktree, on the same branch, with the same PR, and reads them. The card must be in `review` or `blocked` (exit 2 otherwise). The command sets no label. When the issue does not have `status:in-review`, set it. Nothing is re-pointed. Launch a new card only when the issue has no open card (Phase 0 step 12), and then pass `--base <remote>/issue/<n>-<slug>`, never the integration branch: pointing a new branch at the integration branch would drop the PR's commits. The card keeps its worktree until the issue is `status:batched` or terminally parked, `checkpoint` included. **When a batch member goes back for a defect, also post one line on the tracking issue of the batch: `rework: #<n>, <type of defect>`.** A merge conflict is no defect. [batching.md](references/batching.md#a-type-of-defect-that-comes-back) has the steps. See [references/issue-worker.md](references/issue-worker.md).
 
   **Escalation to the strong tier.** The worker runs on the tier its plan named. When it cannot finish its issue, it gets one attempt on the `strong` tier, on the same card and branch. There is one trigger, and no other: **the worker returns `blocked` for a technical reason** (the `blocked` bullet above).
 
@@ -1465,6 +1467,7 @@ File a `type:spec-update` issue when the **documented behaviour** anywhere under
    A member that `Closes #` closed keeps its `status:batched` label: clear it with `python3 ${HERMES_SKILL_DIR}/scripts/forge.py status-clear <m>`.
 7. Tear down: sweep for leftovers with `git worktree list --porcelain`. For each tree under `.worktrees/` on this batch's `issue/*` branches, find its card. A card that is still open owns its tree. When its pull request is merged, run `cards.py finish` on it. When its issue is parked, leave it. List it in the digest. A tree whose card is `done` or `archived` is one Hermes kept because it held uncommitted or unpushed work: inspect it, then remove it with `worktree.py remove --task worker_<n> --merged` once its work is merged. Remove a leftover `.worktrees/check_<n>` with `git worktree remove -f -f` (`-f -f`: a killed run leaves a lock). Then `git worktree prune`, delete any member branch that `cards.py merge` or `cards.py finish` reported as kept, and delete the integration branch, but only when no open pull request has it as its base (step 5). The merge did it already when the repository deletes merged branches. This is `forge.branch.delete`: on GitHub, when the merge did not delete it, run `git push <remote> --delete <integration-branch>`; on Gitea, `tea pr clean <pr>` or the same `git push`.
 8. **Carry the late decisions over.** A decision of steps 2 to 7 came after the trigger. So its Changelog line and its ADR go into the next batch. Until then, keep them in your `flow:status` block. Never push them to dev.
+8b. **Stop a defect that comes back.** After the merge, compare the `rework:` lines of this batch with the lines of the 10 batches that closed before it. When a type of defect is there again, propose one check in a comment on the tracking issue of this batch, and ask the operator. Never add the check without approval. [batching.md](references/batching.md#a-type-of-defect-that-comes-back) has the steps.
 9. Post a **status digest** (Stage E reporting). Hand off to **Stage D** if a deploy target exists.
 
 ### Promotion to live
@@ -1571,7 +1574,15 @@ Run these steps in order.
      **hotfix issue** linking the failed deploy, the commit, and the cause. Hotfixes
      bypass batching — schedule a standalone worker immediately (`ci: run`, PR straight
      to dev).
-   - **`config` / `secret` / `quota` / `infra`** (not a code fix) → this needs human
+
+     **Then offer a revert, when a merge into the deploy branch caused the failure.** Prepare the
+     revert of that merge as a pull request into the deploy branch
+     ([deploy.md](references/deploy.md#revert-offer)). Never merge it on your own authority, with any
+     `prAuthority`. In one comment on the tracking issue, name the hotfix issue and the revert pull
+     request, and ask the operator to choose. When the merge holds a migration, say that the revert
+     does not undo it. The hotfix goes on at the same time. With no operator, the choice is an
+     operator step (*Unattended run* point 4).
+   - **`config` / `secret` / `quota` / `infra`** (not a code fix) → prepare no revert. This needs human
      input. **Park it as a comment, not a second label:** `status:deploy-failed` stays the
      issue's single `status:` label, and the request for human input is a comment that names
      the cause and what you need decided (`needs human input: <what>`). Surface it per the
@@ -1587,7 +1598,7 @@ Run these steps in order.
      **not** in the `status:needs-feedback` gather at Stage A step 4, so it reaches the user
      only through the feedback-policy surfacing above. Do that surfacing; nothing else will.
 4. **Clear it when the fix deploys.** When the hotfix's own Stage D returns `verified`,
-   remove `status:deploy-failed` from the tracking issue and comment the resolution. Then do Stage C2 step 6 for that tracking issue.
+   remove `status:deploy-failed` from the tracking issue and comment the resolution. Then do Stage C2 step 6 for that tracking issue. A green deploy of the revert does not clear it.
 
 A deploy is **done only when verified** (or parked for the user) — not when the build
 merely succeeds. Report a deploy that another role ran as "live, checks open" until its checks

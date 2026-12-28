@@ -4614,7 +4614,7 @@ class RevertOfferTest(TextCase):
         self.assert_rules(between(self.offer, "### After the choice", "### Land the reverted"), [
             "**Set neither `status:deploying` nor `status:awaiting-review`,** also at the gate of `batch-review`. Each "
             "one removes `status:deploy-failed`.",
-            "On `verified`, comment it on the tracking issue. Keep the label, and leave the issue open.",
+            "On `verified`, comment it on the tracking issue. Keep the label, and do not close the issue.",
             "**The hotfix** → close the revert pull request and delete its branch.",
             "**No answer, and the deploy of the hotfix is `verified`** → close the revert pull request in the same way.",
         ])

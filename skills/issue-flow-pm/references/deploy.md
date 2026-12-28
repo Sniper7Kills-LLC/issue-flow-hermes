@@ -143,8 +143,8 @@ removes it when the fix deploys and verifies.
 | verdict | PM action |
 |---|---|
 | `succeeded` | **Verify before declaring done** — build-green ≠ working. Run the deploy verifier against the deployed URL ([below](#the-deploy-verifier-agent-browser-check): a card made with `cards.py verify` and read with `cards.py verify-verdict`). On `verified`: remove `status:deploying`, comment confirmation + screenshot. Then do SKILL.md Stage C2 step 6 for the tracking issue. On `broken`/`unreachable`: treat as a deploy failure (rows below). |
-| `failed` / `rolled-back` (cause `code-regression`) | `forge.issue.status.set <n> status:deploy-failed` (removes `status:deploying`), then open a `priority:high` `type:hotfix` `status:ready` **hotfix issue** citing the failed deploy, commit, failing step, and log excerpt. Hotfixes **bypass batching**: schedule a standalone worker immediately (`ci: run`, normal PR straight to dev — the merge gate follows the batch-PR column of `prAuthority`, [session-config.md](session-config.md)). |
-| `failed` (cause `config`/`secret`/`quota`/`infra`) | `forge.issue.status.set <n> status:deploy-failed` (removes `status:deploying`), then route for **human input as a comment** — `needs human input: <what>` naming the cause — and surface it to the user per the feedback policy. **No second `status:` label:** `deploy-failed` stays the only one, so no park is added here for Stage A0 step 3b to destroy. The cost is that the issue is not in the Stage A step 4 `status:needs-feedback` gather; the surfacing is what reaches the user. Do not guess at infra/secret changes. |
+| `failed` / `rolled-back` (cause `code-regression`) | `forge.issue.status.set <n> status:deploy-failed` (removes `status:deploying`), then open a `priority:high` `type:hotfix` `status:ready` **hotfix issue** citing the failed deploy, commit, failing step, and log excerpt. Hotfixes **bypass batching**: schedule a standalone worker immediately (`ci: run`, normal PR straight to dev — the merge gate follows the batch-PR column of `prAuthority`, [session-config.md](session-config.md)). After a merge into the deploy branch, also offer a revert ([Revert offer](#revert-offer)). |
+| `failed` (cause `config`/`secret`/`quota`/`infra`) | `forge.issue.status.set <n> status:deploy-failed` (removes `status:deploying`), then route for **human input as a comment** — `needs human input: <what>` naming the cause — and surface it to the user per the feedback policy. **No second `status:` label:** `deploy-failed` stays the only one, so no park is added here for Stage A0 step 3b to destroy. The cost is that the issue is not in the Stage A step 4 `status:needs-feedback` gather; the surfacing is what reaches the user. Do not guess at infra/secret changes. Prepare no revert. |
 | `timed-out` | A deployment was observed but never reached a terminal state in the budget. Re-query once (run the status command directly). Still not terminal → surface to the user with the job id/link — never assume success. Leave `status:deploying` in place. |
 | `superseded` | The branch's newest deployment is a different commit — ours was replaced before it was observed (typically a hotfix landing right behind the batch). Confirm the newer SHA contains ours (`git merge-base --is-ancestor $SHA <newestSha>`), then watch the **newest** SHA instead — its verdict covers both commits. If the newer SHA does *not* contain ours, the branch was force-moved: surface that to the user. Never push a recovery commit on this verdict. |
 | `no-deployment-observed` | Nothing deployed at all during the watch. First run the status command **once, directly**: a newer deployment now in flight means this is really `superseded` — follow that row, push nothing. Then re-run the merged-head token check (SKILL.md Stage C2 step 5): a suppressed head starts no deploy — push the clean recovery commit and watch the new SHA, **once**; a second `no-deployment-observed` on the recovery SHA is a wiring problem (webhook, platform config) — surface it, do not push again. Never a pass. |
@@ -166,6 +166,97 @@ The PM takes back the cause, not the log.
 A hotfix issue flows worker → PR (CI on, no batch) → merge → **Stage D again**, so a
 deploy that fails twice keeps producing fixes until it goes green or is parked for the
 user.
+
+## Revert offer
+
+SKILL.md, *Deploy failed* step 3, says when to offer a revert. Without a deploy target there is no
+Stage D, and so there is no offer.
+
+- **Never merge the revert on your own authority, with any value of `prAuthority`.** The operator
+  chooses it first.
+- **Prepare no revert of a hotfix or of a revert.** The deploy was broken before that merge, too. The
+  first offer stays as it is.
+- When the tracking issue has a comment `revert offer: `, the offer is there already. Make no second
+  one.
+
+### Make the pull request
+
+Use a worktree of its own, never the main checkout. `<n>` is the tracking issue. `<sha>` is the commit
+that the merge put on the deploy branch. An empty recovery commit on top of it is not that commit.
+
+```bash
+git fetch <remote> <deploy-branch>
+git worktree add -b revert/<n>-<slug> .worktrees/revert-<n> <remote>/<deploy-branch>
+git -C .worktrees/revert-<n> revert -m 1 --no-edit <sha>   # a squash merge has one parent: no -m 1
+git -C .worktrees/revert-<n> push <remote> revert/<n>-<slug>
+git worktree remove .worktrees/revert-<n>
+git branch -D revert/<n>-<slug>   # the remote has it; this frees the local name only
+```
+
+Then open it with `forge.pr.create`. The base is `<deploy-branch>`, and the head is
+`revert/<n>-<slug>` (`--head` on `gh`, `"head"` in the JSON file on Gitea). Its body has no `Closes #`.
+
+- **The revert has a conflict** → run `git -C .worktrees/revert-<n> revert --abort`, remove the
+  worktree, delete the local branch, and open no pull request.
+- **Later merges are on the deploy branch** → a clean revert keeps them. Name them in the comment,
+  because they can need the work that the revert removes.
+- Before a second attempt, remove what the first one left: the worktree, the local branch, the pull
+  request and the remote branch (`git push <remote> --delete revert/<n>-<slug>`).
+
+The gate of this pull request is CI on its head. Without CI, it is the suite run of SKILL.md Stage C2
+step 3 on that head. It has no criteria, so it gets no checker card. Post the result on it.
+
+### Ask the operator
+
+Post one comment on the tracking issue. Its first line has one of these two forms:
+
+- With a pull request: `revert offer: #<revert pull request> or the hotfix #<hotfix issue>`.
+- Without one: `revert offer: none, because <reason>`. This comment asks nothing, and the hotfix goes on.
+
+Below the first line, say what each choice does. When the merge holds a migration, say that the revert
+does not undo it. List the question in the digest until it has an answer. With no operator, also park a
+card `OPS: choose the revert #<pr> or the hotfix #<n>` (SKILL.md, *Unattended run* point 4). A session of
+a card cannot park it, so the choice stands in its result.
+
+### After the choice
+
+**Set neither `status:deploying` nor `status:awaiting-review`,** also at the gate of `batch-review`.
+Each one removes `status:deploy-failed`.
+
+- **The revert** → first look at the hotfix. When its merge is in a deploy now, wait for that verdict.
+  After `verified`, do the last point of this list in place of these steps. Otherwise, go on with the
+  revert:
+  - The gate of the batch-PR column of `prAuthority` holds, too (SKILL.md Stage C2 step 4b). One answer
+    can be the choice and the approval, when it meets the conditions there. Under `propose-only`, a
+    person merges.
+  - Merge it with `--squash`, as SKILL.md Stage C2 step 5 says: the hold on dev, the subject, the empty
+    body, the tested head and the check of the head after the merge. In a session of a card, give the
+    operator the command ([headless-card.md](headless-card.md#a-merge-that-hermes-refuses)), and set no
+    label.
+  - Do the steps of [Land the reverted work again](#land-the-reverted-work-again).
+  - Watch the deploy of this merge as in Stage D. On `verified`, comment it on the tracking issue. Keep
+    the label, and do not close the issue. For each other end, comment the verdict and tell the operator.
+    Open no second hotfix issue for it.
+- **The hotfix** → close the revert pull request and delete its branch. On GitHub, run
+  `gh pr close <pr> 2> /dev/null`. On Gitea, run `tea pr close <pr> > /dev/null`. Then run
+  `git push <remote> --delete revert/<n>-<slug>`.
+- **No answer, and the deploy of the hotfix is `verified`** → close the revert pull request in the same
+  way. A later merge of it would remove work from a healthy branch. Archive the card `OPS:` of this
+  choice.
+
+### Land the reverted work again
+
+Git counts the reverted commits as merged, so a second merge of their branch does not bring the changes
+back ([git-revert, `-m`](https://git-scm.com/docs/git-revert)). So the hotfix also reverts the revert. On
+the branch of the hotfix, in this order:
+
+1. Merge the deploy branch into it.
+2. Then run `git revert <commit of the revert on the deploy branch>`. Add `-m 1` when that commit is a
+   merge commit.
+3. Add the fix.
+
+Write this into the hotfix issue. A worker that runs already does not know it, so do the steps of
+[Corrections reach work in flight](collaboration.md#corrections-reach-work-in-flight), too.
 
 ## Starting a deploy that never started
 
