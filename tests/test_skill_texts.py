@@ -2899,10 +2899,12 @@ class OneLaunchTest(TextCase):
             "**First look at each open worker card for its comment `worker launched: <card id>` on the issue** "
             "(`fix worker launched: <card id>` for a fix worker).",
             "When the comment is missing, do the step of Stage B for the card before you do anything else with it.",
-            "A card without a branch comes from a session of a card, and Stage B has a step of its own for it.",
-            "For a card whose body has the line `repairRound: `, run the same `cards.py rework` again with the id of "
-            "the old card. For each other card, run the same `cards.py launch` again with the same brief. The brief "
-            "is the body of the card.",
+            # Contract 12.120: `cards.py rework` refuses a card without a branch and points to this step.
+            "**When the `branch_name` of the card is null, write the missing comment yourself, also for a card whose "
+            "body has the line `repairRound: `.** A session of a card made that card, and Stage B names the steps for "
+            "the comment. Run a command again only for a card that has a branch. When the body of that card has the "
+            "line `repairRound: `, run the same `cards.py rework` again with the id of the old card. Otherwise, run "
+            "the same `cards.py launch` again with the same brief. The brief is the body of the card.",
         ])
 
     def test_after_the_comment_the_state_of_the_card_decides(self):

@@ -4682,7 +4682,7 @@ class SessionCardTest(RoundCase):
 
     def assert_open(self, argv, card, status):
         self.assert_refused(argv, (
-            f"rework: issue #19 has the open card {card} in {status}; write its missing comment "
+            f"{argv[0]}: issue #19 has the open card {card} in {status}; write its missing comment "
             "first, as SKILL.md Phase 0 step 12 says"), 2)
 
     def use_fix_tree(self):
@@ -4805,6 +4805,78 @@ class SessionCardTest(RoundCase):
             "fix worker launched: t_00000002"])
         self.assertEqual(self.task("t_00000002")["branch_name"], self.FIX)
 
+    # command and its reason, the old model, the new model, the comment of the session
+    STEPS = ((("escalate", "--reason", "too hard"), "m-std", "m-strong", "escalated: too hard"),
+             (("step-up", "--reason", "too weak"), "m-light", "m-std",
+              "worker moved to the standard tier: too weak"))
+
+    def steps(self):
+        """Yield (argv, old model, new model, comment) on an empty board and an empty issue."""
+        for command, old, new, trace in self.STEPS:
+            self.set_hermes(cards={}, keys={})
+            self.comments()
+            yield [*command, "--issue", "19", "--card", "t_review01"], old, new, trace
+
+    def test_escalate_and_step_up_start_no_second_worker_beside_the_card_of_a_session(self):
+        # Contract 12.120. The session posted its comment, or it stopped before that, too.
+        for argv, model, _, trace in self.steps():
+            for status in self.STATUSES:
+                for old in ("review", "blocked"):
+                    for bodies in ([], [trace], [f"{trace}\n\ncard: t_review01"]):
+                        with self.subTest(command=argv[0], status=status, old=old, bodies=bodies):
+                            self.comments(*bodies)
+                            self.card(model, status=old)
+                            self.session_card(status=status)
+                            self.assert_open(argv, "t_new", status)
+
+    def test_escalate_and_step_up_go_on_without_an_open_card_of_a_session(self):
+        for argv, model, new, trace in self.steps():
+            for status in ("done", "archived"):
+                with self.subTest(command=argv[0], status=status):
+                    self.comments(trace)
+                    self.card(model)
+                    self.session_card(status=status)
+                    self.assertEqual(self.ok(*argv), {
+                        "card": "t_review01", "issue": 19, "model": new, "requeued": True})
+                    self.assertEqual(self.traces(), [trace])
+
+    def test_escalate_and_step_up_start_the_card_that_replaced_an_open_one(self):
+        for argv, model, new, _ in self.steps():
+            with self.subTest(command=argv[0]):
+                self.card(status="blocked")
+                self.session_card(status="review", model=model)
+                self.assertEqual(self.ok(*argv[:-1], "t_new"), {
+                    "card": "t_new", "issue": 19, "model": new, "requeued": True})
+
+    def test_a_finished_step_keeps_its_message_beside_an_open_card(self):
+        messages = {"escalate": ("forge: issue 19 was already escalated", 3),
+                    "step-up": ("show: card t_review01 runs on m-std, not modelLight", 2)}
+        for argv, _, new, trace in self.steps():
+            with self.subTest(command=argv[0]):
+                self.comments(trace)
+                self.card(new)
+                self.session_card()
+                self.assert_refused(argv, *messages[argv[0]])
+
+    def test_the_last_round_keeps_its_message_beside_an_open_card(self):
+        for (argv, model, _, _), step in zip(self.steps(), ("escalation", "tier step")):
+            with self.subTest(command=argv[0]):
+                self.used(3)
+                self.card(model)
+                self.session_card()
+                self.assert_refused(argv, (
+                    f"{step}: #19 has had 3 of 3 repair rounds; set status:needs-feedback and "
+                    "ask the operator"), 3)
+
+    def test_the_open_card_wins_over_the_worker_limit(self):
+        (self.project / ".issue-flow.json").write_text(
+            '{"forge": {"type": "github"}, "concurrency": 1}')
+        for argv, model, _, _ in self.steps():
+            with self.subTest(command=argv[0]):
+                self.card(model)
+                self.session_card(status="running")
+                self.assert_open(argv, "t_new", "running")
+
     def test_escalate_and_step_up_write_the_branch_of_the_brief(self):
         for argv, model in ((["escalate", "--reason", "x"], "m-std"),
                             (["step-up", "--reason", "x"], "m-light")):
@@ -4847,7 +4919,7 @@ class UnreadAccessTest(RoundCase):
                 ("checkpoint", ("--remaining", "the tests"), "m-std", "the checkpoints",
                  "checkpoint 1: x, replacement spawned",
                  "checkpoint 2: the tests, replacement spawned")):
-            self.set_hermes(cards={}, keys={})  # another open card of the issue stops `rework`
+            self.set_hermes(cards={}, keys={})  # another open card of the issue stops a round
             card = self.card(model, cid=f"t_{command.replace('-', '')}")
             yield [command, "--issue", "19", "--card", card, *extra], what, earlier, line
 
