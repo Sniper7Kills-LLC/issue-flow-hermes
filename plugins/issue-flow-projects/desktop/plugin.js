@@ -3654,7 +3654,7 @@ function WorkSummary({ api, list, machines, ideas, ideasError, retryIdeas, moves
       const title = card.title.replace(/^WILL:\s*/, '')
       const key = placeOf(project) + '\n' + card.id
       const moving = moves.viewOf(project).report?.kind === 'running'
-      question(key, title, title, where, moving ? null : () => answerCard(key))
+      question(key, title, title, where, moving ? null : () => answerCard(project, key))
     }
   }
   const notices = []
@@ -3689,7 +3689,7 @@ function ProjectsPage({ api }) {
   const setTab = key => { VIEW.tab = key; setTabState(key) }
   const [openMode, setOpenMode] = useState('') // 'remove': the idea view opens with the remove box open (the list row's Remove)
   const openIdea = (slug, mode) => { VIEW.idea = slug; setOpenMode(mode || ''); setOpenSlug(slug) }
-  const [selected, setSelected] = useState('')
+  const [pendingProject, waitForProject] = useState(null)
   const [refreshes, setRefreshes] = useState(0) // counts the clicks on Refresh of the Projects tab
   const list = useSource(api, 'list', kept => askList(call, kept))
   const machines = useSource(api, 'machines', () => askMachines(call))
@@ -3702,10 +3702,24 @@ function ProjectsPage({ api }) {
   const heading = useRef(null), row = useRef(null), previous = useRef(null)
   const scroller = useRef(null)
   const navigation = { current, row, returnTo: previous.current?.project, open(project) {
+    waitForProject(null)
     VIEW.project = { slug: project.slug, key: project.key, scroll: scroller.current.scrollTop }
     select(VIEW.project)
   } }
+  // The write can add a project. Take its key from the new registry, not the old list.
+  function showProject(slug) {
+    setTab('projects')
+    waitForProject({ slug, stamp: list.stamp })
+    load()
+  }
+  useEffect(() => {
+    if (!pendingProject || list.stamp === pendingProject.stamp) return
+    waitForProject(null)
+    const project = projects.find(p => p.slug === pendingProject.slug)
+    if (project && tab === 'projects') navigation.open(project)
+  }, [list.stamp, pendingProject])
   function backToProjects() {
+    aim(null)
     previous.current = { project: current, scroll: selection.scroll }
     VIEW.project = null
     select(null)
@@ -3713,7 +3727,7 @@ function ProjectsPage({ api }) {
   useEffect(() => {
     if (current) {
       scroller.current.scrollTop = 0
-      heading.current?.focus({ preventScroll: true })
+      if (!target) heading.current?.focus({ preventScroll: true })
     } else if (previous.current) {
       scroller.current.scrollTop = previous.current.scroll
       row.current?.focus({ preventScroll: true })
@@ -3858,9 +3872,9 @@ function ProjectsPage({ api }) {
   const [target, aim] = useState(null)
   drafts.target = target
   drafts.aim = aim
-  function answerCard(key) {
+  function answerCard(project, key) {
     const from = tablist.current?.ownerDocument?.activeElement // `Answer`, in a browser that gives the focus to a clicked button
-    setSelected('')
+    navigation.open(project)
     setTab('projects')
     aim({ key, from })
   }
@@ -3893,7 +3907,6 @@ function ProjectsPage({ api }) {
   }, [tab, machines.ended, refreshes])
   const groups = new Map() // a client can have the name of a member of every object, for example `constructor`
   ;(projects || []).forEach(p => {
-    if (selected && p.slug !== selected) return
     groups.set(p.client, [...(groups.get(p.client) || []), p])
   })
   const names = [...groups.keys()].sort()
@@ -3947,7 +3960,7 @@ function ProjectsPage({ api }) {
         ? h(IdeaView, {
             key: openEntry.slug, idea: openEntry, clients: clients || [], api, active: ideasActive, startMode: openMode,
             onBack: () => openIdea(''),
-            onProject: slug => { setSelected(slug); setTab('projects'); load() },
+            onProject: showProject,
             onChanged: () => { const gone = openEntry.slug; openIdea(''); setIdeas(old => (old ? old.filter(i => i.slug !== gone) : old)); loadIdeas() }
           })
         : openSlug && ideasLoading
@@ -3992,7 +4005,6 @@ function ProjectsPage({ api }) {
         div(
           S.row,
           span(S.quiet, 'Registry, boards and Discord channels of issue-flow. Cards by status come from each board.'),
-          selected ? sbtn('Show all projects', () => setSelected('')) : null,
           h(ProjectSources, { api, list, machines, channels, settings: settingsSource, backendWarning: moves.oldBackend || saysOldBackend }),
           sbtn('Refresh', () => { moves.notices.clear(); setRefreshes(n => n + 1); loadRest(true) }, loading),
           btn(adding ? 'Hide the form' : 'Add project', () => setAdding(!adding))
@@ -4000,7 +4012,7 @@ function ProjectsPage({ api }) {
         moves.oldBackend || saysOldBackend ? h(ErrorBox, { text: OLD_BACKEND }) : null
       ),
       ...(current ? [] : noticesOf(version)).map(notice => h('div', { key: notice, role: 'status', style: S.box }, notice)),
-      added
+      added && (!current || current.slug === added.slug)
         ? div(
             S.box,
             div(S.row, span(S.title, 'Project ' + added.slug + ' was added.'), sbtn('Close', () => setAdded(null))),
@@ -4009,23 +4021,20 @@ function ProjectsPage({ api }) {
           )
         : null,
       adding
-        ? h(AddForm, {
-            key: 'add', // the number of notices above it changes
+        ? h('div', { key: 'add', style: current ? { display: 'none' } : null }, h(AddForm, {
             api, clients: clients || [], settings,
             onAdded: (result, fresh) => {
-              setSelected('')
               setAdding(false)
               const gateway = result && result.gateway && result.gateway.command
               setAdded({ slug: result.project.slug, fresh, gateway: gateway || '', warnings: (result && result.warnings) || [] })
-              load()
+              showProject(result.project.slug)
               api.sources.changed('channels') // the form can make a channel
             },
             onCancel: () => setAdding(false)
-          })
+          }))
         : null,
       projects !== null && !names.length
-        ? span(S.quiet, selected ? (loading ? 'Loading the registry…' : 'Project ' + selected + ' is not in the registry. Select Show all projects.')
-          : 'No project yet. Use Add project: choose a client, name the project, and say where its code comes from.')
+        ? span(S.quiet, 'No project yet. Use Add project: choose a client, name the project, and say where its code comes from.')
         : null,
       // An open form of a project that is not in the registry any more has no row. Another project can have the slug now.
       ...(projects && !current ? drafts.all().filter(d => canBeGone(d) && !projects.some(p => isOf(d, p))) : []).map(draft =>

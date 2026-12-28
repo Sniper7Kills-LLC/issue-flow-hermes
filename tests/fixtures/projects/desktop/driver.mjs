@@ -630,12 +630,19 @@ async function openForm(h) { await click('Add project', 0) }
   const fresh = w('brand', 'acme')
   await reply(h, '/projects', { project: fresh, created: { repo: true } })
   await reply(h, '/projects?cards=true&open=true', { projects: [...REGISTRY, fresh].map(p => ({ ...p, cards: {} })) })
+  assert.equal(textOf(focused()), 'brand')
+  assert.ok(hasButton('Back to projects'))
   s.text = pageText()
   s.nextStepPanels = (s.text.match(/Next step/g) || []).length
   s.promptCount = (s.text.match(/Repository: \/src\/brand/g) || []).length
   let banner = null
   walk(tree, n => { if (n.props.style && n.props.style.border && n.kids[0] && textOf(n.kids[0]).includes('Project brand was added.')) banner = textOf(n) })
   s.banner = banner.replace(/\s+/g, ' ')
+  assert.equal(s.nextStepPanels, 1)
+  for (const project of REGISTRY) {
+    await click('Back to projects'); await openProject(project.slug)
+    s.nextStepPanels += (pageText().match(/Next step/g) || []).length
+  }
   out.scenarios.freshRepo = s
 }
 
@@ -1810,8 +1817,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await click('Show project ' + slug)
     await reply(h, '/projects?cards=true&open=true', { projects: REGISTRY })
     const panel = flat(byId('ifp-panel-projects'))
-    hand.links.push([byId('ifp-tab-projects').props['aria-selected'], made.projects.filter(p => panel.includes(p))])
-    await click('Show all projects')
+    assert.equal(textOf(focused()), slug)
+    hand.links.push([hasButton('Back to projects'), made.projects.filter(p => panel.includes(p))])
+    await click('Back to projects')
     hand.links.push(made.projects.filter(p => flat(byId('ifp-panel-projects')).includes(p)))
   }
 
@@ -4222,12 +4230,15 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await reply(h, '/ideas/road', { idea: i, process: { action: 'answer', openQuestions: 2 } })
     await click('Answer', 1); await reply(h, show, { body: 'Check?', comments: [] })
     assert.equal(focused()?.props.id, field)
+    assert.ok(hasButton('Back to projects') && !hasButton('Clients'))
+    await click('Back to projects')
     await click('Clients'); await click('Answer')
     const path = '/projects/widgets/parked/t_2', id = 'ifp-answer-widgets-t_2'
     await reply(h, path, { body: 'Decide?', comments: [] }); assert.equal(focused()?.props.id, id)
     await type(id, 'Yes'); await click('Send answer', 0)
     assert.equal(h.calls.filter(c => c.path === path + '/answer').length, 1)
     await reply(h, path + '/answer', {})
+    await click('Back to projects')
     assert.equal(needs(), 'Needs you (2) Check gadgets on lab Answer Road: 2 questions Idea Answer')
   }
   {
@@ -4456,15 +4467,17 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   // 12.100: late answers and a move. Each case mounts its own page, so one failure does not hide the next one.
   {
     const late = {}
-    for (const [note, moved] of [['the focus stays on Answer', false], ['the operator moves the focus to Refresh', true]]) {
+    for (const [note, moved] of [['the focus stays on Answer', false], ['the operator moves the focus to Back', true]]) {
       late['a late card, and ' + note] = async () => {
         const h = await open([], { [BOARD]: { ...answerOf(BOARD, 1, {}), cards: [{ ...card, parked: 'WILL', title: 'WILL: Check' }] } })
         rt.focus = button('Answer').path; await click('Answer')
-        if (moved) rt.focus = button('Refresh').path
+        if (moved) rt.focus = button('Back to projects').path
         await reply(h, show, { body: 'Check?', comments: [] })
-        assert.ok(has(field)); assert.equal(focused(), moved ? button('Refresh') : byId(field))
+        assert.ok(has(field)); assert.equal(focused(), moved ? button('Back to projects') : byId(field))
         // The page does not come back to that card later.
-        rt.focus = button('Refresh').path; await type(field, 'Yes'); await settle(); assert.equal(focused(), button('Refresh'))
+        rt.focus = button('Back to projects').path; await type(field, 'Yes'); await settle(); assert.equal(focused(), button('Back to projects'))
+        await click('Back to projects'); await click('Answer')
+        assert.equal(val(field), 'Yes'); assert.equal(focused(), byId(field))
       }
     }
     late['the oldest time is the oldest one that the page shows'] = async () => {
