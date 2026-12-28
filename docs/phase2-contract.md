@@ -16004,3 +16004,7 @@ live at the time of writing: one of the three commands for a card in `triage`, o
 ### 12.124 A move that starts always shows, and a refused form says what was done
 
 Reserved for issue #278. Not built yet.
+
+### 12.123 A stopped step of a card session is found again, and a checkpoint counts once
+
+Reserved for issue #277. Not built yet.
