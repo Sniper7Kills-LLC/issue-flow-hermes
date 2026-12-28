@@ -136,12 +136,24 @@ Batch independent calls into one request. Chain shell steps with `&&`. A check i
      exactly. Code reading alone is not enough when you can run the program.
    - **If the criterion says "every" or "all"**, check every instance it names: every
      command, every field, every layer. One instance is not all of them.
-5. **Give the status.**
+5. **Look for weakened tests.** In the diff, find each existing test that the branch deletes,
+   skips or weakens. A test is weakened when it asserts less than at the base. Examples are a
+   removed assertion, a wider limit and fewer cases. A test that only moves or gets another
+   name is not weakened.
+   - **Name each such edit in `notes`,** with the criterion that requires it, or with
+     `no criterion requires it`.
+   - **An edit that follows from a criterion is no fault.** An example is the new text of a
+     message that a criterion changes.
+   - **An edit that no criterion requires is `unmet`.** Give `unmet` to each criterion that the
+     edited test belongs to. When you cannot tell which one that is, it is each criterion that
+     the branch delivers code for. The evidence names the test and the edit, as `file:line`.
+6. **Give the status.**
    - `met`: you observed the behavior, or a test that asserts it passed, and nothing
      contradicts it.
    - `unmet`: an observation contradicts the criterion, or the code that the criterion
      needs is absent from the branch. Say what is missing, with the command and its
-     output, or the file that has no change.
+     output, or the file that has no change. An edit of a test that no criterion requires
+     makes a criterion `unmet`, too (step 5).
    - `unclear`: you cannot observe it from the worktree (it needs a deployed environment,
      a secret or a service), or the criterion reads two ways. Say which.
 
@@ -163,7 +175,7 @@ not trust them. Check the branch again from the start.
      "evidence": "<test name, command and output, or file:line>"}
   ],
   "testsRun": "<the test command and its summary line, e.g. 'python3 -m unittest: Ran 13 tests, OK'>",
-  "notes": "<anything the PM must know that is not a criterion, or null>"
+  "notes": "<each edit of step 5, and anything the PM must know that is not a criterion, or null>"
 }
 ```
 
