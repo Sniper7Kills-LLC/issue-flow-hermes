@@ -119,7 +119,7 @@ and the open PR first, and change nothing that a prior attempt already pushed.
 A lower-tier worker already tried this issue and returned `blocked` for a technical reason. You are
 the one strong-tier attempt. There is no second one. If you return `blocked` for a technical reason,
 too, the PM sets `status:blocked` when a repair round is left, and `status:needs-feedback` when none
-is left.
+is left. For a fix worker, the PM sets no label.
 
 - **Continue the published branch.** Your worktree is already on `issue/<number>-<slug>`
   with the earlier commits, so the branch check below continues it. Adopt the open PR
