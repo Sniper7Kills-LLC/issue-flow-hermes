@@ -239,6 +239,9 @@ even when the author is a collaborator.
 
 ### An answer to a parked question
 
+Do these steps also when a blocker is gone and the issue has an open card (SKILL.md, Stage A
+step 3). What changed is then the answer.
+
 1. With `accepted: false`, do only the steps of
    [An answer for an issue that is not accepted](#an-answer-for-an-issue-that-is-not-accepted).
 2. For the result of a proof, do only the step of

@@ -12848,7 +12848,7 @@ could not be done in its order. "Worker" is `skills/issue-flow-worker/SKILL.md`.
 | `batching.md`, sub-merge gate checklist, point 3b | "push a fresh subject-only trigger commit." | "first run [the quick tests](#the-quick-tests-come-first). Then push a fresh subject-only trigger commit." |
 | S, Stage C1 step 1c, "What a failed check leads to" | "So does one that the checker could not run." | The same, and: "When you cannot run it either, the point on that case below holds." |
 | S, Stage C1 step 1c and "Escalation to the strong tier" | A criterion that stays `unclear` was escalated | "Do not escalate for a proof that nobody here can run either." |
-| S, Stage A step 3 | Each resolved blocker gave `status:ready` | The same, and: "A member that waited for the result of a proof gets `status:in-review` instead. An issue that holds only a proof gets no `status:ready` here" |
+| S, Stage A step 3 | Each resolved blocker gave `status:ready` | The same, and: "A member that waited for the result of a proof gets `status:in-review` instead. An issue that holds only a proof gets no `status:ready` here". An issue with an open card gets no `status:ready` either (12.113) |
 | `labels.md`, the picture of the labels | `status:blocked`, "unblocked", `status:ready` | The same, and: "The result of a proof can lead to another label" |
 | `operator-answers.md`, "Create a card only when none fits" | "create only when none fits" | The same, and: "An issue that holds only a proof does not take the place of its operator card." |
 | `operator-answers.md`, "A decision that changes the plan" | "Comment the decision, with the list of places that it changes" | The same, and: "With `accepted: false`, post no comment" |
@@ -14060,7 +14060,7 @@ the skills gives one next step for each of these cases:
 | A criterion failed, and a round is left | `cards.py rework`, for a card in `review` and for a `blocked` card |
 | `blocked` for a technical reason, and a round is left | `cards.py step-up` from `light`, `cards.py escalate` from `standard`. On `strong`, on another provider or after the escalation: `status:blocked` |
 | A criterion failed or `blocked` for a technical reason, and no round is left | `status:needs-feedback`, and the question to the operator |
-| `blocked` for another reason | `status:blocked`. When the blocker is gone: `cards.py answer` |
+| `blocked` for another reason | `status:blocked`. When the blocker is gone: `cards.py answer`, and not `status:ready` (12.113) |
 | A return without a fault, and a round that the operator allowed | `cards.py checkpoint` for a card in `review`, `cards.py answer` for a `blocked` card |
 | A merge conflict | `cards.py rework --conflict` |
 
@@ -14157,7 +14157,7 @@ channel or a project of the owner. The new text has none of them. The new messag
    `escalate` could run twice, and `merge` with one check missed a round 3.
 2. For an answer, `collaboration.md` knew a `blocked` card and work in flight only. For a card in `review`, its last point
    set `status:ready`. The next `launch` then made a second card in the same worktree, because the card of round 3 has
-   another key.
+   another key. `Unblock` in Stage A step 3 did the same for a blocker that is gone.
 3. A push after an approval voids it, but no command showed for which commit a review was given.
 4. GitHub tells the permission of an author only to a login that can push. So the skill named a command for the text of an
    upstream that holds all of that text back.
@@ -14219,6 +14219,33 @@ stands above it. `<what>` is one of these:
 `collaboration.md`, "An answer to a parked question", has a point for a card in `review`. The answer goes to that card with
 `cards.py checkpoint`, and the label is `status:in-review`. `SKILL.md` (Stage A step 4, and `checkpoint` in Stage C1),
 `headless-card.md` and `labels.md` say the same.
+
+**A blocker that is gone has the same next step as an answer.** An issue with `status:blocked` can have an open card, in
+`blocked` or in `review`. An example is a card that the limit of checkpoints parked on a hard blocker. Stage A step 3
+(`Unblock`) looks for an open card first:
+
+| The issue has | Next step when the blocker is gone |
+|---|---|
+| A card in `blocked` | `cards.py answer` with what changed, and the status label that the worker had |
+| A card in `review` | `cards.py checkpoint` with what changed, then `status:in-review` |
+| No open card | `status:ready`, as before |
+
+The result of a proof keeps its own step (12.97, `criteria.md`). Stage A step 4, `checkpoint` in Stage C1,
+`collaboration.md`, `headless-card.md` and `labels.md` name both cases: an answer, and a blocker that is gone.
+
+**Triage does not schedule an issue with a card in `blocked` or `review`.** Such an issue can have `status:ready` or no
+`status:` label, for example when its acceptance ended and came back. Stage A step 1 looks at this first. It sets no
+`status:ready` and launches nothing. Stage C1 has the next step of the card.
+
+The other places of the skills that set `status:ready` stay as they are. None of them leads to a launch beside an open card:
+
+| Place | Reason |
+|---|---|
+| `SKILL.md` Phase 0 step 12, an issue `status:in-progress` | The point holds only for an issue with no open card |
+| `SKILL.md` Stage A step 2, `spec-to-issues`, `project-review`, `spec-maintenance.md`, and the hotfix issue in Stage D and `deploy.md` | The issue is new |
+| `criteria.md`, the result of a proof shows a fault | The issue holds only the proof, and no worker had it |
+| `collaboration.md`, the last point for an answer | The points before it take each open card |
+| `collaboration.md`, how an issue is accepted | A person sets the label. Stage A step 1 then finds the card |
 
 `cards.py launch` refuses an issue that has an open worker card, with exit code 2. It changes nothing then:
 
@@ -14291,6 +14318,7 @@ the line `findings:`, with the findings below it. The worker knows the round by 
     rerun after each failed step passes. `LaunchFixTest` has both for a fix worker.
   - `OtherProviderRoundTest`: the whole new brief with the newest `crossCheck: `, with and without the line in the old brief.
 - `tests/test_skill_texts.py` `SixFaultsTest`: whole sentences for the points 2, 3, 4 and 6, and no text with the old next step.
+  Point 2 has a test for an answer, one for a blocker that is gone, and one for triage.
 
 `python3 scripts/upstream_sync.py --check` exits 0. Not run live at the time of writing: a round 3 with a later cross-check,
 and a refused launch on a real board.

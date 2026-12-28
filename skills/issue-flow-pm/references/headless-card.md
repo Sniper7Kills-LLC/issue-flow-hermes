@@ -143,7 +143,7 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    | Checkpoint | `checkpoint <k>: <what remains>, replacement spawned` | the same |
    | Tier step | `worker moved to the standard tier: <reason>` | `modelStandard` |
    | Escalation | `escalated: <reason>` | `modelStrong` |
-   | Answer | the answer | the same |
+   | Answer, or a blocker that is gone | the answer, or what changed | the same |
 
    The limits of SKILL.md Stage C1 hold. Count the earlier comments before you post.
 
@@ -173,9 +173,9 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    gone, make it again with `--base <remote>/issue/<n>-<slug>`.
 5. **Create the card as for a launch, with a new key:** `if-issue:<n>:<k>`. `<k>` is 1 more than the
    number of comments `worker launched:` on the issue.
-6. **Write the trace.** Post `worker launched: <new card id>` on the issue. For an answer, also set the
-   status label that the worker had. When the old card is in `review`, that is `status:in-review`. For a
-   rework after a new acceptance, and for a round that the
+6. **Write the trace.** Post `worker launched: <new card id>` on the issue. For an answer, or a
+   blocker that is gone, also set the status label that the worker had. When the old card is in
+   `review`, that is `status:in-review`. For a rework after a new acceptance, and for a round that the
    operator allowed, set `status:in-review`. Then add a comment to the old card with `kanban_comment`:
    `replaced by <new card id>; do not run this card again`.
 

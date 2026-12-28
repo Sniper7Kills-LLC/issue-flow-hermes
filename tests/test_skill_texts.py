@@ -2726,14 +2726,48 @@ class SixFaultsTest(TextCase):
             "steps of [collaboration.md](references/collaboration.md#an-answer-to-a-parked-question).",
         ])
         self.assert_rules(self.reference("labels.md"), [
-            "An answer for an issue with an open card does not lead to `status:ready` "
-            "([collaboration.md](collaboration.md#an-answer-to-a-parked-question)).",
+            "When the issue has an open card, neither an answer nor a blocker that is gone leads to `status:ready`. "
+            "Both go to that card ([collaboration.md](collaboration.md#an-answer-to-a-parked-question)).",
         ])
         self.assert_rules(self.reference("headless-card.md"), [
             "When it is `review` or `blocked`, do not launch: go on with \"Send a worker back\".",
-            "For an answer, also set the status label that the worker had. When the old card is in `review`, that "
-            "is `status:in-review`.",
+            "For an answer, or a blocker that is gone, also set the status label that the worker had. When the old "
+            "card is in `review`, that is `status:in-review`.",
         ])
+
+    def test_point_2_a_blocker_that_is_gone_goes_to_the_open_card(self):
+        stage = between(self.skill, "## Stage A — ", "## ")
+        unblock = between(stage, "3. **Unblock.**", "4. ")
+        self.assert_rules(unblock, [
+            "Re-check `status:blocked` issues. When the named blocker is resolved (e.g. a depended-on issue merged), "
+            "look for an open card of the issue first. **With an open card, what changed goes to that card, and "
+            "`status:ready` is wrong:** do the same steps as for an answer "
+            "([collaboration.md](references/collaboration.md#an-answer-to-a-parked-question)). Without an open card, "
+            "`forge.issue.status.set <n> status:ready` (removes `status:blocked`).",
+        ])
+        self.assert_rules(between(stage, "4. **Feedback policy", "5. If nothing is workable"), [
+            "The same holds for a blocker that is gone (step 3).",
+        ])
+        self.assert_rules(between(self.skill, "- **`checkpoint`** →", "- **`ready-to-merge`**"), [
+            "When a hard blocker is gone, do the same, with what changed in place of the answer.",
+        ])
+        self.assert_rules(between(self.reference("collaboration.md"), "### An answer to a parked question", "### "), [
+            "Do these steps also when a blocker is gone and the issue has an open card (SKILL.md, Stage A step 3). "
+            "What changed is then the answer.",
+        ])
+        self.assert_rules(self.reference("headless-card.md"), [
+            "| Answer, or a blocker that is gone | the answer, or what changed | the same |",
+        ])
+
+    def test_point_2_triage_does_not_schedule_an_issue_with_a_parked_card(self):
+        triage = between(between(self.skill, "## Stage A — ", "## "), "1. `forge.issue.list`", "2. **Epics")
+        self.assert_rules(triage, [
+            "**It has an open card in `blocked` or `review`:** it is no new work, also with `status:ready` or with no "
+            "`status:` label. An example is an issue whose acceptance ended and came back. Never set `status:ready` "
+            "on it, and never launch it. Stage C1 has the next step of its card.",
+        ])
+        # The first point that fits is done, so this one stands before the points that schedule or label.
+        self.assertLess(triage.index("**It has an open card"), triage.index("**Prefer** `status:ready`"))
 
     def test_point_2_the_skill_names_the_refusal_of_a_launch(self):
         self.assert_rules(self.skill, [
