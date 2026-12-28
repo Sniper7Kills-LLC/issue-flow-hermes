@@ -234,7 +234,8 @@ Each one removes `status:deploy-failed`.
     body, the tested head and the check of the head after the merge. In a session of a card, give the
     operator the command ([headless-card.md](headless-card.md#a-merge-that-hermes-refuses)), and set no
     label.
-  - Do the steps of [Land the reverted work again](#land-the-reverted-work-again).
+  - Do the steps of [Land the reverted work again](#land-the-reverted-work-again). Do them also when the
+    hotfix is merged into dev already: its last case has the steps.
   - Watch the deploy of this merge as in Stage D. On `verified`, comment it on the tracking issue. Keep
     the label, and do not close the issue. For each other end, comment the verdict and tell the operator.
     Open no second hotfix issue for it.
@@ -276,12 +277,19 @@ loses nothing.
    use a merge commit.
 3. After the merge, first run `git fetch <remote> <dev>`. It must exit 0. Until it does, promote nothing.
    Then run `git merge-base --is-ancestor <commit of the revert> <remote>/<dev>`. It must exit 0. For
-   exit 1, promote nothing. Do steps 1 and 2 of the hotfix again on a new branch from dev, and merge its
-   pull request with a merge commit.
+   exit 1, promote nothing. Then take the case **The hotfix is merged into dev already** at the end of
+   this section.
 
 **For each other exit code of `git merge-base`, git gave no answer.** An unknown commit gives 128. Then run
 `git fetch <remote>`, take the full commit from the forge, and run the same command again. Until it exits 0
 or 1, merge nothing (point 1) and promote nothing (point 3).
+
+**The hotfix is merged into dev already** → its issue is closed, and its card has ended. Promote nothing.
+Open a new issue `Land the reverted work of <sha> again` with `type:hotfix`, `priority:high` and
+`status:ready`. Link the hotfix and the revert in it. Its branch starts from dev. Do steps 1 and 2 above
+on it, and leave out step 3, because dev has the fix. The issue has the criterion above, and its pull
+request is merged with a merge commit, as above. It is done when
+`git merge-base --is-ancestor <commit of the revert> <remote>/<dev>` exits 0.
 
 ## Starting a deploy that never started
 
@@ -344,7 +352,9 @@ merge. Until then, keep the gates and the content in one comment on the pull req
 card so that a reader with no other context can run it
 ([operator-answers.md](operator-answers.md#hand-work-to-a-role-outside-this-board)):
 
-1. **Gates**, read only, each with its expected result. Another head commit is a stop.
+1. **Gates**, read only, each with its expected result. Another head commit is a stop. The check of
+   *Promotion to live* point 1b is one of these gates. Its expected result is no line, or only the empty
+   commits that you name.
 2. **The infrastructure diff, before the merge.** Compare
    `git merge-tree --write-tree <remote>/<live> <head>` with `git rev-parse <head>^{tree}`. When
    both print the same tree, a diff on the head is valid for the merged commit. A stop then
