@@ -17251,3 +17251,7 @@ findings or the `blocker` on the tracking issue, and asks the operator. This hol
   and with the squash. With an unknown commit, the two checks exit 128.
 
 `python3 scripts/upstream_sync.py --check` exits 0.
+
+### 12.134 The tracking issue of a fix worker keeps its label in each step
+
+Reserved for issue #310. Not built yet.
