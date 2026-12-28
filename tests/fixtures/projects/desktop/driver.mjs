@@ -5265,7 +5265,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const fill = async slug => { const [text, note] = Q(slug); await choose(`ifp-q-${slug}-Q1-b`); await type(text, 'Phone, because'); await type(note, 'A note') }
     const filled = slug => { const [text, note] = Q(slug); return [byId(`ifp-q-${slug}-Q1-b`).props.checked, val(text), val(note)] }
     const FULL = [true, 'Phone, because', 'A note'], EMPTY = [false, '', '']
-    const show = async (h, slug) => { if (hasButton('All ideas')) await click('All ideas'); await serve(h, 1, [], ideas); inRow(rowEl(slug), 'button')[0].props.onClick(); render(); await settle(); await serve(h, 1, [], ideas) }
+    const show = async (h, slug, other = ideas) => { if (hasButton('All ideas')) await click('All ideas'); await serve(h, 1, [], other); inRow(rowEl(slug), 'button')[0].props.onClick(); render(); await settle(); await serve(h, 1, [], other) }
     const newIdea = () => [val('ifp-idea-client'), val('ifp-idea-name'), val('ifp-idea-text'), byId('ifp-idea-role-ux').props.checked]
     const typeIdea = async () => { await click('Plan an idea with the team'); await type('ifp-idea-client', 'acme'); await type('ifp-idea-name', 'Stock'); await type('ifp-idea-text', 'Many words.'); await check('ifp-idea-role-ux', true); await check('ifp-idea-role-challenger', false) }
     const IDEA = ['acme', 'Stock', 'Many words.', true]
@@ -5325,6 +5325,74 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
         await click('All ideas'); await serve(h, 1, [], after); assert.equal(!!rowEl('stock'), works)
         await click('Plan an idea with the team')
         assert.deepEqual([newIdea(), alerts()], works ? [['', '', '', false], []] : [IDEA, ['It took too long.']])
+      }
+    }
+    cases['a new idea that is on its way when its form or the page is left'] = async () => {
+      const made = { idea: idea('stock', 'acme', { name: 'Stock' }) }, after = { ...ideas, '/ideas': { ideas: [one, two, made.idea] }, '/ideas/stock': waits(made.idea) }
+      for (const during of ['form', 'closed', 'open again', 'other tab']) {
+        const h = await inIdeas(); await typeIdea(); await click('Create and open the idea'); const [call] = posts(h, '/ideas')
+        if (during === 'other tab') await click('Projects')
+        else if (during !== 'form') leave()
+        if (during === 'open again') await back(h, [], ideas)
+        await end(call, made)
+        if (during === 'closed') await back(h, [], after)
+        if (during === 'other tab') await click('Ideas')
+        await serve(h, 1, [], after)
+        assert.equal(hasButton('All ideas'), during === 'form', during)
+        if (during === 'form') { assert.equal(textOf(findAll('h2')[0]), 'Stock'); continue }
+        assert.ok(rowEl('stock'), during); assert.ok(!has('ifp-idea-text'), during)
+        await click('Plan an idea with the team'); assert.deepEqual([newIdea(), alerts()], [['', '', '', false], []], during)
+      }
+    }
+
+    // Another window removes the idea `One` and makes a new one with its slug.
+    const oneOf = (createdAt, status = 'planning') => {
+      const i = { ...one, status, createdAt }
+      return { ...ideas, '/ideas': { ideas: [i, two] }, '/ideas/one': asks(i) }
+    }
+    const NEW = '2026-12-27T00:00:00Z', OLD = 'Of the old idea', LATER = 'Of the new idea'
+    const typed = () => findAll('textarea').map(n => n.props.value).filter(Boolean)
+    const FORMS_OF_ONE = {
+      'the answers': [Q('one')[0], 'Send answers', '/ideas/one/answers', { answers: [{ id: 'Q1', option: null, text: LATER }], note: null }],
+      'the comment': ['ifp-spec-idea-one-text', 'Add comment', '/ideas/one/spec/comments', { page: 'index', text: LATER }],
+      'the change': ['ifp-amend', 'Send to the team', '/ideas/one/amend', { text: LATER }]
+    }
+    cases['another window makes a new idea with the slug of an old one, and `Answer` opens it from the old list'] = async () => {
+      for (const [kind, [id, label, path, body]] of Object.entries(FORMS_OF_ONE)) {
+        const status = kind === 'the change' ? 'approved' : 'planning', before = oneOf(one.createdAt, status), after = oneOf(NEW, status)
+        const h = await open([], before); await click('Ideas'); await show(h, 'one', before)
+        if (kind === 'the comment') { await click('Read the plan'); await serve(h, 1, [], before) }
+        await type(id, OLD); await answerOfIdea('Two'); await serve(h, 1, [], before)
+        const lists = reads(h, '/ideas').length
+        await answerOfIdea('One'); await serve(h, 1, ['/ideas/one'], after); assert.deepEqual([typed(), has(id)], [[], false], kind + ' before the state')
+        await serve(h, 1, [], after); assert.deepEqual(typed(), [], kind); assert.equal(reads(h, '/ideas').length, lists + 1, 'the list is read again')
+        if (kind === 'the comment') { assert.ok(!has(id)); await click('Read the plan'); await serve(h, 1, [], after) }
+        assert.equal(val(id), '', kind); await type(id, LATER); await click(label)
+        assert.deepEqual(h.calls.filter(c => c.options.method !== 'GET').map(c => [c.path, c.options.body]), [[path, body]])
+        await end(posts(h, path)[0], { comment: { id: 'c-1', page: 'index', status: 'open', body: LATER }, open: 2 }); await serve(h, 1, [], after)
+        await show(h, 'one', after); assert.deepEqual(typed(), [], kind); assert.equal(reads(h, '/ideas').length, lists + 1, 'once')
+      }
+    }
+    cases['an idea becomes another one with its slug while its view is open'] = async () => {
+      for (const first of ['state', 'list']) {
+        for (const [kind, [id, label]] of Object.entries(FORMS_OF_ONE)) {
+          const status = kind === 'the change' ? 'approved' : 'planning', before = oneOf(one.createdAt, status), after = { ...oneOf(NEW, status), ...alone([remote]) }
+          const h = await open([], before); await openProject('widgets'); await click('Remove'); await click('Confirm remove')
+          await click('Back to projects'); await click('Ideas'); await show(h, 'one', before)
+          if (kind === 'the comment') { await click('Read the plan'); await serve(h, 1, [], before) }
+          await type(id, OLD); const send = button(label).props.onClick
+          const count = () => [reads(h, '/ideas').length, reads(h, '/ideas/one').length], from = count()
+          if (first === 'state') await click('Refresh')
+          else {
+            await end(posts(h, '/projects/widgets')[0], {}); await serve(h, 1, ['/ideas/one'], after)
+            assert.deepEqual([typed(), has(id)], [[], false], kind + ' before the state')
+          }
+          await serve(h, 1, [], after); assert.deepEqual(typed(), [], first + ': ' + kind)
+          assert.deepEqual(count(), from.map(n => n + 1), first + ': one read of each')
+          send(); render(); await settle(); assert.deepEqual(posts(h, FORMS_OF_ONE[kind][2]), [], 'a send of the old form')
+          if (kind === 'the comment') { await click('Read the plan'); await serve(h, 1, [], after) }
+          assert.equal(val(id), '', first + ': ' + kind)
+        }
       }
     }
 

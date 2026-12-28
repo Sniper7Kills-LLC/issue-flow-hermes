@@ -15219,14 +15219,29 @@ These forms are drafts, too, and follow the rule of 12.99 for each open form:
 | `Edit` of a client | the client | `Cancel` |
 | `Add client` | the host and profile | nothing. `Hide the form` keeps the text and the error. The error goes away with a new request or a changed text. |
 
-- An idea is its slug and its `createdAt`. A new idea that gets the slug of a removed one starts with empty forms.
+- An idea is its slug and its `createdAt`. A new idea that gets the slug of a removed one starts with empty forms. See "The same idea".
 - A request can end after its form, its view or the page was closed. The end goes into the store. The form that opens again shows `Sending…` while the
   request runs, and it sends nothing a second time. After a failure it shows the error and the text. After a success the text goes away only when it is
   still the one that was sent.
-- When a new idea was made and its form is not on the page any more, the idea comes into the list, and its view does not open.
+- When a new idea was made, its view opens only in a page that is open and still shows the form, on the tab `Ideas`. In each other case the idea comes
+  into the list and nothing opens. This holds also when the page was closed before the answer came and is opened again after it.
 - On another host or profile the page shows none of these texts. On the way back they are there again.
 - A form with two requests sends the second one only to the host and profile of the first one. Else nothing is sent, and the form says after the return:
   `The window is connected to another host or profile now, so nothing changed here.`
+
+#### The same idea
+
+Another window can remove an idea and make a new one with its slug. The list of this page is then older than the state of the idea
+(`GET /ideas/{slug}`), or the state is older than the list. One map of the page holds the identity of each idea, which is its slug and its
+`createdAt`. It comes from the newest state that the page has read, and not from the list.
+
+- The answers, the comment on the plan and `Change the spec` belong to the idea of this state. No form of an idea shows before its state is there.
+- When the state names another `createdAt` than the list, the forms are those of the new idea, so they are empty. The page reads the list again, once.
+- When a new list names another `createdAt` than the state, the forms go away and the page reads the state again, once.
+- `Send answers`, `Send to the team` and `Add comment` compare the idea of the text with this identity. When the two differ, nothing is sent.
+- While the page reads the state again, the forms stay with their texts, but they cannot send. This holds for `Add comment` on a plan, too.
+
+The page knows only what it has read. When another window changes the idea after the last read, the page sees it with the next read.
 
 #### The same project
 
@@ -15289,6 +15304,9 @@ cases. `check_page_state` compares their names with this table.
 | `` `Answer` of an idea while the plan of another idea has a comment, and an approved one has a change `` | 1 |
 | `` answers that are on their way when `Answer` opens another idea `` | 1 |
 | `` a new idea that is on its way when `Answer` opens another idea `` | 1 |
+| `` a new idea that is on its way when its form or the page is left `` | 1, 2 |
+| `` another window makes a new idea with the slug of an old one, and `Answer` opens it from the old list `` | 1 |
+| `` an idea becomes another one with its slug while its view is open `` | 1 |
 | `` each typed text after the page was closed and opened again `` | 2 |
 | `` an answer that is on its way when the page is closed `` | 2 |
 | `` a client that is on its way when the page is closed `` | 2 |
@@ -15312,8 +15330,8 @@ cases. `check_page_state` compares their names with this table.
 | `` the window shows another host between two requests of one form `` | 8 |
 | `` a project is added while another one is open, or none `` | 9 |
 
-A draft never comes into a form of another project, idea, host or profile. The second case, the case on a text without a `key`, the case on a removed
-idea and the case on another host or profile check this.
+A draft never comes into a form of another project, idea, host or profile. The second case, the two cases on a new idea with an old slug, the case on a text
+without a `key`, the case on a removed idea and the case on another host or profile check this.
 
 **Changed cases.** No case of 12.99, 12.100, 12.101, 12.106, 12.109 and 12.112 changed. These older cases changed, because the page now reads an idea again
 after a write that failed. The driver answers that read, and the texts and the controls are the same:
