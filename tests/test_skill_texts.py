@@ -1349,7 +1349,10 @@ class PmRunRulesTest(TextCase):
             "Under `propose-only`, a person merges it first, and the command does the rest.",
         ])
         self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
-            "- An approving review landed: resume at the merge it was waiting on. "
+            "- An approving review landed, and its `commit` is the present head of the PR (Stage C2 step "
+            "4b): resume at the merge it was waiting on. "
+            "- An approving review landed for another commit: it is no approval. Request a review of the "
+            "present head once. "
             "- A person merged the PR: do the steps after the merge (Stage A0 step 3). "
             "- A reviewer requested changes: a member goes back to its worker (Stage C1). A batch PR "
             "gets a fix worker. After the fix, request the review again. "
@@ -2037,7 +2040,8 @@ class ChatPmLessonsTest(TextCase):
             "Never print the bot token."]),
         ("operator-machines.md", "## Watch and port an upstream", [
             "Offer to take a change early only when a risk is open here now.",
-            "Read an issue or a pull request of the upstream only with `trusted_text.py`."]),
+            "Where your login can push, read such a text only with `trusted_text.py`. Its `--repo` names the "
+            "upstream."]),
     ]
 
     @classmethod
@@ -2335,7 +2339,7 @@ class PmInACardTest(TextCase):
             "`hermes kanban list` is refused, too, because it also makes cards ready.",
             "So its use is no way around a refused command.",
             "Use no other one.",
-            "`cards.py wait` cannot read the board. `cards.py merge` would merge the pull request and "
+            "`cards.py launch` and `cards.py wait` cannot read the list of the board, so they stop there. `cards.py merge` would merge the pull request and "
             "then fail to complete its card.",
             "**Watch another card with `kanban_show` and its id.** Never read the database file of "
             "the board.",
@@ -2681,6 +2685,108 @@ class OneNextStepTest(TextCase):
             "A proof that nobody here can run has its own point below, and `criteria.md` says whether a repair "
             "round starts.",
         ])
+
+
+class SixFaultsTest(TextCase):
+    """The texts for the six faults between the new rules and the scripts (12.113)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+
+    def reference(self, name):
+        return read(f"issue-flow-pm/references/{name}")
+
+    def test_point_1_a_count_that_stops_has_its_next_step(self):
+        self.assert_rules(between(self.reference("collaboration.md"), "## Whose text an agent reads", "## "), [
+            "When the access of the author of such a comment could not be read, the command stops before it "
+            "writes. Its message ends with the next step: `run the same command again`, or `the token cannot "
+            "read it, so ask the operator`.",
+        ])
+        script = read("issue-flow-pm/scripts/forge.py")
+        for step in ("run the same command again", "the token cannot read it, so ask the operator"):
+            self.assertIn(f'"{step}"', script)
+
+    def test_point_2_an_answer_for_a_card_in_review_goes_to_that_card(self):
+        section = between(self.reference("collaboration.md"), "### An answer to a parked question", "### ")
+        self.assertEqual(re.findall(r"^(\d)\. ", section, re.M), list("12345678"))
+        self.assert_rules(section, [
+            "When the card of the issue is in **`review`**, send the answer to that card with `cards.py "
+            "checkpoint`, as SKILL.md C1, `checkpoint`, says. Its `--remaining` is the answer in one line, or "
+            "the link to it. Then set `status:in-review`, and not `status:ready`.",
+        ])
+        # The first point that fits is done, so the one for `review` stands before `status:ready`.
+        self.assertLess(section.index("is in **`review`**"), section.index("8. Otherwise, set `status:ready`"))
+        self.assert_rules(between(self.skill, "- **`checkpoint`** →", "- **`ready-to-merge`**"), [
+            "send the answer to it later with `cards.py checkpoint`. Its `--remaining` is the answer in one "
+            "line, or the link to it. Set `status:in-review` directly after it, and never `status:ready`.",
+        ])
+        self.assert_rules(between(self.skill, "4. **Feedback policy", "5. If nothing is workable"), [
+            "When the issue has an open card, the answer goes to that card, and `status:ready` is wrong: do the "
+            "steps of [collaboration.md](references/collaboration.md#an-answer-to-a-parked-question).",
+        ])
+        self.assert_rules(self.reference("labels.md"), [
+            "An answer for an issue with an open card does not lead to `status:ready` "
+            "([collaboration.md](collaboration.md#an-answer-to-a-parked-question)).",
+        ])
+        self.assert_rules(self.reference("headless-card.md"), [
+            "When it is `review` or `blocked`, do not launch: go on with \"Send a worker back\".",
+            "For an answer, also set the status label that the worker had. When the old card is in `review`, that "
+            "is `status:in-review`.",
+        ])
+
+    def test_point_2_the_skill_names_the_refusal_of_a_launch(self):
+        self.assert_rules(self.skill, [
+            "**`cards.py launch` refuses an issue that has an open card,** whatever made that card. It exits 2 "
+            "with `issue #<n> has the open card <id> in <status>; send it the answer, or archive it first`. After "
+            "a launch that failed part-way, run the same command with the same brief again: it goes on with its "
+            "own card.",
+        ])
+        self.assertIn("send it the answer, or archive it first", read("issue-flow-pm/scripts/cards.py"))
+
+    def test_point_3_an_approval_counts_for_its_commit_only(self):
+        self.assert_rules(between(self.skill, "4b. **Authority gate.**", "4c. "), [
+            "`trusted_text.py <pr>` prints `commit` for each review, the commit that the review was given for.",
+            "An approving review with another `commit`, or with none, is no approval: request a review of the "
+            "present head.",
+        ])
+        self.assert_rules(between(self.skill, "12. **State recovery.**", "---"), [
+            "An approving review landed for another commit: it is no approval. Request a review of the present "
+            "head once.",
+        ])
+        self.assert_rules(between(self.skill, "  3. **Authority gate.**", "  4. "), [
+            "merge only after a human approving review lands for the present head (C2 step 4b;",
+        ])
+        self.assert_rules(self.reference("session-config.md"), [
+            "The `commit` of the review in the output of `trusted_text.py` must be the present head of the pull "
+            "request (SKILL.md Stage C2 step 4b).",
+        ])
+        self.assert_rules(read("../references/forge.md"), [
+            "An approval counts only when `commit` is the present head of the pull request.",
+        ])
+        self.assertNotIn("An approving review landed: resume", flat(self.skill))
+
+    def test_point_4_a_person_brings_the_text_of_an_upstream(self):
+        section = between(self.reference("operator-machines.md") + "\n## ", "## Watch and port an upstream", "## ")
+        self.assert_rules(section, [
+            "After the yes, read the change of the upstream in full: its commits, its diff and its releases.",
+            "So `trusted_text.py` holds back all text of an upstream where your login cannot push.",
+            "A person reads it on the forge, and puts what counts into the issue of this repository.",
+        ])
+        self.assertNotIn("Read an issue or a pull request of the upstream only with", flat(section))
+
+    def test_points_5_and_6_the_brief_of_a_new_card_in_a_session_of_a_card(self):
+        section = between(self.reference("headless-card.md"), "## Send a worker back", "## ")
+        self.assert_rules(section, [
+            "When a comment of the old card starts with `crossCheck: `, the newest such comment takes the place "
+            "of the line `crossCheck:`.",
+            "For a repair round, the brief has the line `repairRound: <k> of <max>` and the line `findings:`, with "
+            "the findings below it.",
+            "The worker knows a repair round by these two lines.",
+        ])
+        script = read("issue-flow-pm/scripts/cards.py")
+        for line in ("repairRound: {k} of {limit}", "findings:\\n{findings}"):
+            self.assertIn(line, script)
 
 
 class FailedCheckTest(TextCase):

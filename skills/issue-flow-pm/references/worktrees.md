@@ -172,6 +172,8 @@ A card that is `done` or `archived` cannot run again. When an issue has no open 
 card archived by hand, or an earlier session's card that ended), archive a `done` card
 first (`hermes kanban --board <slug> archive <card>`): `cards.py launch` refuses while the
 issue's earlier card is `done`, and after the archive the same command makes a new card.
+It also refuses an issue with an open card and names that card. Send the open card the answer
+or the findings (the table above).
 Then launch a new card with
 `--base <remote>/issue/<number>-<slug>` so that it continues the published branch. A
 leftover worktree under `.worktrees/worker_<n>` on that branch is reused by

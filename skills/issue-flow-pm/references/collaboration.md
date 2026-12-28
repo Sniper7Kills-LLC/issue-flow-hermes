@@ -60,6 +60,12 @@ Always give `--forge` with the type of the `forge` block. Without it, the script
 Write access is the permission `write`, `maintain` or `admin`, or `owner` on Gitea. A
 failed lookup, an unknown login and a deleted account count as no write access.
 
+**A count never guesses.** `cards.py` and `forge.py comments <n> --prefix` look for comments by their
+first words. When the access of the author of such a comment could not be read, the command stops
+before it writes. Its message ends with the next step: `run the same command again`, or
+`the token cannot read it, so ask the operator`. A login without write access and a deleted account
+do not stop a command.
+
 | Text | What the script returns |
 |---|---|
 | Title and body by a person with write access, also an issue that the loop filed | The text, unchanged |
@@ -241,9 +247,13 @@ even when the author is a collaborator.
 4. Apply the answer to the issue.
 5. When the issue has a **blocked card**, its worker parked the question. Send the answer to that card
    (SKILL.md C1, `needs-feedback`). Do not set `status:ready`.
-6. When the issue is **in flight**, push the answer to its worker now
+6. When the card of the issue is in **`review`**, send the answer to that card with
+   `cards.py checkpoint`, as SKILL.md C1, `checkpoint`, says. Its `--remaining` is the answer in one
+   line, or the link to it. Then set `status:in-review`, and not `status:ready`. In a session of a
+   card, make a new card ([headless-card.md](headless-card.md#send-a-worker-back)).
+7. When the issue is **in flight**, push the answer to its worker now
    ([Corrections reach work in flight](#corrections-reach-work-in-flight)). Leave its label as it is.
-7. Otherwise, set `status:ready` with `forge.issue.status.set <n> status:ready`. The same command
+8. Otherwise, set `status:ready` with `forge.issue.status.set <n> status:ready`. The same command
    removes `status:needs-feedback`. Then triage the issue again.
 
 `forge.py` refuses the label for an issue that nobody accepted: see

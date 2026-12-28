@@ -33,8 +33,8 @@ Hermes gives a card the tool `kanban_create` to make other cards. So its use is 
 refused command.
 
 1. **Three commands of `cards.py` work, because they only read the board:** `cards.py check-verdict`,
-   `cards.py verify-verdict` and `cards.py block-reason`. Use no other one. `cards.py launch` can make
-   the worktree and then fail to make the card. `cards.py wait` cannot read the board.
+   `cards.py verify-verdict` and `cards.py block-reason`. Use no other one. `cards.py launch` and
+   `cards.py wait` cannot read the list of the board, so they stop there.
    `cards.py merge` would merge the pull request and then fail to complete its card.
 2. **Watch another card with `kanban_show` and its id.** Never read the database file of the board.
    In a card, the comments `worker launched: <card id>` on the issues, with `kanban_show`, replace
@@ -62,6 +62,7 @@ No script checks these steps for you. Do them in this order.
 
 1. **Look for a card first.** The newest comment `worker launched: <card id>` on the issue names its
    card. Read that card with `kanban_show`. When it is `ready` or `running`, create nothing.
+   When it is `review` or `blocked`, do not launch: go on with "Send a worker back".
 2. **Count the slots.** Read the card of each issue in work with `kanban_show`. When `concurrency`
    worker cards are `ready` or `running`, wait for one of them.
 3. **Check the brief.** It has the fields of [issue-worker.md](issue-worker.md), fewer than 8192
@@ -158,8 +159,15 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    This holds for a repair round, a tier step and an escalation. The one exception is a further
    round that the operator allowed. Quote that permission on the issue first. Then make the card
    with the row "Round that the operator allowed". Post no comment `repair round` for it.
-3. **Write the new brief.** Take the brief of the old card, with the same `base` and `crossCheck`. Add
+3. **Write the new brief.** Take the brief of the old card, with the same `base` and `crossCheck`.
+   When a comment of the old card starts with `crossCheck: `, the newest such comment takes the place of
+   the line `crossCheck:`. Add
    the id of the old card, the pull request as `#<pr>`, and the findings, the answer or what remains.
+
+   For a repair round, the brief has the line `repairRound: <k> of <max>` and the line `findings:`, with
+   the findings below it. The worker knows a repair round by these two lines. Write them for no other
+   run.
+
    For an escalation, put the findings into the field `escalation:`. Add this sentence:
    `This is not a first run. Continue the branch and its pull request.`
 4. **Keep the worktree and the branch.** Remove nothing, and do not reset the branch. When the tree is
@@ -167,7 +175,8 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
 5. **Create the card as for a launch, with a new key:** `if-issue:<n>:<k>`. `<k>` is 1 more than the
    number of comments `worker launched:` on the issue.
 6. **Write the trace.** Post `worker launched: <new card id>` on the issue. For an answer, also set the
-   status label that the worker had. For a rework after a new acceptance, and for a round that the
+   status label that the worker had. When the old card is in `review`, that is `status:in-review`. For a
+   rework after a new acceptance, and for a round that the
    operator allowed, set `status:in-review`. Then add a comment to the old card with `kanban_comment`:
    `replaced by <new card id>; do not run this card again`.
 

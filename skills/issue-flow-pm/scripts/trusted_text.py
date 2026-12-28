@@ -319,12 +319,10 @@ class Reader:
             if login.lower() != self.own:
                 return
             rights = self.call(self.path("").rstrip("/"))["permissions"]
-            found = [rights.get(name) for name in ("admin", "push")]
-            for value, permission in zip(found, ("admin", "write")):
-                if value is True:
+            for name, permission in (("push", "write"), ("admin", "admin")):
+                if rights.get(name) is True:
                     self.permissions[login] = permission
                     self.lookups[login] = "repository permissions of the token"
-                    break
             self.unread.pop(login, None)
         except (ReadError, AttributeError, KeyError, TypeError) as error:
             self.unread[login] = False

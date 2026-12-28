@@ -349,6 +349,9 @@ python3 <scripts>/trusted_text.py <n> --repo <owner>/<repo> --forge <github|gite
 - `comments` has the comments and the reviews of people with write access. `heldBack` has the
   author, the kind and the URL of each item without its text. Do not open the URL of a `heldBack`
   item.
+- A review in `comments` also has `commit` and `at`. `commit` is the commit that the review was given
+  for, and `at` is its time. An approval counts only when `commit` is the present head of the pull
+  request.
 - `accepted: false` means that nobody accepted the title and the body. Both are `null`.
 - Exit 1 and no output: the item is not readable. Do not read it in another way.
 
@@ -405,6 +408,12 @@ different hosts.
   ([`GET /user`](https://docs.gitea.com/api/1.25/operations/user-get-current/)), it also reads
   `permissions` from
   [`GET /repos/{owner}/{repo}`](https://docs.gitea.com/api/1.25/operations/repo-get/).
+
+The commit and the time of a review are the fields `commit_id` and `submitted_at` of
+`GET /repos/{owner}/{repo}/pulls/{number}/reviews` on both forges
+([GitHub](https://docs.github.com/en/rest/pulls/reviews#list-reviews-for-a-pull-request),
+[Gitea](https://github.com/go-gitea/gitea/blob/v1.25.3/modules/structs/pull_review.go)). On GitHub,
+`commit_id` can be `null` when the commit is gone. That is no approval.
 
 For the acceptance, the script reads the
 [issue events](https://docs.github.com/en/rest/issues/events#list-issue-events) and

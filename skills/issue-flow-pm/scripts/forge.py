@@ -233,7 +233,8 @@ def comments_and_held_back(project, n, prefixes=(), what=None):
 def comments(project, n, prefixes=(), what=None):
     """Return the comments of people with write access, as [{author, body, createdAt}].
 
-    It fails as `comments_and_held_back` does."""
+    It fails as `comments_and_held_back` does.
+    """
     return comments_and_held_back(project, n, prefixes, what)[0]
 
 

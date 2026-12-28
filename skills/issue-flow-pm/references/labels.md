@@ -70,6 +70,8 @@ No priority label = normal priority.
 ```
 
 The result of a proof can lead to another label ([criteria.md](criteria.md#a-proof-that-cannot-run-here)).
+An answer for an issue with an open card does not lead to `status:ready`
+([collaboration.md](collaboration.md#an-answer-to-a-parked-question)).
 
 `status:deploying` and `status:deploy-failed` sit on the **tracking issue** (epic or
 `type:batch`) during Stage D, never on a member. `deploying` → `deploy-failed` on any
