@@ -1005,6 +1005,23 @@ class BackgroundCall(ShellCase):
         self.assertIsNone(self.call(self.THROUGH, timeout=600))
         self.assertIsNone(self.call(self.THROUGH + " && true"))
 
+    def test_refuses_the_write_with_background_as_a_text_of_true(self):
+        for value in ("true", "True", " true "):
+            with self.subTest(value=value):
+                self.assertEqual(self.call(self.THROUGH, background=value), self.old_value_refusal())
+
+    def test_refuses_the_write_with_a_timeout_as_a_text_above_the_limit(self):
+        for value in ("900", " 900 ", "900.0", "9e2"):
+            with self.subTest(value=value):
+                self.assertEqual(self.call(self.THROUGH, timeout=value), self.old_value_refusal())
+
+    def test_permits_the_write_with_each_other_text(self):
+        (self.card / "copy" / "node_modules").mkdir(parents=True)
+        for tool_input in ({"background": "false"}, {"background": "yes"}, {"timeout": "600"},
+                           {"timeout": "nan"}, {"timeout": "inf"}, {"timeout": "soon"}):
+            with self.subTest(**tool_input):
+                self.assertIsNone(self.call(self.THROUGH, **tool_input))
+
     def test_permits_a_value_that_the_command_sets(self):
         command = 'export TMPDIR=%s && echo x > "$TMPDIR/a"' % self.card
         self.assertIsNone(self.call(command, background=True))

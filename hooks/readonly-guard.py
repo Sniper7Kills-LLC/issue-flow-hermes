@@ -36,6 +36,7 @@ treats inline interpreter code (`python -c ...`) heuristically. See docs in the 
 """
 
 import json
+import math
 import os
 import posixpath
 import re
@@ -1477,6 +1478,19 @@ def card_tmpdir(payload, environ):
     return path if os.path.isdir(path) else None
 
 
+def seconds(value):
+    """The number that Hermes reads from `value`, or None when it is no number (contract 12.159)."""
+    if isinstance(value, (int, float)):
+        return value
+    if not isinstance(value, str):
+        return None
+    try:
+        number = float(value)
+    except ValueError:
+        return None
+    return number if math.isfinite(number) else None
+
+
 def in_background(args, environ):
     """True when Hermes starts the `terminal` call in the background (contract 12.157).
 
@@ -1485,10 +1499,14 @@ def in_background(args, environ):
         limit = int(environ.get("TERMINAL_MAX_FOREGROUND_TIMEOUT", ""))
     except ValueError:
         limit = 600
-    timeout = args.get("timeout")
+    # Hermes changes a text to the type of the schema only after the hook ran (contract 12.159).
+    background = args.get("background")
+    if isinstance(background, str):
+        background = background.strip().lower() == "true"
+    timeout = seconds(args.get("timeout"))
     command = args["command"].rstrip()
-    return bool(args.get("background") is True
-                or isinstance(timeout, (int, float)) and timeout > limit
+    return bool(background is True
+                or timeout is not None and timeout > limit
                 or command.endswith("&") and not command.endswith("&&"))
 
 
