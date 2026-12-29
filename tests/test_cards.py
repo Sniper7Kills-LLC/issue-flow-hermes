@@ -858,6 +858,20 @@ class CheckpointTest(CardsTest):
                                          "finish the tests"), {"card": card, "issue": 19, "k": 2})
                 self.assertEqual(self.bodies(), [*before, self.trace(2, card, 0, branch="fix/19-ci")])
 
+    def test_a_fix_worker_counts_no_comment_without_a_number(self):
+        # Contract 12.138. For a member, such a comment counts as before.
+        for branch, k in (("fix/19-ci", 2), (BRANCH, 4)):
+            with self.subTest(branch=branch):
+                self.set_hermes(cards={}, keys={})
+                card = self.add_card(branch_name=branch)
+                before = [f"checkpoint discussion: is the limit right?\n\nbranch: {branch}",
+                          f"checkpoint 1 has a gap\n\nbranch: {branch}",
+                          self.trace(1, "t_old", 0, branch=branch)]
+                self.set_comments(*before)
+                self.assertEqual(self.ok("checkpoint", "--issue", "19", "--card", card, "--remaining",
+                                         "finish the tests"), {"card": card, "issue": 19, "k": k})
+                self.assertEqual(self.bodies(), [*before, self.trace(k, card, 0, branch=branch)])
+
     def test_a_member_counts_each_checkpoint_of_its_issue(self):
         card = self.add_card()
         before = self.of_two_branches(BRANCH)

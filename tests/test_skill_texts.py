@@ -5218,7 +5218,8 @@ class ParkedFixWorkerTest(TextCase):
         for start, end, rule in (
                 ("2. **Fill the pipeline", "3. **Plan + claim",
                  "For a fix worker, only the comment `fix worker parked: <card id>` parks it, and never the label "
-                 "of the tracking issue. Stage C1 says when that mark ends."),
+                 "of the tracking issue. Stage C1 says when that mark ends, and that an old card with a newer card "
+                 "of its branch holds no slot."),
                 ("12. **State recovery.**", "## Stage A0 ",
                  "unless its issue is already parked on that verdict. For a fix worker, only the comment "
                  "`fix worker parked: <card id>` says so, and never the label of the tracking issue. Stage C1 says "
@@ -5337,8 +5338,17 @@ class EndOfTheMarkTest(TextCase):
                if line.startswith("| `checkpoint` |")]
         self.assertEqual(len(row), 1)
         self.assert_rules(row[0], [
-            "(the chain cap counts these; for a fix worker, only the ones with the line `branch: <its branch>`)",
+            "`cards.py checkpoint` posts the one terse `checkpoint <k>:` comment (the chain cap counts these; for a "
+            "fix worker, only the ones with the line `branch: <its branch>`).",
         ])
+
+    def test_the_row_ready_to_merge_sends_a_fix_worker_to_stage_c2(self):
+        row = [line for line in read("issue-flow-pm/references/issue-worker.md").splitlines()
+               if line.startswith("| `ready-to-merge` |")]
+        self.assertEqual(len(row), 1)
+        self.assertTrue(row[0].startswith(
+            "| `ready-to-merge` | For a fix worker, `ready-to-merge` has its steps in SKILL.md Stage C2 steps 3 "
+            "and 4: no checker card, and no `cards.py merge`. "), row[0][:200])
 
     def test_the_label_of_a_tracking_issue_has_its_way_out_in_stage_a(self):
         self.assert_rules(between(self.skill, "3. **Unblock.**", "4. **Feedback policy"), [
