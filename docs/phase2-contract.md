@@ -18686,3 +18686,7 @@ Issue #357. Only texts and the tests that assert them change.
 - B: the whole point 4.
 
 `python3 -m unittest tests.test_upstream_sync tests.test_readonly_guard` passes.
+
+### 12.157 A command in the background has another TMPDIR for the guard, and two rests of the toolchain check
+
+Reserved for issue #369. Not built yet.
