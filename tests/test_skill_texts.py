@@ -3625,12 +3625,15 @@ class SecurityScanWordsTest(TextCase):
         self.assert_rules(after, ["A tag is never moved and never deleted."])
 
     def test_the_hand_off_document_covers_a_promotion_that_got_no_tag(self):
-        """Contract 12.148."""
+        """Contracts 12.148 and 12.158."""
         text = (ROOT / "docs" / "HANDOFF.md").read_text(encoding="utf-8")
-        self.assert_rules(between(text, "## Before each promotion into `main`", "\n## "), [
-            "Exit 1 also comes when the version has no tag and another commit on `main` has it already (contract "
-            "section 12.148). Then tag that commit as described below, or raise `version` in the same way.",
-        ])
+        before = between(text, "## Before each promotion into `main`", "\n## ")
+        self.assertEqual(flat(before.strip().split("\n\n")[-1]).strip(), (
+            "It must exit with 0. With exit 1, the version is the tag of another commit. A member of the next batch "
+            "then raises `version` in the top `plugin.yaml` first. Exit 1 also comes when the version has no tag and "
+            "another commit on `main` has it already (contract section 12.148). Then tag that commit as described "
+            "below, and make its release. Then raise `version` in the same way (contract section 12.158). With exit "
+            "2, the command has no answer, and the promotion waits until it has one."))
         after = between(text, "## After each promotion into `main`", "\n## ")
         # The paragraph stands directly after the block of commands.
         following = re.split(r"^```bash\n.*?^```\n", after, flags=re.M | re.S)[1].strip().split("\n\n")[0]
@@ -6489,7 +6492,8 @@ class ToolchainPinTest(TextCase):
             "test does not prove the one of CI. Run the tests with the pinned version when this "
             "machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. "
             "A pin of two numbers gets `.0` at its end: `go1.26.0` for `1.26`. "
-            "Otherwise, name the version that ran in each check brief and on the batch pull request. "
+            "When this machine cannot, name the version that ran in each check brief and on the batch "
+            "pull request. "
             "When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, "
             "`.node-version` and `.python-version` against the ones of this machine."))
 
@@ -6550,8 +6554,9 @@ class RefusedFormTest(TextCase):
             "itself, and no card runs until the update is done. Start no card, and queue none again. "
             "The update also waits for this session. So write the next commands into your "
             "`flow:status` block, and end the session. The next session queues the card again, as "
-            "after a restart of the machine (Phase 0 step 12). With an operator at the keyboard, "
-            "tell him so, and end your turn."))
+            "after a restart of the machine (Phase 0 step 12). For a verify card and for a card of "
+            "`cards.py review-card`, the next session archives the card and runs the same command "
+            "again. With an operator at the keyboard, tell him so, and end your turn."))
 
 
 class BackgroundTmpdirTest(TextCase):

@@ -18422,7 +18422,7 @@ nothing.
 
 | Case, without a tag `v<version>` | Output | Exit |
 |---|---|---|
-| `main` is another commit and has the same version | stderr: `release_check.py: main (<first 7 characters>) has v<version> and no tag; tag that commit, or raise "version" in plugin.yaml` | 1 |
+| `main` is another commit and has the same version | stderr: `release_check.py: main (<first 7 characters>) has v<version> and no tag; tag that commit, then raise "version" in plugin.yaml` | 1 |
 | The repository does not have the commit of `main` | stderr: `release_check.py: the commit <first 7 characters> of main is not here; run git fetch <remote> main` | 2 |
 | `main` is the checked commit, or has another version | stdout: `v<version> has no tag yet.` | 0 |
 | The remote has no branch `main`, or `plugin.yaml` of `main` has no version | stdout: `v<version> has no tag yet.` | 0 |
@@ -18442,7 +18442,9 @@ nothing.
 "Before each promotion into `main`" has these sentences on exit 1, after the case of the tag:
 
 > Exit 1 also comes when the version has no tag and another commit on `main` has it already (contract section 12.148).
-> Then tag that commit as described below, or raise `version` in the same way.
+> Then tag that commit as described below, and make its release. Then raise `version` in the same way (contract section 12.158).
+
+Section 12.158 changes these sentences and the line of the table: the tag, the release and the raised version are all needed.
 
 #### The version
 
@@ -18636,9 +18638,9 @@ fault. Nothing told the PM that the local tests ran with another version.
 
 **Phase 0 step 7** of `skills/issue-flow-pm/SKILL.md` has four questions now. The last one is new:
 
-> - **Does the preflight name a toolchain that differs from its pin?** Then a green local test does not prove the one of CI. Run the tests with the pinned version when this machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. A pin of two numbers gets `.0` at its end: `go1.26.0` for `1.26`. Otherwise, name the version that ran in each check brief and on the batch pull request. When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, `.node-version` and `.python-version` against the ones of this machine.
+> - **Does the preflight name a toolchain that differs from its pin?** Then a green local test does not prove the one of CI. Run the tests with the pinned version when this machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. A pin of two numbers gets `.0` at its end: `go1.26.0` for `1.26`. When this machine cannot, name the version that ran in each check brief and on the batch pull request. When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, `.node-version` and `.python-version` against the ones of this machine.
 
-Section 12.157 adds the sentence on a pin of two numbers and the last sentence.
+Section 12.157 adds the sentence on a pin of two numbers and the last sentence. Section 12.158 puts "When this machine cannot" in place of "Otherwise".
 
 **Limits.**
 
@@ -18798,6 +18800,9 @@ The new text has none of them.
   directly after its bold first sentence:
 
   > This comes before each other rule for a card without a verdict, also for a checker card, a verify card and a card of a project review.
+
+  Section 12.158 adds one more sentence to the paragraph, on the next step for a verify card and for a card of
+  `cards.py review-card`.
 
 - C. `skills/project-review/SKILL.md`, directly after the sentence "A card that ends with no verdict: archive it
   (`hermes kanban --board <slug> archive <card>`) and launch the same card once more.":
@@ -18995,6 +19000,8 @@ Issue #369.
 
   > When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, `.node-version` and `.python-version` against the ones of this machine.
 
+  Section 12.158 changes the sentence between B and C: it starts with "When this machine cannot".
+
 **Limits.**
 
 - The guard is a net against mistakes, and no sandbox. It reads only these three ways into the background. It does not read
@@ -19028,4 +19035,60 @@ commit `d8778557d3`.
 
 ### 12.158 Three next steps: a drained review card, a promotion without a tag, and a toolchain that cannot run
 
-Reserved for issue #376. Not built yet.
+Issue #376, from the two low findings of the audit of batch #367 and a note of the first check of #369. This section extends
+12.148, 12.154 and 12.157. It changes SKILL.md of the PM, `scripts/release_check.py`, `docs/HANDOFF.md` and the tests that
+assert them. No hook and no plugin changes, and the plugin version does not change.
+
+**Readers:** each user of these skills and of this repository; must not see: a name of a machine, a person, a customer, a channel
+or a project of the owner. The new text has none of them.
+
+**Causes.**
+
+1. **Two kinds of cards had no step after an update of Hermes.** A card that ended with `Gateway draining` runs again in the next
+   session, "as after a restart of the machine (Phase 0 step 12)". That step names worker cards and checker cards. `cards.py
+   answer` needs an issue. A verify card and a card of `cards.py review-card` have no such command, and a second run of their
+   command gives the old card back.
+2. **A promotion could stay without its tag.** When a promotion stopped between the merge and the tag, `release_check.py` said:
+   tag that commit, or raise the version. When only the version was raised, the check exited 0, and no step made the missing tag
+   and release any more. When only the tag was made, the next check still exited 1. Both are needed, in this order.
+3. **"Otherwise" had lost its condition.** In Phase 0 step 7 of the PM skill, "Otherwise, name the version that ran" meant "when
+   this machine cannot run the pinned version". Since 12.157, it stood behind the sentence on a pin of two numbers.
+
+**Exact new texts and places:**
+
+- A. `skills/issue-flow-pm/SKILL.md`, *Reading a worker notification*, the paragraph on `Gateway draining`, directly after the
+  sentence that ends with "(Phase 0 step 12).":
+
+  > For a verify card and for a card of `cards.py review-card`, the next session archives the card and runs the same command again.
+
+- B. `scripts/release_check.py`, the line for a `main` with the same version and no tag. It goes to stderr, with exit 1:
+
+  > `release_check.py: main (<first 7 characters>) has v<version> and no tag; tag that commit, then raise "version" in plugin.yaml`
+
+  `docs/HANDOFF.md`, "Before each promotion into `main`", says in place of the choice of one:
+
+  > Then tag that commit as described below, and make its release. Then raise `version` in the same way (contract section 12.158).
+
+- C. `skills/issue-flow-pm/SKILL.md`, Phase 0 step 7, the point on the toolchain. "Otherwise, name the version that ran in each
+  check brief and on the batch pull request." becomes:
+
+  > When this machine cannot, name the version that ran in each check brief and on the batch pull request.
+
+**Limits.**
+
+- No script makes the tag or the release. `release_check.py` names the tag and the raised version, and `docs/HANDOFF.md` names
+  the release.
+- When the tag exists and only the release is missing, `release_check.py` does not see it. 12.148 has the step for that case.
+- No test runs a card while Hermes updates.
+- An installed profile has the new texts only after the next update.
+
+**Tests.**
+
+- `tests/test_release_check.py`: a `main` with the same version and no tag gets the whole line B and exit 1. This test fails on
+  the code before this section.
+- `tests/test_skill_texts.py`:
+  - A: class `RefusedFormTest`, the whole paragraph.
+  - B: class `SecurityScanWordsTest`, the whole paragraph on the exit codes in "Before each promotion into `main`".
+  - C: class `ToolchainPinTest`, the whole point on the toolchain.
+
+`python3 -m unittest tests.test_upstream_sync` passes.

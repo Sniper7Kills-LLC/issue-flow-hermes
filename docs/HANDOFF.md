@@ -38,8 +38,8 @@ python3 scripts/release_check.py --commit <commit>
 It must exit with 0. With exit 1, the version is the tag of another commit. A member of the next
 batch then raises `version` in the top `plugin.yaml` first. Exit 1 also comes when the version has
 no tag and another commit on `main` has it already (contract section 12.148). Then tag that commit
-as described below, or raise `version` in the same way. With exit 2, the command has no answer,
-and the promotion waits until it has one.
+as described below, and make its release. Then raise `version` in the same way (contract section
+12.158). With exit 2, the command has no answer, and the promotion waits until it has one.
 
 ## After each promotion into `main`
 
