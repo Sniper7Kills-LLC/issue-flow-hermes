@@ -88,25 +88,24 @@ issue, the plan or an answer says that the documentation must change
 When every member of a batch is merged into the batch branch, the PM opens one pull
 request from the batch branch, runs the full suite, and waits for a human review.
 
-**A defect that comes back.** When a member of a batch goes back to its worker for a defect,
-the PM records the type of the defect on the tracking issue. When one of the 10 batches that
-closed before had a type of this batch, too, the PM proposes one check. It adds no check
-without a yes ([contract](docs/phase2-contract.md), section 12.128, point 4).
+**A defect that comes back.** When a batch member goes back for a defect, the PM records its
+type on the tracking issue. When one of the 10 batches that closed before had a type of this
+batch, too, the PM proposes one check. It adds no check without a yes
+([contract](docs/phase2-contract.md), section 12.128, point 4).
 
 ### When a deploy fails
 
-In a repository with a deploy target, when the fault is in the code, the PM opens a hotfix
-issue, and a worker starts on it at once. When a merge into the deploy branch brought the
-fault in, the PM also prepares a revert pull request beside the hotfix, and the operator
-chooses. The PM never merges the revert by itself, and the hotfix goes on at the same time
+With a deploy target, a fault in the code gets a hotfix issue from the PM, and a worker
+starts on it at once. If a merge into the deploy branch brought the fault, the PM also
+prepares a revert pull request, and the operator chooses. The PM never merges the revert by
+itself, and the hotfix goes on at the same time
 ([contract](docs/phase2-contract.md), section 12.128, point 2).
 
 **Reverted work.** With separate dev and live branches, the PM looks before each promotion
-for reverts on the live branch that the dev branch does not have. It promotes nothing until
-the dev branch has the reverted work again, or the operator has said that the work stays
-out. The PM asks the operator this when no hotfix belongs to the revert and the live branch
-does not have the work ([contract](docs/phase2-contract.md), sections 12.131, 12.137 and
-12.142).
+for reverts on live that dev does not have. It promotes nothing until dev has the reverted
+work again, or the operator has said that it stays out. The PM asks about this when a revert
+has no hotfix and live does not have the work
+([contract](docs/phase2-contract.md), sections 12.131, 12.137 and 12.142).
 
 ### Roles
 
@@ -1001,8 +1000,9 @@ pull requests into `main`
 [#330](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/330)) and the
 [closed batches](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues?q=is%3Aissue+is%3Aclosed+label%3Atype%3Abatch).
 
-- Models of two providers checked each member. The run had repair rounds, an escalation, a
-  worker question that the PM answered, fix workers and the design worker. These cards ran
+- In the PM run of 2026-12-25, models of two providers checked each member. It had repair
+  rounds, an escalation, a worker question that the PM answered, fix workers and the design
+  worker. These cards ran
   with the skills installed from the commit 2517b26, not with the texts of that run
   ([handoff](docs/HANDOFF.md), "Seen live in this run").
 - Four issues had a third repair round on a model of the other provider: a comment
