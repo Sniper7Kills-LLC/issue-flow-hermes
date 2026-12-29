@@ -11,7 +11,7 @@ Status labels form the state machine. An issue carries **at most one** `status:`
 | `status:in-review` | `5319E7` | Sub-PR open; self-review / threads in flight |
 | `status:batched` | `BFD4F2` | Sub-merged into the batch's integration branch; awaiting the batch PR |
 | `status:deploying` | `0052CC` | Batch merged; deployment in flight, being monitored (Stage D) |
-| `status:deploy-failed` | `B60205` | Deployment failed or failed browser verification. Set by Stage D on the tracking issue in place of `status:deploying`, before routing to a hotfix issue or to human input. Cleared when the fix deploys and verifies. Not for an `unreachable` from a refused command or tool call, which keeps `status:deploying`. |
+| `status:deploy-failed` | `B60205` | Deployment failed or failed browser verification. Set by Stage D on the tracking issue in place of `status:deploying`, before routing to a hotfix issue or to human input. Cleared as SKILL.md *Deploy failed* step 4 says. Not for an `unreachable` from a refused command or tool call, which keeps `status:deploying`. |
 | `status:awaiting-review` | `FEF2C0` | PR open and green, waiting on a human approving review before the PM may merge (see `prAuthority`) |
 | `status:blocked` | `D93F0B` | Cannot proceed; blocking condition (or open dependency) named in a comment |
 | `status:needs-feedback` | `FBCA04` | Awaiting a user decision; questions posted in a comment |
@@ -79,8 +79,8 @@ When the issue has an open card, neither an answer nor a blocker that is gone le
 `status:deploying` and `status:deploy-failed` sit on the **tracking issue** (epic or
 `type:batch`) during Stage D, never on a member. `deploying` → `deploy-failed` on any
 non-verified terminal deployment. The one exception is an `unreachable` from a refused command or tool call, which keeps `status:deploying`.
-`deploy-failed` is cleared when the hotfix deploys and
-verifies. Phase 0 recovery re-adopts any issue left in `deploy-failed`. The tracking issue stays
+SKILL.md *Deploy failed* step 4 says when `deploy-failed` is cleared.
+Phase 0 recovery re-adopts any issue left in `deploy-failed`. The tracking issue stays
 open during Stage D ([batching.md](batching.md#when-a-tracking-issue-closes)). A standalone issue
 has no tracking issue: it closes at its merge, and carries these two labels itself.
 
