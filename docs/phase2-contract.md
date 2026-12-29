@@ -18338,3 +18338,15 @@ Verified against: https://git-scm.com/docs/git-merge-base (the best common ances
   orders. The check of point 1b prints nothing before it.
 
 `python3 scripts/upstream_sync.py --check` exits 0.
+
+### 12.149 The read-only guard knows the TMPDIR of the card and the PWD of the command
+
+Reserved for issue #348. Not built yet.
+
+### 12.150 A refused form, a criterion with a list, and a card that ends while Hermes updates
+
+Reserved for issue #349. Not built yet.
+
+### 12.151 The preflight names a toolchain that differs from its pin
+
+Reserved for issue #350. Not built yet.
