@@ -259,8 +259,11 @@ One of them is not enough. The revert can be in dev without the work, and a squa
 without the revert. `git revert` writes this line into its message, so keep the line. `<commit of the revert>`
 is the full SHA of the commit that the merge of the revert pull request put on the base branch,
 and not a commit of its head branch. Without a pull request, it is the commit of the revert.
-When live has a chain of reverts, it is the oldest one: the one that reverts the work, and never the revert of a revert.
-With one branch for dev and live, `<dev>` is that branch. A closed issue does not show that the work has landed.
+When live has a chain of reverts, it is the oldest one that the check of *Promotion to live* point 1b prints. A
+revert that dev has already does not count. So it can be the revert of a commit that brought the work back.
+With one branch for dev and live, that check prints nothing. There, it is the oldest revert after the newest
+commit that brought the work back. With one branch for dev and live, `<dev>` is that branch. A closed issue does
+not show that the work has landed.
 
 **Live can have reverts of more than one work.** A merge of live brings all of them into dev at once, and
 the check of *Promotion to live* point 1b then prints nothing. So before you merge live into a branch or into
@@ -272,9 +275,10 @@ of them must have landed.
 
 **Look again directly before the merge.** Someone can revert more work on live while the branch is built.
 This holds for each pull request into dev whose branch has live, with dev and live as two branches. Run
-`git fetch <remote>`. Then `git merge-base <remote>/<live> <head of the branch>` prints the newest commit of
-live that the branch has. Then `git log --no-merges --format='%H %s' <remote>/<dev>..<that commit>` prints
-what the merge brings from live. Each command must exit 0. Until it does, do not merge. **For each work that a
+`git fetch <remote>`. Then `git merge-base --all <remote>/<live> <head of the branch>` prints the newest
+commits of live that the branch has: one, and sometimes more. Then
+`git log --no-merges --format='%H %s' <all these commits> --not <remote>/<dev>` prints what the merge brings
+from live. Each command must exit 0. Until it does, do not merge. **For each work that a
 printed revert takes out, this branch has step 2 below, or the operator said that the work does not come
 back.** Until this is true, do not merge. Decide each open work as above. When it comes back, this branch gets
 step 2 for it, and the issue of this branch gets the criterion. This holds also when the work has a hotfix of
@@ -320,8 +324,9 @@ loses nothing.
 or 1, merge nothing (point 1) and promote nothing (point 3).
 
 **The hotfix is merged into dev already** → its issue is closed, and its card has ended. Promote nothing.
-Take the first of these that fits: a pull request into dev is open, and its branch has live → that branch gets
-step 1 again, and step 2 for this work. Its issue gets the criterion, and you open no new issue. A second
+Take the first of these that fits: dev and live are two branches, a pull request into dev is open, and its
+branch has live → that branch gets step 1 again, and step 2 for this work. Its issue gets the criterion, and you
+open no new issue. A second
 hotfix issue is open, because the deploy of the first hotfix failed → do steps 1 to 3 above on that issue. An
 issue with the title `Land the reverted work of <sha> again` is open → go on with it. Neither → open an issue
 with that title and with `type:hotfix`, `priority:high` and `status:ready`. Link the hotfix and the revert in
