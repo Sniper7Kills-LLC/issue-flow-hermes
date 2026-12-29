@@ -18386,7 +18386,8 @@ value is not the value of the shell.
    command when that value is not a scratch root and not below one. It refuses an unknown value,
    too. A relative value is unknown, because it points to another place after each `cd`.
    - These assign in the shell that stays: `TMPDIR=<value>`, also after `export`, `declare`,
-     `local`, `readonly`, `typeset`, `command`, `builtin`, `then`, `do` or `{`, and in `eval`.
+     `local`, `readonly`, `typeset`, `command`, `builtin`, `then`, `do`, `{` or another keyword of
+     12.152, and in `eval`.
    - `read TMPDIR`, `printf -v TMPDIR`, `for TMPDIR` and `select TMPDIR` give an unknown value.
    - These do not stay: a prefix of one command (`TMPDIR=<path> <command>`), a subshell, a command
      substitution, a shell that the command starts, a part of a pipeline and a background command.
@@ -18552,7 +18553,49 @@ Verified against: https://go.dev/doc/toolchain (`GOTOOLCHAIN=local`, the lines `
 
 ### 12.152 The guard judges a command behind a keyword and an assignment
 
-Reserved for issue #356. Not built yet.
+Issue #356.
+
+**Cause.** `hooks/readonly-guard.py` removed the assignments at the start of a command first, and then
+the shell keywords. In `{ X=1 git push; }`, the assignment stands behind the brace. So the guard took
+`X=1` as the name of the command. No rule matches that name, and the command passed.
+`hooks/planning-guard.py` uses the same class. The guard also read `time` only as a program that runs
+another one. So `time export TMPDIR=<worktree>` passed, although the value stays in the shell.
+
+**Behaviour.**
+
+1. The guard removes keywords and assignments at the start of a command in each order, until the first
+   word is neither of the two. Then it judges the rest. So a command behind a keyword and an assignment
+   gets the same result, with the same reason, as the command alone.
+2. The keywords are `if`, `then`, `else`, `elif`, `do`, `while`, `until`, `!`, `{`, `}`, `fi`, `done`,
+   `esac`, `in`, `coproc`, `time` and `time -p`. A `--` behind `time` or `time -p` goes with it. A
+   `time` with another option is the program. The guard reads it as before.
+3. The rules of 12.149 on `TMPDIR` and `PWD` stay: an assignment behind a keyword counts as it does
+   there. For another variable, the guard takes no value from an assignment behind a keyword, as
+   before.
+
+**Messages.** No message changes.
+
+**Limits.**
+
+- The guard is a net against mistakes, and no sandbox.
+- The guard can keep an old value of a variable after an assignment behind a keyword, as before. In
+  `D=<scratch>; { D=<worktree>; }; touch "$D/a"`, it permits the write.
+
+**Tests.** The tests of a refused command fail on the code before this section.
+
+- `tests/test_readonly_guard.py`, class `KeywordAndAssignment`:
+  - `X=1 git push` behind each of `if`, `then`, `else`, `elif`, `do`, `while`, `until`, `!` and `{` gets
+    the reason of `git push`. `bash -n` accepts each of these command lines.
+  - Two assignments behind `{` get the reason of `git push`. A write behind `then` and an assignment
+    gets the reason of `touch a.txt`.
+  - `time export TMPDIR=<worktree>` and `time -p export TMPDIR=<worktree>` get the reason of
+    `export TMPDIR=<worktree>`. `time X=1 git push`, also with `--`, gets the reason of `git push`.
+    `time ls` and `time -p git status` are permitted.
+  - `{ X=1 git status; }` and `if true; then X=1 ls; fi` are permitted.
+  - An assignment of `TMPDIR` behind a keyword gets the reason of the assignment alone. The guard takes
+    no value of another variable from an assignment behind a keyword.
+- `tests/test_planning_guard.py`, class `KeywordAndAssignment`: in a planning room,
+  `{ X=1 git push; }` gets the reason of `git push`.
 
 ### 12.153 A background command has no TMPDIR of the card, and one next step for a draining gateway
 

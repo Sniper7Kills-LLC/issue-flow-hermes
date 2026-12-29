@@ -530,6 +530,38 @@ OUTSIDE = "%s: %s is outside the scratch directory (the checker is read-only; wr
 NOWHERE = "%s: cannot tell where %r points; use a literal path under the scratch directory"
 # Builtins that keep their assignments in the shell that runs them.
 EXPORTERS = ("export", "declare", "local", "readonly", "typeset")
+# Words of the shell grammar that can stand in front of a command. `time` has options, so it is not here.
+KEYWORDS = ("if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "fi", "done", "esac", "in",
+            "coproc")
+
+
+def split_start(words):
+    """The assignments at the start of a command, the words from its name on, and whether an
+    assignment stood behind a keyword.
+
+    bash takes keywords and assignments in front of a name, so one pass for each kind leaves an
+    assignment as the name, and no rule matches it."""
+    words, assigns, keyword, behind = list(words), [], False, False
+    while words:
+        text = words[0].text
+        if ASSIGN.match(text):
+            assigns.append(words.pop(0))
+            behind = behind or keyword
+        elif text in KEYWORDS:
+            words.pop(0)
+            keyword = True
+        elif text == "time":
+            i = 1
+            for option in ("-p", "--"):
+                if i < len(words) and words[i].text == option:
+                    i += 1
+            # With another option it is the program `time`: `run_argv` removes it with its options.
+            if i < len(words) and words[i].text.startswith("-"):
+                break
+            words, keyword = words[i:], True
+        else:
+            break
+    return assigns, words, behind
 
 
 def plain_builtin(words):
@@ -722,18 +754,11 @@ class Guard:
         for w in seg.words:
             for inner in w.subs:
                 self.analyze_text(inner, st.copy(), depth + 1)
-        words = list(seg.words)
-        # leading assignments
-        assigns = []
-        while words and ASSIGN.match(words[0].text):
-            assigns.append(words.pop(0))
-        while words and words[0].text in ("if", "then", "else", "elif", "do", "while", "until",
-                                          "!", "{", "}", "fi", "done", "esac", "in", "coproc"):
-            words.pop(0)
+        assigns, words, behind = split_start(seg.words)
         self.note_builtin(seg, plain_builtin(words), st)
         if words and words[0].text in ("for", "case", "select", "function"):
             return
-        self.note_assigns(seg, assigns, words, st)
+        self.note_assigns(seg, assigns, words, st, behind)
         if not words:
             if seg.redirs and any(r.heredoc for r in seg.redirs):
                 pass
@@ -747,17 +772,16 @@ class Guard:
         if "TMPDIR" in names and words[0].lit() != "unset" and not seg.sub:
             st.tmpdir = ("$TMPDIR", UNKNOWN)
 
-    def note_assigns(self, seg, assigns, words, st):
-        """Keep what the assignments of one command leave in the shell."""
-        persist = not words or words[0].text in EXPORTERS
-        # `then TMPDIR=x` and `{ TMPDIR=x; }` assign in the shell too.
-        rest, later = list(words), []
-        while rest and ASSIGN.match(rest[0].text):
-            later.append(rest.pop(0))
-        rest = plain_builtin(rest)
+    def note_assigns(self, seg, assigns, words, st, behind=False):
+        """Keep what the assignments of one command leave in the shell.
+
+        `behind` says that an assignment stood behind a keyword. Such a command can be a part of a
+        group or a condition that the guard does not follow, so only `TMPDIR` and `PWD` change."""
+        persist = not behind and (not words or words[0].text in EXPORTERS)
+        rest = plain_builtin(words)
         if rest and rest[0].text not in EXPORTERS:
             return
-        for a in assigns + later + [w for w in rest[1:] if ASSIGN.match(w.text)]:
+        for a in assigns + [w for w in rest[1:] if ASSIGN.match(w.text)]:
             m = ASSIGN.match(a.text)
             name, val = m.group(1), m.group(2)
             if val == UNKNOWN and len(a.subs) == 1 and self.is_mktemp(a.subs[0]) and self.roots:

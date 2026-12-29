@@ -1165,6 +1165,15 @@ class InterviewWire(Base):
         self.assertEqual(r.returncode, 2)
 
 
+class KeywordAndAssignment(Base):
+    """Contract 12.152: the planning guard uses the same start of a command."""
+
+    def test_refuses_a_push_behind_a_brace_and_an_assignment(self):
+        expected = self.term("git push", cwd=self.F)
+        self.assertIsNotNone(expected)
+        self.assertEqual(self.term("{ X=1 git push; }", cwd=self.F), expected)
+
+
 class ShellDirectory(Base):
     """Contract 12.149: `$PWD` is the directory of the command, and `$OLDPWD` is unknown."""
 
