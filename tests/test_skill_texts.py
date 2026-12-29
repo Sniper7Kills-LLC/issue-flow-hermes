@@ -6383,7 +6383,9 @@ class ReadmeLastVersionsTest(TextCase):
             "Answers of the operator in the project channel reached the PM, and it acted on them "
             f"([#250]({self.GITHUB}/issues/250), comments "
             f"[8136921116]({self.GITHUB}/issues/250#issuecomment-8136921116) and "
-            f"[8137261967]({self.GITHUB}/issues/250#issuecomment-8137261967)).",
+            f"[8137261967]({self.GITHUB}/issues/250#issuecomment-8137261967); "
+            f"[the extra round]({self.GITHUB}/issues/250#issuecomment-8137232942) and "
+            f"[the new check]({self.GITHUB}/issues/250#issuecomment-8137358286)).",
             "New repositories are GitHub only ([projects.py](scripts/projects.py)).",
             "- **`repo-mirror`** needs `git-filter-repo` ([skill](skills/repo-mirror/SKILL.md)). "
             "Its test skips the filter checks when that tool is missing ([its test](tests/test_mirror_filter.py)).",

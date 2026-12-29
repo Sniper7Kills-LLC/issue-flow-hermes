@@ -1072,7 +1072,9 @@ and the estimated cost of each card run.
   ([#250](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/250), comments
   [8136921116](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/250#issuecomment-8136921116)
   and
-  [8137261967](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/250#issuecomment-8137261967)).
+  [8137261967](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/250#issuecomment-8137261967);
+  [the extra round](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/250#issuecomment-8137232942) and
+  [the new check](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/250#issuecomment-8137358286)).
   New repositories are GitHub only ([projects.py](scripts/projects.py)).
 - **`repo-mirror`** needs `git-filter-repo` ([skill](skills/repo-mirror/SKILL.md)).
   Its test skips the filter checks when that tool is missing ([its test](tests/test_mirror_filter.py)).
