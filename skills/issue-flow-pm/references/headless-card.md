@@ -73,8 +73,11 @@ No script checks these steps for you. Do them in this order.
    **Launch no plain card when the newest comment of a round has no card.** Its brief does not have the
    findings. So for each other card, first do the look "whether the newest round has its card" of
    [Send a worker back](#send-a-worker-back), point 2. When the round has no card, do what that look says.
-2. **Count the slots.** Read the card of each issue in work with `kanban_show`. When `concurrency`
-   worker cards are `ready` or `running`, wait for one of them.
+2. **Count the slots.** Read the newest worker card of each issue in work with `kanban_show`, and for
+   fix workers the newest card of each branch. A card holds a slot by the rule of SKILL.md Stage B
+   step 2: it is `ready` or `running`, or it is `review` and is not parked. For a fix worker, only the
+   comment `fix worker parked: <card id>` parks it. When `concurrency` cards hold a slot, launch
+   nothing. First gate a card in `review`, or wait for one that is `ready` or `running`.
 3. **Check the brief.** It has the fields of [issue-worker.md](issue-worker.md), fewer than 8192
    characters and no unfilled placeholder.
 4. **Make the worktree from the right base:**
@@ -186,10 +189,13 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    | Checkpoint | `checkpoint <k>: <what remains>, replacement spawned` | the same |
    | Tier step | `worker moved to the standard tier: <reason>` | `modelStandard` |
    | Escalation | `escalated: <reason>` | `modelStrong` |
-   | Answer | the answer | the same |
-   | Blocker that is gone | what changed | the same |
+   | Answer | the answer. For a fix worker, the comment starts with `applying: <old card id>: ` | the same |
+   | Blocker that is gone | what changed. For a fix worker, the comment starts with `applying: <old card id>: ` | the same |
 
    The limits of SKILL.md Stage C1 hold. Count the earlier comments before you post.
+
+   **For a fix worker, the comment of the rows `Checkpoint` and `Round that the operator allowed` has the line
+   `branch: <its branch>`, on a line of its own.** Only such comments count for `<k>`.
 
    No command counts the repair rounds in a card, so count them yourself. The command in
    [criteria.md](criteria.md#when-a-member-comes-back-again) prints the comments. The text below that command
@@ -210,10 +216,9 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    `repair round <k> of <max>: ...`, `worker moved to the standard tier: ...` or `escalated: ...`. Take the first
    case that fits:
 
-   - Read with `kanban_show` the card of each comment `worker launched: <card id>` that is newer than the comment
-     of the round. The round has its card when one of these cards, open or ended, has the line `previousCard: `
-     with the id of the line `card: ` in its body. This holds for the three kinds of comment. For a repair round,
-     the line `repairRound: <k> of <max>` is enough, too.
+   - **When a comment `worker launched: <card id>` (`fix worker launched: <card id>` for a fix worker) is newer than
+     the comment of the round, the round is over, and nothing is missing.** Go on with the card that the newest such
+     comment names. The round still counts. For a fix worker, only the comments for the cards of its branch count.
    - When the card in the line `card: ` has more runs than the line `runs: ` says, `cards.py` started it again.
      The round has its card.
    - When the card in the line `card: ` is `archived`, `cards.py` stopped after the archive. Its new card can run
@@ -275,7 +280,8 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    the findings below it. The worker knows a repair round by these two lines. In the block of each other run,
    leave out the line `repairRound: `.
 4. **Keep the worktree and the branch.** Remove nothing, and do not reset the branch. When the tree is
-   gone, make it again with `--base <remote>/issue/<n>-<slug>`.
+   gone, make it again with `--base <remote>/issue/<n>-<slug>`. For a fix worker, the base is
+   `<remote>/fix/<n>-<slug>`.
 5. **Create the card as for a launch, with a new key:** `if-issue:<n>:<k>`. `<k>` is 1 more than the
    number of comments `worker launched:` on the issue.
 6. **Write the trace.** Post `worker launched: <new card id>` on the issue. For an answer, or a

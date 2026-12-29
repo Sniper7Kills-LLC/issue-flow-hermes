@@ -51,6 +51,7 @@ tool with `curl -sI <url>` and `curl -s <url>`, or to `web_extract`, for at leas
 HTTP-status + basic-content check, and say so in `detail`. A fallback check cannot see the
 console or render, so you must not return `verified` from it unless `expect` was given and
 found in the body; otherwise return `broken` or `unreachable` as the facts allow, and say what you could not check.
+When a refused command or tool call prevents the check, the outcome is `unreachable` and never `broken`.
 
 ## Scratch directory
 
@@ -89,6 +90,7 @@ Put every scratch file there, except the screenshot. Do not delete the directory
   verdict, `kanban_complete`.
 - On a run longer than one hour, call `kanban_heartbeat` at least once an hour.
 - Don't claim `verified` if you couldn't actually load the page — use `unreachable`.
+- When a refused command or tool call prevents the check, `detail` says so and names the exact command or tool call.
 
 ## Return contract (your verdict is the `kanban_complete` call — return ONLY this object)
 

@@ -1,18 +1,18 @@
 repository = "https://github.com/Sniper7Kills-LLC/claude-plugins"
-tag = "issue-flow--v0.21.0"
-commit = "39f2261b11cc1a5c6cf75ee1310bc2419767644f"
+tag = "issue-flow--v0.22.2"
+commit = "94fc108e7fe5d9c05918e0f6f80b9dad0d909da3"
 
 [[file]]
 path = "issue-flow/.claude-plugin/plugin.json"
 mode = "dropped"
-upstream_sha256 = "232befb0e4c3521ccc091867d8f8baf41281467020c5dd48f6ed5c00317976de"
+upstream_sha256 = "a6becdca3aecff2dbe99ed72d813b82b7fa99302ff93fbf14cc9f9032a545485"
 notes = "Claude Code plugin manifest."
 upstream_path = "issue-flow/.claude-plugin/plugin.json"
 
 [[file]]
 path = "issue-flow/README.md"
 mode = "dropped"
-upstream_sha256 = "eb672e5a074eabfdd3c58238b4070705823e1d8a13064934b9f21bac006e55c4"
+upstream_sha256 = "a6e81316f8091385e6887dacc54f9a12291730f416627541bf542426320c0717"
 notes = "Upstream plugin README; the port has its own."
 upstream_path = "issue-flow/README.md"
 
@@ -26,21 +26,21 @@ upstream_path = "issue-flow/agents/code-auditor.md"
 [[file]]
 path = "skills/issue-flow-checker/SKILL.md"
 mode = "rewritten"
-upstream_sha256 = "bbe26aa9e93fb6ecb7e3be856d09095ca63aecd73406f8f914822c0c28b02de8"
+upstream_sha256 = "8275a5d3bc86b885e2d8f9d33d5723022deeb7d4a4f52be422fd9aaa989b89b3"
 notes = "Runbook for a Kanban card run; verdict by Kanban tool call."
 upstream_path = "issue-flow/agents/criteria-checker.md"
 
 [[file]]
 path = "skills/issue-flow-verifier/SKILL.md"
 mode = "rewritten"
-upstream_sha256 = "b7f5f2554e314e1aa0469dccd6f68a7189d84564331b99fb977771bf17b0a3d0"
+upstream_sha256 = "9e7e186467ee2311bcd693b40b75d852d97ff7650a60c8f7d3f8da2d29b79664"
 notes = "Runbook for a Kanban card run; Hermes browser tools; verdict by Kanban tool call."
 upstream_path = "issue-flow/agents/deploy-verifier.md"
 
 [[file]]
 path = "skills/issue-flow-worker/SKILL.md"
 mode = "rewritten"
-upstream_sha256 = "c46000354800304f1b6c1d50944345a6d440a294ee768f1d0f03c01a0746e5d0"
+upstream_sha256 = "861c40a4e27b84c0aaa0a14276cec91b946965a98b68cf338f4c226fb7a762c9"
 notes = "Runbook for a Kanban card run; verdict by Kanban tool call."
 upstream_path = "issue-flow/agents/issue-worker.md"
 
@@ -61,22 +61,36 @@ upstream_path = "issue-flow/agents/ux-explorer.md"
 [[file]]
 path = "issue-flow/hooks/guard-spawn.py"
 mode = "dropped"
-upstream_sha256 = "24a9b73d993343d5d917947540ac87c848cf97f602f9e65cb7b7125095c60888"
+upstream_sha256 = "5c67f36025123908153a277f21172dda43e7dd3c63d4d01d56ea5bb9c349b877"
 notes = "Claude Code spawn guard; Hermes has no spawn hook."
 upstream_path = "issue-flow/hooks/guard-spawn.py"
 
 [[file]]
 path = "issue-flow/hooks/hooks.json"
 mode = "dropped"
-upstream_sha256 = "a0d321b823f0c39774e2d97629868aa1255e4d96a5ba707c82b7448f574fd1a5"
+upstream_sha256 = "52d4df6dc525839339c952f6d207cc0a2da4527450325f8167e6bba3035ce5a0"
 notes = "Claude Code hook registration; not used in Hermes."
 upstream_path = "issue-flow/hooks/hooks.json"
 
 [[file]]
+path = "issue-flow/hooks/guard-unattended-merge.py"
+mode = "dropped"
+upstream_sha256 = "27c7eb85b81c7501096b2095f47b802107fb8c8b1375e31756ff4907ba6b39a5"
+notes = "Claude Code hook on the merges of an unattended run. The limit on the merges of an unattended run is left out: issue #291."
+upstream_path = "issue-flow/hooks/guard-unattended-merge.py"
+
+[[file]]
+path = "issue-flow/hooks/guard-prompt.py"
+mode = "dropped"
+upstream_sha256 = "7f144839b45837f728133811716adb27c3241f03d3cb1df919bf03385dda6d87"
+notes = "Claude Code hook that refuses a permission prompt of a background agent. Hermes refuses such a command in a headless run by itself, and no prompt waits."
+upstream_path = "issue-flow/hooks/guard-prompt.py"
+
+[[file]]
 path = "skills/issue-flow-pm/scripts/preflight.py"
 mode = "patched"
-upstream_sha256 = "a4274436cbe1ba41b50f25d52c5c41d9e6a317e707d6eef5ae88c92e7e9af7a1"
-notes = "Hook wrapper removed, --project, port version from .issue-flow.hermes.json. Digest logic stays. Default-branch fallback through ls-remote."
+upstream_sha256 = "8acb59840b3f773d4a62c5abf6a4d7417d4fd3ac0ec3142e4be6a825f2b7a050"
+notes = "Hook wrapper removed, --project, port version from .issue-flow.hermes.json. Digest logic stays. Default-branch fallback through ls-remote. The limit on the merges of an unattended run is left out: issue #291. It is the line `- unattended:` of the digest and the version line of such a run."
 upstream_path = "issue-flow/hooks/preflight.py"
 
 [[file]]
@@ -96,7 +110,7 @@ upstream_path = "issue-flow/references/finding-policy.md"
 [[file]]
 path = "references/forge.md"
 mode = "patched"
-upstream_sha256 = "9eb251d90ce79eb5edf9fcb457b264fa9c250a303997def9311129eae9211e7c"
+upstream_sha256 = "9d449c7bec25da4298686a74a75b0a87535bced4bcb7a7903d733837efa01a7d"
 notes = "A batch member merges only through cards.py merge (contract 12.26). A worker resolves a conflict, not the PM. A run without an operator waits in the same turn (contract 12.28). An open member gets no trigger, and a person merges under propose-only (contract 12.87). A batch merges with a merge commit, and a merge deletes no branch (contract 12.97)."
 upstream_path = "issue-flow/references/forge.md"
 
@@ -110,7 +124,7 @@ upstream_path = "issue-flow/references/ste.md"
 [[file]]
 path = "skills/issue-flow-pm/scripts/gitea-ci-watch.sh"
 mode = "verbatim"
-upstream_sha256 = "cde6952af3430a7dbb91c39ecc35194329f7cad2f026ca47a96baefdede6ecbc"
+upstream_sha256 = "5f461acc20b89cbcdb0ebc4296d04b5b144fb6f0c5eb54ee20770eb8d8dc0c11"
 notes = ""
 upstream_path = "issue-flow/scripts/gitea-ci-watch.sh"
 
@@ -124,7 +138,7 @@ upstream_path = "issue-flow/scripts/peers.py"
 [[file]]
 path = "issue-flow/scripts/pricing.json"
 mode = "dropped"
-upstream_sha256 = "e29dc7ccda8f684db3a64928ca42f0a8a93f9343eb02697eb572f51e2e0b9eb4"
+upstream_sha256 = "275ca28377de07e4a93fe1d563ad9c234adf258c1080e8e79dd842ceba11734c"
 notes = "Claude Code price table; not used in Hermes."
 upstream_path = "issue-flow/scripts/pricing.json"
 
@@ -139,28 +153,28 @@ upstream_path = "issue-flow/scripts/state_cas.py"
 path = "skills/issue-flow-pm/scripts/trusted_text.py"
 mode = "patched"
 upstream_sha256 = "72302bf8c1c0db7036dff6edde860167377aefe801491a4621d454403f77e943"
-notes = "From upstream commit 8da94551918790936e29a15285e2923c335c092d, before a release. The next sync does not show its later changes: compare it by hand from this commit on. The command in the docstring names the skill directory of Hermes, and an error names the kind of the fault and no text of the answer (contract 12.103). A review has its commit and its time, and a failed lookup is kept apart from an answer (contract 12.113)."
+notes = "First taken from upstream commit 8da94551918790936e29a15285e2923c335c092d. Compared by hand from that commit to issue-flow--v0.22.0: no change (contract 12.128). The command in the docstring names the skill directory of Hermes, and an error names the kind of the fault and no text of the answer (contract 12.103). A review has its commit and its time, and a failed lookup is kept apart from an answer (contract 12.113)."
 upstream_path = "issue-flow/scripts/trusted_text.py"
 
 [[file]]
 path = "tests/test_trusted_text.py"
 mode = "patched"
 upstream_sha256 = "b719e6cb4cb4bbe6ff10d917b439b09b6a80ba359721201ac3d045fedfeb8ac8"
-notes = "From upstream commit 8da94551918790936e29a15285e2923c335c092d, before a release. Without the class EvalTrackers, with the classes Story and Faults (contract 12.103), Unread and ReviewCommit (contract 12.113)."
+notes = "First taken from upstream commit 8da94551918790936e29a15285e2923c335c092d. Compared by hand from that commit to issue-flow--v0.22.0: no change (contract 12.128). Without the class EvalTrackers, with the classes Story and Faults (contract 12.103), Unread and ReviewCommit (contract 12.113)."
 upstream_path = "scripts/test-trusted-text.py"
 
 [[file]]
 path = "hooks/tracker-read-guard.py"
 mode = "patched"
-upstream_sha256 = "312bdee9cbebfa7f60febde77bb767de4212fbc25ca321951f9f9e4787b1f809"
-notes = "From upstream commit 8da94551918790936e29a15285e2923c335c092d, before a release. The next sync does not show its later changes: compare it by hand from this commit on. The input, the answer, the message, the folders and the switch are those of a Hermes hook (contract 12.104)."
+upstream_sha256 = "8b90f66814b7f65400bc6319ca94796633bff6fc582a147dfa49d697bfbc0f88"
+notes = "First taken from upstream commit 8da94551918790936e29a15285e2923c335c092d. Compared by hand from that commit to issue-flow--v0.22.0: one function is split for the guard on merges, which is issue #291, so the change is not taken (contract 12.128). The input, the answer, the message, the folders and the switch are those of a Hermes hook (contract 12.104)."
 upstream_path = "issue-flow/hooks/guard-tracker-read.py"
 
 [[file]]
 path = "tests/test_tracker_read_guard.py"
 mode = "patched"
 upstream_sha256 = "fe5bb153c7110d2992734d0e510764ff6763ec20066d6b134e86829294061523"
-notes = "From upstream commit 8da94551918790936e29a15285e2923c335c092d, before a release. Without the test of hooks.json, with the classes SkillTexts, Home and Message (contract 12.104)."
+notes = "First taken from upstream commit 8da94551918790936e29a15285e2923c335c092d. Compared by hand from that commit to issue-flow--v0.22.0: no change (contract 12.128). Without the test of hooks.json, with the classes SkillTexts, Home and Message (contract 12.104)."
 upstream_path = "scripts/test-guard-tracker-read.py"
 
 [[file]]
@@ -187,8 +201,8 @@ upstream_path = "issue-flow/scripts/verify_claim.py"
 [[file]]
 path = "skills/issue-flow-pm/SKILL.md"
 mode = "rewritten"
-upstream_sha256 = "85a1e36eb0dad721a84156d839128f7b5783cbe378c31c0255efec5d4b5a25c5"
-notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
+upstream_sha256 = "4e8ad99ffb51ae600269d8170ca15f82ce8b9576d1d61ef0fd0c65de35daf051"
+notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept. The limit on the merges of an unattended run is left out: issue #291."
 upstream_path = "issue-flow/skills/issue-flow/SKILL.md"
 
 [[file]]
@@ -201,21 +215,21 @@ upstream_path = "issue-flow/skills/issue-flow/references/batching.md"
 [[file]]
 path = "skills/issue-flow-pm/references/collaboration.md"
 mode = "patched"
-upstream_sha256 = "298c3458649dbf188da0d6839035de09844df0c5ef8f9c0e699e0ff251bbceb4"
+upstream_sha256 = "6fe0127ac2ca836fca3eb6eef757867439d8acabb1f690021c94a197726311c0"
 notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
 upstream_path = "issue-flow/skills/issue-flow/references/collaboration.md"
 
 [[file]]
 path = "skills/issue-flow-pm/references/deploy.md"
 mode = "patched"
-upstream_sha256 = "de765b063ec88e254a5969728630e60bb56922af93efa6a04a03c532016c40e9"
+upstream_sha256 = "01b192614495672702f11c1882c95d64b81fbcc7258988e71b4ff7e2d112e33c"
 notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
 upstream_path = "issue-flow/skills/issue-flow/references/deploy.md"
 
 [[file]]
 path = "skills/issue-flow-pm/references/issue-worker.md"
 mode = "patched"
-upstream_sha256 = "1124a6ad26a4a93cc86762c822079cc3dcd2c68ac482a105816ec517b6e6f8d2"
+upstream_sha256 = "d315ccc6d43a3c269b2686df5f33444873cb4a0c9b3aebe62707d634612d6318"
 notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
 upstream_path = "issue-flow/skills/issue-flow/references/issue-worker.md"
 
@@ -236,8 +250,8 @@ upstream_path = "issue-flow/skills/issue-flow/references/parallelism.md"
 [[file]]
 path = "skills/issue-flow-pm/references/session-config.md"
 mode = "patched"
-upstream_sha256 = "c5dbe73558242061fe43b44297592db47d82fe24af57b3e9bd23b7df683270b7"
-notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
+upstream_sha256 = "ab5d04bdbb14b09fcd39652411c88bcd2f996f1e20a99811f069055c31d82e9f"
+notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept. The limit on the merges of an unattended run is left out: issue #291. The separate yes for `autonomous` on a public repository is left out: issue #292. The sentence that the PM never merges a revert by itself is in deploy.md (contract 12.128)."
 upstream_path = "issue-flow/skills/issue-flow/references/session-config.md"
 
 [[file]]
@@ -250,7 +264,7 @@ upstream_path = "issue-flow/skills/issue-flow/references/spec-maintenance.md"
 [[file]]
 path = "skills/issue-flow-pm/references/worktrees.md"
 mode = "rewritten"
-upstream_sha256 = "95c95ad5f319c601e3f7c8603dd9b50066108390614f349ce993126adf2800d9"
+upstream_sha256 = "28a7d58af196791b777595a8cc1fb9e7073d6373a2c480d8461468c386a58827"
 notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
 upstream_path = "issue-flow/skills/issue-flow/references/worktrees.md"
 
@@ -271,7 +285,7 @@ upstream_path = "issue-flow/skills/project-planner/SKILL.md"
 [[file]]
 path = "skills/project-planner/references/scaffold.md"
 mode = "patched"
-upstream_sha256 = "c27d15efb3e641e38b4fe1a3ff14e1722804cc33cd377d62f597c86b7465da38"
+upstream_sha256 = "f42f601e9524daf5532ae81474458069f848c334f1cb65681857d6c992abb5f4"
 notes = "Hermes tool names and paths; AGENTS.md where the scaffold is named. Rules kept."
 upstream_path = "issue-flow/skills/project-planner/references/scaffold.md"
 
@@ -292,14 +306,14 @@ upstream_path = "issue-flow/skills/project-planner/scripts/render-spec.py"
 [[file]]
 path = "skills/project-review/SKILL.md"
 mode = "rewritten"
-upstream_sha256 = "a77e614259c45f1f92e313296d15999f7fba3b614cfe0771e06500dfe151c99f"
+upstream_sha256 = "0158cf5264b61970c713b7c17ab6c884270807864e4913917dcb86f2423b28b4"
 notes = "Hermes mechanisms in place of Claude Code ones; rules and wire protocol kept."
 upstream_path = "issue-flow/skills/project-review/SKILL.md"
 
 [[file]]
 path = "skills/repo-mirror/SKILL.md"
 mode = "patched"
-upstream_sha256 = "116c57ac9f5ca1508e839d771af02b433159b4d1246f6abcbb7aa531629d6f13"
+upstream_sha256 = "86a1bf6959b3d5679b8c88fd321d89f2634f1f35a2554961249b04297c6a645a"
 notes = "Hermes tool names and paths; AGENTS.md where the scaffold is named. Rules kept."
 upstream_path = "issue-flow/skills/repo-mirror/SKILL.md"
 
@@ -320,7 +334,7 @@ upstream_path = "issue-flow/skills/repo-mirror/templates/mirror.yml"
 [[file]]
 path = "skills/spec-to-issues/SKILL.md"
 mode = "patched"
-upstream_sha256 = "777429a3f1c4e7f1b4abf456bbada3582a72e72db8139b8755deb3ea736864ed"
+upstream_sha256 = "d58abf63ca7ff071d1a2ef33f23bde119be567b25f6cefb21ec7b7739eedc88c"
 notes = "Hermes tool names and paths; AGENTS.md where the scaffold is named. Rules kept."
 upstream_path = "issue-flow/skills/spec-to-issues/SKILL.md"
 
@@ -334,7 +348,7 @@ upstream_path = "issue-flow/skills/spec-update/SKILL.md"
 [[file]]
 path = "evals/rule-inventory.json"
 mode = "deferred"
-upstream_sha256 = "4afa5a7094d1b140da66289447ea325e1f930e4e4044e019d3f141ec7476c3d5"
+upstream_sha256 = "2a87dc003e90be0747f184fb337de0b9b88fbd0ef99a1326bfa70380e177d8be"
 notes = "Phase 4."
 upstream_path = "evals/rule-inventory.json"
 
@@ -1022,16 +1036,19 @@ path = "tests/test_project_channels_spike.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
 [[file]]
 path = "plugins/issue-flow-channels/__init__.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
 [[file]]
 path = "plugins/issue-flow-channels/plugin.yaml"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
 [[file]]
 path = "tests/test_channels_plugin.py"
 mode = "new"

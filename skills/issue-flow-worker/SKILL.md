@@ -119,7 +119,7 @@ and the open PR first, and change nothing that a prior attempt already pushed.
 A lower-tier worker already tried this issue and returned `blocked` for a technical reason. You are
 the one strong-tier attempt. There is no second one. If you return `blocked` for a technical reason,
 too, the PM sets `status:blocked` when a repair round is left, and `status:needs-feedback` when none
-is left.
+is left. For a fix worker, the PM sets no label.
 
 - **Continue the published branch.** Your worktree is already on `issue/<number>-<slug>`
   with the earlier commits, so the branch check below continues it. Adopt the open PR
@@ -545,6 +545,18 @@ This section runs on every run of the card, continuation runs included. The brie
    commit after the first slice that passes its test, and push after it. A run that ends
    early then loses no finished work.
 
+   **Documented behavior is not a defect.** When an issue reports as a defect what the
+   documentation of the project describes, return `needs-feedback` before any code change. Quote
+   that sentence of the documentation in `question`, with its `file:line`. The rule does not hold
+   when the issue, the plan or an answer says that the documentation must change. A request for
+   new or different behavior is no such report.
+
+   **Do not weaken an existing test.** Delete, skip or weaken an existing test only when an
+   acceptance criterion requires the edit. An example is the new text of a message that a
+   criterion changes. Name each such edit and its criterion in the `evidence` of that criterion.
+   The checker looks for these edits, and an edit that no criterion requires is `unmet`. When you
+   cannot finish the issue without such an edit, return `needs-feedback` and name the test.
+
    **Build vertically, not horizontally.** When the issue crosses layers (data → service
    → API → UI), build one thin end-to-end slice first — a stubbed endpoint, the minimal
    consumer, the wiring between them — and then deepen it: the migration, the real logic,
@@ -618,6 +630,8 @@ This section runs on every run of the card, continuation runs included. The brie
      has one; then navigate, snapshot, screenshot, check the console. You cannot launch the
      `if-verifier` agent: it runs as its own card, and only the PM creates cards. Fold a
      `broken`/`unreachable` result into your own fixes; attach the screenshot to the PR.
+     When a refused command or tool call prevents the check, it is no fault of the code: change
+     nothing for it, and name the exact command or tool call in `notesForPM`.
      (Batch-member draft PRs usually get no preview — skip silently if none exists.)
      **Caution:** the browser is one shared resource across all agents — another
      worker or the PM may be driving it concurrently. Default to the HTTP + content check

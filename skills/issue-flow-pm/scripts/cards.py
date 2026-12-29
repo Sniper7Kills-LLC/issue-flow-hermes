@@ -6,7 +6,7 @@
 Commands: launch (also --fix), check, check-verdict, rework, checkpoint, escalate, step-up,
 answer, block-reason, merge, finish, verify, verify-verdict, review-card, wait, sweep, requeue.
 See docs/phase2-contract.md sections 5, 8.1, 9.1, 12.25, 12.26, 12.27, 12.41, 12.43, 12.110,
-12.113, 12.114, 12.115, 12.118, 12.120, 12.121, 12.122, 12.123 and 12.127.
+12.113, 12.114, 12.115, 12.118, 12.120, 12.121, 12.122, 12.123, 12.127 and 12.129.
 Success: exit 0 and one JSON object on one line.
 Failure: one line on stderr that starts with `cards.py: ` and names the failed step.
 Exit codes: 0 done, 1 error, 2 the card is not in a state the command accepts,
@@ -789,12 +789,15 @@ def other_provider(ctx, provider):
     return ctx.other_vendor("designWorker", "rework")
 
 
-def refuse_round(ctx, step, issue, used, provider):
+def refuse_round(ctx, step, issue, used, provider, branch):
     """Fail with exit code 3 when the issue has had its last round. Return the last number."""
     limit = 3 if other_provider(ctx, provider) else 2
     if used >= limit:
-        fail(step, f"#{issue} has had {used} of {limit} repair rounds; set status:needs-feedback "
-                   "and ask the operator", 3)
+        # The issue of a fix worker is the tracking issue, and its label is the one of the batch.
+        label = ("keep the label of the tracking issue" if branch.startswith("fix/")
+                 else "set status:needs-feedback")
+        fail(step, f"#{issue} has had {used} of {limit} repair rounds; {label} and ask the "
+                   "operator", 3)
     return limit
 
 
@@ -964,7 +967,7 @@ def cmd_rework(ctx, args):
     refuse_open_card(ctx, args, task,
                      lambda c: resumed and k > 2 and is_round_card(c, args.card, k))
     if not args.conflict:
-        limit = refuse_round(ctx, "rework", args.issue, k - 1, provider)
+        limit = refuse_round(ctx, "rework", args.issue, k - 1, provider, branch)
     findings = read_text("findings", args.findings_file).strip()
     if len(findings) > COMMENT_LIMIT:
         fail("findings", f"{len(findings)} characters; the limit is {COMMENT_LIMIT}")
@@ -1045,11 +1048,16 @@ def with_cross_check(brief, comments):
 
 
 def worker_branch(args, task):
-    """Return the branch of the card. Fail when it is not the branch of a worker."""
+    """Return the branch of the card. Fail when it is not the branch of a worker.
+
+    Without any branch, exit code 2 and the message name the next step (contract 12.129).
+    """
     branch = card_branch(task)
+    if not branch:
+        fail(args.command, f"card {args.card} has no branch and no line \"branch: \" in its brief; "
+                           "archive it and launch the issue again", 2)
     if not branch.startswith(("issue/", "fix/")):
-        fail(args.command, f"card {args.card} has the branch {branch or 'none'}, "
-                           "not the branch of a worker")
+        fail(args.command, f"card {args.card} has the branch {branch}, not the branch of a worker")
     return branch
 
 
@@ -1134,7 +1142,7 @@ def other_provider_round(ctx, args, data, k, limit, findings, resumed):
     # Without it, only the trace is missing, whatever the new card did.
     if made:
         if complete and made["status"] in READY_STATUSES:
-            refuse_round(ctx, "rework", args.issue, k, task.get("provider_override"))
+            refuse_round(ctx, "rework", args.issue, k, task.get("provider_override"), branch)
         if not complete and not branch.startswith("fix/"):
             set_in_progress(ctx, args.issue)
     forge_call(forge.comment, ctx.project, args.issue, trace, once=True)
@@ -1215,8 +1223,15 @@ def cmd_checkpoint(ctx, args):
     check_worker_limit(ctx, args.card)
     existing = forge_call(forge.comments, ctx.project, args.issue, ("checkpoint ",),
                           "the checkpoints")
+    # The issue of a fix worker is the tracking issue. It has the checkpoints of other fix workers,
+    # too, and they must not use up the limit of this one. A comment that only talks about a
+    # checkpoint has no number, and it must not do so either (contract 12.138).
+    branch = card_branch(data["task"])
+    if branch.startswith("fix/"):
+        existing = [c for c in existing
+                    if CHECKPOINT_RE.match(c["body"]) and comment_mark(c, "branch") == branch]
     # A rerun after a failure part-way finds the comment of this card, and the card did not run
-    # since then (contract 12.123). The tracking issue has the checkpoints of other fix workers, too.
+    # since then (contract 12.123).
     mine = [m for m in (CHECKPOINT_RE.match(c["body"]) for c in existing if is_open_round(data, c))
             if m]
     if mine:
@@ -1255,7 +1270,8 @@ def cmd_escalate(ctx, args):
         and is_half_step(data, done[0], "escalate", f"escalated: {args.reason}", target))
     if not resumed:
         # First: after the last round the next step is the question to the operator.
-        refuse_round(ctx, "escalation", args.issue, len(rounds), provider)
+        refuse_round(ctx, "escalation", args.issue, len(rounds), provider,
+                     card_branch(data["task"]))
     if done and not resumed:
         raise CardsError(f"forge: issue {args.issue} was already escalated", 3)
     if not from_triage:
@@ -1310,7 +1326,7 @@ def cmd_step_up(ctx, args):
                          f"not modelLight", 2)
     if not resumed:
         refuse_round(ctx, "tier step", args.issue, len(rounds),
-                     data["task"].get("provider_override"))
+                     data["task"].get("provider_override"), card_branch(data["task"]))
     note = None if resumed else round_text(
         data, f"worker moved to the standard tier: {args.reason}")
     if from_triage:
