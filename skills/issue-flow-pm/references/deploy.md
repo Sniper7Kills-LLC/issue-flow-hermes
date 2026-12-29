@@ -139,7 +139,7 @@ Every non-verified terminal outcome first gets **`status:deploy-failed`** on the
 issue (replacing `status:deploying`), then routes by cause. That label is what Phase 0
 recovery looks for when it re-adopts a deployment whose hotfix never landed.
 SKILL.md *Deploy failed* step 4 says when the PM removes it.
-The one exception is an `unreachable` from a refused command or tool call, which keeps `status:deploying`: see [SKILL.md Stage D](../SKILL.md#stage-d--monitor-deployment-post-merge).
+The one exception is an `unreachable` from a refused command or tool call, which keeps the label that the issue has: see [SKILL.md Stage D](../SKILL.md#stage-d--monitor-deployment-post-merge).
 
 | verdict | PM action |
 |---|---|
@@ -238,13 +238,14 @@ Each one removes `status:deploy-failed`.
     hotfix is merged into dev already: the case with that name there has the steps.
   - Watch the deploy of this merge as in Stage D. On `verified`, comment it on the tracking issue. Keep
     the label, and do not close the issue. For each other end, comment the verdict and tell the operator.
+    When a refused command or tool call stopped the check, do the exception of SKILL.md Stage D in place of that.
     Open no second hotfix issue for it.
 - **The hotfix** → close the revert pull request and delete its branch. On GitHub, run
   `gh pr close <pr> 2> /dev/null`. On Gitea, run `tea pr close <pr> > /dev/null`. Then run
   `git push <remote> --delete revert/<n>-<slug>`.
-- **No answer, the revert pull request is still open, and the deploy of the hotfix is `verified`** →
-  close the revert pull request in the same way. A later merge of it would remove work from a healthy branch. Archive the card `OPS:` of this
-  choice.
+- **The revert pull request is still open, and the deploy of the hotfix is `verified`** →
+  close the revert pull request in the same way. A later merge of it would remove work from a healthy branch.
+  Archive the card `OPS:` of this choice when it is not `done`.
 
 ### Land the reverted work again
 
@@ -256,9 +257,9 @@ back ([git-revert, `-m`](https://git-scm.com/docs/git-revert)).
 `git log --format=%H --grep='This reverts commit <commit of the revert>' <remote>/<dev>` prints a commit.
 One of them is not enough. The revert can be in dev without the work, and a squash can bring the work
 without the revert. `git revert` writes this line into its message, so keep the line. `<commit of the revert>`
-is the full SHA of the commit that the pull request of the revert put on its branch. Without a pull request,
-it is the commit of the revert. With one branch for dev and live, `<dev>` is that branch. A closed issue
-does not show that the work has landed.
+is the full SHA of the commit that the merge of the revert pull request put on the base branch,
+and not a commit of its head branch. Without a pull request, it is the commit of the revert.
+With one branch for dev and live, `<dev>` is that branch. A closed issue does not show that the work has landed.
 
 So the hotfix also reverts the revert. On the branch of the hotfix, in this order:
 

@@ -568,8 +568,8 @@ is an accelerator, never a dependency.
      - A person merged the PR: do the steps after the merge (Stage A0 step 3).
      - A reviewer requested changes: a member goes back to its worker (Stage C1). A batch PR gets a fix worker. After the fix, request the review again. A review that approves and also asks for a change is a requested change (Stage A0 step 2).
      - When the PR still waits, carry it in the digest. Do nothing else with it. Do not request the review again in each session.
+   - The newest comment on the check of a deploy is `deploy check refused: <card id>` → do this for that deploy, before each line below. It holds for the deploy of a batch, a standalone issue, a hotfix, a revert and a promotion. Do not read the verdict of that card again. When the operator allowed the command (a comment, or the `OPS:` card is `done`), archive that card and run `cards.py verify` again. When he did not yet, name it in the digest, and ask nothing again. The other steps of the issue go on.
    - Recently merged batch PRs whose deployment hasn't been confirmed → resume Stage D.
-     - The newest comment on the check of this deploy is `deploy check refused: <card id>` → do not read the verdict of that card again. When the operator allowed the command (a comment, or the `OPS:` card is `done`), archive that card and run `cards.py verify` again. When he did not yet, name it in the digest, and ask nothing again.
    - Tracking issues labeled **`status:deploy-failed`** → a deployment failed and its fix never landed. Check for the hotfix issue:
      - An open hotfix issue that nobody works on → schedule it.
      - The hotfix is merged and its deploy is green (`verified`) → when a pull request of a comment `revert offer: #<pr>` is merged, take the line on that merged pull request below. Otherwise, do *Deploy failed* step 4. It closes a revert pull request that is still open, and then this is the one next step.
@@ -577,7 +577,7 @@ is an accelerator, never a dependency.
      - No hotfix issue and no such comment → do *Deploy failed* steps 2 and 3 now.
      - A comment `revert offer: #<pr>`, that pull request is open, the issue has no choice of the operator, and the deploy of the hotfix is not `verified` → it waits for the operator. Name it in the digest.
      - A comment `revert offer: #<pr>`, that pull request is open, the issue has the choice of the operator, and the deploy of the hotfix is not `verified` → do not ask again. Go on with [After the choice](references/deploy.md#after-the-choice).
-     - A comment `revert offer: #<pr>`, and that pull request is merged, also by a person → do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and watch the deploy of that merge as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, the tracking issue has the verdict of that deploy, or the reverted work has landed (the rule stands at the start of that section). When it has landed, look at the newest deploy that has it. After `verified`, do *Deploy failed* step 4. While it runs, or before it starts, keep the label and wait. With dev and live as two branches and a deploy of live, it starts with the next promotion. When it failed, its own issue has the next steps: keep the label until a later deploy that has the work is `verified`.
+     - A comment `revert offer: #<pr>`, and that pull request is merged, also by a person → do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and watch the deploy of that merge as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, the tracking issue has the verdict of that deploy, or the reverted work has landed (the rule stands at the start of that section). When the check of a deploy was refused, the line on `deploy check refused: <card id>` above has the step for that deploy. When it has landed, look at the newest deploy that has it. After `verified`, do *Deploy failed* step 4. While it runs, or before it starts, keep the label and wait. With dev and live as two branches and a deploy of live, it starts with the next promotion. When it failed, its own issue has the next steps: keep the label until a later deploy that has the work is `verified`.
      - An open hotfix issue, and no comment `revert offer: ` → do the revert offer of *Deploy failed* step 3 now.
      - Search the closed issues, too: a standalone issue closes at its merge.
    - Issues `status:in-progress` with no open card, no worktree and no PR → resume or reset to `status:ready`.
@@ -1580,7 +1580,8 @@ On the watch's verdict:
   - **`broken` / `unreachable`** → this is a failed deploy. Follow **Deploy failed**
     below, with cause `code-regression` unless the verifier's evidence points at
     config/secret/infra. **Exception:** an `unreachable` from a refused command or tool call is
-    no failed deploy. Open no hotfix issue and offer no revert. Keep `status:deploying`. Before
+    no failed deploy. Open no hotfix issue and offer no revert. Keep the label that the issue has:
+    `status:deploying`, or `status:deploy-failed` for the deploy of a revert. Before
     you give the command to the operator, post one comment on the tracking issue. Its first line
     is `deploy check refused: <verify card id>`. Below it stands the exact command or tool call.
     A value that is a secret is written as `<secret>`. Post the comment once for one card. Then

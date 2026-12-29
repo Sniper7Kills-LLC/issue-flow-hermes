@@ -4637,7 +4637,7 @@ class RevertOfferTest(TextCase):
             "one removes `status:deploy-failed`.",
             "On `verified`, comment it on the tracking issue. Keep the label, and do not close the issue.",
             "**The hotfix** → close the revert pull request and delete its branch.",
-            "**No answer, the revert pull request is still open, and the deploy of the hotfix is `verified`** → "
+            "**The revert pull request is still open, and the deploy of the hotfix is `verified`** → "
             "close the revert pull request in the same way.",
         ])
 
@@ -5009,8 +5009,9 @@ class MergedHotfixTest(TextCase):
             f"**The reverted work has landed** when, after `{self.CHECK_FETCH}`, both commands say so: `{self.AFTER}` "
             f"exits 0, and `{self.MESSAGE}` prints a commit. One of them is not enough. The revert can be in dev "
             "without the work, and a squash can bring the work without the revert. `git revert` writes this line into "
-            "its message, so keep the line. `<commit of the revert>` is the full SHA of the commit that the pull "
-            "request of the revert put on its branch. Without a pull request, it is the commit of the revert. With "
+            "its message, so keep the line. `<commit of the revert>` is the full SHA of the commit that the merge "
+            "of the revert pull request put on the base branch, and not a commit of its head branch. Without a "
+            "pull request, it is the commit of the revert. With "
             "one branch for dev and live, `<dev>` is that branch. A closed issue does not show that the work has landed."))
         self.assert_rules(self.again, [
             "So the hotfix also reverts the revert. On the branch of the hotfix, in this order: "
@@ -5257,7 +5258,8 @@ class MergedHotfixTest(TextCase):
             "reverted work again](references/deploy.md#land-the-reverted-work-again), and watch the deploy of that merge "
             "as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, the tracking "
             "issue has the verdict of that deploy, or the reverted work has landed (the rule stands at the start of that "
-            "section). When it has landed, look at the newest deploy that has it. After `verified`, do *Deploy failed* "
+            "section). When the check of a deploy was refused, the line on `deploy check refused: <card id>` above has "
+            "the step for that deploy. When it has landed, look at the newest deploy that has it. After `verified`, do *Deploy failed* "
             "step 4. While it runs, or before it starts, keep the label and wait. With dev and live as two branches and "
             "a deploy of live, it starts with the next promotion. When it failed, its own issue has the next steps: "
             "keep the label until a later deploy that has the work is `verified`."))
@@ -5717,7 +5719,8 @@ class RefusedCommandTest(TextCase):
         self.assertEqual(len(bullet), 1)
         self.assert_rules(bullet[0], [
             "**Exception:** an `unreachable` from a refused command or tool call is no failed deploy. Open no "
-            "hotfix issue and offer no revert. Keep `status:deploying`.",
+            "hotfix issue and offer no revert. Keep the label that the issue has: `status:deploying`, or "
+            "`status:deploy-failed` for the deploy of a revert.",
             "When it is allowed, archive the verify card and run `cards.py verify` again.",
         ])
 
@@ -5741,14 +5744,14 @@ class RefusedCommandTest(TextCase):
     def test_the_reaction_of_the_pm_keeps_the_label_of_a_refused_check(self):
         section = between(read("issue-flow-pm/references/deploy.md"), "## PM reaction (Stage D)", "| verdict |")
         self.assert_rules(section, [
-            "The one exception is an `unreachable` from a refused command or tool call, which keeps "
-            f"`status:deploying`: see {self.STAGE_D}.",
+            "The one exception is an `unreachable` from a refused command or tool call, which keeps the label "
+            f"that the issue has: see {self.STAGE_D}.",
         ])
 
     def test_the_label_reference_keeps_the_label_of_a_refused_check(self):
         self.assert_rules(read("issue-flow-pm/references/labels.md"), [
-            "The one exception is an `unreachable` from a refused command or tool call, which keeps "
-            "`status:deploying`.",
+            "The one exception is an `unreachable` from a refused command or tool call, which keeps the label "
+            "that the issue has.",
         ])
 
     def test_a_refused_check_of_the_verifier_is_never_broken(self):
@@ -5828,21 +5831,46 @@ class RefusedCheckComesBackTest(TextCase):
         bullet = [b for b in blocks(stage) if "**`broken` / `unreachable`**" in b]
         self.assertEqual(len(bullet), 1)
         self.assert_rules(bullet[0], [
-            "Keep `status:deploying`. Before you give the command to the operator, post one comment on the "
+            "Keep the label that the issue has: `status:deploying`, or `status:deploy-failed` for the deploy "
+            "of a revert. Before you give the command to the operator, post one comment on the "
             "tracking issue. Its first line is `deploy check refused: <verify card id>`. Below it stands the "
             "exact command or tool call. A value that is a secret is written as `<secret>`. Post the comment "
             "once for one card. Then give the exact command or tool call to the operator.",
         ])
 
     def test_phase_0_has_one_next_step_before_and_after_the_permission(self):
-        phase = between(read("issue-flow-pm/SKILL.md"), "   - Recently merged batch PRs",
-                        "   - Tracking issues labeled")
-        self.assert_rules(phase, [
-            "- The newest comment on the check of this deploy is `deploy check refused: <card id>` → do not "
-            "read the verdict of that card again. When the operator allowed the command (a comment, or the "
-            "`OPS:` card is `done`), archive that card and run `cards.py verify` again. When he did not yet, "
-            "name it in the digest, and ask nothing again.",
+        lines = read("issue-flow-pm/SKILL.md").splitlines()
+        found = [i for i, line in enumerate(lines) if "`deploy check refused: <card id>` →" in line]
+        self.assertEqual(len(found), 1)
+        self.assertEqual(lines[found[0]], (
+            "   - The newest comment on the check of a deploy is `deploy check refused: <card id>` → do this for "
+            "that deploy, before each line below. It holds for the deploy of a batch, a standalone issue, a "
+            "hotfix, a revert and a promotion. Do not read the verdict of that card again. When the operator "
+            "allowed the command (a comment, or the `OPS:` card is `done`), archive that card and run "
+            "`cards.py verify` again. When he did not yet, name it in the digest, and ask nothing again. The "
+            "other steps of the issue go on."))
+        self.assertTrue(lines[found[0] + 1].startswith(
+            "   - Recently merged batch PRs whose deployment hasn't been confirmed "))
+
+    def test_the_line_of_the_merged_revert_points_to_that_line(self):
+        line = [b for b in blocks(read("issue-flow-pm/SKILL.md")) if "and that pull request is merged, also" in b]
+        self.assertEqual(len(line), 1)
+        self.assert_rules(line[0], [
+            "(the rule stands at the start of that section). When the check of a deploy was refused, the line "
+            "on `deploy check refused: <card id>` above has the step for that deploy.",
         ])
+
+    def test_the_point_of_the_revert_keeps_the_exception(self):
+        point = between(read("issue-flow-pm/references/deploy.md"), "- **The revert** →", "- **The hotfix** →")
+        self.assert_rules(point, [
+            "For each other end, comment the verdict and tell the operator. When a refused command or tool "
+            "call stopped the check, do the exception of SKILL.md Stage D in place of that.",
+        ])
+
+    def test_the_green_hotfix_closes_the_choice_card_that_is_not_done(self):
+        point = between(read("issue-flow-pm/references/deploy.md"),
+                        "- **The revert pull request is still open,", "### Land the reverted work again")
+        self.assert_rules(point, ["Archive the card `OPS:` of this choice when it is not `done`."])
 
     def test_the_recovery_note_points_to_phase_0(self):
         # The note is the last section of the file.
@@ -5857,7 +5885,7 @@ class RefusedCheckComesBackTest(TextCase):
                if line.startswith("| `status:deploy-failed` |")]
         self.assertEqual(len(row), 1)
         self.assert_rules(row[0], [
-            "Not for an `unreachable` from a refused command or tool call, which keeps `status:deploying`.",
+            "Not for an `unreachable` from a refused command or tool call, which keeps the label that the issue has.",
         ])
 
     def test_the_preview_check_of_the_worker_names_the_exception(self):
