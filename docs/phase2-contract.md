@@ -18284,3 +18284,7 @@ https://cli.github.com/manual/gh_release_create (`--verify-tag`, `--title`, `--n
 - `tests/test_release_check.py`: each row of the table and each reason, with a bare repository as the remote.
 - `tests/test_self_update.py` asserts the form of the version line and not one version.
 - `tests/test_skill_texts.py`: the steps in `docs/HANDOFF.md` and the sentences of the README.
+
+### 12.147 A second revert on live while a hotfix is built is not lost
+
+Reserved for issue #345. Not built yet.
