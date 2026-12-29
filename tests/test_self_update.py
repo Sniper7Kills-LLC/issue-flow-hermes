@@ -96,7 +96,9 @@ class Plugin(unittest.TestCase):
 
     def test_the_manifest_declares_a_name_a_version_and_a_description_only(self):
         lines = (ROOT / "plugin.yaml").read_text(encoding="utf-8").splitlines()
-        self.assertEqual(lines[:2], ["name: issue-flow", 'version: "0.1.0"'])
+        self.assertEqual(lines[0], "name: issue-flow")
+        # The form of contract 12.146, so that a new version needs no change here.
+        self.assertRegex(lines[1], r'\Aversion: "[0-9]+\.[0-9]+\.[0-9]+"\Z')
         self.assertEqual([line.split(":")[0] for line in lines], ["name", "version", "description"])
 
     def test_register_registers_the_one_task_and_does_nothing_else(self):
