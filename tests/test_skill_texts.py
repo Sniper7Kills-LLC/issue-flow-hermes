@@ -5280,8 +5280,10 @@ class MergedHotfixTest(TextCase):
         merged, none = self.again.strip().split("\n\n")[-2:]
         self.assertEqual(flat(merged), (
             "**The hotfix is merged into dev already** → its issue is closed, and its card has ended. Promote "
-            "nothing. Take the first of these that fits: a second hotfix issue is open, because the deploy of the "
-            "first hotfix failed → do steps 1 to 3 above on that issue. An issue with the title `Land the reverted "
+            "nothing. Take the first of these that fits: a pull request into dev is open, and its branch has live → "
+            "that branch gets step 1 again, and step 2 for this work. Its issue gets the criterion, and you open no "
+            "new issue. A second hotfix issue is open, because the deploy of the first hotfix failed → do steps 1 to 3 "
+            "above on that issue. An issue with the title `Land the reverted "
             "work of <sha> again` is open → go on with it. Neither → open an issue with that title and with `type:hotfix`, `priority:high` "
             "and `status:ready`. Link the hotfix and the revert in it. Its branch starts from dev. Do steps 1 and 2 "
             "above on it, and leave out step 3, because dev has the fix. In each case, the issue has the criterion above, "
@@ -5290,7 +5292,6 @@ class MergedHotfixTest(TextCase):
             "**No hotfix belongs to the revert** → promote nothing. When the last revert of a chain on live "
             "brought the work back, live has the work: do the steps of the case above, and ask nothing. "
             "Otherwise, ask the operator if the work comes back. After a yes, do the steps of the case above. "
-            "When a branch that has live is there already, that branch gets step 2 for the work in their place. "
             "After a no, look at the other reverts that the check prints. When the work of one of them comes "
             "back, its branch merges live, and there you leave out step 2 for this work. When none comes back, "
             "merge live into dev with a pull request and a merge commit. Look again directly before that merge, as "
@@ -5397,11 +5398,13 @@ class MergedHotfixTest(TextCase):
             "This holds for each pull request into dev whose branch has live, with dev and live as two branches. Run "
             f"`{LOOK_FETCH}`. Then `{LOOK_BASE}` prints the newest commit of live that the branch has. Then "
             f"`{LOOK_LOG}` prints what the merge brings from live. Each command must exit 0. Until it does, do not "
-            "merge. When a printed revert is of a work without a decision, do not merge either. Decide it as above. "
-            "When the work comes back, the branch gets step 2 below for it, and the issue gets the criterion. Open no "
-            "issue of its own for this work. The result holds for this head, and a new head needs a new look. When a "
-            "person merges, look before you ask them, and name the head. The head of such a pull request is a branch "
-            "of its own, and never live itself.")
+            "merge. **For each work that a printed revert takes out, this branch has step 2 below, or the operator said "
+            "that the work does not come back.** Until this is true, do not merge. Decide each open work as above. When "
+            "it comes back, this branch gets step 2 for it, and the issue of this branch gets the criterion. This holds "
+            "also when the work has a hotfix of its own, open or merged: without step 2 here, this merge takes the work "
+            "out of dev. The result holds for this head, and a new head needs a new look. When a person merges, look "
+            "before you ask them, and name the head. The head of such a pull request is a branch of its own, and never "
+            "live itself.")
 
     def test_the_look_stands_directly_after_the_paragraph_on_reverts_of_more_than_one_work(self):
         paragraphs = [flat(paragraph) for paragraph in self.again.split("\n\n")]
@@ -5446,14 +5449,62 @@ class MergedHotfixTest(TextCase):
             revert = self.land(repo, "live", f"no-{work}", "--no-ff")
         return {**self.NAMES, "commit of the revert": revert, "branch of the revert": "live"}, printed
 
-    def step_2(self, repo, style, names):
-        """Do step 2 of the section on the branch `again`, and push it."""
+    def step_2(self, repo, style, names, branch="again"):
+        """Do step 2 of the section on the branch `branch`, and push it."""
         command = self.command("git revert <commit of the revert>")
         if style == "merge commit":
             command += " " + self.command("-m 1")
-        self.run_text(repo, "git switch -q again", {})
+        self.run_text(repo, f"git switch -q {branch}", {})
         self.run_text(repo, command, names)
-        self.run_text(repo, "git push -q origin again", {})
+        self.run_text(repo, f"git push -q origin {branch}", {})
+
+    def two_open_hotfixes(self, style, step_2_for_both):
+        """Return a clone with an open hotfix branch for each of the works A and B. Both branches have both reverts.
+
+        Each branch has step 2 for its own work. With `step_2_for_both`, it has step 2 for the other work, too.
+        """
+        repo, works = self.two_works()
+        a, printed_a = self.revert_on_live(repo, style, "A", works["A"])
+        b, printed_b = self.revert_on_live(repo, style, "B", works["B"])
+        for branch, own in (("fix-a", a), ("fix-b", b)):
+            self.run_text(repo, f"git fetch -q origin && git switch -q --no-track -c {branch} origin/dev", {})
+            self.run_text(repo, self.command("git merge <remote>/<branch of the revert>"), own)
+            # The newest revert comes first, and B has it.
+            for names in (b, a) if step_2_for_both else (own,):
+                self.step_2(repo, style, names, branch)
+            self.run_text(repo, f"echo {branch} > {branch}.txt && git add . && git commit -q -m {branch} "
+                                f"&& git push -q origin {branch}", {})
+            self.assertEqual(self.look(repo, branch), [printed_b, printed_a])
+        return repo
+
+    ORDERS = (("fix-a", "fix-b"), ("fix-b", "fix-a"))
+
+    def test_two_open_hotfixes_keep_both_works_when_each_branch_has_step_2_for_both(self):
+        self.assertIn("This holds also when the work has a hotfix of its own, open or merged", flat(self.again))
+        both = self.WITHOUT_B + ["b.txt"]
+        for style in ("direct commit", "merge commit"):
+            for first, second in self.ORDERS:
+                with self.subTest(style=style, first=first):
+                    repo = self.two_open_hotfixes(style, step_2_for_both=True)
+                    self.land(repo, "dev", first, "--no-ff")
+                    self.assertEqual(self.check(repo), "")
+                    self.assertEqual(self.files(repo, self.promote(repo)), sorted(both + [f"{first}.txt"]))
+                    self.land(repo, "dev", second, "--no-ff")
+                    self.assertEqual(self.check(repo), "")
+                    self.assertEqual(self.files(repo, self.promote(repo)),
+                                     sorted(both + [f"{first}.txt", f"{second}.txt"]))
+
+    def test_two_open_hotfixes_lose_the_other_work_when_each_branch_has_step_2_for_its_own_work_only(self):
+        # The reason for the rule of the look: a work with a hotfix of its own needs step 2 on this branch, too.
+        for style in ("direct commit", "merge commit"):
+            for first, _ in self.ORDERS:
+                with self.subTest(style=style, first=first):
+                    repo = self.two_open_hotfixes(style, step_2_for_both=False)
+                    self.land(repo, "dev", first, "--no-ff")
+                    self.assertEqual(self.check(repo), "")
+                    lost = {"fix-a": "b.txt", "fix-b": "a.txt"}[first]
+                    self.assertEqual(self.files(repo, self.promote(repo)),
+                                     sorted({*self.WITHOUT_B, "b.txt", f"{first}.txt"} - {lost}))
 
     WITHOUT_B = ["a.txt", "base.txt", "more.txt", "test_work.txt", "work.txt"]
 

@@ -17573,6 +17573,7 @@ That does not show that dev has the work. A squash can keep the message that res
   Link the hotfix and the revert in it. Its branch starts from dev. Do steps 1 and 2 above on it, and leave out step 3, because
   dev has the fix. In each case, the issue has the criterion above, and its pull request is merged with a merge commit, as above.
   It is done when the reverted work has landed.`
+  Section 12.147 adds a first point after `Take the first of these that fits:`, for a pull request that is open and has live.
 - The second: `**No hotfix belongs to the revert** → promote nothing, and ask the operator if the work comes back. After a yes,
   do the steps of the case above. After a no, merge live into dev with a pull request and a merge commit. Then dev does not have the work either.`
   Section 12.142 gives this case a new text, for a chain on live that brought the work back and for reverts of more than one
@@ -18007,7 +18008,8 @@ The new text has none of them.
   one branch: step 1 below once, and step 2 for each work that comes back, the newest revert first. The issue has the criterion
   below for each of these works, and each of them must have landed.`
   Since 12.147, the paragraph `**Look again directly before the merge.**` stands between this paragraph and the steps. The reverts
-  that the PM takes at this time are not the last look.
+  that the PM takes at this time are not the last look. The rule there holds for each branch that has live. So a work that has a
+  hotfix branch of its own gets step 2 on each other branch that has live, too.
 - `skills/issue-flow-pm/references/deploy.md`, "Land the reverted work again", after `Without a pull request, it is the commit of the
   revert.`: `When live has a chain of reverts, it is the oldest one: the one that reverts the work, and never the revert of a revert.`
 - The same section, step 2: `Then run `git revert <commit of the revert>`. Add `-m 1` when that commit is a merge commit. When it exits 1
@@ -18027,9 +18029,8 @@ The new text has none of them.
   of the case above. After a no, look at the other reverts that the check prints. When the work of one of them comes back, its
   branch merges live, and there you leave out step 2 for this work. When none comes back, merge live into dev with a pull request
   and a merge commit. Then dev does not have the work either.`
-  Section 12.147 adds `Look again directly before that merge, as above.` before the last sentence. It also adds `When a branch that
-  has live is there already, that branch gets step 2 for the work in their place.` after `After a yes, do the steps of the case
-  above.`
+  Section 12.147 adds `Look again directly before that merge, as above.` before the last sentence. It also adds a first point to
+  "the case above", for a pull request that is open and has live. So a yes leads to that branch, and not to a new issue.
 - `skills/issue-flow-pm/references/headless-card.md`, "What Hermes permits in a card", point 7, at its end: `For a check that a refused
   command stopped, give the operator two commands in this order: `hermes kanban --board <slug> archive <card id>` for the old card, and
   then the `cards.py verify` command.`
@@ -18272,9 +18273,13 @@ looks only at the first revert. After the merge, point 1b prints nothing, and th
 1. Directly before the merge of a pull request into dev whose branch has live, the PM looks again. This holds with dev and live as
    two branches. The look prints the commits that the merge brings from live.
 2. Until each command of the look exits 0, the PM does not merge.
-3. A printed revert of a work without a decision stops the merge. The PM decides it as for each other revert. When the work comes
-   back, the branch that is there gets step 2 for it, and the issue gets the criterion. The PM opens no issue of its own for this
-   work. This also holds in the case without a hotfix.
+3. One rule decides about the merge. For each work that a printed revert takes out, the branch has step 2, or the operator said that
+   the work does not come back. Until this is true, the PM does not merge. A work that comes back goes on the branch that has live
+   and is there already, and the issue of this branch gets the criterion.
+   - The rule holds also when the work has a hotfix of its own, open or merged. The merge brings the revert into dev, and the other
+     branch lands later. A promotion between the two loses the work.
+   - When the hotfix of the work is merged already, or no hotfix belongs to the revert, the PM opens no new issue while such a
+     branch is there.
 4. The look is part of the merge of a hotfix that brings reverted work back, of the merge of the case without a hotfix, and of the
    merge of the case `**Each other commit**` of point 1b.
 5. The result of a look holds for its head. A new head needs a new look. When a person merges, the PM looks before he asks them,
@@ -18288,15 +18293,20 @@ looks only at the first revert. After the merge, point 1b prints nothing, and th
   live while the branch is built. This holds for each pull request into dev whose branch has live, with dev and live as two
   branches. Run `git fetch <remote>`. Then `git merge-base <remote>/<live> <head of the branch>` prints the newest commit of live
   that the branch has. Then `git log --no-merges --format='%H %s' <remote>/<dev>..<that commit>` prints what the merge brings from
-  live. Each command must exit 0. Until it does, do not merge. When a printed revert is of a work without a decision, do not merge
-  either. Decide it as above. When the work comes back, the branch gets step 2 below for it, and the issue gets the criterion. Open
-  no issue of its own for this work. The result holds for this head, and a new head needs a new look. When a person merges, look
-  before you ask them, and name the head. The head of such a pull request is a branch of its own, and never live itself.`
+  live. Each command must exit 0. Until it does, do not merge. **For each work that a printed revert takes out, this branch has
+  step 2 below, or the operator said that the work does not come back.** Until this is true, do not merge. Decide each open work as
+  above. When it comes back, this branch gets step 2 for it, and the issue of this branch gets the criterion. This holds also when
+  the work has a hotfix of its own, open or merged: without step 2 here, this merge takes the work out of dev. The result holds for
+  this head, and a new head needs a new look. When a person merges, look before you ask them, and name the head. The head of such a
+  pull request is a branch of its own, and never live itself.`
 - B. The same section, point 1 of the merge steps, at its end: `For exit 0, look again for new reverts, as above.`
 - C. The same section, the case `**No hotfix belongs to the revert**`, after `merge live into dev with a pull request and a merge
   commit.`: `Look again directly before that merge, as above.`
-- C2. The same case, after `After a yes, do the steps of the case above.`: `When a branch that has live is there already, that
-  branch gets step 2 for the work in their place.`
+- C2. The same section, the case `**The hotfix is merged into dev already**`, the first of the points after `Take the first of these
+  that fits:`: `a pull request into dev is open, and its branch has live → that branch gets step 1 again, and step 2 for this work.
+  Its issue gets the criterion, and you open no new issue.` The other points stay as they are, in their order. The next one starts
+  a sentence now, so it starts with `A second hotfix issue`. The case `**No hotfix belongs to the revert**` does the steps of this
+  case after a yes, so it needs no sentence of its own.
 - D. `skills/issue-flow-pm/SKILL.md`, *Promotion to live* point 1b, the case `**Each other commit**`, before `Then run the check
   again.`: `Directly before that merge, look again for new reverts ([Land the reverted work
   again](references/deploy.md#land-the-reverted-work-again)).`
@@ -18313,13 +18323,18 @@ Verified against: https://git-scm.com/docs/git-merge-base (the best common ances
 
 **Tests.** `tests/test_skill_texts.py`, class `MergedHotfixTest`:
 
-- Each new text, as a whole: A as a whole paragraph at its place, B as the whole point 1, C and C2 in the whole last case, and D in
-  the whole list of the cases of point 1b.
+- Each new text, as a whole: A as a whole paragraph at its place, B as the whole point 1, C in the whole last case, C2 in the whole
+  case of the merged hotfix, and D in the whole list of the cases of point 1b.
 - The git tests run the commands of `deploy.md`. Each one has a revert of work A and a revert of work B on live, as direct commits
   and as pull requests with merge commits.
 - B comes to live after the steps are written and before the branch merges live. The look prints the revert of B. After step 2 for
   B, the next promotion has both works.
 - The cause: without step 2 for B, the check of point 1b prints nothing after the merge, and the next promotion does not have B.
 - B comes to live after the branch has merged live. The look does not print it. After the merge, the check of point 1b prints it.
+- Two hotfix branches are open, one for each work. Both have live with both reverts, and the look prints both reverts for each one.
+  Each branch has step 2 for both works. One lands, a promotion runs, the other one lands, and a promotion runs again. Each
+  promotion has both works, in both orders.
+- The reason for the rule: when each branch has step 2 for its own work only, the first promotion loses the other work, in both
+  orders. The check of point 1b prints nothing before it.
 
 `python3 scripts/upstream_sync.py --check` exits 0.
