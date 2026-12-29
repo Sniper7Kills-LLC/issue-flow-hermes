@@ -270,6 +270,18 @@ the operator in one question. Then do all of them on one branch: step 1 below on
 that comes back, the newest revert first. The issue has the criterion below for each of these works, and each
 of them must have landed.
 
+**Look again directly before the merge.** Someone can revert more work on live while the branch is built.
+This holds for each pull request into dev whose branch has live, with dev and live as two branches. Run
+`git fetch <remote>`. Then `git merge-base <remote>/<live> <head of the branch>` prints the newest commit of
+live that the branch has. Then `git log --no-merges --format='%H %s' <remote>/<dev>..<that commit>` prints
+what the merge brings from live. Each command must exit 0. Until it does, do not merge. **For each work that a
+printed revert takes out, this branch has step 2 below, or the operator said that the work does not come
+back.** Until this is true, do not merge. Decide each open work as above. When it comes back, this branch gets
+step 2 for it, and the issue of this branch gets the criterion. This holds also when the work has a hotfix of
+its own, open or merged: without step 2 here, this merge takes the work out of dev. The result holds for this
+head, and a new head needs a new look. When a person merges, look before you ask them, and name the head. The
+head of such a pull request is a branch of its own, and never live itself.
+
 So the hotfix also reverts the revert. On the branch of the hotfix, in this order:
 
 1. Merge the branch that has the revert into it, after a fetch: `git merge <remote>/<branch of the revert>`.
@@ -294,7 +306,8 @@ removes the reverted work again, with no message. The rule also holds with one b
 loses nothing.
 
 1. Before the merge, run `git merge-base --is-ancestor <commit of the revert> <head of the hotfix>`. It
-   must exit 0. For exit 1, do not merge: the branch does not have step 1 above, so send it back.
+   must exit 0. For exit 1, do not merge: the branch does not have step 1 above, so send it back. For exit 0,
+   look again for new reverts, as above.
 2. Merge the tested head with the flags of a batch PR (SKILL.md Stage C2 step 5): the subject, an empty
    body and `--merge`. Keep the branch, as for each standalone PR. When a person merges, tell them to
    use a merge commit.
@@ -307,20 +320,21 @@ loses nothing.
 or 1, merge nothing (point 1) and promote nothing (point 3).
 
 **The hotfix is merged into dev already** → its issue is closed, and its card has ended. Promote nothing.
-Take the first of these that fits: a second hotfix issue is open, because the deploy of the first hotfix
-failed → do steps 1 to 3 above on that issue. An issue with the title `Land the reverted work of <sha> again`
-is open → go on with it. Neither → open an issue with that title and with `type:hotfix`, `priority:high`
-and `status:ready`. Link the hotfix and the revert in it. Its branch starts from dev. Do steps 1 and 2
-above on it, and leave out step 3, because dev has the fix. In each case, the issue has the criterion
-above, and its pull request is merged with a merge commit, as above. It is done when the reverted work
-has landed.
+Take the first of these that fits: a pull request into dev is open, and its branch has live → that branch gets
+step 1 again, and step 2 for this work. Its issue gets the criterion, and you open no new issue. A second
+hotfix issue is open, because the deploy of the first hotfix failed → do steps 1 to 3 above on that issue. An
+issue with the title `Land the reverted work of <sha> again` is open → go on with it. Neither → open an issue
+with that title and with `type:hotfix`, `priority:high` and `status:ready`. Link the hotfix and the revert in
+it. Its branch starts from dev. Do steps 1 and 2 above on it, and leave out step 3, because dev has the fix.
+In each case, the issue has the criterion above, and its pull request is merged with a merge commit, as above.
+It is done when the reverted work has landed.
 
 **No hotfix belongs to the revert** → promote nothing. When the last revert of a chain on live brought the
 work back, live has the work: do the steps of the case above, and ask nothing. Otherwise, ask the operator
 if the work comes back. After a yes, do the steps of the case above. After a no, look at the other reverts
 that the check prints. When the work of one of them comes back, its branch merges live, and there you leave
 out step 2 for this work. When none comes back, merge live into dev with a pull request and a merge commit.
-Then dev does not have the work either.
+Look again directly before that merge, as above. Then dev does not have the work either.
 
 ## Starting a deploy that never started
 
