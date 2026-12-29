@@ -6808,5 +6808,54 @@ class ReadmeLastVersionsTest(TextCase):
         ])
 
 
+class WorkerMergesBaseTest(TextCase):
+    """A worker merges its base into its own branch, and never a pull request (12.160)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-worker/SKILL.md")
+        cls.soul = (ROOT / "profiles" / "if-worker" / "SOUL.md").read_text(encoding="utf-8")
+
+    def test_the_soul_forbids_a_merge_of_a_pull_request_only(self):
+        lines = self.soul.splitlines()
+        self.assertIn(
+            "- You never merge a pull request, and you never close an issue. A `git merge` of your base into "
+            "your own branch is allowed: your runbook says when.", lines)
+        self.assertNotIn("- You never merge, and you never close an issue.", lines)
+
+    def test_the_introduction_names_the_pull_request(self):
+        text = flat(self.skill)
+        self.assertIn(
+            "An orchestrator (the \"PM\") created the card; you do **not** orchestrate, triage, schedule, "
+            "merge a pull request, or touch any other issue.", text)
+        self.assertNotIn("triage, schedule, merge, or touch any other issue", text)
+
+    def test_the_hard_limits_have_both_points_on_a_merge(self):
+        section = between(self.skill, "## Hard limits", "## ")
+        points = [flat(p).strip() for p in re.split(r"\n(?=- )", section)]
+        self.assertEqual([p for p in points if re.match(r"- \*\*[^*]*\b[Mm]erge\b", p)], [
+            "- **Never merge a pull request.** Never push to base/dev/live or any integration branch directly. "
+            "Never force-push a shared branch. You stop at `ready-to-merge`; merging the pull request is the "
+            "PM's gate.",
+            "- **A merge into your own branch is your work.** When your brief or a comment of the PM asks for "
+            "it, run `git merge` in your worktree. It brings your base, or another branch that the brief or "
+            "the comment names, into your own branch. Resolve the conflicts, commit and push. No operator has "
+            "to allow it. When both sides changed the same logic in two ways, return `needs-feedback`.",
+        ])
+        self.assertNotIn("**Never merge.**", self.skill)
+
+    def test_a_rework_run_merges_the_base_for_a_conflict(self):
+        point = between(self.skill, "- **Rework run.**", "- **Repair round")
+        self.assertEqual(
+            flat(point).strip(),
+            "- **Rework run.** The newest prior attempt ended with `outcome: ready-to-merge` in its "
+            "metadata, and the newest comment holds the PM's findings: an unevidenced or unmet criterion, a "
+            "missed practice, a review comment, a conflict. Do the **First action**. Fix exactly what the "
+            "comment names. For a conflict, merge the base into your branch (**Hard limits**). Do not "
+            "re-point the branch. Push. Run the steps that the fix touches again (3, 4, 5). Return a new "
+            "verdict that carries the whole contract, with every criterion in `criteria`. The comment is "
+            "authoritative, as a PM message always was.")
+
+
 if __name__ == "__main__":
     unittest.main()
