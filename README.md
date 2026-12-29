@@ -1048,7 +1048,8 @@ and the estimated cost of each card run.
   ([handoff](docs/HANDOFF.md), "Done"). One command, which lists the closed batches, follows
   the source of Gitea 1.25.3 ([contract](docs/phase2-contract.md), section 12.128, "Limits";
   [batching.md](skills/issue-flow-pm/references/batching.md), "Compare the lines after the
-  merge"). No live run on a Gitea server is shown ([handoff](docs/HANDOFF.md), the "Open" list of 2026-12-02).
+  merge"). No live run on a Gitea server is shown ([handoff](docs/HANDOFF.md), the "Open" list
+  of 2026-12-02).
 - **Events:** a card created through the CLI does not wake the PM session
   ([spike](docs/spike-2026-12-01.md), question 3). The PM waits for its cards with
   `cards.py wait` ([PM skill](skills/issue-flow-pm/SKILL.md), Stage C, "Reading a worker
