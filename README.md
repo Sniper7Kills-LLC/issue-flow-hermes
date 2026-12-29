@@ -108,6 +108,8 @@ work again, or the operator has said that it stays out. The PM asks about this w
 has no hotfix and live does not have the work
 ([contract](docs/phase2-contract.md), sections 12.131, 12.137 and 12.142).
 
+These paragraphs are short forms. The contract sections have the exceptions.
+
 ### Roles
 
 | Profile | Skill | What it does | Writes code |
@@ -1002,29 +1004,31 @@ pull requests into `main`
 [#330](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/330)) and the
 [closed batches](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues?q=is%3Aissue+is%3Aclosed+label%3Atype%3Abatch).
 
-- In the PM run of 2026-12-25, models of two providers checked each member. It had repair
+- In the PM run of 2026-12-25, models of two providers checked each member. It had rework
   rounds, an escalation, a worker question that the PM answered, fix workers and the design
   worker. These cards ran
   with the skills installed from the commit 2517b26, not with the texts of that run
   ([handoff](docs/HANDOFF.md), "Seen live in this run").
-- Four issues had a third repair round on a model of the other provider: a comment
+- Four issues had a third repair round: a comment
   `repair round 3 of 3` on
   [#214](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/214),
   [#250](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/250),
   [#256](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/256) and
   [#319](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/319).
+  The [PM skill](skills/issue-flow-pm/SKILL.md) specifies the other provider for round 3.
 - On 2026-12-27, one machine updated to the commit d2e0e96. The plugin `issue-flow-channels`
   made a thread, filed two chats and wrote the topics there
   ([handoff](docs/HANDOFF.md), "Not run live").
 - Contract sections 12.66, 12.69 and 12.70 have runs with the real Hermes in a temporary home
   ([handoff](docs/HANDOFF.md), "Not run live").
-- Before a promotion into `main`, auditors read the merged work
-  ([#295](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/295),
-  [#330](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/330)).
+- Two auditors read the parts together before the promotion in
+  [#295](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/295).
+  An auditor read the whole batch before the promotion in
+  [#330](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/330).
 
 On a private test repository, 2026-12-01 ([details](docs/exit-test-2026-12-01.md)):
 
-- A three-issue batch from `status:ready` to an open batch pull request, with a checkpoint
+- A three-issue batch, up to an open batch pull request, with a checkpoint
   continuation, a merge conflict between members, and one escalation to the strong tier.
 - One single-issue batch on the light tier.
 
@@ -1070,8 +1074,8 @@ and the estimated cost of each card run.
   and
   [8137261967](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/250#issuecomment-8137261967)).
   New repositories are GitHub only ([projects.py](scripts/projects.py)).
-- **`repo-mirror`** needs `git-filter-repo`, and its test is skipped when that is missing
-  ([its test](tests/test_mirror_filter.py)).
+- **`repo-mirror`** needs `git-filter-repo` ([skill](skills/repo-mirror/SKILL.md)).
+  Its test skips the filter checks when that tool is missing ([its test](tests/test_mirror_filter.py)).
 
 ## Development
 

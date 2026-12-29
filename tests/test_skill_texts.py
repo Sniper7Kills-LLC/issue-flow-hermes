@@ -6303,6 +6303,19 @@ class ReadmeLastVersionsTest(TextCase):
         ])
         self.assertLess(self.readme.index("### When a deploy fails"), self.readme.index("### Roles"))
 
+    def test_the_deploy_section_ends_with_a_paragraph_on_exceptions(self):
+        deploy = between(self.readme, "### When a deploy fails", "### ")
+        self.assertEqual(deploy.rstrip().split("\n\n")[-1],
+                         "These paragraphs are short forms. The contract sections have the exceptions.")
+
+    def test_the_exit_test_names_no_initial_label(self):
+        ran = between(self.readme, "## What has run\n", "## ")
+        self.assert_rules(ran, [
+            "- A three-issue batch, up to an open batch pull request, with a checkpoint continuation, a merge "
+            "conflict between members, and one escalation to the strong tier.",
+        ])
+        self.assertNotIn("status:ready", ran)
+
     def test_what_has_run_names_the_work_on_this_repository_with_its_sources(self):
         pulls = ", ".join(f"[#{n}]({self.GITHUB}/pull/{n})" for n in (64, 94, 119, 158, 199, 234, 263, 295, 330))
         comments = [f"[#{n}]({self.GITHUB}/issues/{n})" for n in (214, 250, 256, 319)]
@@ -6311,19 +6324,20 @@ class ReadmeLastVersionsTest(TextCase):
             "[handoff](docs/HANDOFF.md), in its section on the unattended run of 2026-12-25, the merged pull "
             f"requests into `main` ({pulls}) and the [closed batches]({self.GITHUB}/issues?q=is%3Aissue+is%3Aclosed+"
             "label%3Atype%3Abatch).",
-            "- In the PM run of 2026-12-25, models of two providers checked each member. It had repair rounds, an "
+            "- In the PM run of 2026-12-25, models of two providers checked each member. It had rework rounds, an "
             "escalation, a worker question that the PM answered, fix workers and the design worker. These cards ran "
             "with the skills installed from "
             "the commit 2517b26, not with the texts of that run ([handoff](docs/HANDOFF.md), \"Seen live in this "
             "run\").",
-            "- Four issues had a third repair round on a model of the other provider: a comment `repair round 3 of 3` "
+            "- Four issues had a third repair round: a comment `repair round 3 of 3` "
             f"on {', '.join(comments[:-1])} and {comments[-1]}.",
+            "The [PM skill](skills/issue-flow-pm/SKILL.md) specifies the other provider for round 3.",
             "- On 2026-12-27, one machine updated to the commit d2e0e96. The plugin `issue-flow-channels` made a "
             "thread, filed two chats and wrote the topics there ([handoff](docs/HANDOFF.md), \"Not run live\").",
             "- Contract sections 12.66, 12.69 and 12.70 have runs with the real Hermes in a temporary home "
             "([handoff](docs/HANDOFF.md), \"Not run live\").",
-            "- Before a promotion into `main`, auditors read the merged work "
-            f"([#295]({self.GITHUB}/pull/295), [#330]({self.GITHUB}/pull/330)).",
+            f"- Two auditors read the parts together before the promotion in [#295]({self.GITHUB}/pull/295). "
+            f"An auditor read the whole batch before the promotion in [#330]({self.GITHUB}/pull/330).",
             "On a private test repository, 2026-12-01 ([details](docs/exit-test-2026-12-01.md)):",
             "- One single-issue batch on the light tier.",
             "In the night from 2026-12-01 to 12-02, a verifier card on that repository worked, and the headless "
@@ -6371,7 +6385,8 @@ class ReadmeLastVersionsTest(TextCase):
             f"[8136921116]({self.GITHUB}/issues/250#issuecomment-8136921116) and "
             f"[8137261967]({self.GITHUB}/issues/250#issuecomment-8137261967)).",
             "New repositories are GitHub only ([projects.py](scripts/projects.py)).",
-            "([its test](tests/test_mirror_filter.py))",
+            "- **`repo-mirror`** needs `git-filter-repo` ([skill](skills/repo-mirror/SKILL.md)). "
+            "Its test skips the filter checks when that tool is missing ([its test](tests/test_mirror_filter.py)).",
         ])
 
     def test_no_place_says_that_a_part_of_the_project_review_ran(self):

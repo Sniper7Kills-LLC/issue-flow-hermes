@@ -18168,7 +18168,10 @@ tests of 2026-12-01. "Limits" named no source. The title of `docs/HANDOFF.md` sa
 **Behaviour.**
 
 1. The README says each of the five parts in one to three sentences, with its contract section.
-2. "What has run" and "Limits" name a source for each part. What has no proof is in "Limits". A transfer between two machines
+   "When a deploy fails" ends with its own paragraph: "These paragraphs are short forms. The contract sections have the exceptions."
+2. The exit test of 2026-12-01 shows the open batch pull request but no initial label. The README gives no initial label.
+   The PM skill gives the provider rule for round 3. The promotion reports say what the auditors read, not when each part merged.
+   "What has run" and "Limits" name a source for each part. What has no proof is in "Limits". A transfer between two machines
    stays there until the move test has passed. A claim that no source in this repository or on its tracker shows is not in the
    README (decided:pm). So the cost table of the test of 2026-12-01 is gone, and one sentence names `usage.py`.
 3. The part on updates, "Install and stay current", has the text of 12.146. It does not change.
