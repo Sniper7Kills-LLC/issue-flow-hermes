@@ -18408,4 +18408,4 @@ Verified against: https://go.dev/doc/toolchain (`GOTOOLCHAIN=local`, the lines `
   - `go` gets `GOTOOLCHAIN=local`.
   - A command that needs more than 5 seconds gives no line.
 - `tests/test_skill_texts.py` `ToolchainPinTest`: step 7 has four questions, its first sentence says so, and the last question
-  is the whole new text. `PmUnattendedTest` has the new first sentence, too.
+  is the whole new text. `PmRunRulesTest` has the new first sentence, too.
