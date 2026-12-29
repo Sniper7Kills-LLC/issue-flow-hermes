@@ -5038,24 +5038,29 @@ class MergedHotfixTest(TextCase):
             f"Then record it: `{self.RECORD}`.",
         ])
 
+    def chain(self, style, length):
+        """Return the clone with `length` reverts on live after one promotion, and the reverts, the oldest first."""
+        repo = self.promoted()
+        reverts = []
+        for number in range(length):
+            # The head of live is a merge commit after the promotion and after each merged pull request.
+            mainline = "-m 1 " if number == 0 or style == "merge commit" else ""
+            revert = f"git revert --no-edit {mainline}HEAD"
+            if style == "direct commit":
+                self.commit_on(repo, "live", revert)
+                reverts.append(self.run_text(repo, "git rev-parse origin/live", {}))
+            else:
+                self.run_text(repo, f"git fetch -q origin && git switch -q --detach origin/live && {revert} "
+                                    f"&& git push -q origin HEAD:refs/heads/by-hand-{number}", {})
+                reverts.append(self.land(repo, "live", f"by-hand-{number}", "--no-ff"))
+        return repo, reverts
+
     def test_each_chain_of_reverts_lands_the_work_with_the_oldest_revert(self):
         work = ["base.txt", "test_work.txt", "work.txt"]
         for style in ("direct commit", "merge commit"):
             for length in (1, 2, 3, 4):
                 with self.subTest(style=style, length=length):
-                    repo = self.promoted()
-                    reverts = []
-                    for number in range(length):
-                        # The head of live is a merge commit after the promotion and after each merged pull request.
-                        mainline = "-m 1 " if number == 0 or style == "merge commit" else ""
-                        revert = f"git revert --no-edit {mainline}HEAD"
-                        if style == "direct commit":
-                            self.commit_on(repo, "live", revert)
-                            reverts.append(self.run_text(repo, "git rev-parse origin/live", {}))
-                        else:
-                            self.run_text(repo, f"git fetch -q origin && git switch -q --detach origin/live && {revert} "
-                                                f"&& git push -q origin HEAD:refs/heads/by-hand-{number}", {})
-                            reverts.append(self.land(repo, "live", f"by-hand-{number}", "--no-ff"))
+                    repo, reverts = self.chain(style, length)
                     self.assertEqual("work.txt" in self.files(repo, "origin/live"), length % 2 == 0)
                     self.assertEqual(len(self.check(repo).splitlines()), length)
                     names = {**self.NAMES, "commit of the revert": reverts[0], "branch of the revert": "live"}
@@ -5068,6 +5073,14 @@ class MergedHotfixTest(TextCase):
                     self.assertTrue(commits)
                     self.assertEqual(self.check(repo), "")
                     self.assertEqual(self.files(repo, self.promote(repo)), work)
+
+    def test_the_rule_alone_does_not_see_that_a_chain_of_three_took_the_work_out(self):
+        # A limit of 12.142: the second revert names the first one in its message.
+        repo, reverts = self.chain("direct commit", 3)
+        self.land(repo, "dev", "live", "--no-ff")
+        code, commits = self.landing_evidence(repo, {**self.NAMES, "commit of the revert": reverts[0]})
+        self.assertEqual((code, commits), (0, [reverts[1]]))
+        self.assertNotIn("work.txt", self.files(repo, "origin/dev"))
 
     def landing_evidence(self, repo, names):
         self.run_text(repo, self.command(self.CHECK_FETCH), names)

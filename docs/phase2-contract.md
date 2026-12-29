@@ -17519,6 +17519,7 @@ That does not show that dev has the work. A squash can keep the message that res
     take the case that fits:`
   - `**The commit is a revert** → promote nothing. The merge would remove the reverted work from live, with no message. First do
     [Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and then run the check again.`
+    Section 12.142 adds two sentences at the end of this case.
   - `**The commit changes no file** (`git show --stat --format= <commit>` prints nothing) → go on. It is an empty commit that
     started CI or a deploy.`
   - `**Each other commit** → it went into live and not through dev. Bring it into dev first, with a pull request that merges
@@ -17545,9 +17546,11 @@ That does not show that dev has the work. A squash can keep the message that res
   request of the revert put on its branch. Without a pull request, it is the commit of the revert. With one branch for dev and
   live, `<dev>` is that branch. A closed issue does not show that the work has landed.`
   Section 12.141 replaces the sentence on `<commit of the revert>`, so that it names the commit on the base branch.
+  Section 12.142 adds the sentence on a chain of reverts.
 - Step 1: `Merge the branch that has the revert into it, after a fetch: `git merge <remote>/<branch of the revert>`. For a
   revert of the offer, that is the deploy branch. For a revert that *Promotion to live* point 1b prints, that is live.`
 - Step 2: `Then run `git revert <commit of the revert>`. Add `-m 1` when that commit is a merge commit.`
+  Section 12.142 adds the step for a branch that has the work back already.
 - Point 3 of the merge steps: `After the merge, first run `git fetch <remote> <dev>`. It must exit 0. Until it does, promote
   nothing. Then the reverted work must have landed (both commands above). When it has not, for example after exit 1, promote
   nothing. Then take the case **The hotfix is merged into dev already** below.`
@@ -17713,6 +17716,7 @@ a tracking issue, take the way out that stands there: first `forge.py status-cle
 **Limits.**
 
 - The mark stays a text. No script posts it or reads it.
+- Section 12.142 adds one case that posts the mark: a merge of a fix worker that Hermes refuses.
 - Comments that an older version wrote have no card id behind `applying: `. For such a comment, the mark ends with one of the other
   three points.
 - `cards.py` counts the repair rounds by the branch, as before.
@@ -17782,7 +17786,8 @@ A run without a sign-in keeps its first line, `Not a full review:`, and the next
   on the check of this deploy is `deploy check refused: <card id>` → do not read the verdict of that card again. When the
   operator allowed the command (a comment, or the `OPS:` card is `done`), archive that card and run `cards.py verify` again.
   When he did not yet, name it in the digest, and ask nothing again.`
-  Section 12.141 moves this line to the first level, before the line on the batch PRs, and gives it a new text.
+  Section 12.141 moves this line to the first level, before the line on the batch PRs, and gives it a new text. Section 12.142
+  adds the case that the operator does not allow the command.
 - `skills/issue-flow-pm/references/deploy.md`, "Recovery note": `A deploy with a comment `deploy check refused: <card id>` is
   none of these either, and SKILL.md Phase 0 step 12 has its step.`
 
@@ -17892,6 +17897,7 @@ The new text has none of them.
   holds for the deploy of a batch, a standalone issue, a hotfix, a revert and a promotion. Do not read the verdict of that card again. When
   the operator allowed the command (a comment, or the `OPS:` card is `done`), archive that card and run `cards.py verify` again. When he
   did not yet, name it in the digest, and ask nothing again. The other steps of the issue go on.`
+  Section 12.142 adds sentences before the last one, for a command that the operator does not allow.
 - The same step, the line of the merged revert, after `(the rule stands at the start of that section).`:
   `When the check of a deploy was refused, the line on `deploy check refused: <card id>` above has the step for that deploy.`
 - Stage D, in the exception, in place of `Keep `status:deploying`.`:
@@ -17907,6 +17913,7 @@ The new text has none of them.
   The point holds with an answer and without one. Its last sentence: `Archive the card `OPS:` of this choice when it is not `done`.`
 - "Land the reverted work again": `` `<commit of the revert>` is the full SHA of the commit that the merge of the revert pull request put on
   the base branch, and not a commit of its head branch.`` The sentence `Without a pull request, it is the commit of the revert.` stays.
+  Section 12.142 adds one sentence after it, on a chain of reverts.
 
 #### 3. The exact texts of `skills/issue-flow-pm/references/labels.md`
 
@@ -17930,7 +17937,78 @@ The new text has none of them.
 
 ### 12.142 A chain of reverts, a refused merge of a fix worker, and a refused check without a permission
 
-Reserved for issue #333. Not built yet.
+Issue #333, from the findings 1, 2, 4 and 5 of the review of #330. This section extends 12.131, 12.137, 12.138, 12.139 and 12.141. It
+changes SKILL.md of the PM, `deploy.md`, `headless-card.md` and `tests/test_skill_texts.py`. No script, no hook and no plugin changes,
+and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of the owner.
+The new text has none of them.
+
+**Cause.**
+
+1. A person merges a revert with a merge commit. The check of *Promotion to live* point 1b then prints the commit of the head branch.
+   Since 12.141, `deploy.md` says that `<commit of the revert>` is the commit on the base branch. Point 1b did not say that the two can
+   differ.
+2. In a session of a card, Hermes refuses the merge of a pull request. "A merge that Hermes refuses" in `headless-card.md` set
+   `status:awaiting-review` on the issue. For a fix worker, that is the tracking issue, which must keep its label (12.134). The card also
+   kept its slot, because only the comment `fix worker parked: <card id>` parks it (12.138). With `concurrency: 1`, nothing more started.
+3. A refused deploy check had no step for the case that the operator does not allow the command. A session of a card cannot archive the
+   old verify card. So the operator needs two commands, and the text named one.
+4. Live can have a revert and a later revert of that revert. The work is in live then. "Land the reverted work again" stopped there,
+   because `git revert` has nothing to do and exits 1. When the PM took the second revert in place of the first one, its steps took the
+   work out.
+
+**Behaviour.**
+
+1. With a chain of reverts on live, `<commit of the revert>` is the oldest one. It reverts the work. It is never the revert of a revert.
+2. When the branch has the work back already, step 2 records that with an empty commit. The commit has the line that the rule "the
+   reverted work has landed" looks for.
+3. A refused merge of a fix worker sets no label. The mark `fix worker parked: <card id>` of 12.138 parks the card.
+4. When the operator does not allow the command of a deploy check, the PM asks him once to look at the page. His words are the verdict.
+5. A session of a card gives the operator both commands for a new check.
+
+**Exact new texts:**
+
+- `skills/issue-flow-pm/SKILL.md`, *Promotion to live* point 1b, at the end of the case `**The commit is a revert**`:
+  `The printed commit can be one of the head branch of the revert pull request. That section says which commit you use.`
+- `skills/issue-flow-pm/references/deploy.md`, "Land the reverted work again", after `Without a pull request, it is the commit of the
+  revert.`: `When live has a chain of reverts, it is the oldest one: the one that reverts the work, and never the revert of a revert.`
+- The same section, step 2: `Then run `git revert <commit of the revert>`. Add `-m 1` when that commit is a merge commit. When it exits 1
+  and `git status --porcelain` prints nothing, the branch has the work back already. Then record it: `git commit --allow-empty -m "Land
+  the reverted work again" -m "This reverts commit <commit of the revert>."`.`
+- `skills/issue-flow-pm/references/headless-card.md`, "A merge that Hermes refuses", point 2: `Set `status:awaiting-review` on the issue.
+  For a fix worker, set no label. Post a comment on the tracking issue in its place, with the first line `fix worker parked: <card id>`.
+  Then the card holds no slot.`
+- `skills/issue-flow-pm/SKILL.md`, Phase 0 step 12, the line on `deploy check refused: <card id>`, after `When he did not yet, name it in
+  the digest, and ask nothing again.`: `When he does not allow it, ask him once to look at the page himself. His words are the verdict of
+  this deploy. When it works, do the step of `verified` in Stage D, and write into the comment that a person checked it. When it does not
+  work, do *Deploy failed*. Without his words, the deploy stays as it is.` The sentence `The other steps of the issue go on.` stays at
+  the end of the line.
+- `skills/issue-flow-pm/references/headless-card.md`, "What Hermes permits in a card", point 7, at its end: `For a check that a refused
+  command stopped, give the operator two commands in this order: `hermes kanban --board <slug> archive <card id>` for the old card, and
+  then the `cards.py verify` command.`
+
+**Limits.**
+
+- Step 2 looks at the content. When the work was changed on live after it came back, `git revert` can stop with a conflict. The worker
+  keeps the work and the change.
+- A person who says that the page works is no check by an agent. The comment says so.
+- The rule "the reverted work has landed" does not look at the content. With a chain of three reverts, the second one has the line
+  `This reverts commit <commit of the revert>.` in its message. So a merge of live into dev alone satisfies both commands, and dev does
+  not have the work. Point 1b takes the case of the revert first, and that case has step 2.
+- No test runs a real merge that Hermes refuses, or a real deploy check with a refused command. The rules are texts of the skills.
+- An installed PM has the new rules only after the next update.
+
+**Tests.** `tests/test_skill_texts.py`, with the commands from the text of the skill and of `deploy.md`:
+
+- `MergedHotfixTest`: chains of 1, 2, 3 and 4 reverts on live, each one as direct commits and as pull requests with merge commits. Steps
+  1 and 2 run on a branch from dev. `git revert` exits 1 for the chains of 2 and 4, and the empty commit records the work. After the merge
+  into dev, the reverted work has landed, the check of point 1b prints nothing, and the next promotion has the work.
+- The same class: the limit of the chain of three.
+- `MergedHotfixTest` and `RefusedCheckComesBackTest`: one whole sentence, or more, for each changed text. `PmNotesTest` has the archive
+  command in its list of the commands for the operator.
+
+`python3 scripts/upstream_sync.py --check` exits 0.
 
 ### 12.143 Each fix worker has one escalation of its own
 
