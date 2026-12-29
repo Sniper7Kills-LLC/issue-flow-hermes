@@ -17521,7 +17521,7 @@ That does not show that dev has the work. A squash can keep the message that res
     take the case that fits:`
   - `**The commit is a revert** → promote nothing. The merge would remove the reverted work from live, with no message. First do
     [Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and then run the check again.`
-    Section 12.142 adds two sentences at the end of this case.
+    Section 12.142 adds `for all printed reverts together` to its second sentence, and two sentences at the end of this case.
   - `**The commit changes no file** (`git show --stat --format= <commit>` prints nothing) → go on. It is an empty commit that
     started CI or a deploy.`
   - `**Each other commit** → it went into live and not through dev. Bring it into dev first, with a pull request that merges
@@ -17548,7 +17548,8 @@ That does not show that dev has the work. A squash can keep the message that res
   request of the revert put on its branch. Without a pull request, it is the commit of the revert. With one branch for dev and
   live, `<dev>` is that branch. A closed issue does not show that the work has landed.`
   Section 12.141 replaces the sentence on `<commit of the revert>`, so that it names the commit on the base branch.
-  Section 12.142 adds the sentence on a chain of reverts.
+  Section 12.142 adds the sentence on a chain of reverts. It also adds the paragraph on reverts of more than one work, before
+  the steps.
 - Step 1: `Merge the branch that has the revert into it, after a fetch: `git merge <remote>/<branch of the revert>`. For a
   revert of the offer, that is the deploy branch. For a revert that *Promotion to live* point 1b prints, that is live.`
 - Step 2: `Then run `git revert <commit of the revert>`. Add `-m 1` when that commit is a merge commit.`
@@ -17565,7 +17566,8 @@ That does not show that dev has the work. A squash can keep the message that res
   It is done when the reverted work has landed.`
 - The second: `**No hotfix belongs to the revert** → promote nothing, and ask the operator if the work comes back. After a yes,
   do the steps of the case above. After a no, merge live into dev with a pull request and a merge commit. Then dev does not have the work either.`
-  Section 12.142 gives this case a new text, for a chain on live that brought the work back.
+  Section 12.142 gives this case a new text, for a chain on live that brought the work back and for reverts of more than one
+  work.
 - The same file, "A release that another role runs", point 1 of the merge card: `The check of *Promotion to live* point 1b is one
   of these gates. Its expected result is no line, or only the empty commits that you name.`
 - SKILL.md, *Deploy failed* step 4 starts with `**Clear it when the fix deploys.** When the hotfix's own Stage D returns
@@ -17964,6 +17966,8 @@ The new text has none of them.
 5. The case `**No hotfix belongs to the revert**` asked the operator if the work comes back, also when the last revert of a chain had
    brought it back. After a no, the merge of live into dev kept the work (#340).
 6. For the deploy of a revert, the line on a refused check must not give another next step than "After the choice" gives (#341).
+7. Live can have reverts of more than one work. A merge of live brings all of them into dev at once, and the check of point 1b then
+   prints nothing. The steps took one revert at a time. So the other work was lost with no message, after a yes and after a no.
 
 **Behaviour.**
 
@@ -17975,11 +17979,24 @@ The new text has none of them.
    `verified` or `broken`. For the deploy of a revert, "After the choice" has the next step. For each other deploy, Stage D has it.
 5. A session of a card gives the operator both commands for a new check.
 6. With no hotfix, a chain on live that brought the work back needs no question. The PM lands the work in dev.
+7. Before the PM merges live into a branch or into dev, he takes all printed reverts together. He decides for each work if it comes
+   back, and he asks the operator about the others in one question. One branch merges live once and reverts each revert of a work
+   that comes back, the newest one first.
 
 **Exact new texts:**
 
-- `skills/issue-flow-pm/SKILL.md`, *Promotion to live* point 1b, at the end of the case `**The commit is a revert**`:
+- `skills/issue-flow-pm/SKILL.md`, *Promotion to live* point 1b, the second sentence after `promote nothing.` of the case
+  `**The commit is a revert**`: `First do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again) for all
+  printed reverts together, and then run the check again.`
+- The same case, at its end:
   `The printed commit can be one of the head branch of the revert pull request. That section says which commit you use.`
+- `skills/issue-flow-pm/references/deploy.md`, "Land the reverted work again", a new paragraph directly before `So the hotfix also
+  reverts the revert.`: `**Live can have reverts of more than one work.** A merge of live brings all of them into dev at once, and
+  the check of *Promotion to live* point 1b then prints nothing. So before you merge live into a branch or into dev, take all
+  reverts that this check prints, and of each chain the oldest one. Decide for each work if it comes back. It does when a hotfix
+  belongs to its revert, or when live has the work again. For the others, ask the operator in one question. Then do all of them on
+  one branch: step 1 below once, and step 2 for each work that comes back, the newest revert first. The issue has the criterion
+  below for each of these works, and each of them must have landed.`
 - `skills/issue-flow-pm/references/deploy.md`, "Land the reverted work again", after `Without a pull request, it is the commit of the
   revert.`: `When live has a chain of reverts, it is the oldest one: the one that reverts the work, and never the revert of a revert.`
 - The same section, step 2: `Then run `git revert <commit of the revert>`. Add `-m 1` when that commit is a merge commit. When it exits 1
@@ -17996,7 +18013,9 @@ The new text has none of them.
 - `skills/issue-flow-pm/references/deploy.md`, "Land the reverted work again", the last case, in place of its text of 12.137:
   `**No hotfix belongs to the revert** → promote nothing. When the last revert of a chain on live brought the work back, live has the
   work: do the steps of the case above, and ask nothing. Otherwise, ask the operator if the work comes back. After a yes, do the steps
-  of the case above. After a no, merge live into dev with a pull request and a merge commit. Then dev does not have the work either.`
+  of the case above. After a no, look at the other reverts that the check prints. When the work of one of them comes back, its
+  branch merges live, and there you leave out step 2 for this work. When none comes back, merge live into dev with a pull request
+  and a merge commit. Then dev does not have the work either.`
 - `skills/issue-flow-pm/references/headless-card.md`, "What Hermes permits in a card", point 7, at its end: `For a check that a refused
   command stopped, give the operator two commands in this order: `hermes kanban --board <slug> archive <card id>` for the old card, and
   then the `cards.py verify` command.`
@@ -18005,6 +18024,7 @@ The new text has none of them.
 
 - Step 2 looks at the content. When the work was changed on live after it came back, `git revert` can stop with a conflict. The worker
   keeps the work and the change.
+- A work that comes back and builds on one that does not: `git revert` stops with a conflict, and the worker asks.
 - A person who says that the page works is no check by an agent. The comment says so.
 - The rule "the reverted work has landed" does not look at the content. With a chain of three reverts, the second one has the line
   `This reverts commit <commit of the revert>.` in its message. So a merge of live into dev alone satisfies both commands, and dev does
@@ -18019,6 +18039,9 @@ The new text has none of them.
   1 and 2 run on a branch from dev. `git revert` exits 1 for the chains of 2 and 4, and the empty commit records the work. After the merge
   into dev, the reverted work has landed, the check of point 1b prints nothing, and the next promotion has the work.
 - The same class: the limit of the chain of three.
+- The same class: two works with a revert each on live, in two files, as direct commits and as pull requests with merge commits.
+  Both come back, only the older revert or only the newer one is taken back, and none comes back. The next promotion has exactly
+  the works that come back. One more test has the limit of a work that builds on one that stays out.
 - `MergedHotfixTest` and `RefusedCheckComesBackTest`: one whole sentence, or more, for each changed text. `PmNotesTest` has the archive
   command in its list of the commands for the operator.
 
