@@ -1491,7 +1491,7 @@ class PmRunRulesTest(TextCase):
 
     def test_43_a_list_of_tests_is_compared_with_the_test_runner(self):
         self.assert_rules(between(self.skill, "7. **CI check.**", "8. "), [
-            "7. **CI check.** Three questions, in order.",
+            "7. **CI check.** Four questions, in order.",
             "**Does the project run its tests through a list of its own?** Then compare the "
             "number of tests with the one of the test runner. Do it before the first gate, and "
             "after each change of the list",
@@ -6263,6 +6263,19 @@ class RefusedCheckComesBackTest(TextCase):
             "When a refused command or tool call prevents the check, it is no fault of the code: change "
             "nothing for it, and name the exact command or tool call in `notesForPM`.",
         ])
+
+
+class ToolchainPinTest(TextCase):
+    def test_step_7_has_four_questions_and_the_last_one_is_on_the_toolchain(self):
+        step = between(read("issue-flow-pm/SKILL.md"), "7. **CI check.**", "8. **Documentation access")
+        questions = [flat(q).strip() for q in re.split(r"^   - ", step, flags=re.M)[1:]]
+        self.assertTrue(flat(step).startswith("7. **CI check.** Four questions, in order. "))
+        self.assertEqual(len(questions), 4)
+        self.assertEqual(questions[-1], (
+            "**Does the preflight name a toolchain that differs from its pin?** Then a green local "
+            "test does not prove the one of CI. Run the tests with the pinned version when this "
+            "machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. "
+            "Otherwise, name the version that ran in each check brief and on the batch pull request."))
 
 
 if __name__ == "__main__":
