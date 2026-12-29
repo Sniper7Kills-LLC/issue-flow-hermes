@@ -215,6 +215,104 @@ class PreflightTest(unittest.TestCase):
                 (self.project / local).write_text(text)
                 self.assertEqual(self.digest(env=env), before)
 
+    # --- the toolchains (contract 12.151) ------------------------------------
+    PREFIX = "- toolchains that differ from the pins: "
+
+    def fakes(self, **tools):
+        """Return an env whose PATH has only git and a fake for each tool in `tools`.
+
+        The value of a tool is the body of its shell script.
+        """
+        bin_dir = Path(tempfile.mkdtemp(prefix="bin-", dir=self.base))
+        (bin_dir / "git").symlink_to(shutil.which("git"))
+        for name, body in tools.items():
+            (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
+            (bin_dir / name).chmod(0o755)
+        return {"PATH": str(bin_dir), "GOTOOLCHAIN": "auto"}
+
+    @staticmethod
+    def go(version):
+        return f"echo 'go version go{version} linux/amd64'"
+
+    @staticmethod
+    def node(version):
+        return f"echo 'v{version}'"
+
+    def pins(self, files, track=True):
+        for name, text in files.items():
+            path = self.project / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+            if track:
+                git(self.project, "add", "--", name)
+
+    def toolchain_lines(self, env):
+        return [line for line in self.digest(env=env).splitlines() if "toolchain" in line]
+
+    def test_names_each_toolchain_that_differs_after_the_worktrees(self):
+        self.pins({"listener/go.mod": "module x\n\ngo 1.26.0\n", ".nvmrc": "24\n"})
+        lines = self.digest(env=self.fakes(go=self.go("1.27.5"))).splitlines()
+        after = lines.index("- worktrees from an earlier session: none") + 1
+        self.assertEqual(lines[after], self.PREFIX + "go 1.27.5 (listener/go.mod: 1.26.0); node is not installed (.nvmrc: 24)")
+        self.assertEqual(self.toolchain_lines(self.fakes(go=self.go("1.27.5"))), [lines[after]])
+
+    def test_no_toolchain_line_when_nothing_differs(self):
+        go_mod = {"go.mod": "module x\n\ngo 1.26.0\n"}
+        for case, files, tools, track in (
+            ("equal versions", {**go_mod, ".nvmrc": "v24.24.0\n", ".python-version": "3.14.9\n"},
+             {"go": self.go("1.26.0"), "node": self.node("24.24.0"), "python3": "echo 'Python 3.14.9'"}, True),
+            ("a shorter pin", {".nvmrc": "24\n"}, {"node": self.node("24.24.0")}, True),
+            ("a name as the pin", {".nvmrc": "lts/*\n", ".node-version": "node\n", ".python-version": ""}, {}, True),
+            ("an older Go", go_mod, {"go": self.go("1.25.9")}, True),
+            ("an untracked go.mod", go_mod, {"go": self.go("1.27.5")}, False),
+            ("no file with a pin", {}, {"go": self.go("1.27.5")}, True),
+            ("a command that fails", go_mod, {"go": self.go("1.27.5") + "\nexit 1"}, True),
+            ("an output with no version", go_mod, {"go": "echo nothing"}, True),
+        ):
+            with self.subTest(case=case):
+                self.pins(files, track)
+                self.assertEqual(self.toolchain_lines(self.fakes(**tools)), [])
+                for name in files:
+                    if track:
+                        git(self.project, "rm", "-q", "--cached", "--", name)
+                    (self.project / name).unlink()
+
+    def test_the_toolchain_line_of_go_mod_wins_and_one_pair_is_named_once(self):
+        self.pins({
+            "a/go.mod": "module a\n\ngo 1.26.0\n\ntoolchain go1.26.3 // the one of CI\n",
+            "b/go.mod": "module b\n\ngo 1.26.3\n",
+            "a/.node-version": "v2\n",
+            "b/.nvmrc": "2\n",
+        })
+        env = self.fakes(go=self.go("1.27.5"), node=self.node("24.24.0"))
+        self.assertEqual(self.toolchain_lines(env),
+                         [self.PREFIX + "go 1.27.5 (a/go.mod: 1.26.3); node 24.24.0 (a/.node-version: 2)"])
+
+    def test_the_entries_stand_in_the_order_go_node_python3_and_are_at_most_ten(self):
+        self.pins({".python-version": "3.9\n", ".nvmrc": "18\n"})
+        self.pins({f"m{n:02}/go.mod": f"module m\n\ngo 1.{n}\n" for n in range(1, 10)})
+        env = self.fakes(go=self.go("1.27.5"), node=self.node("24.24.0"), python3="echo 'Python 3.14.9'")
+        entries = [f"go 1.27.5 (m{n:02}/go.mod: 1.{n})" for n in range(1, 10)]
+        entries.append("node 24.24.0 (.nvmrc: 18)")  # the eleventh entry, python3, is cut
+        self.assertEqual(self.toolchain_lines(env), [self.PREFIX + "; ".join(entries)])
+
+    def test_names_python3(self):
+        self.pins({".python-version": "3.9\n"})
+        env = self.fakes(python3="echo 'Python 3.14.9'")
+        self.assertEqual(self.toolchain_lines(env), [self.PREFIX + "python3 3.14.9 (.python-version: 3.9)"])
+
+    def test_go_is_called_with_gotoolchain_local(self):
+        self.pins({"go.mod": "module x\n\ngo 1.26.0\n"})
+        log = self.base / "go.log"
+        env = self.fakes(go=f'echo "$GOTOOLCHAIN $*" >> "{log}"\n' + self.go("1.27.5"))
+        self.digest(env=env)
+        self.assertEqual(log.read_text(), "local version\n")
+
+    def test_a_command_that_needs_more_than_5_seconds_gives_nothing(self):
+        self.pins({".nvmrc": "18\n"})
+        env = self.fakes(node="exec /bin/sleep 30")
+        self.assertEqual(self.toolchain_lines(env), [])
+
     # --- failure paths -------------------------------------------------------
     def test_no_remote(self):
         git(self.project, "remote", "remove", "origin")
