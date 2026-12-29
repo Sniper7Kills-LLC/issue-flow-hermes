@@ -6350,12 +6350,14 @@ class BackgroundTmpdirTest(TextCase):
     def test_the_worker_has_the_sentence_after_the_one_on_its_test_runs(self):
         self.assert_sentence_after(
             read("issue-flow-worker/SKILL.md"),
-            "so `mktemp -d` and your test runs use the directory, too.")
+            "`TMPDIR` stays set in your shell, so `mktemp -d` and your test runs use the "
+            "directory, too.")
 
     def test_the_checker_has_the_sentence_after_the_one_on_the_test_runs(self):
         self.assert_sentence_after(
             read("issue-flow-checker/SKILL.md"),
-            "so `mktemp -d` and the test runs use the directory, too.")
+            "`TMPDIR` stays set in your shell, so `mktemp -d` and the test runs use the "
+            "directory, too.")
 
     def test_the_auditor_has_the_sentence_in_its_section_on_the_scratch_directory(self):
         self.assert_sentence_after(
