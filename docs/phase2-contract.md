@@ -18161,7 +18161,8 @@ tests of 2026-12-01. "Limits" named no source. The title of `docs/HANDOFF.md` sa
 
 1. The README says each of the five parts in one to three sentences, with its contract section.
 2. "What has run" and "Limits" name a source for each part. What has no proof is in "Limits". A transfer between two machines
-   stays there until the move test has passed.
+   stays there until the move test has passed. A claim that no source in this repository or on its tracker shows is not in the
+   README (decided:pm). So the cost table of the test of 2026-12-01 is gone, and one sentence names `usage.py`.
 3. The part on updates, "Install and stay current", has the text of 12.146. It does not change.
 4. `docs/HANDOFF.md` says first that it is a record, which sections are of 2026-12-01, and that the present state is on the
    tracker.
@@ -18172,8 +18173,8 @@ tests of 2026-12-01. "Limits" named no source. The title of `docs/HANDOFF.md` sa
 |---|---|
 | `README.md`, "One issue, from ready to merged" | Weakened tests, documented behaviour, a defect that comes back |
 | `README.md`, "When a deploy fails" (new) | The hotfix, the revert offer and reverted work |
-| `README.md`, "What has run" | The work on this repository, with its sources. The table is marked as a part of the test of 2026-12-01 |
-| `README.md`, "Limits" | A source for each limit. The explorer and the scribe in place of the three roles. A real revert, and sections 12.20 to 12.106 |
+| `README.md`, "What has run" | The work on this repository, with its sources. One single-issue batch, a verifier card and a headless PM run of the tests of 2026-12. The cost table is gone |
+| `README.md`, "Limits" | A source for each limit. The explorer and the scribe in place of the three roles. A real revert, and sections 12.20 to 12.106. The answers of the operator in the project channel (#250) |
 | `README.md`, "Development" | The text of the link to `docs/HANDOFF.md` |
 | `docs/HANDOFF.md`, title and first paragraph | The title is `Handoff`. The first paragraph says what is a record |
 
@@ -18182,7 +18183,8 @@ tests of 2026-12-01. "Limits" named no source. The title of `docs/HANDOFF.md` sa
 **Limits.** The README repeats what the sources said on 2026-12-29. A later live run changes "What has run" and "Limits" by hand.
 
 **Tests.** `tests/test_skill_texts.py` `ReadmeLastVersionsTest`: whole sentences of the five parts and their places, of "What has
-run" and "Limits" with their sources, the first paragraph of `docs/HANDOFF.md`, the text of the link and the table of this section.
+run" and "Limits" with their sources, that the cost table and the claims without a source are gone, the first paragraph of
+`docs/HANDOFF.md`, the text of the link and the table of this section.
 
 ### 12.146 Releases have a version and a GitHub tag, and the texts name it
 

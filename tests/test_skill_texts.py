@@ -6140,7 +6140,8 @@ class ReadmeLastVersionsTest(TextCase):
         pulls = ", ".join(f"[#{n}]({self.GITHUB}/pull/{n})" for n in (64, 94, 119, 158, 199, 234, 263, 295, 330))
         comments = [f"[#{n}]({self.GITHUB}/issues/{n})" for n in (214, 250, 256, 319)]
         self.assert_rules(between(self.readme, "## What has run\n", "## "), [
-            "Since 2026-12-25, this repository is built with issue-flow itself. The sources are merged pull "
+            "Since 2026-12-25, this repository is built with issue-flow itself. The sources are the "
+            "[handoff](docs/HANDOFF.md), in its section on the unattended run of 2026-12-25, the merged pull "
             f"requests into `main` ({pulls}) and the [closed batches]({self.GITHUB}/issues?q=is%3Aissue+is%3Aclosed+"
             "label%3Atype%3Abatch).",
             "- In the PM run of 2026-12-25, models of two providers checked each member. It had repair rounds, an "
@@ -6154,12 +6155,23 @@ class ReadmeLastVersionsTest(TextCase):
             "thread, filed two chats and wrote the topics there ([handoff](docs/HANDOFF.md), \"Not run live\").",
             "- Contract sections 12.66, 12.69 and 12.70 have runs with the real Hermes in a temporary home "
             "([handoff](docs/HANDOFF.md), \"Not run live\").",
-            "- An auditor card read the end state before a promotion into `main` "
+            "- Before a promotion into `main`, auditors read the merged work "
             f"([#295]({self.GITHUB}/pull/295), [#330]({self.GITHUB}/pull/330)).",
             "On a private test repository, 2026-12-01 ([details](docs/exit-test-2026-12-01.md)):",
-            "The table and its numbers are from that test.",
-            "| worker | 11 | 125 | $3.26 |",
+            "- One single-issue batch on the light tier.",
+            "In the night from 2026-12-01 to 12-02, a verifier card on that repository worked, and the headless "
+            "browser opened. A headless PM run for issue 17 of that repository ran, too "
+            "([handoff](docs/HANDOFF.md), \"State after the night of 2026-12-01 to 12-02\").",
+            "[`scripts/usage.py`](skills/issue-flow-pm/scripts/usage.py) of the PM skill reports the tokens and the "
+            "estimated cost of each card run.",
         ])
+
+    def test_what_has_run_drops_each_claim_without_a_source(self):
+        ran = between(self.readme, "## What has run\n", "## ")
+        for claim in ("| Role |", "Estimated cost", "$", "from `usage.py`", "Two single-issue batches",
+                      "PM running headless", "real faults"):
+            with self.subTest(claim=claim):
+                self.assertNotIn(claim, ran)
 
     def test_limits_keeps_what_has_no_proof_with_its_sources(self):
         self.assert_rules(between(self.readme, "## Limits\n", "## "), [
@@ -6169,12 +6181,25 @@ class ReadmeLastVersionsTest(TextCase):
             f"2026-12-02; {self.CONTRACT}, section 12.128, \"Limits\".",
             "- **Contract sections 12.20 to 12.106:** the handoff records no live run for what they add, with the "
             "exceptions above ([handoff](docs/HANDOFF.md), \"Not run live\").",
-            "Nothing ran against a Gitea server ([handoff](docs/HANDOFF.md), the \"Open\" list of 2026-12-02).",
-            "([spike](docs/spike-2026-12-01.md), question 3)",
-            f"({self.CONTRACT}, section 12.23)",
-            "([PM skill](skills/issue-flow-pm/SKILL.md), \"Hard rules\")",
-            "([handoff](docs/HANDOFF.md), \"Test repositories\")",
-            f"a bound channel answered by the PM ([#250]({self.GITHUB}/issues/250))",
+            "- **Gitea:** the command forms come from the upstream reference only ([handoff](docs/HANDOFF.md), "
+            "\"Done\"). No live run on a Gitea server is shown ([handoff](docs/HANDOFF.md), the \"Open\" list of "
+            "2026-12-02).",
+            "- **Events:** a card created through the CLI does not wake the PM session "
+            "([spike](docs/spike-2026-12-01.md), question 3). The PM waits for its cards with `cards.py wait` "
+            "([PM skill](skills/issue-flow-pm/SKILL.md), Stage C, \"Reading a worker notification\").",
+            "- **One machine for each project:** the board and the worktrees are local "
+            "([design](docs/design.md), section 2). A [transfer](#two-machines) moves a project to another "
+            f"machine, without its cards ({self.CONTRACT}, section 12.23). Two operators coordinate through the "
+            "forge ([rules for other operators](skills/issue-flow-pm/references/collaboration.md)).",
+            "- **Browser:** one browser-driving agent at a time, for example a verifier or an explorer "
+            "([PM skill](skills/issue-flow-pm/SKILL.md), \"Hard rules\").",
+            "- **Projects page:** run for real: a new GitHub repository, and a new Discord channel and category. "
+            "The handoff records no run of unbinding, removing a project or cloning a URL "
+            "([handoff](docs/HANDOFF.md), \"Test repositories\").",
+            "Answers of the operator in the project channel reached the PM, and it acted on them "
+            f"([#250]({self.GITHUB}/issues/250), comments "
+            f"[8136921116]({self.GITHUB}/issues/250#issuecomment-8136921116) and "
+            f"[8137261967]({self.GITHUB}/issues/250#issuecomment-8137261967)).",
             "New repositories are GitHub only ([projects.py](scripts/projects.py)).",
             "([its test](tests/test_mirror_filter.py))",
         ])

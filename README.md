@@ -987,7 +987,8 @@ Their exact interface is in [docs/phase2-contract.md](docs/phase2-contract.md).
 
 ## What has run
 
-Since 2026-12-25, this repository is built with issue-flow itself. The sources are merged
+Since 2026-12-25, this repository is built with issue-flow itself. The sources are the
+[handoff](docs/HANDOFF.md), in its section on the unattended run of 2026-12-25, the merged
 pull requests into `main`
 ([#64](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/64),
 [#94](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/94),
@@ -1016,7 +1017,7 @@ pull requests into `main`
   ([handoff](docs/HANDOFF.md), "Not run live").
 - Contract sections 12.66, 12.69 and 12.70 have runs with the real Hermes in a temporary home
   ([handoff](docs/HANDOFF.md), "Not run live").
-- An auditor card read the end state before a promotion into `main`
+- Before a promotion into `main`, auditors read the merged work
   ([#295](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/295),
   [#330](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/330)).
 
@@ -1024,21 +1025,14 @@ On a private test repository, 2026-12-01 ([details](docs/exit-test-2026-12-01.md
 
 - A three-issue batch from `status:ready` to an open batch pull request, with a checkpoint
   continuation, a merge conflict between members, and one escalation to the strong tier.
-- Two single-issue batches on the light tier, one of them with the PM running headless.
-- One deploy-verifier card against a local site. It reported real faults.
+- One single-issue batch on the light tier.
 
-Card runs of those tests and of the platform spike before them, from `usage.py` (Hermes's
-own estimate at API prices):
+In the night from 2026-12-01 to 12-02, a verifier card on that repository worked, and the
+headless browser opened. A headless PM run for issue 17 of that repository ran, too
+([handoff](docs/HANDOFF.md), "State after the night of 2026-12-01 to 12-02").
 
-| Role | Runs | Requests | Estimated cost |
-|---|---|---|---|
-| worker | 11 | 125 | $3.26 |
-| checker | 8 | 45 | $0.56 |
-| verifier | 1 | 7 | $0.15 |
-
-One strong-tier run was $1.68 of the worker total. A light-tier worker run cost $0.02 to
-$0.03. The PM session is not in these numbers and costs more than its cards. The table and its
-numbers are from that test.
+[`scripts/usage.py`](skills/issue-flow-pm/scripts/usage.py) of the PM skill reports the tokens
+and the estimated cost of each card run.
 
 ## Limits
 
@@ -1049,21 +1043,29 @@ numbers are from that test.
   12.128, "Limits".
 - **Contract sections 12.20 to 12.106:** the handoff records no live run for what they add,
   with the exceptions above ([handoff](docs/HANDOFF.md), "Not run live").
-- **Gitea:** the command forms come from the upstream reference only. Nothing ran against
-  a Gitea server ([handoff](docs/HANDOFF.md), the "Open" list of 2026-12-02).
-- **Events:** a card created through the CLI does not wake the PM session. The PM waits
-  for its cards with `cards.py wait` ([spike](docs/spike-2026-12-01.md), question 3).
-- **One machine for each project:** the board, the worktrees and the profiles are local. A
-  [transfer](#two-machines) moves a project to another machine, without its cards. Two operators
-  coordinate through the forge, as with the other harnesses
-  ([contract](docs/phase2-contract.md), section 12.23).
-- **Browser:** one browser-driving card at a time (verifier or explorer)
+- **Gitea:** the command forms come from the upstream reference only
+  ([handoff](docs/HANDOFF.md), "Done"). No live run on a Gitea server is shown
+  ([handoff](docs/HANDOFF.md), the "Open" list of 2026-12-02).
+- **Events:** a card created through the CLI does not wake the PM session
+  ([spike](docs/spike-2026-12-01.md), question 3). The PM waits for its cards with
+  `cards.py wait` ([PM skill](skills/issue-flow-pm/SKILL.md), Stage C, "Reading a worker
+  notification").
+- **One machine for each project:** the board and the worktrees are local
+  ([design](docs/design.md), section 2). A [transfer](#two-machines) moves a project to another
+  machine, without its cards ([contract](docs/phase2-contract.md), section 12.23). Two operators
+  coordinate through the forge
+  ([rules for other operators](skills/issue-flow-pm/references/collaboration.md)).
+- **Browser:** one browser-driving agent at a time, for example a verifier or an explorer
   ([PM skill](skills/issue-flow-pm/SKILL.md), "Hard rules").
-- **Projects page:** run for real once each: a new GitHub repository, a new Discord channel
-  and category ([handoff](docs/HANDOFF.md), "Test repositories"), a bound channel answered by
-  the PM ([#250](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/250)). Not run:
-  unbinding, removing a project, cloning a URL. New repositories are GitHub only
-  ([projects.py](scripts/projects.py)).
+- **Projects page:** run for real: a new GitHub repository, and a new Discord channel and
+  category. The handoff records no run of unbinding, removing a project or cloning a URL
+  ([handoff](docs/HANDOFF.md), "Test repositories"). Answers of the operator in the project
+  channel reached the PM, and it acted on them
+  ([#250](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/250), comments
+  [8136921116](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/250#issuecomment-8136921116)
+  and
+  [8137261967](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/250#issuecomment-8137261967)).
+  New repositories are GitHub only ([projects.py](scripts/projects.py)).
 - **`repo-mirror`** needs `git-filter-repo`, and its test is skipped when that is missing
   ([its test](tests/test_mirror_filter.py)).
 
