@@ -18110,7 +18110,8 @@ project was added.
 **Behaviour.** This holds for each request over the RPC methods, and not only for an add.
 
 1. For each `wait`, the page notes whether the app named another host or profile after the page sent it. It listens to the app, because the page can
-   be closed. A moment in which the app names none is no other host.
+   be closed. A moment in which the app names none is no other host. While the app names none, the rule of 12.130 holds: the page sends
+   nothing, waits for the return and asks again.
 2. A `wait` that fails after such a change ends that `wait` and not the job, also when the first host shows again. The page asks with `wait` for the
    same job again, when the connection is open.
 3. A `wait` that fails without such a change is an error of the request, as before. A short loss of the connection to the same host is no such
