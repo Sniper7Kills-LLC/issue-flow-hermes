@@ -11324,7 +11324,7 @@ the steps.
 | Trigger of CI | A session of a card | The PM pushes the trigger to the integration branch. Hermes refuses a push to `main` or `master`, so that one is an operator step | `headless-card.md`, "A merge that Hermes refuses" and "What Hermes permits in a card" point 6 |
 | Closing of a tracking issue | No Stage D for this merge | The members close. Then the table of `batching.md` applies at once, to a `type:batch` issue and to an epic | S, Stage C2 step 6 |
 | Closing of a tracking issue | Stage D | Step 6 leaves the issue open. Step 9 starts Stage D. After the verdict `verified`, the table applies | S, Stage C2 steps 6 and 9, and Stage D |
-| Closing of a tracking issue | A failed deploy | The issue keeps `status:deploy-failed`. After the fix is verified, the table applies | S, "Deploy failed" step 4 |
+| Closing of a tracking issue | A failed deploy | The issue keeps `status:deploy-failed`. When *Deploy failed* step 4 removes it, the table applies (12.137) | S, "Deploy failed" step 4 |
 | Closing of a tracking issue | Standalone, per-issue mode | The issue closes at its merge, and Stage D labels it there. After the last child, the table applies to the epic at once | S, Stage C1, after "Standalone/hotfix" |
 | Closing of a tracking issue | A promotion with a deploy | Its `type:batch` issue closes when the deploy is verified | S, "Promotion to live" point 7 |
 | Closing of a tracking issue | No operator | The PM parks the open steps of an epic as an operator step | `batching.md`, "When a tracking issue closes" |
@@ -17472,7 +17472,7 @@ refused command or tool call prevents could also end in `broken`, and the except
 
 ### 12.137 A revert after a merged hotfix is not lost at the next promotion
 
-Issue #319, from finding 1 of the audit of `dev` at e11758f. This section extends 12.60, 12.62 and 12.131. It changes `deploy.md`
+Issue #319, from finding 1 of the audit of `dev` at e11758f. This section extends 12.60, 12.62 and 12.131. It changes `deploy.md`, `labels.md`
 and SKILL.md of the PM. No script and no plugin changes, and the plugin version does not change.
 
 **Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
@@ -17483,6 +17483,9 @@ revert. Its issue is closed then, and its card has ended. The revert goes into l
 `deploy.md` had steps only for the branch and the issue of an open hotfix. The one check that could catch the fault (point 3 of
 the merge steps) is a step after the merge of the hotfix, and that merge is over. *Promotion to live* had no such check. So the
 next promotion removed the reverted work from live, with no conflict and no message.
+
+A person can merge the offered revert while the hotfix deploys. A green hotfix then removed the label before the work was back.
+Without the label, Phase 0 could not find the issue.
 
 **Behaviour.**
 
@@ -17499,6 +17502,7 @@ next promotion removed the reverted work from live, with no conflict and no mess
    dev. That merge brings the revert along, without the work, and the next check then prints nothing.
 8. In the state recovery, a merged revert and a green hotfix give one next step. While the reverted work is not back, the line of
    the merged revert counts. *Deploy failed* step 4 comes after the work is back and its deploy is `verified`.
+9. *Deploy failed* step 4 keeps the label in the same case. Both references point to that step.
 
 With one branch for dev and live, *Promotion to live* does not apply. The check never prints a revert there, so it does not show
 that the work is back. A closed issue with the criterion of the reverted work shows it.
@@ -17546,6 +17550,17 @@ that the work is back. A closed issue with the criterion of the reverted work sh
   above, without step 2). Then dev does not have the work either.`
 - The same file, "A release that another role runs", point 1 of the merge card: `The check of *Promotion to live* point 1b is one
   of these gates. Its expected result is no line, or only the empty commits that you name.`
+- SKILL.md, *Deploy failed* step 4 starts with `**Clear it when the fix deploys.** When the hotfix's own Stage D returns
+  `verified`, first look whether a pull request of a comment `revert offer: #<pr>` is merged and the reverted work is not back.
+  If so, keep the label, and take the line on that merged pull request in Phase 0 step 12. In each other case, remove
+  `status:deploy-failed` from the tracking issue and comment the resolution.`
+- `deploy.md`, "PM reaction (Stage D)": `SKILL.md *Deploy failed* step 4 says when the PM removes it.`
+- `labels.md`, row `status:deploy-failed`: `Cleared as SKILL.md *Deploy failed* step 4 says.` Below the table:
+  `SKILL.md *Deploy failed* step 4 says when `deploy-failed` is cleared.`
+- `deploy.md`, "After the choice", the last point starts with `**No answer, the revert pull request is still open, and the deploy
+  of the hotfix is `verified`**`.
+- SKILL.md, Stage C2 step 5: `A pull request that merges live into dev (*Promotion to live* point 1b) gets `--merge`, too:
+  after a squash, the check there prints the same commits again.`
 
 **Limits.**
 
@@ -17572,6 +17587,7 @@ that the work is back. A closed issue with the criterion of the reverted work sh
 - A revert that a person merged with a merge commit: the check prints the revert.
 - A fix in a file of the reverted work: step 1 exits 1 with a conflict in that file.
 - Whole sentences for the new texts, and the place of point 1b between points 1 and 2.
+- No rule in SKILL.md, `deploy.md` or `labels.md` clears the label on verification alone. `RevertOfferTest` checks the open pull request condition.
 
 `python3 scripts/upstream_sync.py --check` exits 0.
 

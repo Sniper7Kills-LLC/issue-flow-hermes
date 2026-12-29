@@ -1466,6 +1466,7 @@ File a `type:spec-update` issue when the **documented behaviour** anywhere under
    **When the merge starts the deploy of a backend with AWS CloudFormation** (CDK, Amplify, AppSync), do the checks of [deploy.md](references/deploy.md#checks-for-a-backend-that-cloudformation-deploys) first. They hold for a promotion, too.
 
    Then merge: `forge.pr.merge.commit` (on Gitea plus `forge.branch.delete`, only when no open pull request has the integration branch as its base) for batch PRs (preserves the per-issue squashed commits; use `--squash` only if the project's visible style demands it). Standalone/hotfix PRs: `--squash`. **A hotfix that brings reverted work back gets `--merge` and never `--squash`, because the next promotion loses the work after a squash** ([deploy.md](references/deploy.md#land-the-reverted-work-again)).
+   A pull request that merges live into dev (*Promotion to live* point 1b) gets `--merge`, too: after a squash, the check there prints the same commits again.
 
    **The merge of a batch pull request names the head that was tested.** `<sha>` is that head: CI ran on it, or with no CI the suite ran on it or on the same tree (step 3). On GitHub, give it to the merge as `--match-head-commit <sha>`. GitHub refuses the merge when the head of the pull request is another commit. Then test again: run steps 1 and 3 on the new head. On Gitea, `references/forge.md` has no such option. Read the head of the pull request directly before the merge with `tea api /repos/{owner}/{repo}/pulls/<pr> | jq -r .head.sha`. When it differs from `<sha>`, stop: do not merge, and test again. After a refused merge, a pull request that the authority gate (step 4b) held needs a new approval for the new head. Ask for it after steps 1 and 3. The rule of step 3 for a dev that moved stays as it is.
 
@@ -1640,7 +1641,9 @@ Run these steps in order.
      **not** in the `status:needs-feedback` gather at Stage A step 4, so it reaches the user
      only through the feedback-policy surfacing above. Do that surfacing; nothing else will.
 4. **Clear it when the fix deploys.** When the hotfix's own Stage D returns `verified`,
-   remove `status:deploy-failed` from the tracking issue and comment the resolution. Then do Stage C2 step 6 for that tracking issue. A green deploy of the revert does not clear it. After the hotfix is `verified`, close a revert pull request that is still open ([deploy.md](references/deploy.md#after-the-choice)).
+   first look whether a pull request of a comment `revert offer: #<pr>` is merged and the reverted work is not back.
+   If so, keep the label, and take the line on that merged pull request in Phase 0 step 12.
+   In each other case, remove `status:deploy-failed` from the tracking issue and comment the resolution. Then do Stage C2 step 6 for that tracking issue. A green deploy of the revert does not clear it. After the hotfix is `verified`, close a revert pull request that is still open ([deploy.md](references/deploy.md#after-the-choice)).
 
 A deploy is **done only when verified** (or parked for the user) — not when the build
 merely succeeds. Report a deploy that another role ran as "live, checks open" until its checks

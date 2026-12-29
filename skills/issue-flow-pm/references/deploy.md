@@ -137,8 +137,8 @@ workflow; its `no-run-registered` is this table's `no-deployment-observed`.
 
 Every non-verified terminal outcome first gets **`status:deploy-failed`** on the tracking
 issue (replacing `status:deploying`), then routes by cause. That label is what Phase 0
-recovery looks for when it re-adopts a deployment whose hotfix never landed. The PM
-removes it when the fix deploys and verifies.
+recovery looks for when it re-adopts a deployment whose hotfix never landed.
+SKILL.md *Deploy failed* step 4 says when the PM removes it.
 The one exception is an `unreachable` from a refused command or tool call, which keeps `status:deploying`: see [SKILL.md Stage D](../SKILL.md#stage-d--monitor-deployment-post-merge).
 
 | verdict | PM action |
@@ -242,8 +242,8 @@ Each one removes `status:deploy-failed`.
 - **The hotfix** → close the revert pull request and delete its branch. On GitHub, run
   `gh pr close <pr> 2> /dev/null`. On Gitea, run `tea pr close <pr> > /dev/null`. Then run
   `git push <remote> --delete revert/<n>-<slug>`.
-- **No answer, and the deploy of the hotfix is `verified`** → close the revert pull request in the same
-  way. A later merge of it would remove work from a healthy branch. Archive the card `OPS:` of this
+- **No answer, the revert pull request is still open, and the deploy of the hotfix is `verified`** →
+  close the revert pull request in the same way. A later merge of it would remove work from a healthy branch. Archive the card `OPS:` of this
   choice.
 
 ### Land the reverted work again

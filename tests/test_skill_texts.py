@@ -4637,7 +4637,8 @@ class RevertOfferTest(TextCase):
             "one removes `status:deploy-failed`.",
             "On `verified`, comment it on the tracking issue. Keep the label, and do not close the issue.",
             "**The hotfix** → close the revert pull request and delete its branch.",
-            "**No answer, and the deploy of the hotfix is `verified`** → close the revert pull request in the same way.",
+            "**No answer, the revert pull request is still open, and the deploy of the hotfix is `verified`** → "
+            "close the revert pull request in the same way.",
         ])
 
     def test_the_hotfix_brings_the_reverted_work_back(self):
@@ -5144,6 +5145,35 @@ class MergedHotfixTest(TextCase):
         lines = [line.strip() for line in between(self.skill, "12. **State recovery.**", "13. ").split("\n")]
         [found] = [line for line in lines if line.startswith(start)]
         return found
+
+    def test_step_4_keeps_the_label_until_the_reverted_work_is_back(self):
+        self.assert_rules(self.skill, [
+            "4. **Clear it when the fix deploys.** When the hotfix's own Stage D returns `verified`, first look whether "
+            "a pull request of a comment `revert offer: #<pr>` is merged and the reverted work is not back. If so, keep "
+            "the label, and take the line on that merged pull request in Phase 0 step 12. In each other case, remove "
+            "`status:deploy-failed` from the tracking issue and comment the resolution.",
+        ])
+
+    def test_the_references_leave_the_label_decision_to_step_4(self):
+        labels = read("issue-flow-pm/references/labels.md")
+        row = next(line for line in labels.splitlines() if line.startswith("| `status:deploy-failed` |"))
+        self.assert_rules(row, ["Cleared as SKILL.md *Deploy failed* step 4 says."])
+        self.assert_rules(labels.split(row)[1], ["SKILL.md *Deploy failed* step 4 says when `deploy-failed` is cleared."])
+        self.assert_rules(self.deploy, ["SKILL.md *Deploy failed* step 4 says when the PM removes it."])
+
+    def test_no_text_clears_the_label_on_verification_alone(self):
+        for name, text in [("SKILL.md", self.skill), ("deploy.md", self.deploy),
+                           ("labels.md", read("issue-flow-pm/references/labels.md"))]:
+            with self.subTest(name=name):
+                self.assertIsNone(re.search(r"when the (?:hot)?fix deploys and verifies|"
+                                            r"Stage D returns `verified`, remove `status:deploy-failed`", flat(text)))
+
+    def test_step_5_merges_live_into_dev_with_a_merge_commit(self):
+        gate = between(self.skill, "### C2 —", "### Promotion to live")
+        self.assert_rules(gate[gate.index("5. **Before each merge into dev"):], [
+            "A pull request that merges live into dev (*Promotion to live* point 1b) gets `--merge`, too: "
+            "after a squash, the check there prints the same commits again.",
+        ])
 
     def test_a_green_hotfix_leads_to_the_line_of_the_merged_revert_until_the_work_is_back(self):
         self.assertEqual(self.recovery_line("- The hotfix is merged and its deploy is green"), (
