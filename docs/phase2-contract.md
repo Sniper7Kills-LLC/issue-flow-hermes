@@ -18532,6 +18532,9 @@ TMPDIR: cannot tell where '<value>' points; use a literal path under the scratch
   to the `|` or `&` as a subshell. It can refuse more than it must there. The same holds after the
   `)` of a `case` pattern inside a subshell.
 - `unset TMPDIR` is no assignment. After it, the guard still reads the earlier value of `$TMPDIR`.
+- The guard takes the directory of the card for `$TMPDIR` also when the shell has another value (12.159). One case: the
+  directory is there from an earlier run, and this shell has not run the startup command yet. The other case: an earlier call
+  set `TMPDIR` to the scratch root.
 - As with a relative path, the guard does not see that a `cd` in a subshell ends with it. The same
   holds for the directory of `find -execdir` and of `env -C`.
 - The commands in the skills do not change.
@@ -18609,7 +18612,8 @@ Issue #350.
 worker and two checks had green tests. In CI, the same test needed 516 seconds, because the standard library of 1.26.0 had the
 fault. Nothing told the PM that the local tests ran with another version.
 
-**The pins.** `preflight.py` reads the tracked files (`git ls-files`) of the names below, in each directory.
+**The pins.** `preflight.py` reads the tracked files (`git ls-files`) of the names below, in each directory. Since section
+12.159, it leaves out a file when `testdata` or `vendor` is a folder of its path.
 
 | File | Pin | Command |
 |---|---|---|
@@ -18640,7 +18644,8 @@ fault. Nothing told the PM that the local tests ran with another version.
 
 > - **Does the preflight name a toolchain that differs from its pin?** Then a green local test does not prove the one of CI. Run the tests with the pinned version when this machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. A pin of two numbers gets `.0` at its end: `go1.26.0` for `1.26`. When this machine cannot, name the version that ran in each check brief and on the batch pull request. When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, `.node-version` and `.python-version` against the ones of this machine.
 
-Section 12.157 adds the sentence on a pin of two numbers and the last sentence. Section 12.158 puts "When this machine cannot" in place of "Otherwise".
+Section 12.157 adds the sentence on a pin of two numbers and the last sentence. Section 12.158 puts "When this machine cannot"
+in place of "Otherwise". Section 12.159 adds the sentence on more than one pin of a tool.
 
 **Limits.**
 
@@ -18913,6 +18918,7 @@ The new text has none of them.
 **Behaviour.**
 
 1. With a chain of reverts, the PM takes the oldest one that point 1b prints. A revert that dev has already does not count.
+   A title can begin with `Reapply`. Section 12.159 says in point 1b how the PM knows a revert.
 2. With one branch for dev and live, it is the oldest revert after the newest commit that brought the work back.
 3. The look before the merge takes all merge bases of live and the head of the branch.
 4. A reverted work goes to an open pull request that has live only with dev and live as two branches.
@@ -18983,7 +18989,8 @@ Issue #369.
    - the command, without the space at its end, ends with `&` and not with `&&`.
 
    For such a call, the value of `$TMPDIR` is the one of the environment, as before 12.149. A value that the command itself
-   sets counts as in 12.149. Each other call keeps the rule of 12.149.
+   sets counts as in 12.149. Each other call keeps the rule of 12.149. Since section 12.159, the guard also reads a text value
+   of `background` and of `timeout`, as Hermes does.
 
 **Texts and places.** No message of the guard changes.
 
@@ -19095,4 +19102,76 @@ or a project of the owner. The new text has none of them.
 
 ### 12.159 The findings of the review of v0.2.0: text values in the guard, a revert with another title, several pins
 
-Reserved for issue #381. Not built yet.
+Issue #381, from the findings 1, 2, 3 and 5 of the review of #378. This section extends 12.149, 12.151, 12.156 and 12.157. It
+changes `hooks/readonly-guard.py`, `preflight.py`, SKILL.md of the PM, the top `plugin.yaml` and the tests that assert them.
+
+**Readers:** each user of these skills and of this repository; must not see: a name of a machine, a person, a customer, a channel
+or a project of the owner. The new text has none of them.
+
+**Causes.**
+
+1. **A background call with a text value counts as a foreground call.** Hermes runs the hook with the arguments as the model
+   wrote them. After the hook, Hermes changes a text to the type of the schema (`coerce_tool_args`). So `"background": "true"`
+   and `"timeout": "900"` start a command in the background, and `in_background` of `hooks/readonly-guard.py` did not see it.
+   The guard then permitted a write through an old link in the shared scratch root.
+2. **Two limits of the guard had no text.** The guard takes the directory of the card for `$TMPDIR` also when the shell has
+   another value:
+   - the directory is there from an earlier run, and this shell has not run the startup command yet;
+   - an earlier call set `TMPDIR` to the scratch root.
+
+   Section 12.149 named only `unset`.
+3. **A revert can have a title that does not say so.** Git 2.43 and later gives the revert of a commit `Revert "..."` the title
+   `Reapply "..."`. The check of *Promotion to live* point 1b prints titles. A PM that reads only titles can take the case "Each
+   other commit", and then the merge takes the work out of dev.
+4. **Several `go.mod` files had no clear next step.** The digest has one entry for each pin. Phase 0 step 7 spoke of one version
+   and one test command. A `go.mod` below `testdata/` or `vendor/` gave an entry, too, and it belongs to no module of the
+   project.
+
+**Behaviour.**
+
+1. `in_background` of `hooks/readonly-guard.py` reads a text as Hermes does. For `background`, the text `true` counts as true,
+   without regard to case and to space around it. For `timeout`, a text that is a finite number counts as this number. Examples
+   are `900`, ` 900 `, `900.0` and `9e2`. Each other text counts as before: it makes no background call.
+2. Section 12.149 names the two cases of cause 2 in its limits. The guard does not change for them. A refusal there brings back
+   the refusals that 12.149 removes.
+3. `preflight.py` leaves out a file with a pin when `testdata` or `vendor` is a folder of its path.
+4. `version` in the top `plugin.yaml` is `0.2.1`, because `0.2.0` belongs to the promotion #378. No other version changes.
+
+**Exact new texts** in `skills/issue-flow-pm/SKILL.md`. No message of the guard or of the preflight changes.
+
+- A. *Promotion to live* point 1b, in the case "The commit is a revert", directly after the bold words and before the arrow, in
+  brackets:
+
+  > (`git show -s --format=%B <commit>` has a line that begins with `This reverts commit`, also when the title begins with `Reapply`)
+
+- B. Phase 0 step 7, the point on the toolchain, directly after the sentence that ends with "`go1.26.0` for `1.26`.":
+
+  > When a tool has more than one pin, use the one of the module whose tests run.
+
+**Limits.**
+
+- Git writes `Reapply` only for the revert of a commit whose title begins with `Revert "` and not with `Revert "Revert "`. A
+  chain of reverts in git 2.98.0 has the titles `Revert "work"`, `Reapply "work"`, `Revert "Reapply "work""` and
+  `Reapply "Reapply "work""`. Each message has the line `This reverts commit`.
+- A person can change the message of a revert. The text A does not find such a commit.
+- For `timeout`, the schema has a whole number. Hermes keeps a text such as `600.5` as it is. The guard counts it as a number
+  all the same.
+- The rule of the folders holds for each file with a pin, not only for `go.mod`.
+- An installed profile has the new code and texts only after the next update.
+- No test starts a background command, and no test runs a PM.
+
+**Tests.**
+
+- `tests/test_readonly_guard.py`, class `BackgroundCall`. With the old link, the write is refused with `background` as each of
+  the texts `true`, `True` and ` true `. It is refused with `timeout` as each of the texts `900`, ` 900 `, `900.0` and `9e2`.
+  These tests fail on the code before this section. With a real directory of the card, the write is permitted with `background`
+  as `false` and `yes`, and with `timeout` as `600`, `nan`, `inf` and `soon`.
+- `tests/test_preflight.py` `PreflightTest`: `testdata/go.mod`, `a/testdata/b/go.mod` and `vendor/x/go.mod` give no entry, and
+  `testdata2/go.mod` gives one.
+- `tests/test_skill_texts.py`:
+  - `MergedHotfixTest` has the whole case "The commit is a revert".
+  - `MergedHotfixTest` makes a chain of four reverts with git. It asserts each title, and the line `This reverts commit` in the
+    output of the command of text A. The titles of the second and the fourth revert begin with `Reapply`.
+  - `ToolchainPinTest` has the whole point on the toolchain.
+
+`python3 -m unittest tests.test_upstream_sync tests.test_planning_guard` passes.
