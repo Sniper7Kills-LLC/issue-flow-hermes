@@ -715,9 +715,99 @@ class UpdateFile(UpdateCommandBase):
         self.updates("applied", f"{self.new} is in use.", applied=self.commit)
 
 
-class UpdateTell(UpdateCommandBase):
-    """`update --tell` (contract 12.68): one post in the channel of each project of this machine."""
+class VersionedCheckout:
+    """A checkout whose commits have a `plugin.yaml` (contract 12.146)."""
 
+    def release(self, line):
+        """Commit a `plugin.yaml` with this second line, make it the checkout and return (commit, short commit)."""
+        (self.checkout / "plugin.yaml").write_text(f"name: issue-flow\n{line}\ndescription: \"x\"\n")
+        self.git("add", "plugin.yaml", cwd=self.checkout)
+        self.git("commit", "-q", "--allow-empty", "-m", line or "none", cwd=self.checkout)
+        self.commit = self.git("rev-parse", "HEAD", cwd=self.checkout).strip()
+        return self.commit, self.commit[:7]
+
+    def version(self, number):
+        """A commit with this version. `self.new` is the name that each text must have."""
+        commit, short = self.release(f'version: "{number}"')
+        self.new = f"issue-flow v{number} ({short})"
+        return commit, short
+
+
+class NamedUpdates(VersionedCheckout, UpdateCommandBase):
+    """Each text of `update` names the version and the commit (contract 12.146)."""
+
+    def setUp(self):
+        super().setUp()
+        self.version("0.1.0")
+
+    def test_current_and_applied(self):
+        self.updates("applied", f"{self.new} is in use.", applied=self.commit)
+        self.updates("current", f"{self.new} is in use.", applied=self.commit)
+
+    def test_applied_with_a_restart(self):
+        self.updates("applied", f"{self.new} is in use." + RESTART, applied=self.commit, restart=True, since="now",
+                     FAKE_INSTALL_MODE="restart")
+
+    def test_a_version_that_waits_has_the_name_of_its_own_commit(self):
+        first, _ = self.commit, self.apply(self.commit)
+        self.version("0.2.0")
+        self.cards(one="t_1")
+        self.updates("waiting", f"{self.new} is here and not in use yet: the card t_1 on the board if-one is running."
+                     + NEXT, applied=first)
+        self.cards()
+        self.fake_state(fail=["--board if-two"])
+        self.updates("waiting", f"{self.new} is here and not in use yet: the board if-two cannot be read." + NEXT,
+                     applied=first)
+
+    def test_stopped_and_failed(self):
+        self.updates("stopped", f"{self.new} is here and not in use: why.", FAKE_INSTALL_MODE=f"3 {STOPPED}why")
+        self.update_fails(f"{self.new} is not completely in place: why; run projects.py update again",
+                          FAKE_INSTALL_MODE="1 why")
+
+    def test_a_version_of_another_form_is_not_read(self):
+        for line in ("", "version: 0.1.0", 'version: "0.1"', 'version: "v0.1.0"', 'version: "0.1.0-rc1"',
+                     '  version: "0.1.0"', 'version: "0.1.0" # x'):
+            with self.subTest(line):
+                commit, short = self.release(line)
+                self.updates("applied", f"issue-flow {short} is in use.", applied=commit)
+
+
+class NamedVersion(VersionedCheckout, UpdateBase):
+    """`version` names each commit from the `plugin.yaml` of that commit (contract 12.146)."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_checkout()
+        self.old, self.old_short = self.version("0.1.0")
+        self.here, self.here_short = self.version("0.2.0")
+        self.ahead, self.ahead_short = self.version("0.3.0")
+        self.git("checkout", "-q", self.here, cwd=self.checkout)
+        self.apply(self.old)
+
+    def message(self, latest):
+        (self.home / "plugins" / ".install-metadata.json").write_text(json.dumps(
+            {"issue-flow": {"pinned": False, "revision": self.here, "source": SOURCE}}))
+        checks = self.home / "plugin-update-checks"
+        checks.mkdir(exist_ok=True)
+        (checks / "results.json").write_text(json.dumps([{
+            "name": "issue-flow", "class": "git", "latest": latest, "update_available": True,
+            "checked_install": {"pinned": False, "revision": self.here, "source": SOURCE}}]))
+        out = self.ok("version")
+        self.assertEqual((out["applied"], out["checkout"], out["latest"]), (self.old, self.here, latest))
+        return out["message"]
+
+    def test_three_commits_have_three_names(self):
+        self.assertEqual(self.message(self.ahead),
+                         f"issue-flow v0.1.0 ({self.old_short}) is in use. The checkout has v0.2.0 ({self.here_short}), "
+                         f"which is not in use yet. main is ahead: v0.3.0 ({self.ahead_short}).")
+
+    def test_a_commit_of_main_that_the_checkout_does_not_have(self):
+        self.assertEqual(self.message(NEWER),
+                         f"issue-flow v0.1.0 ({self.old_short}) is in use. The checkout has v0.2.0 ({self.here_short}), "
+                         f"which is not in use yet. main is ahead: {NEWER[:7]}.")
+
+
+class TellBase(UpdateCommandBase):
     A, B, C = "111111111111111111", "222222222222222222", "333333333333333333"
     STAYS = "The version before stays in use."
     SOME = "Some files can be new already."
@@ -778,6 +868,76 @@ class UpdateTell(UpdateCommandBase):
 
     def refuse(self, channel, times=1):
         self.discord.script[("POST", f"/channels/{channel}/messages")] = [(500, {"message": "broken"}, None)] * times
+
+
+class NamedTell(VersionedCheckout, TellBase):
+    """The texts for the channels name the version, and a stored text of the old form is the same text (12.146)."""
+
+    def setUp(self):
+        super().setUp()
+        self.old_new = self.new                      # the name that an older version of projects.py used
+        _, self.short = self.version("0.1.0")
+        self.old_new = f"issue-flow {self.short}"
+
+    def restart_text(self, name):
+        return (f"{name} is in use on this machine. Please restart the gateway at a quiet moment: "
+                "a plugin of issue-flow still runs the old version.")
+
+    def test_each_text_names_the_version(self):
+        both = [self.A, self.B]
+        for state, text, mode in (("stopped", self.not_in_use(self.STAYS), f"3 {STOPPED}why"),
+                                  ("applied", self.restart_text(self.new), "restart")):
+            with self.subTest(state):
+                self.tells(state, (self.A, text), (self.B, text), told={"message": text, "channels": both},
+                           FAKE_INSTALL_MODE=mode)
+
+    def test_the_failed_text_names_the_version(self):
+        text = self.not_in_use(self.SOME)
+        self.fails_and_tells((self.A, text), (self.B, text), told={"message": text, "channels": [self.A, self.B]},
+                             FAKE_INSTALL_MODE="1 why")
+
+    def stored_before(self, told, to_tell):
+        """An `update.json` with a restart text for the channel B that got it, and for the channel A that did not."""
+        self.apply(self.commit)
+        self.write("update.json", {"version": 1, "at": EARLIER, "state": "applied", "checkout": self.commit,
+                                   "message": "x", "restartSince": EARLIER, "open": [],
+                                   "told": {"message": told, "channels": [self.B]},
+                                   "toTell": {"message": to_tell, "channels": [self.A]}})
+
+    def test_a_channel_of_an_older_state_gets_the_restart_once_in_the_new_form(self):
+        text = self.restart_text(self.new)
+        self.stored_before(self.restart_text(self.old_new), self.restart_text(self.old_new))
+        both = {"message": text, "channels": [self.B, self.A]}
+        self.tells("current", (self.A, text), told=both)
+        self.tells("current", told=both)
+
+    def test_a_text_with_the_version_counts_when_the_version_cannot_be_read_now(self):
+        stored = self.restart_text(self.new)
+        commit, short = self.release("")
+        self.stored_before(stored.replace(self.short, short), stored.replace(self.short, short))
+        text = self.restart_text(f"issue-flow {short}")
+        self.tells("current", (self.A, text), told={"message": text, "channels": [self.B, self.A]})
+
+    def test_a_stopped_or_failed_text_of_the_old_form_is_not_posted_again(self):
+        for end, state in ((self.STAYS, "stopped"), (self.SOME, "failed")):
+            with self.subTest(state):
+                told = {"message": self.not_in_use(end, self.old_new), "channels": [self.A, self.B]}
+                self.write("update.json", {"version": 1, "told": told})
+                if state == "stopped":
+                    self.tells("stopped", told=told, FAKE_INSTALL_MODE=f"3 {STOPPED}why")
+                else:
+                    self.fails_and_tells(told=told, FAKE_INSTALL_MODE="1 why")
+
+    def test_the_text_of_another_commit_is_posted(self):
+        other = self.not_in_use(self.STAYS, f"issue-flow {OLD[:7]}")
+        self.write("update.json", {"version": 1, "told": {"message": other, "channels": [self.A, self.B]}})
+        text = self.not_in_use(self.STAYS)
+        self.tells("stopped", (self.A, text), (self.B, text), told={"message": text, "channels": [self.A, self.B]},
+                   FAKE_INSTALL_MODE=f"3 {STOPPED}why")
+
+
+class UpdateTell(TellBase):
+    """`update --tell` (contract 12.68): one post in the channel of each project of this machine."""
 
     def test_applied_with_a_restart(self):
         out = self.tells("applied", (self.A, self.restart), (self.B, self.restart),

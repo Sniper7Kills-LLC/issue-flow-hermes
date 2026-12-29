@@ -17,8 +17,9 @@ branch names, comment prefixes and configuration file. A Claude Code PM, a Codex
 Hermes PM can work in the same repository.
 
 **Status: early.** The core loop ran end to end on a test repository (see
-[What has run](#what-has-run)). The deploy stage, the review skills and the planning
-skills are ported but have not all run. Read [Limits](#limits) before you use it.
+[What has run](#what-has-run)). The deploy stage and the planning skills are ported but
+have not all run. The project review is ported, and no live run of it is shown. Read
+[Limits](#limits) before you use it.
 
 ## How it works
 
@@ -76,8 +77,38 @@ sequenceDiagram
     end
 ```
 
+**Weakened tests.** The checker names each existing test that the branch deletes, skips or
+weakens. When no acceptance criterion requires such an edit, the check fails
+([contract](docs/phase2-contract.md), section 12.128, point 1).
+
+**Documented behaviour.** When an issue reports as a defect what the documentation of the
+project describes, the worker asks before it changes any code. It does not ask when the
+issue, the plan or an answer says that the documentation must change
+([contract](docs/phase2-contract.md), section 12.128, point 3).
+
 When every member of a batch is merged into the batch branch, the PM opens one pull
 request from the batch branch, runs the full suite, and waits for a human review.
+
+**A defect that comes back.** When a batch member goes back for a defect, the PM records its
+type on the tracking issue. When one of the 10 batches that closed before had a type of this
+batch, too, the PM proposes one check. It adds no check without a yes
+([contract](docs/phase2-contract.md), section 12.128, point 4).
+
+### When a deploy fails
+
+With a deploy target, a fault in the code gets a hotfix issue from the PM, and a worker
+starts on it at once. If a merge into the deploy branch brought the fault, the PM also
+prepares a revert pull request, and the operator chooses. The PM never merges the revert by
+itself, and the hotfix goes on at the same time
+([contract](docs/phase2-contract.md), section 12.128, point 2).
+
+**Reverted work.** With separate dev and live branches, the PM looks before each promotion
+for reverts on live that dev does not have. It promotes nothing until dev has the reverted
+work again, or the operator has said that it stays out. The PM asks about this when a revert
+has no hotfix and live does not have the work
+([contract](docs/phase2-contract.md), sections 12.131, 12.137 and 12.142).
+
+These paragraphs are short forms. The contract sections have the exceptions.
 
 ### Roles
 
@@ -130,6 +161,14 @@ python3 scripts/models_check.py --project <your repository>
 This way installs issue-flow as a plugin of Hermes. Hermes then keeps it current from the branch
 `main`. It was built and tested with Hermes 1.1.0. The other requirements are the ones of
 [the install by hand](#install-by-hand).
+
+issue-flow has a version, for example `0.1.0`. It is the `version` line of the file `plugin.yaml` at the
+top of this repository. After each promotion into `main`, the merge commit gets the tag `v<version>` and a
+GitHub release that lists what changed. A tag is never moved. An update follows `main`, not the tags.
+
+The texts of issue-flow name the version with the short commit, for example `issue-flow v0.1.0 (f5fadb4)`.
+When the version cannot be read, they name the commit alone. One place still shows commits only: the notice
+of Hermes itself, `Plugins updated automatically: issue-flow (<old> → <new>)`.
 
 **Read these two points before you install:**
 
@@ -951,41 +990,89 @@ Their exact interface is in [docs/phase2-contract.md](docs/phase2-contract.md).
 
 ## What has run
 
+Since 2026-12-25, this repository is built with issue-flow itself. The sources are the
+[handoff](docs/HANDOFF.md), in its section on the unattended run of 2026-12-25, the merged
+pull requests into `main`
+([#64](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/64),
+[#94](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/94),
+[#119](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/119),
+[#158](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/158),
+[#199](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/199),
+[#234](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/234),
+[#263](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/263),
+[#295](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/295),
+[#330](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/330)) and the
+[closed batches](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues?q=is%3Aissue+is%3Aclosed+label%3Atype%3Abatch).
+
+- In the PM run of 2026-12-25, models of two providers checked each member. It had rework
+  rounds, an escalation, a worker question that the PM answered, fix workers and the design
+  worker. These cards ran
+  with the skills installed from the commit 2517b26, not with the texts of that run
+  ([handoff](docs/HANDOFF.md), "Seen live in this run").
+- Four issues had a third repair round: a comment
+  `repair round 3 of 3` on
+  [#214](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/214),
+  [#250](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/250),
+  [#256](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/256) and
+  [#319](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/319).
+  The [PM skill](skills/issue-flow-pm/SKILL.md) specifies the other provider for round 3.
+- On 2026-12-27, one machine updated to the commit d2e0e96. The plugin `issue-flow-channels`
+  made a thread, filed two chats and wrote the topics there
+  ([handoff](docs/HANDOFF.md), "Not run live").
+- Contract sections 12.66, 12.69 and 12.70 have runs with the real Hermes in a temporary home
+  ([handoff](docs/HANDOFF.md), "Not run live").
+- Two auditors read the parts together before the promotion in
+  [#295](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/295).
+  An auditor read the whole batch before the promotion in
+  [#330](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/330).
+
 On a private test repository, 2026-12-01 ([details](docs/exit-test-2026-12-01.md)):
 
-- A three-issue batch from `status:ready` to an open batch pull request, with a checkpoint
+- A three-issue batch, up to an open batch pull request, with a checkpoint
   continuation, a merge conflict between members, and one escalation to the strong tier.
-- Two single-issue batches on the light tier, one of them with the PM running headless.
-- One deploy-verifier card against a local site. It reported real faults.
+- One single-issue batch on the light tier.
 
-Card runs of those tests and of the platform spike before them, from `usage.py` (Hermes's
-own estimate at API prices):
+In the night from 2026-12-01 to 12-02, a verifier card on that repository worked, and the
+headless browser opened. A headless PM run for issue 17 of that repository ran, too
+([handoff](docs/HANDOFF.md), "State after the night of 2026-12-01 to 12-02").
 
-| Role | Runs | Requests | Estimated cost |
-|---|---|---|---|
-| worker | 11 | 125 | $3.26 |
-| checker | 8 | 45 | $0.56 |
-| verifier | 1 | 7 | $0.15 |
-
-One strong-tier run was $1.68 of the worker total. A light-tier worker run cost $0.02 to
-$0.03. The PM session is not in these numbers and costs more than its cards.
+[`scripts/usage.py`](skills/issue-flow-pm/scripts/usage.py) of the PM skill reports the tokens
+and the estimated cost of each card run.
 
 ## Limits
 
 - **Not shown in a live run yet:** the light-to-standard step; the project review with its
-  three roles; the hand-off of a plan; a transfer between two machines; the oversight agent.
-- **Gitea:** the command forms come from the upstream reference only. Nothing ran against
-  a Gitea server.
-- **Events:** a card created through the CLI does not wake the PM session. The PM waits
-  for its cards with `cards.py wait`.
-- **One machine for each project:** the board, the worktrees and the profiles are local. A
-  [transfer](#two-machines) moves a project to another machine, without its cards. Two operators
-  coordinate through the forge, as with the other harnesses.
-- **Browser:** one browser-driving card at a time (verifier or explorer).
-- **Projects page:** run for real once each: a new GitHub repository, a new Discord channel
-  and category, a bound channel answered by the PM. Not run: unbinding, removing a project,
-  cloning a URL. New repositories are GitHub only.
-- **`repo-mirror`** needs `git-filter-repo`, and its test is skipped when that is missing.
+  three roles; the hand-off of a plan; a transfer between two machines; the oversight
+  agent; a real failed deploy with a revert. Sources: [handoff](docs/HANDOFF.md), "Not run
+  live" and the "Open" list of 2026-12-02; [contract](docs/phase2-contract.md), section
+  12.128, "Limits".
+- **Contract sections 12.20 to 12.106:** the handoff records no live run for what they add,
+  with the exceptions above ([handoff](docs/HANDOFF.md), "Not run live").
+- **Gitea:** no live run on a Gitea server is shown ([handoff](docs/HANDOFF.md), the "Open" list of 2026-12-02).
+- **Events:** a card created through the CLI does not wake the PM session
+  ([spike](docs/spike-2026-12-01.md), question 3). The PM waits for its cards with
+  `cards.py wait` ([PM skill](skills/issue-flow-pm/SKILL.md), Stage C, "Reading a worker
+  notification").
+- **One machine for each project:** the board and the worktrees are local
+  ([design](docs/design.md), section 2). A [transfer](#two-machines) moves a project to another
+  machine, without its cards ([contract](docs/phase2-contract.md), section 12.23). Two operators
+  coordinate through the forge
+  ([rules for other operators](skills/issue-flow-pm/references/collaboration.md)).
+- **Browser:** one browser-driving agent at a time, for example a verifier or an explorer
+  ([PM skill](skills/issue-flow-pm/SKILL.md), "Hard rules").
+- **Projects page:** run for real: a new GitHub repository, and a new Discord channel and
+  category. The handoff records no run of unbinding, removing a project or cloning a URL
+  ([handoff](docs/HANDOFF.md), "Test repositories"). Answers of the operator in the project
+  channel reached the PM, and it acted on them
+  ([#250](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/250), comments
+  [8136921116](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/250#issuecomment-8136921116)
+  and
+  [8137261967](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/250#issuecomment-8137261967);
+  [the extra round](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/250#issuecomment-8137232942) and
+  [the new check](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/250#issuecomment-8137358286)).
+  New repositories are GitHub only ([projects.py](scripts/projects.py)).
+- **`repo-mirror`** needs `git-filter-repo` ([skill](skills/repo-mirror/SKILL.md)).
+  Its test skips the filter checks when that tool is missing ([its test](tests/test_mirror_filter.py)).
 
 ## Development
 
@@ -1005,7 +1092,7 @@ Documents:
 - [Script contract](docs/phase2-contract.md)
 - [Hermes capabilities the design depends on](docs/hermes-capabilities.md)
 - [Platform spike](docs/spike-2026-12-01.md) and [exit test](docs/exit-test-2026-12-01.md)
-- [Handoff: current state and open items](docs/HANDOFF.md)
+- [Handoff: dated records and the steps of a promotion](docs/HANDOFF.md)
 
 ## License
 

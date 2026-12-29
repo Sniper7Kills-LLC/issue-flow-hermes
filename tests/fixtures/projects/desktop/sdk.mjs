@@ -17,10 +17,11 @@ const composer = new Proxy({
     return log.draftAnswers.length ? log.draftAnswers.shift() : true
   }
 }, { get: (t, k) => touch('composer.' + String(k), t[k]) })
-// `host.state`: atoms as the reference gives them (`get`, and `listen` of nanostores). A case sets one with `set`.
+// `host.state`: atoms as the reference gives them (`get`, and `listen` of nanostores). A case sets one with `set`, and
+// counts its listeners with `listening`.
 const makeAtom = value => {
   const listeners = new Set()
-  return { get: () => value, listen: f => { listeners.add(f); return () => listeners.delete(f) }, set: next => { value = next; listeners.forEach(f => f(value)) } }
+  return { get: () => value, listen: f => { listeners.add(f); return () => listeners.delete(f) }, set: next => { value = next; listeners.forEach(f => f(value)) }, listening: () => listeners.size }
 }
 const state = { connectionId: makeAtom('local'), gatewayProfile: makeAtom('default'), gateway: makeAtom('open') }
 export const host = new Proxy({

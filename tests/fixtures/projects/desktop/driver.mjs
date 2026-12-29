@@ -6290,7 +6290,13 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     }
 
     // A backend with the RPC methods (12.15). After 20 seconds it gives a job, and the page asks for the answer with `wait`.
-    const viaJobs = async run => {
+    // `send` makes the write of a case and gives its request. The default is an add.
+    const sendAdd = async answer => {
+      await answer(); await typeAdd(); await click('Add project')
+      const [add] = globalThis.__host.requests.filter(r => r.params.method === 'POST'); assert.equal(add.params.path, '/projects')
+      return add
+    }
+    const viaJobs = async (run, send = sendAdd) => {
       const log = globalThis.__host, body = value => ({ done: true, status: 200, body: value }), JOB = 'c'.repeat(32), RUNNING = { done: false, job: JOB }
       const answer = async (other = {}) => {
         for (let round = 0; round < 20; round++) {
@@ -6303,9 +6309,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       const settleWait = async value => { const call = waits().at(-1); assert.ok(!call.done); if (value instanceof Error) call.reject(value); else call.resolve(value); await settle() }
       log.rpc = true; log.requests = []
       try {
-        startTab = 'projects'; const h = makeCtx(); mountRoot(h); await answer(); await typeAdd(); await click('Add project')
-        const [add] = log.requests.filter(r => r.params.method === 'POST'); assert.equal(add.params.path, '/projects')
-        add.resolve(RUNNING); await settle(); assert.deepEqual(waits().map(r => r.params), [{ job: JOB }])
+        startTab = 'projects'; const h = makeCtx(); mountRoot(h); const write = await send(answer)
+        write.resolve(RUNNING); await settle(); assert.deepEqual(waits().map(r => r.params), [{ job: JOB }])
         await run({ h, JOB, RUNNING, body, answer, waits, settleWait })
         assert.equal(h.calls.length, 0); assert.ok(waits().every(r => r.params.job === JOB))
         assert.equal(log.requests.filter(r => r.params.method === 'POST').length, 1, 'one add')
@@ -6552,9 +6557,125 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       }
       assert.deepEqual(await resultSays(), [true, TEXTS])
     }
+    // Contract 12.141: the page has this list at the end of the write, so the list is older than the choice.
+    owned['a list from before the end of the write takes no result of an owner away'] = async () => {
+      for (const closed of [false, true]) {
+        const { h, post } = await chosen()
+        await click('Refresh'); await serve(h, 1, [], WITHOUT)
+        if (closed) leave()
+        await end(post, OWNER_RESULT)
+        if (closed) await back(h, [], THERE); else await serve(h, 1, [], THERE)
+        if (!isOpen()) await openProject('widgets')
+        assert.deepEqual(ownerSays(), TEXTS, String(closed))
+      }
+    }
+
+    // ---- contract 12.144: a `wait` that a change of the host has ended, after the window is back. The contract names each case ----
+    const returns = {}
+    // The window goes to another host or profile and comes back, while the old `wait` has no end yet.
+    const awayAndBack = async (atom, there, here, closed, answer, other) => {
+      if (closed) { leave(); atom.set(there); atom.set(here) } else { await go(atom, there); await answer(); await go(atom, here); await answer(other) }
+    }
+    const pageAgain = h => { root = h.registered.find(c => c.area === sdk.ROUTES_AREA).render(); render() }
+    returns['the window goes to another host or profile and back during the `wait` of an add'] = async () => {
+      for (const [atom, there, here] of PLACES) {
+        for (const closed of [false, true]) {
+          await viaJobs(async ({ h, RUNNING, body, answer, waits, settleWait }) => {
+            const note = [there, closed].join(', ')
+            await awayAndBack(atom, there, here, closed, answer)
+            assert.equal(waits().length, 1, note); await settleWait(CUT); assert.equal(waits().length, 2, note)
+            if (closed) pageAgain(h)
+            // The form says that the request is on its way, and it has no error.
+            const form = async () => {
+              await click('Add project'); assert.ok(pageText().includes(SENDS), note); assert.deepEqual(alerts(), [], note)
+              assert.ok(!pageText().includes(CUT.message), note); await click('Hide the form')
+            }
+            await answer(); await form()
+            await settleWait(body(ADD_RESULT)); await answer(withFresh)
+            assert.deepEqual([addBoxes(), alerts(), !!projectButton('fresh'), waits().length], [[ADD_BOX], [], true, 2], note)
+            assert.ok(!pageText().includes(CUT.message), note)
+          })
+        }
+      }
+    }
+    const sendOwner = async answer => {
+      await answer(BOTH); await openProject('widgets'); await click('It runs on lab'); await click('Confirm'); await answer(BOTH)
+      const [post] = globalThis.__host.requests.filter(r => r.params.method === 'POST'); assert.equal(post.params.path, OWNER)
+      return post
+    }
+    returns['the window goes to another host or profile and back during the `wait` of the choice of an owner'] = async () => {
+      for (const [atom, there, here] of PLACES) {
+        for (const closed of [false, true]) {
+          await viaJobs(async ({ h, body, answer, waits, settleWait }) => {
+            const note = [there, closed].join(', ')
+            await awayAndBack(atom, there, here, closed, answer, BOTH)
+            await settleWait(CUT); assert.equal(waits().length, 2, note)
+            if (closed) pageAgain(h)
+            await answer(BOTH); await settleWait(body(OWNER_RESULT)); await answer(NAMED)
+            assert.deepEqual([isOpen(), ownerSays(), alerts(), waits().length], ['widgets', [OWNER_WARNING, GATEWAY], [], 2], note)
+            assert.ok(!pageText().includes(CUT.message), note)
+          }, sendOwner)
+        }
+      }
+    }
+    returns['the old `wait` fails after the return and before the connection is open'] = async () => {
+      for (const [atom, there, here] of PLACES) {
+        await viaJobs(async ({ answer, waits, settleWait }) => {
+          await go(atom, there); await answer(); gateway.set('connecting'); await go(atom, here)
+          await settleWait(CUT); assert.equal(waits().length, 1, there + ': not before the connection is open')
+          gateway.set('open'); render(); await settle(); await answer(); assert.equal(waits().length, 2, there)
+        })
+      }
+    }
+    returns['the time of the request is over after the return, and the page asks once more'] = async () => {
+      const LATE = 'No answer within 620 seconds. The request may still be running on the host: reload the page in a while.'
+      await viaJobs(async ({ RUNNING, answer, waits, settleWait }) => {
+        await awayAndBack(connectionId, 'server', 'local', false, answer); time += 700000
+        await settleWait(CUT); assert.deepEqual([waits().length, alerts()], [2, []])
+        await settleWait(RUNNING); await answer(); await click('Add project')
+        assert.deepEqual([waits().length, alerts()], [2, [LATE]])
+      })
+    }
+    returns['a `wait` without a change of the host or profile shows its error, also after an earlier change'] = async () => {
+      const shortLoss = async answer => { gateway.set('closed'); render(); await settle(); gateway.set('open'); render(); await settle(); await answer() }
+      // The connection of the app can lose its name, too.
+      const namelessLoss = async answer => {
+        gateway.set('closed'); connectionId.set(null); render(); await settle(); connectionId.set('local'); gateway.set('open'); render(); await settle(); await answer()
+      }
+      for (const before of [async () => {}, shortLoss, namelessLoss]) {
+        await viaJobs(async ({ answer, waits, settleWait }) => {
+          await before(answer); await settleWait(CUT); assert.deepEqual([alerts(), waits().length], [[CUT.message], 1], before.name)
+        })
+      }
+      // The change was during the first `wait`, and that one has an answer. The second `wait` saw no change.
+      await viaJobs(async ({ RUNNING, answer, waits, settleWait }) => {
+        await awayAndBack(connectionId, 'server', 'local', false, answer); await settleWait(RUNNING); assert.equal(waits().length, 2)
+        await settleWait(CUT); await click('Add project'); assert.deepEqual([alerts(), waits().length], [[CUT.message], 2])
+      })
+    }
+    returns['the page stops to listen when the `wait` ends, with each result'] = async () => {
+      const listening = () => [connectionId, gatewayProfile, gateway].map(atom => atom.listening())
+      let before
+      const counted = async answer => { await answer(); await typeAdd(); before = listening(); await click('Add project'); return globalThis.__host.requests.find(r => r.params.method === 'POST') }
+      const ENDS = {
+        answer: ({ body }) => body(ADD_RESULT), error: () => CUT, 'route error': () => ({ done: true, status: 500, body: null }),
+        'no answer of the route': () => ({}), 'time over': ({ RUNNING }) => { time += 700000; return RUNNING }
+      }
+      for (const [name, end] of Object.entries(ENDS)) {
+        for (const changed of [false, true]) {
+          await viaJobs(async jobs => {
+            const note = name + ', ' + changed, { answer, waits, settleWait } = jobs
+            assert.deepEqual(listening(), before.map(n => n + 1), note + ': it listens during the `wait`')
+            if (changed) { await awayAndBack(connectionId, 'server', 'local', false, answer); await settleWait(CUT) }
+            await settleWait(end(jobs)); await answer(withFresh)
+            assert.deepEqual([listening(), waits().length], [before, changed ? 2 : 1], note)
+          }, counted)
+        }
+      }
+    }
 
     for (const [section, scenario, all] of [['12.116', 'pageState', cases], ['12.119', 'otherHost', others], ['12.124', 'moveShows', starts], ['12.130', 'keptResult', results],
-      ['12.132', 'addIdentity', belongs], ['12.140', 'ownerEntry', owned]]) {
+      ['12.132', 'addIdentity', belongs], ['12.140', 'ownerEntry', owned], ['12.144', 'backAgain', returns]]) {
       const failures = []
       for (const [name, run] of Object.entries(all)) {
         try { await run() } catch (error) { failures.push(name + ': ' + String(error.message).slice(0, 300) + (/driver\.mjs:[56]\d+:\d+/.exec(error.stack) || [''])[0]) }

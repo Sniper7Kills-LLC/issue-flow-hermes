@@ -1,6 +1,9 @@
-# Handoff: state on 2026-12-01
+# Handoff
 
-For the next working session. Read `design.md` first.
+This file is a record and not the present state. The sections "Done", "State of the build
+machine", "Next: phase 2" and "Phase 3 and the gap closing" are a record of 2026-12-01. The
+later sections have their own dates. The present state is on the tracker. For the next
+working session, read `design.md` first.
 
 ## Before each promotion into `main`
 
@@ -25,6 +28,31 @@ new: plugins/issue-flow-projects/dashboard/plugin_api.py
 
 A line that starts with `not new: ` stops the promotion too, and the command exits with 1. Contract
 section 12.69 has an example of the output. This step is for this repository only.
+
+Each promotion needs a version that has no tag yet (contract section 12.146). Run this command:
+
+```bash
+python3 scripts/release_check.py --commit <commit>
+```
+
+It must exit with 0. With exit 1, the version is the tag of another commit. A member of the next
+batch then raises `version` in the top `plugin.yaml` first. With exit 2, the command has no answer,
+and the promotion waits until it has one.
+
+## After each promotion into `main`
+
+The merge commit on `main` gets the annotated tag `v<version>` and a GitHub release. `<version>`
+is the one of the top `plugin.yaml`. Write a short list of what changed for people into a file.
+Then run these commands:
+
+```bash
+git fetch origin main
+git tag -a v<version> <merge commit> -m "issue-flow v<version>"
+git push origin v<version>
+gh release create v<version> --verify-tag --title "issue-flow v<version>" --notes-file <file>
+```
+
+A tag is never moved and never deleted. This step is for this repository only.
 
 ## Done
 
@@ -219,7 +247,7 @@ this version on both machines and before the first transfer (README, section "Tw
 
 ## The unattended run on thebeast (2026-12-25)
 
-One PM session worked the backlog of this repository. The contract sections 12.20 to 12.140 are built.
+One PM session worked the backlog of this repository. The contract sections 12.20 to 12.147 are built.
 
 | Batch | Contract |
 |---|---|
@@ -248,6 +276,7 @@ One PM session worked the backlog of this repository. The contract sections 12.2
 | #307 one next step for each case, three rules for the PM, and one rule for the label of a fix worker | 12.133 to 12.135 |
 | #315 the port of upstream 0.22.1 and 0.22.2 | 12.136 |
 | #323 a revert after a merged hotfix is not lost, the mark of a parked fix worker ends, a check that a refused command stopped comes back, and the result of an owner belongs to one entry | 12.137 to 12.140 |
+| #331 the rests of the audit of batch #323, the six findings of the review of #330, the README, and a version with a GitHub tag, and a second revert on live | 12.141 to 12.147 |
 
 The Projects plugin is version 0.7.0, and the plugin `issue-flow` at the top is 0.1.0. The oversight plugin is 0.1.0 and is not enabled.
 
