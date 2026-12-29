@@ -4898,6 +4898,7 @@ export TMPDIR="$HERMES_HOME/cache/scratch/card-$HERMES_KANBAN_BOARD-<card id>" &
 - The agent deletes nothing. `cards.py` removes the directory.
 - The read-only guard does not share the shell. Section 12.149 says how it knows this directory,
   and when it refuses another value of `TMPDIR`.
+
 The path is longer than the older one. A program that puts a Unix socket below `TMPDIR` can pass
 the limit of 108 bytes of Linux.
 
