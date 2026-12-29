@@ -187,7 +187,7 @@ missing steps. On failure the stderr line names the step that failed.
 | `check-verdict --issue N --card ID` | 1. `show --json`. Status not `done`: exit 2, no change. 2. Take `metadata` of the last run. 3. Remove `.worktrees/check_<N>` with `git worktree remove -f -f` when it exists. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "verdict": <metadata>, "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) or the `summary` is not the neutral one (12.53) |
 | `rework --issue N --card ID --findings-file F [--conflict] [--remote origin]` | The next repair round of the issue, or with `--conflict` a return that is no round. Card status must be `review` or `blocked`, else exit 2. For `triage`, the message names `answer` (12.122). Another open worker card of the issue: exit 2, no change (12.118). Refuse findings over 2048 characters. Section 12.110 has the steps, the models and the count. No label change, except when round 3 runs again for its missing comment (12.114). | `{"card", "issue", "requeued": true}`, and for a round the further keys of 12.110 |
 | `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. For `triage`, the message names `answer` (12.122). Another open worker card of the issue: exit 2, no change (12.121). A step of `step-up` or `escalate` that stopped: exit 2, no change (12.123). 2. `k` = 1 + the number of issue comments that start with `checkpoint `. For a card whose branch starts with `fix/`, only the comments `checkpoint <k>: ` with the line `branch: <its branch>` count (12.138). When one of them names this card with its present number of runs, `k` is its number, and step 3 is done (12.123). 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`, with the lines of 12.110. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"` (12.27). No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
-| `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M] [--remote origin]` | It counts as one repair round, after the last round it exits 3, and it refuses a card on another provider (12.110). 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: one such comment names this card, and the card did not run since then (12.110, 12.123), or the only one is a comment of an older version whose step did not reach the card (12.118); then continue. 2. Card status must be `review`, `blocked` or `triage`, else exit 2. For `triage`, a new card takes the place of the steps 5 to 7 (12.122). Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. Another open worker card of the issue: exit 2, no change (12.120). 4. Issue comment `escalated: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
+| `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M] [--remote origin]` | It counts as one repair round, after the last round it exits 3, and it refuses a card on another provider (12.110). 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Since 12.143, for a card whose branch starts with `fix/`, only the comments with the line `branch: <its branch>` count. Exception, for a rerun after a failure part-way: one such comment names this card, and the card did not run since then (12.110, 12.123), or the only one is a comment of an older version whose step did not reach the card (12.118); then continue. 2. Card status must be `review`, `blocked` or `triage`, else exit 2. For `triage`, a new card takes the place of the steps 5 to 7 (12.122). Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. Another open worker card of the issue: exit 2, no change (12.120). 4. Issue comment `escalated: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
 | `wait --card ID [--card ID ...] [--timeout S] [--interval S] [--seen TEXT]` | Read only. See 12.25 and 12.41. | `{"reason", "cards", "parked", "seen", "waited"}` |
 | `requeue --card ID` | Free a `ready` card that the guard `active_pr` holds. Status not `ready`: exit 2. See 12.41. | `{"card", "requeued": true}` |
 | `merge --issue N --card ID --pr P --check ID [--check2 ID] --title T [--remote origin]` | Merge one member with green checks on its head commit, then `finish` it, which removes the scratch directory of the card (12.43). See 12.26. | `{"card", "issue", "pr", "headSha", "mergeSha", "base", "criteria", ...}` and the keys of `finish` |
@@ -1948,13 +1948,13 @@ agent.
   `host.request(RPC_WAIT, {job}, 45000)`, until `timeoutMs` has passed: then it rejects
   with an `AbortError`. A status of 400 or more rejects with
   `Error("<status>: <JSON body>")`, the shape `ctx.rest` throws. While the window shows another
-  host or profile, it sends no `RPC_WAIT` and asks again after the return (12.130).
+  host or profile, it sends no `RPC_WAIT` and asks again after the return (12.130, 12.144).
 - `host.request` uses the window's own gateway socket, so the agent Hermes is started for
   answers, whichever chat is in focus.
 - When the first `call` RPC fails with JSON-RPC error `-32601` (an older backend, or the
   plugin is switched off), nothing ran: the request goes to `ctx.rest`, and so does every
   later request of that page load. Any other RPC failure is the error of the request, except a
-  `wait` that a change of the host has ended (12.130). A
+  `wait` that a change of the host has ended (12.130, 12.144). A
   write is never sent a second time. When the window shows another host or profile since the
   RPC, a write does not go to `ctx.rest` either (12.119).
 - A host without `host.request` uses `ctx.rest` only.
@@ -14540,7 +14540,7 @@ no second comment and makes no second card. This holds for `rework`, `escalate` 
   12.122, the first line of each kind counts: `card: `, `branch: ` and `runs: `.
 - For `escalate`, that comment is the one escalation of the issue. The comment of another card is never open, also not with the
   same reason. So an older tier step with the same reason counts. Since 12.123, an open comment of this card counts also beside
-  the escalation of another card.
+  the escalation of another card. Since 12.143, for a fix worker, only the escalation comments of its branch count.
 - No comment on the card decides. Hermes writes the comment `UNBLOCK: <reason>` before it unblocks the card
   (`hermes_cli/kanban.py`, `_commented`). So the comment is there also after an `unblock` that failed.
 - A card that is `ready` or `running` has started. `rework` and `step-up` then exit 2. `escalate` exits 2 for `ready`, and 3 for
@@ -14959,7 +14959,7 @@ stands above it. `<what>` is one of these:
 | `<what>` | Command |
 |---|---|
 | `the repair rounds` | `rework`, `escalate`, `step-up`, `merge` with one check. Since 12.123, `answer` and `checkpoint`, too |
-| `the escalations` | `escalate`, when only its second look fails |
+| `the escalations` | `escalate`, when only its second look fails. Since 12.143, `escalate` has no second look, and it names `the repair rounds` |
 | `the checkpoints` | `checkpoint` |
 | `the comment "<first line>"` | A trace, for example `the comment "worker launched: t_x"`, and `forge.py comment --once` |
 | `the comments that start with "<P>" or "<P>"` | `forge.py comments --prefix` |
@@ -16916,6 +16916,7 @@ Issue #298, from the findings 2 and 3 of the review of #295. This section descri
 It overrides sentences of 12.15, 12.96, 12.116, 12.119 and 12.124. Each of them names this section. The reader is the operator on the Projects
 page. No text of this section holds a token.
 Section 12.132 extends the rules for the result of an add. Section 12.140 does so for the result of the choice of an owner.
+Section 12.144 extends the rule on a `wait` that a change of the host has ended.
 
 **Cause.**
 
@@ -16965,7 +16966,8 @@ request went to.
 - When the app names another one, or none, the page sends nothing. It waits for the return, also when the page itself is closed. Then it asks again
   when the connection is open.
 - A `wait` that is on its way during the change can end with an error of the connection. That says nothing about the job, so the page asks again
-  after the return. At the same host, such an error is the error of the request, as before.
+  after the return. This holds also when the window is back before the error comes (12.144). At the same host, without a change, such an error is
+  the error of the request, as before.
 - The time for the request does not end while the window shows another host. After the return, the page asks at least once.
 - Until the answer is there, the form says `Sending… Creating the repository, cloning and creating the board can take a minute.`, and it sends nothing
   a second time.
@@ -17004,7 +17006,7 @@ methods and count each `wait`.
 
 Not run live at the time of writing: a change of the host, or a closed page, in the real app during one of these requests.
 
-The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`, and 12.140 to `0.15.1`).
+The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`, 12.140 to `0.15.1`, and 12.144 to `0.15.2`).
 
 ### 12.131 Reverted work is not lost at the next promotion
 
@@ -17168,7 +17170,7 @@ list as newer than the add, the run of the driver fails, too. The last two cases
 
 Not run live at the time of writing: a project that is removed and added again from another window.
 
-The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json` (12.140 raises it to `0.15.1`).
+The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json` (12.140 raises it to `0.15.1`, and 12.144 to `0.15.2`).
 
 ### 12.133 One next step for each case, and three rules for the PM
 
@@ -17720,7 +17722,8 @@ a tracking issue, take the way out that stands there: first `forge.py status-cle
 - Section 12.142 adds one case that posts the mark: a merge of a fix worker that Hermes refuses.
 - Comments that an older version wrote have no card id behind `applying: `. For such a comment, the mark ends with one of the other
   three points.
-- `cards.py` counts the repair rounds by the branch, as before.
+- `cards.py` counts the repair rounds by the branch, as before. Since 12.143, `cards.py escalate` counts the escalation of a fix
+  worker by the branch, too.
 - An installed PM has the rules only after the next update.
 
 **Tests.**
@@ -17866,7 +17869,7 @@ row.
 
 Not run live at the time of writing: a project that is removed and added again from another window.
 
-The plugin version is `0.15.1` in `plugin.yaml` and `dashboard/manifest.json`.
+The plugin version is `0.15.1` in `plugin.yaml` and `dashboard/manifest.json` (12.144 raises it to `0.15.2`).
 
 ### 12.141 A refused deploy check is read by one line for each deploy
 
@@ -18023,8 +18026,97 @@ The new text has none of them.
 
 ### 12.143 Each fix worker has one escalation of its own
 
-Reserved for issue #334. Not built yet.
+Issue #334, from finding 3 of the review of #330. This section extends 12.110, 12.118, 12.123 and 12.138. It overrides sentences of
+5, 12.110 and 12.113. Each of them names this section. It changes `cards.py escalate` and SKILL.md of the PM. No plugin changes, and
+the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of the owner.
+The new text has none of them.
+
+**Cause.** The issue of a fix worker is the tracking issue of the batch. Since 12.110 and 12.138, its repair rounds and its checkpoints
+count only the comments with the line `branch: <its branch>`. `cards.py escalate` still counted each `escalated: ` comment of that issue.
+So after the fix worker `ci-fix` escalated, `ci-fix-2` got `forge: issue <n> was already escalated` and exit 3. It never had an
+escalation.
+
+**Behaviour.**
+
+1. For a card whose branch starts with `fix/`, `cards.py escalate` counts only the `escalated: ` and `escalated to Opus: ` comments
+   with the line `branch: <its branch>`.
+2. It takes these comments from the comments of the repair rounds. So one function, `round_comments`, has the rule of the branch for both.
+3. A comment of the same branch still counts. A second escalation of that fix worker exits 3 and changes nothing.
+4. A stopped escalation of that branch still goes on and posts no second comment (12.118, 12.123). The comment of another fix worker
+   does not stop it, before or after its own comment.
+5. For a member, nothing changes. A comment without the line `branch: ` still counts there.
+
+**Exact texts.** No message of a script changes. `escalate` reads the comments once. So it no longer names `the escalations` in the
+message of 12.113 about an access that could not be read. It names `the repair rounds`.
+
+SKILL.md of the PM, "Escalation to the strong tier", the point **Count first**, after the sentence on what `cards.py escalate` counts:
+``For a fix worker, it counts only the comments with the line `branch: <its branch>`, so each fix worker has one escalation of its own.``
+
+**Limit.** An escalation of a fix worker by an older version has no line `branch: `. It does not count any more, as for the repair
+rounds. Also, a step of that version that stopped does not go on by its comment. The limit of the repair rounds of that branch still
+holds.
+
+#### Tests
+
+- `tests/test_cards.py`, `RoundOfOtherCommandsTest`: the second fix worker of a tracking issue escalates. A second escalation of the
+  same branch exits 3 with the whole message. A stopped escalation goes on beside another one, before and after it. A comment without
+  the line `branch: ` does not count for a fix worker. The tests of a member do not change.
+- `tests/test_skill_texts.py`: the new sentence of SKILL.md, as a whole, directly after the sentence before it.
 
 ### 12.144 The result of an add stays when the window comes back to its host
 
-Reserved for issue #335. Not built yet.
+Issue #335, from the finding 6 of the review of #330. This section describes the desktop half, which the Webapp shows too. It overrides
+sentences of 12.15 and 12.130. Each of them names this section. The reader is the operator on the Projects page. No text of this section holds a
+token.
+
+**Cause.** A request over the RPC methods can give a job, and the page asks for the answer with `wait` (12.15). When the window goes to another
+host or profile, the `wait` of that moment fails. Section 12.130 takes this for the end of that `wait` and not of the job. The page decided it by
+the host at the moment of the failure. When the window went to the other host and back before the `wait` failed, the page saw the first host. It
+took the failure for an error of the job and showed `Hermes gateway unavailable`. The result of the add was lost for this page, although the
+project was added.
+
+**Behaviour.** This holds for each request over the RPC methods, and not only for an add.
+
+1. For each `wait`, the page notes whether the app named another host or profile after the page sent it. It listens to the app, because the page can
+   be closed. A moment in which the app names none is no other host.
+2. A `wait` that fails after such a change ends that `wait` and not the job, also when the first host shows again. The page asks with `wait` for the
+   same job again, when the connection is open.
+3. A `wait` that fails without such a change is an error of the request, as before. A short loss of the connection to the same host is no such
+   change. So is a change during an earlier `wait`.
+4. The page stops to listen when the `wait` ends, with each result.
+5. The first request (`call`) does not change. When it fails, nobody knows whether the route ran, so the page never sends it again.
+
+No text of the page changes.
+
+**Limit.** The time for the request stays as it is (12.15). As in 12.130, the page asks at least once after a change that ended a `wait`, also when
+the time is over then. A job that still runs after this `wait` ends the request as a time that is over does (12.15). For an add, the form says:
+
+`No answer within 620 seconds. The request may still be running on the host: reload the page in a while.`
+
+Not run live at the time of writing: a change of the host in the real app during a `wait`.
+
+#### Tests
+
+`DesktopHalf.test_stub_sdk_run` in `tests/test_projects_plugin.py` runs `tests/fixtures/projects/desktop/driver.mjs`. Its block "contract 12.144" has
+these cases. `check_page_state` compares their names with this table. The cases use the RPC methods and count each `wait`.
+
+| Case | Point |
+|---|---|
+| `` the window goes to another host or profile and back during the `wait` of an add `` | 1, 2 |
+| `` the window goes to another host or profile and back during the `wait` of the choice of an owner `` | 1, 2 |
+| `` the old `wait` fails after the return and before the connection is open `` | 2 |
+| `` the time of the request is over after the return, and the page asks once more `` | 2 |
+| `` a `wait` without a change of the host or profile shows its error, also after an earlier change `` | 3 |
+| `` the page stops to listen when the `wait` ends, with each result `` | 4 |
+
+The plugin version is `0.15.2` in `plugin.yaml` and `dashboard/manifest.json`.
+
+### 12.145 The README describes what the last versions brought
+
+Reserved for issue #336. Not built yet.
+
+### 12.146 Releases have a version and a GitHub tag, and the texts name it
+
+Reserved for issue #337. Not built yet.

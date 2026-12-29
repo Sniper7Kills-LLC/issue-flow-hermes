@@ -1255,13 +1255,13 @@ def cmd_escalate(ctx, args):
     made = card_after(ctx, args, data) if from_triage else None
     provider = data["task"].get("provider_override")
     rounds = round_comments(ctx, args.issue, card_branch(data["task"]))
-    done = forge_call(forge.comments, ctx.project, args.issue, ESCALATED_PREFIXES,
-                      "the escalations")
+    # Taken from the rounds, so a fix worker counts only the comments of its own branch (12.143).
+    done = [c for c in rounds if c["body"].startswith(ESCALATED_PREFIXES)]
     text = card_note("escalation", f"escalation: {args.reason}", args.findings_file)
     # A rerun after a failure part-way finds the issue comment of this card, and the card did
     # not run since then. Each other command points here for it (12.123), so it counts also beside
     # the comment of another card. Else no command would take the card. Any other escalation
-    # comment means the issue had its one escalation.
+    # comment means the issue, or this fix worker, had its one escalation.
     # With its new card, the step has its comment already, whatever came after it.
     # After a later round, the comment of an older version is over: that round started the card.
     target = args.model or ctx.setting("modelStrong")
