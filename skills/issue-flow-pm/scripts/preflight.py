@@ -212,7 +212,8 @@ def toolchain_line(root):
     pins = {tool: {} for tool in VERSION_COMMANDS}  # tool -> pin -> path of the first file
     for path in (run(["git", "ls-files", "-z"], root) or "").split("\0"):
         name = os.path.basename(path)
-        if name not in PIN_FILES:
+        # A file below these folders is test data or a copy of another project (contract 12.159).
+        if name not in PIN_FILES or {"testdata", "vendor"} & set(path.split("/")[:-1]):
             continue
         pin = pin_of(os.path.join(root, path), name)
         if pin:
