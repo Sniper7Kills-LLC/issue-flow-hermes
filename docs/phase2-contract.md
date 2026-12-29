@@ -7676,7 +7676,9 @@ the profiles use come into place only when `install.sh --update` runs (12.65). N
 running card first, and no command said which commit is in use.
 
 `<home>` is the Hermes home of the command (10.2). The checkout is always `<home>/plugins/issue-flow`, also when the
-installed `<home>/issue-flow/projects.py` runs. In a message, a commit has its first 7 characters. A message names card
+installed `<home>/issue-flow/projects.py` runs. In a message, a commit has its first 7 characters, and since section
+12.146 also its version when it can be read. So `<new>`, `<applied>`, `<checkout>` and `<latest>` in the messages below
+are such a name. A message names card
 ids, boards and commits. It never has the title of a card. `update` and `version` work without `projects.json`: then
 there is no board to read.
 
@@ -7861,7 +7863,8 @@ version of issue-flow is in use.
 #### `projects.py update --tell`
 
 It does what `update` does (12.67). Then it posts one message in the Discord channel of each project that belongs to this
-machine and has a channel. It does so for three results only. `<new>` is the commit with 7 characters.
+machine and has a channel. It does so for three results only. `<new>` is the commit with 7 characters. Since section
+12.146 it is `v<version> (<commit>)` when the version can be read.
 
 `applied` with `restart` true (the text of 12.72):
 
@@ -7889,7 +7892,8 @@ in the text. The bot needs the permissions View Channel and Send Messages.
 ```
 
 **What a channel must not see** (changed by 12.80). Each channel belongs to one project, and the reason of a `stopped` or a
-`failed` comes from the output of another program. So no channel gets it, and only the commit is put into a text. The output
+`failed` comes from the output of another program. So no channel gets it, and only the commit is put into a text, since
+section 12.146 with its version. The output
 of `update`, `update.json` and the page keep the reason. 12.67 already takes the user part and the query of an address out of
 it, and anything that looks like a token or a password. No text for a channel has the title of a card: this command does not
 write one, and `install.sh` does not read one.
@@ -7902,7 +7906,8 @@ write one, and `install.sh` does not read one.
 ```
 
 - `told` has the text that was posted last, and the channels that got it. The same text is not posted there again, also when
-  the next runs give the same result. A `stopped` or a `failed` with another reason and the same commit has the same text
+  the next runs give the same result. A text with the version and the same text without it count as the same text, here and
+  in `toTell` (section 12.146). A `stopped` or a `failed` with another reason and the same commit has the same text
   (12.80). Another text is posted, and it replaces the one in `told`. An `applied` with `restart` true starts
   with an empty `told`, so each restart is posted, also a second one for the same commit (section 12.75).
 - `toTell` has the last text and the channels that did not get it. The command writes it before the first post and after each
@@ -7995,11 +8000,13 @@ This section builds issue 4 of the split in 12.63.
 **Cause** (issue #135). `install.sh --update` (12.65) and `projects.py update --tell` (12.67, 12.68) existed, and nothing
 called them. The repository had no `plugin.yaml` at the top, so Hermes could not install and update it.
 
-`<home>` is the home of the profile that holds the plugin. `<new>` is a commit with its first 7 characters.
+`<home>` is the home of the profile that holds the plugin. `<new>` is a commit with its first 7 characters, since section
+12.146 also with its version.
 
 #### The plugin
 
-- `plugin.yaml` at the top has three keys: `name: issue-flow`, `version: "0.1.0"` and `description`. It declares no tool, no
+- `plugin.yaml` at the top has three keys: `name: issue-flow`, `version: "0.1.0"` and `description`. Section 12.146 raises
+  the version for each release. It declares no tool, no
   hook, no capability and no Python package. A later version that declares one is not taken without a person (12.63,
   question 4).
 - `__init__.py` at the top has `register(ctx)`. It registers one idle task and does nothing else. It reads and writes no file
@@ -10017,8 +10024,8 @@ the reason today. But a list of forbidden words cannot be complete.
 
 #### Behaviour
 
-`projects.py update --tell` posts one of two fixed texts. `<new>` is the first 7 characters of the commit, or
-`(unknown commit)` without one.
+`projects.py update --tell` posts one of two fixed texts. `<new>` is the first 7 characters of the commit, since section
+12.146 with its version, or `(unknown commit)` without one.
 
 For `stopped`:
 
@@ -17992,4 +17999,99 @@ Reserved for issue #336. Not built yet.
 
 ### 12.146 Releases have a version and a GitHub tag, and the texts name it
 
-Reserved for issue #337. Not built yet.
+This section builds issue #337. It changes 12.67, 12.68, 12.69 and 12.80: a name of a commit in a message has the
+version. Each place names it.
+
+**Cause.** The operator wants a version and not a commit. The repository had no tag and no GitHub release, and the top
+`plugin.yaml` said `version: "0.1.0"` in each version. Each text of issue-flow named a commit with 7 characters.
+
+#### The name of a commit
+
+`version` in the top `plugin.yaml` is the version of issue-flow. `projects.py` reads it from the commit that it names,
+with `git --git-dir=<home>/plugins/issue-flow/.git show <commit>:plugin.yaml`. It takes the whole line
+`version: "<version>"`. A version has the form `<number>.<number>.<number>`.
+
+| Case | Name |
+|---|---|
+| The line can be read | `v0.1.0 (f5fadb4)` |
+| No checkout, no `git`, a commit that the checkout does not have, no such line, or another form | `f5fadb4` |
+
+A failure to read is never an error of the command. The version in use and the one of the checkout can differ, and each
+one comes from its own commit. The name takes the place of the short commit in each text:
+
+```
+issue-flow <name> is in use.
+issue-flow <name> is here and not in use yet: the card <id> on the board <board> is running. The next look is in about one hour.
+issue-flow <name> is here and not in use yet: the board <board> cannot be read. The next look is in about one hour.
+issue-flow <name> is here and not in use: <reason>.
+issue-flow <name> is not completely in place: <last line>; run projects.py update again
+The checkout has <name>, which is not in use yet.
+main is ahead: <name>.
+issue-flow <name> is in use on this machine. Please restart the gateway at a quiet moment: a plugin of issue-flow still runs the old version.
+issue-flow <name> is on this machine and not in use. The version before stays in use. The Projects page has the reason.
+issue-flow <name> is on this machine and not in use. Some files can be new already. The Projects page has the reason.
+```
+
+The commit of `main` is mostly not in the checkout, so its name is mostly the short commit. `(unknown commit)` stays as
+it is. The JSON fields keep the full commits, because pinning needs them. `update.json` keeps its form, and its
+`version` stays 1. The page shows the messages word for word, so no file of a plugin changes.
+
+**No second message.** `told` and `toTell` can hold a text of an older version, with the commit alone. A text with
+`v<version> (<commit>)` and the same text with `<commit>` count as the same text, in both directions. So no channel gets
+the same message a second time. A channel in `toTell` still gets its message, in the new form.
+
+`PLUGIN_VERSION` in `preflight.py`, `pluginVersion` in `.issue-flow.hermes.json`, the `version` lines of the skills and
+the versions of the plugins below `plugins/` are other numbers. This section does not change them.
+
+#### `scripts/release_check.py [--commit <commit>] [--remote <remote>]`
+
+The defaults are `HEAD` and `origin`. It runs in the repository that it checks. It reads `plugin.yaml` of the commit,
+and the tags with `git ls-remote --tags <remote>`. For an annotated tag, the commit is the one of the line with `^{}`.
+It writes nothing.
+
+| Case | Output | Exit |
+|---|---|---|
+| No tag `v<version>` | stdout: `v<version> has no tag yet.` | 0 |
+| The tag is on this commit | stdout: `v<version> is the tag of this commit.` | 0 |
+| The tag is on another commit | stderr: `release_check.py: v<version> is the tag of <first 7 characters> already; raise "version" in plugin.yaml` | 1 |
+| No version can be read, or the remote gives no answer | stderr: `release_check.py: <reason>` | 2 |
+
+`<reason>` is one of these. `<commit>` and `<remote>` are the words of the options.
+
+```
+the commit <commit> cannot be read
+plugin.yaml of <commit> cannot be read
+plugin.yaml of <commit> has no line version: "<number>.<number>.<number>"
+the remote <remote> gives no answer
+cannot run <git>: <error>
+```
+
+A wrong option also ends with 2, and the line has the text of the option parser. The user part and the query of an
+address are taken out of the line. The text of `git` on the remote is not printed. `git` never asks for a password.
+
+#### The steps of a promotion
+
+`docs/HANDOFF.md` has them, for this repository only.
+
+- Before each promotion into `main`: `release_check.py --commit <commit>` must exit with 0. So a version that is tagged
+  on another commit is refused. A member of the next batch then raises `version` in the top `plugin.yaml` first.
+- After each promotion: the merge commit on `main` gets the annotated tag `v<version>` and a GitHub release with a short
+  list of what changed. A tag is never moved and never deleted.
+
+The update follows `main`, not the tags. The README names the version, the tags, and the one place that still shows
+commits only: the notice of Hermes itself. That notice comes from the commits of a Git install, and Hermes reads no tag
+for it. A feed (`update_url`) does not change that: each machine must first trust it, and the notice still names the
+installed commit.
+
+Verified against: https://git-scm.com/docs/git-ls-remote (output of an annotated tag) and
+https://cli.github.com/manual/gh_release_create (`--verify-tag`, `--title`, `--notes-file`), retrieved 2026-12-29.
+
+#### Tests
+
+- `tests/test_update_command.py`: `NamedUpdates` has each message of `update` with a version and the forms that are not
+  read. `NamedVersion` has three commits with three versions, and a commit of `main` that the checkout does not have.
+  `NamedTell` has each text of a channel, and the stored texts of both forms. The older classes have no `plugin.yaml` in
+  their checkout, so they assert each text without a version.
+- `tests/test_release_check.py`: each row of the table and each reason, with a bare repository as the remote.
+- `tests/test_self_update.py` asserts the form of the version line and not one version.
+- `tests/test_skill_texts.py`: the steps in `docs/HANDOFF.md` and the sentences of the README.
