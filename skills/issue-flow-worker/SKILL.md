@@ -441,7 +441,9 @@ order, chain them with `&&` in one `terminal` call rather than taking a turn eac
   ```
   The command prints the directory. Note it: write the full path each time. Every script,
   log, copy, captured output and temp file you write goes there. `TMPDIR` stays set in your
-  shell, so `mktemp -d` and your test runs use the directory, too. This directory is the one
+  shell, so `mktemp -d` and your test runs use the directory, too. A command with
+  `background=true` does not get this value: write `export TMPDIR=<the full path> && ` in
+  front of it. This directory is the one
   place outside your worktree you may write. Pass it to your children (rule 2 above). A later
   run of the same card runs the same command and gets the same directory. Do not delete it:
   the PM's `cards.py` removes it when the card is done.

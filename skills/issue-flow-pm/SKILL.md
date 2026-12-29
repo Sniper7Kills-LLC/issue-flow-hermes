@@ -1060,7 +1060,9 @@ Read each event in this order:
    `cards.py check-verdict` (C1 step 1c). Act on its `outcome` (C1 below, or the C2 step
    that launched it).
 4. **No verdict JSON** (a card that Hermes blocked after failed runs, or metadata that does
-   not parse) → run the card once more with a card comment that asks for the verdict JSON:
+   not parse) → when the error of the card has `Gateway draining`, do only what the paragraph
+   below this list says. Otherwise, run the card once more with a card comment that asks for the
+   verdict JSON:
    `cards.py checkpoint` with that request as `--remaining` when the card is in `review`. This is no
    repair round;
    for a `blocked` card (`cards.py block-reason` prints `"verdict": null`),
