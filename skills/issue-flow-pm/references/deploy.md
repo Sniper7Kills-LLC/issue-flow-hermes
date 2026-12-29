@@ -276,7 +276,9 @@ This holds for each pull request into dev whose branch has live, with dev and li
 live that the branch has. Then `git log --no-merges --format='%H %s' <remote>/<dev>..<that commit>` prints
 what the merge brings from live. Each command must exit 0. Until it does, do not merge. When a printed revert
 is of a work without a decision, do not merge either. Decide it as above. When the work comes back, the branch
-gets step 2 below for it, and the issue gets the criterion.
+gets step 2 below for it, and the issue gets the criterion. Open no issue of its own for this work. The result
+holds for this head, and a new head needs a new look. When a person merges, look before you ask them, and name
+the head. The head of such a pull request is a branch of its own, and never live itself.
 
 So the hotfix also reverts the revert. On the branch of the hotfix, in this order:
 
@@ -326,7 +328,8 @@ has landed.
 
 **No hotfix belongs to the revert** → promote nothing. When the last revert of a chain on live brought the
 work back, live has the work: do the steps of the case above, and ask nothing. Otherwise, ask the operator
-if the work comes back. After a yes, do the steps of the case above. After a no, look at the other reverts
+if the work comes back. After a yes, do the steps of the case above. When a branch that has live is there
+already, that branch gets step 2 for the work in their place. After a no, look at the other reverts
 that the check prints. When the work of one of them comes back, its branch merges live, and there you leave
 out step 2 for this work. When none comes back, merge live into dev with a pull request and a merge commit.
 Look again directly before that merge, as above. Then dev does not have the work either.

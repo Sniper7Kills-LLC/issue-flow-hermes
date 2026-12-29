@@ -18027,7 +18027,9 @@ The new text has none of them.
   of the case above. After a no, look at the other reverts that the check prints. When the work of one of them comes back, its
   branch merges live, and there you leave out step 2 for this work. When none comes back, merge live into dev with a pull request
   and a merge commit. Then dev does not have the work either.`
-  Section 12.147 adds `Look again directly before that merge, as above.` before the last sentence.
+  Section 12.147 adds `Look again directly before that merge, as above.` before the last sentence. It also adds `When a branch that
+  has live is there already, that branch gets step 2 for the work in their place.` after `After a yes, do the steps of the case
+  above.`
 - `skills/issue-flow-pm/references/headless-card.md`, "What Hermes permits in a card", point 7, at its end: `For a check that a refused
   command stopped, give the operator two commands in this order: `hermes kanban --board <slug> archive <card id>` for the old card, and
   then the `cards.py verify` command.`
@@ -18271,9 +18273,13 @@ looks only at the first revert. After the merge, point 1b prints nothing, and th
    two branches. The look prints the commits that the merge brings from live.
 2. Until each command of the look exits 0, the PM does not merge.
 3. A printed revert of a work without a decision stops the merge. The PM decides it as for each other revert. When the work comes
-   back, the branch gets step 2 for it, and the issue gets the criterion.
+   back, the branch that is there gets step 2 for it, and the issue gets the criterion. The PM opens no issue of its own for this
+   work. This also holds in the case without a hotfix.
 4. The look is part of the merge of a hotfix that brings reverted work back, of the merge of the case without a hotfix, and of the
    merge of the case `**Each other commit**` of point 1b.
+5. The result of a look holds for its head. A new head needs a new look. When a person merges, the PM looks before he asks them,
+   and names the head.
+6. The head of such a pull request is a branch of its own, and never live itself. So step 2 is never a commit on live.
 
 **Exact new texts:**
 
@@ -18283,17 +18289,21 @@ looks only at the first revert. After the merge, point 1b prints nothing, and th
   branches. Run `git fetch <remote>`. Then `git merge-base <remote>/<live> <head of the branch>` prints the newest commit of live
   that the branch has. Then `git log --no-merges --format='%H %s' <remote>/<dev>..<that commit>` prints what the merge brings from
   live. Each command must exit 0. Until it does, do not merge. When a printed revert is of a work without a decision, do not merge
-  either. Decide it as above. When the work comes back, the branch gets step 2 below for it, and the issue gets the criterion.`
+  either. Decide it as above. When the work comes back, the branch gets step 2 below for it, and the issue gets the criterion. Open
+  no issue of its own for this work. The result holds for this head, and a new head needs a new look. When a person merges, look
+  before you ask them, and name the head. The head of such a pull request is a branch of its own, and never live itself.`
 - B. The same section, point 1 of the merge steps, at its end: `For exit 0, look again for new reverts, as above.`
 - C. The same section, the case `**No hotfix belongs to the revert**`, after `merge live into dev with a pull request and a merge
   commit.`: `Look again directly before that merge, as above.`
+- C2. The same case, after `After a yes, do the steps of the case above.`: `When a branch that has live is there already, that
+  branch gets step 2 for the work in their place.`
 - D. `skills/issue-flow-pm/SKILL.md`, *Promotion to live* point 1b, the case `**Each other commit**`, before `Then run the check
   again.`: `Directly before that merge, look again for new reverts ([Land the reverted work
   again](references/deploy.md#land-the-reverted-work-again)).`
 
 **Limits.**
 
-- Between the look and the merge there are still some seconds.
+- The look depends only on the head of the branch. So a merge of exactly this head needs no second look.
 - A revert that comes to live after the branch has merged live is not in the branch. So the look does not print it. The check of
   point 1b prints it before the next promotion.
 - No test runs a PM or a merge on a forge. The git tests run the commands of the text in local repositories.
@@ -18303,8 +18313,8 @@ Verified against: https://git-scm.com/docs/git-merge-base (the best common ances
 
 **Tests.** `tests/test_skill_texts.py`, class `MergedHotfixTest`:
 
-- Each new text, as a whole: A as a whole paragraph at its place, B as the whole point 1, C in the whole last case, and D in the
-  whole list of the cases of point 1b.
+- Each new text, as a whole: A as a whole paragraph at its place, B as the whole point 1, C and C2 in the whole last case, and D in
+  the whole list of the cases of point 1b.
 - The git tests run the commands of `deploy.md`. Each one has a revert of work A and a revert of work B on live, as direct commits
   and as pull requests with merge commits.
 - B comes to live after the steps are written and before the branch merges live. The look prints the revert of B. After step 2 for
