@@ -56,9 +56,10 @@ criteria:
   export TMPDIR="$HERMES_HOME/cache/scratch/card-$HERMES_KANBAN_BOARD-<card id>" && mkdir -p "$TMPDIR" && echo "$TMPDIR"
   ```
   Put every probe input, output, log and copy there. `TMPDIR` stays set in your shell, so
-  `mktemp -d` and the test runs use the directory, too. A command with `background=true` does
-  not get this value: write `export TMPDIR=<the full path> && ` in front of it. Do not delete
-  it: the PM's `cards.py` removes it after your verdict.
+  `mktemp -d` and the test runs use the directory, too. A command in the background does not
+  get this value: one with `background=true`, with a `timeout` above 600, or with `&` at its
+  end. Write `export TMPDIR=<the full path> && ` in front of it. Do not delete it: the PM's
+  `cards.py` removes it after your verdict.
 - **Make at most one copy of the repository in one run**, and only when a probe must build or
   change the code. Use that copy for every probe. Run these commands in your worktree root:
   ```bash
