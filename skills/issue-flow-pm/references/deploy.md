@@ -259,14 +259,25 @@ One of them is not enough. The revert can be in dev without the work, and a squa
 without the revert. `git revert` writes this line into its message, so keep the line. `<commit of the revert>`
 is the full SHA of the commit that the merge of the revert pull request put on the base branch,
 and not a commit of its head branch. Without a pull request, it is the commit of the revert.
+When live has a chain of reverts, it is the oldest one: the one that reverts the work, and never the revert of a revert.
 With one branch for dev and live, `<dev>` is that branch. A closed issue does not show that the work has landed.
+
+**Live can have reverts of more than one work.** A merge of live brings all of them into dev at once, and
+the check of *Promotion to live* point 1b then prints nothing. So before you merge live into a branch or into
+dev, take all reverts that this check prints, and of each chain the oldest one. Decide for each work if it
+comes back. It does when a hotfix belongs to its revert, or when live has the work again. For the others, ask
+the operator in one question. Then do all of them on one branch: step 1 below once, and step 2 for each work
+that comes back, the newest revert first. The issue has the criterion below for each of these works, and each
+of them must have landed.
 
 So the hotfix also reverts the revert. On the branch of the hotfix, in this order:
 
 1. Merge the branch that has the revert into it, after a fetch: `git merge <remote>/<branch of the revert>`.
    For a revert of the offer, that is the deploy branch. For a revert that *Promotion to live* point 1b
    prints, that is live.
-2. Then run `git revert <commit of the revert>`. Add `-m 1` when that commit is a merge commit.
+2. Then run `git revert <commit of the revert>`. Add `-m 1` when that commit is a merge commit. When it
+   exits 1 and `git status --porcelain` prints nothing, the branch has the work back already. Then record
+   it: `git commit --allow-empty -m "Land the reverted work again" -m "This reverts commit <commit of the revert>."`.
 3. Add the fix.
 
 Write this into the hotfix issue. A worker that runs already does not know it, so do the steps of
@@ -304,9 +315,12 @@ above on it, and leave out step 3, because dev has the fix. In each case, the is
 above, and its pull request is merged with a merge commit, as above. It is done when the reverted work
 has landed.
 
-**No hotfix belongs to the revert** → promote nothing, and ask the operator if the work comes back. After
-a yes, do the steps of the case above. After a no, merge live into dev with a pull request and a merge
-commit. Then dev does not have the work either.
+**No hotfix belongs to the revert** → promote nothing. When the last revert of a chain on live brought the
+work back, live has the work: do the steps of the case above, and ask nothing. Otherwise, ask the operator
+if the work comes back. After a yes, do the steps of the case above. After a no, look at the other reverts
+that the check prints. When the work of one of them comes back, its branch merges live, and there you leave
+out step 2 for this work. When none comes back, merge live into dev with a pull request and a merge commit.
+Then dev does not have the work either.
 
 ## Starting a deploy that never started
 
