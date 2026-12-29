@@ -18174,7 +18174,8 @@ tests of 2026-12-01. "Limits" named no source. The title of `docs/HANDOFF.md` sa
 | `README.md`, "One issue, from ready to merged" | Weakened tests, documented behaviour, a defect that comes back |
 | `README.md`, "When a deploy fails" (new) | The hotfix, the revert offer and reverted work |
 | `README.md`, "What has run" | The work on this repository, with its sources. One single-issue batch, a verifier card and a headless PM run of the tests of 2026-12. The cost table is gone |
-| `README.md`, "Limits" | A source for each limit. The explorer and the scribe in place of the three roles. A real revert, and sections 12.20 to 12.106. The answers of the operator in the project channel (#250) |
+| `README.md`, "Limits" | A source for each limit. The project review with its three roles stays. A real revert, and sections 12.20 to 12.106. The answers of the operator in the project channel (#250). The two sources of the commands for Gitea |
+| `README.md`, "Status: early" | No live run of the project review is shown |
 | `README.md`, "Development" | The text of the link to `docs/HANDOFF.md` |
 | `docs/HANDOFF.md`, title and first paragraph | The title is `Handoff`. The first paragraph says what is a record |
 
@@ -18183,8 +18184,8 @@ tests of 2026-12-01. "Limits" named no source. The title of `docs/HANDOFF.md` sa
 **Limits.** The README repeats what the sources said on 2026-12-29. A later live run changes "What has run" and "Limits" by hand.
 
 **Tests.** `tests/test_skill_texts.py` `ReadmeLastVersionsTest`: whole sentences of the five parts and their places, of "What has
-run" and "Limits" with their sources, that the cost table and the claims without a source are gone, the first paragraph of
-`docs/HANDOFF.md`, the text of the link and the table of this section.
+run" and "Limits" with their sources, that the cost table and the claims without a source are gone, that no place says that
+a part of the project review ran, the first paragraph of `docs/HANDOFF.md`, the text of the link and the table of this section.
 
 ### 12.146 Releases have a version and a GitHub tag, and the texts name it
 

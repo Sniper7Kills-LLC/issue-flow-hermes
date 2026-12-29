@@ -17,8 +17,9 @@ branch names, comment prefixes and configuration file. A Claude Code PM, a Codex
 Hermes PM can work in the same repository.
 
 **Status: early.** The core loop ran end to end on a test repository (see
-[What has run](#what-has-run)). The deploy stage, the review skills and the planning
-skills are ported but have not all run. Read [Limits](#limits) before you use it.
+[What has run](#what-has-run)). The deploy stage and the planning skills are ported but
+have not all run. The project review is ported, and no live run of it is shown. Read
+[Limits](#limits) before you use it.
 
 ## How it works
 
@@ -1036,16 +1037,18 @@ and the estimated cost of each card run.
 
 ## Limits
 
-- **Not shown in a live run yet:** the light-to-standard step; the explorer and the scribe of
-  the project review; the hand-off of a plan; a transfer between two machines; the oversight
+- **Not shown in a live run yet:** the light-to-standard step; the project review with its
+  three roles; the hand-off of a plan; a transfer between two machines; the oversight
   agent; a real failed deploy with a revert. Sources: [handoff](docs/HANDOFF.md), "Not run
   live" and the "Open" list of 2026-12-02; [contract](docs/phase2-contract.md), section
   12.128, "Limits".
 - **Contract sections 12.20 to 12.106:** the handoff records no live run for what they add,
   with the exceptions above ([handoff](docs/HANDOFF.md), "Not run live").
-- **Gitea:** the command forms come from the upstream reference only
-  ([handoff](docs/HANDOFF.md), "Done"). No live run on a Gitea server is shown
-  ([handoff](docs/HANDOFF.md), the "Open" list of 2026-12-02).
+- **Gitea:** the command forms come from the upstream reference
+  ([handoff](docs/HANDOFF.md), "Done"). One command, which lists the closed batches, follows
+  the source of Gitea 1.25.3 ([contract](docs/phase2-contract.md), section 12.128, "Limits";
+  [batching.md](skills/issue-flow-pm/references/batching.md), "Compare the lines after the
+  merge"). No live run on a Gitea server is shown ([handoff](docs/HANDOFF.md), the "Open" list of 2026-12-02).
 - **Events:** a card created through the CLI does not wake the PM session
   ([spike](docs/spike-2026-12-01.md), question 3). The PM waits for its cards with
   `cards.py wait` ([PM skill](skills/issue-flow-pm/SKILL.md), Stage C, "Reading a worker
