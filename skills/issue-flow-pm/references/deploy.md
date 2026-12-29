@@ -259,6 +259,7 @@ One of them is not enough. The revert can be in dev without the work, and a squa
 without the revert. `git revert` writes this line into its message, so keep the line. `<commit of the revert>`
 is the full SHA of the commit that the merge of the revert pull request put on the base branch,
 and not a commit of its head branch. Without a pull request, it is the commit of the revert.
+When live has a chain of reverts, it is the oldest one: the one that reverts the work, and never the revert of a revert.
 With one branch for dev and live, `<dev>` is that branch. A closed issue does not show that the work has landed.
 
 So the hotfix also reverts the revert. On the branch of the hotfix, in this order:
@@ -266,7 +267,9 @@ So the hotfix also reverts the revert. On the branch of the hotfix, in this orde
 1. Merge the branch that has the revert into it, after a fetch: `git merge <remote>/<branch of the revert>`.
    For a revert of the offer, that is the deploy branch. For a revert that *Promotion to live* point 1b
    prints, that is live.
-2. Then run `git revert <commit of the revert>`. Add `-m 1` when that commit is a merge commit.
+2. Then run `git revert <commit of the revert>`. Add `-m 1` when that commit is a merge commit. When it
+   exits 1 and `git status --porcelain` prints nothing, the branch has the work back already. Then record
+   it: `git commit --allow-empty -m "Land the reverted work again" -m "This reverts commit <commit of the revert>."`.
 3. Add the fix.
 
 Write this into the hotfix issue. A worker that runs already does not know it, so do the steps of
