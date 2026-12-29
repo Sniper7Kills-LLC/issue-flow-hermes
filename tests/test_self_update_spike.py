@@ -7,11 +7,15 @@ these tests is a fake that records each call. Nothing is written below /home/her
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+from projects import plugin_version  # noqa: E402
+
 SCRIPT = ROOT / "spikes" / "self-update" / "run.sh"
 LIVE = Path("/home/hermes")
 MESSAGE = ("run.sh: %s would be below /home/hermes: %s. No hermes command ran. "
@@ -150,7 +154,9 @@ class RunGuard(unittest.TestCase):
         copy = spike / "issue-flow"
         self.assertEqual(self.git(ROOT, "rev-parse", "HEAD"), self.git(copy, "rev-parse", "main~1"))
         self.assertEqual(sorted(FILES), self.git(copy, "diff", "--name-only", "main~1", "main").splitlines())
-        self.assertIn("issue-flow %s is installed. " % self.git(ROOT, "rev-parse", "HEAD")[:7], result.stdout)
+        version = plugin_version(self.git(ROOT, "show", "HEAD:plugin.yaml"))      # contract 12.155
+        self.assertIn("issue-flow v%s (%s) is installed. " % (version, self.git(ROOT, "rev-parse", "HEAD")[:7]),
+                      result.stdout)
 
     @unittest.skipUnless(shutil.which("bwrap"), "bwrap is not on PATH")
     def test_channels_uses_the_installer_of_the_checkout(self):

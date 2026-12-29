@@ -700,6 +700,7 @@ build_plugin() { # plugin name -> $BUILD/plugin.$1
 # repository, because Hermes can replace the checkout at any time.
 build_all() {
   local p s
+  VERSION="$(source_version)"   # before the second look at the commit, so both are of the same files
   for p in "${ROLES[@]}"; do
     for s in $(skills_for "$p"); do build_once "$s"; done
     mkdir -p "$BUILD/source/profiles/$p"
@@ -1907,6 +1908,17 @@ source_commit() { # the full id of the commit of a checkout without changes, els
   repo_git rev-parse --verify HEAD || true
 }
 
+# The version that the top plugin.yaml of the source names, else nothing (contract 12.155). The rule is the one of
+# plugin_version in scripts/projects.py, and a test compares both.
+source_version() {
+  python3 - "$REPO/plugin.yaml" 2>/dev/null <<'PY' || true
+import re, sys
+with open(sys.argv[1], encoding="utf-8", errors="replace") as fh:
+    found = re.search(r'^version: "([0-9]+\.[0-9]+\.[0-9]+)"$', fh.read(), re.MULTILINE)
+print(found[1] if found else "")
+PY
+}
+
 # The lock is on an empty folder of its own: projects.py locks <target>/issue-flow/ itself for each
 # write of the registry. The run that holds the lock removes the folder at its end.
 take_lock() {
@@ -2309,7 +2321,10 @@ run_all() {
   fi
   write_applied
   NAME_KEPT=0
-  if [ -n "$COMMIT" ]; then now="${COMMIT:0:7}"; else now="without a commit"; fi
+  if [ -z "$COMMIT" ]; then now="without a commit"
+  elif [ -n "$VERSION" ]; then now="v$VERSION (${COMMIT:0:7})"
+  else now="${COMMIT:0:7}"
+  fi
   echo "issue-flow $now is installed. $restart"
 }
 
@@ -2437,7 +2452,7 @@ if [ "$DASHBOARD" = 1 ]; then
   exit 0
 fi
 
-COMMIT=""
+COMMIT="" VERSION=""
 if [ "$ALL" = 1 ] && [ "$UNINSTALL" = 0 ]; then COMMIT="$(source_commit)"; fi
 check_sources
 if [ "$UNINSTALL" = 1 ]; then
