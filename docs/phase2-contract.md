@@ -17495,6 +17495,8 @@ next promotion removed the reverted work from live, with no conflict and no mess
    revert in.
 3. Exit 1 of point 3 of the merge steps leads to the same case, so one case has one next step.
 4. The state recovery and the gates of the merge card name the check.
+5. A case that changes dev ends a running hold on dev first, so the next head gets a new review.
+6. For a revert with no hotfix, the operator says if the work comes back. After a no, dev takes the revert in.
 
 With one branch for dev and live, *Promotion to live* does not apply, and the check does not run.
 
@@ -17504,7 +17506,8 @@ With one branch for dev and live, *Promotion to live* does not apply, and the ch
   stay.
   - `1b. **Live has no commit that dev does not know.** Run `git fetch <remote>`, and then `git log --no-merges --format='%H %s'
     <remote>/<dev>..<remote>/<live>`. Both must exit 0. Until they do, promote nothing. Do this check before you open or update
-    the pull request, and again directly before the merge (point 6). No line: go on. For each line, take the case that fits:`
+    the pull request, and again directly before the merge (point 6). No line: go on. For each line, take the case that fits: When
+    a case changes dev while dev is on hold, end the hold first, with the comment of point 4. The next head gets a new review.`
   - `**The commit is a revert** → promote nothing. The merge would remove the reverted work from live, with no message. First do
     [Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and then run the check again.`
   - `**The commit changes no file** (`git show --stat --format= <commit>` prints nothing) → go on. It is an empty commit that
@@ -17516,15 +17519,19 @@ With one branch for dev and live, *Promotion to live* does not apply, and the ch
   tracking issue has the verdict of that deploy, or the revert is in dev (the check of *Promotion to live* point 1b prints no
   revert).`
 - `skills/issue-flow-pm/references/deploy.md`, "After the choice", the point of the revert: `Do the steps of [Land the reverted
-  work again](#land-the-reverted-work-again). Do them also when the hotfix is merged into dev already: its last case has the
-  steps.`
+  work again](#land-the-reverted-work-again). Do them also when the hotfix is merged into dev already: the case with that name
+  there has the steps.` The sentence of the issue said "its last case", which is no longer true with the case for no hotfix.
 - The same file, "Land the reverted work again", point 3 of the merge steps, after the check: `For exit 1, promote nothing. Then
-  take the case **The hotfix is merged into dev already** at the end of this section.`
-- The same section, a new case at its end: `**The hotfix is merged into dev already** → its issue is closed, and its card has
-  ended. Promote nothing. Open a new issue `Land the reverted work of <sha> again` with `type:hotfix`, `priority:high` and
-  `status:ready`. Link the hotfix and the revert in it. Its branch starts from dev. Do steps 1 and 2 above on it, and leave out
-  step 3, because dev has the fix. The issue has the criterion above, and its pull request is merged with a merge commit, as
-  above. It is done when `git merge-base --is-ancestor <commit of the revert> <remote>/<dev>` exits 0.`
+  take the case **The hotfix is merged into dev already** below.`
+- The same section, two new cases at its end. The first: `**The hotfix is merged into dev already** → its issue is closed, and
+  its card has ended. Promote nothing. Look for an open issue with this title first, and go on with it when there is one. Open a
+  new issue `Land the reverted work of <sha> again` with `type:hotfix`, `priority:high` and `status:ready`. Link the hotfix and
+  the revert in it. Its branch starts from dev. Do steps 1 and 2 above on it, and leave out step 3, because dev has the fix. The
+  issue has the criterion above, and its pull request is merged with a merge commit, as above. It is done when
+  `git merge-base --is-ancestor <commit of the revert> <remote>/<dev>` exits 0.`
+- The second: `**No hotfix belongs to the revert** → promote nothing, and ask the operator if the work comes back. After a yes,
+  do the steps of the case above. After a no, merge the deploy branch into dev with a pull request and a merge commit (step 1
+  above, without step 2). Then dev does not have the work either.`
 - The same file, "A release that another role runs", point 1 of the merge card: `The check of *Promotion to live* point 1b is one
   of these gates. Its expected result is no line, or only the empty commits that you name.`
 
@@ -17541,8 +17548,11 @@ With one branch for dev and live, *Promotion to live* does not apply, and the ch
 
 **Tests.** `tests/test_skill_texts.py` `MergedHotfixTest`, with the commands from the text of the skill and of `deploy.md`:
 
-- The story of the cause in a temporary repository. The check prints the revert, and a promotion at that time loses the work.
-  After the steps for the merged hotfix, the check prints nothing, and the next promotion has the work and the fix.
+- The story of the cause in a temporary repository, in its order: batch, promotion, hotfix squashed into dev, then the revert
+  squashed into live. The check prints the revert, and a promotion at that time loses the work. After the steps for the merged
+  hotfix, the check prints nothing, and the next promotion has the work and the fix.
+- A revert with no hotfix, and the answer no: the deploy branch goes into dev with a merge commit. Then the check prints
+  nothing, and the next promotion does not have the work.
 - A normal promotion before: no line.
 - An empty commit on live: the check prints it, and the command of that case prints nothing.
 - A revert that a person merged with a merge commit: the check prints the revert.

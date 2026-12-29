@@ -235,7 +235,7 @@ Each one removes `status:deploy-failed`.
     operator the command ([headless-card.md](headless-card.md#a-merge-that-hermes-refuses)), and set no
     label.
   - Do the steps of [Land the reverted work again](#land-the-reverted-work-again). Do them also when the
-    hotfix is merged into dev already: its last case has the steps.
+    hotfix is merged into dev already: the case with that name there has the steps.
   - Watch the deploy of this merge as in Stage D. On `verified`, comment it on the tracking issue. Keep
     the label, and do not close the issue. For each other end, comment the verdict and tell the operator.
     Open no second hotfix issue for it.
@@ -277,19 +277,23 @@ loses nothing.
    use a merge commit.
 3. After the merge, first run `git fetch <remote> <dev>`. It must exit 0. Until it does, promote nothing.
    Then run `git merge-base --is-ancestor <commit of the revert> <remote>/<dev>`. It must exit 0. For
-   exit 1, promote nothing. Then take the case **The hotfix is merged into dev already** at the end of
-   this section.
+   exit 1, promote nothing. Then take the case **The hotfix is merged into dev already** below.
 
 **For each other exit code of `git merge-base`, git gave no answer.** An unknown commit gives 128. Then run
 `git fetch <remote>`, take the full commit from the forge, and run the same command again. Until it exits 0
 or 1, merge nothing (point 1) and promote nothing (point 3).
 
 **The hotfix is merged into dev already** → its issue is closed, and its card has ended. Promote nothing.
-Open a new issue `Land the reverted work of <sha> again` with `type:hotfix`, `priority:high` and
-`status:ready`. Link the hotfix and the revert in it. Its branch starts from dev. Do steps 1 and 2 above
-on it, and leave out step 3, because dev has the fix. The issue has the criterion above, and its pull
-request is merged with a merge commit, as above. It is done when
+Look for an open issue with this title first, and go on with it when there is one. Open a new issue
+`Land the reverted work of <sha> again` with `type:hotfix`, `priority:high` and `status:ready`. Link the
+hotfix and the revert in it. Its branch starts from dev. Do steps 1 and 2 above on it, and leave out
+step 3, because dev has the fix. The issue has the criterion above, and its pull request is merged with a
+merge commit, as above. It is done when
 `git merge-base --is-ancestor <commit of the revert> <remote>/<dev>` exits 0.
+
+**No hotfix belongs to the revert** → promote nothing, and ask the operator if the work comes back. After
+a yes, do the steps of the case above. After a no, merge the deploy branch into dev with a pull request
+and a merge commit (step 1 above, without step 2). Then dev does not have the work either.
 
 ## Starting a deploy that never started
 
