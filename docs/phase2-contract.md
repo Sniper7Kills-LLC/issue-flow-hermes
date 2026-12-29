@@ -17056,7 +17056,8 @@ the owner. The new text has none of them.
   - `**Merge the pull request of such a hotfix with a merge commit, and never with a squash.** With dev and live as two branches, a
     squash leaves the revert out of the history of dev. The next promotion then removes the reverted work again, with no message.
     The rule also holds with one branch, where a squash loses nothing.`
-  - Before the merge: `git merge-base --is-ancestor <commit of the revert> <head of the hotfix>`.
+  - Before the merge: `git merge-base --is-ancestor <commit of the revert> <head of the hotfix>`. Since 12.147, the point of this
+    command ends with `For exit 0, look again for new reverts, as above.`
   - After the merge, `git fetch <remote> <dev>` must exit 0 first. Then do both checks of 12.137.
   - `git merge-base` answers with exit 0 or exit 1. Each other exit code is no answer, and an unknown commit gives 128. Section
     12.133 has the next step.
@@ -17533,6 +17534,7 @@ That does not show that dev has the work. A squash can keep the message that res
     started CI or a deploy.`
   - `**Each other commit** → it went into live and not through dev. Bring it into dev first, with a pull request that merges
     `<remote>/<live>` into dev with a merge commit. Then run the check again.`
+    Section 12.147 adds one sentence before `Then run the check again.`, on the look for new reverts before that merge.
 - The same section, point 6: `Directly before the merge, run the check of point 1b again.`
 - The same file, Phase 0 step 12, the line of the green hotfix: `The hotfix is merged and its deploy is green (`verified`) → when
   a pull request of a comment `revert offer: #<pr>` is merged, take the line on that merged
@@ -18004,6 +18006,8 @@ The new text has none of them.
   belongs to its revert, or when live has the work again. For the others, ask the operator in one question. Then do all of them on
   one branch: step 1 below once, and step 2 for each work that comes back, the newest revert first. The issue has the criterion
   below for each of these works, and each of them must have landed.`
+  Since 12.147, the paragraph `**Look again directly before the merge.**` stands between this paragraph and the steps. The reverts
+  that the PM takes at this time are not the last look.
 - `skills/issue-flow-pm/references/deploy.md`, "Land the reverted work again", after `Without a pull request, it is the commit of the
   revert.`: `When live has a chain of reverts, it is the oldest one: the one that reverts the work, and never the revert of a revert.`
 - The same section, step 2: `Then run `git revert <commit of the revert>`. Add `-m 1` when that commit is a merge commit. When it exits 1
@@ -18023,6 +18027,7 @@ The new text has none of them.
   of the case above. After a no, look at the other reverts that the check prints. When the work of one of them comes back, its
   branch merges live, and there you leave out step 2 for this work. When none comes back, merge live into dev with a pull request
   and a merge commit. Then dev does not have the work either.`
+  Section 12.147 adds `Look again directly before that merge, as above.` before the last sentence.
 - `skills/issue-flow-pm/references/headless-card.md`, "What Hermes permits in a card", point 7, at its end: `For a check that a refused
   command stopped, give the operator two commands in this order: `hermes kanban --board <slug> archive <card id>` for the old card, and
   then the `cards.py verify` command.`
@@ -18249,4 +18254,62 @@ https://cli.github.com/manual/gh_release_create (`--verify-tag`, `--title`, `--n
 
 ### 12.147 A second revert on live while a hotfix is built is not lost
 
-Reserved for issue #345. Not built yet.
+Issue #345, from finding 1 of the audit of batch #331. This section extends 12.131, 12.137 and 12.142. It changes SKILL.md of the PM,
+`deploy.md` and `tests/test_skill_texts.py`. No script, no hook and no plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of the owner.
+The new text has none of them.
+
+**Cause.** Since 12.142, the PM takes all reverts that the check of *Promotion to live* point 1b prints, before he merges live into a
+branch or into dev. He does this when he writes the steps into the hotfix issue. The worker merges live later. A person can revert a
+second work on live between the two. Then the branch has that revert, and nobody decided about its work. The gate before the merge
+looks only at the first revert. After the merge, point 1b prints nothing, and the next promotion loses the second work with no message.
+
+**Behaviour.**
+
+1. Directly before the merge of a pull request into dev whose branch has live, the PM looks again. This holds with dev and live as
+   two branches. The look prints the commits that the merge brings from live.
+2. Until each command of the look exits 0, the PM does not merge.
+3. A printed revert of a work without a decision stops the merge. The PM decides it as for each other revert. When the work comes
+   back, the branch gets step 2 for it, and the issue gets the criterion.
+4. The look is part of the merge of a hotfix that brings reverted work back, of the merge of the case without a hotfix, and of the
+   merge of the case `**Each other commit**` of point 1b.
+
+**Exact new texts:**
+
+- A. `skills/issue-flow-pm/references/deploy.md`, "Land the reverted work again", a new paragraph directly after the paragraph
+  `**Live can have reverts of more than one work.**`: `**Look again directly before the merge.** Someone can revert more work on
+  live while the branch is built. This holds for each pull request into dev whose branch has live, with dev and live as two
+  branches. Run `git fetch <remote>`. Then `git merge-base <remote>/<live> <head of the branch>` prints the newest commit of live
+  that the branch has. Then `git log --no-merges --format='%H %s' <remote>/<dev>..<that commit>` prints what the merge brings from
+  live. Each command must exit 0. Until it does, do not merge. When a printed revert is of a work without a decision, do not merge
+  either. Decide it as above. When the work comes back, the branch gets step 2 below for it, and the issue gets the criterion.`
+- B. The same section, point 1 of the merge steps, at its end: `For exit 0, look again for new reverts, as above.`
+- C. The same section, the case `**No hotfix belongs to the revert**`, after `merge live into dev with a pull request and a merge
+  commit.`: `Look again directly before that merge, as above.`
+- D. `skills/issue-flow-pm/SKILL.md`, *Promotion to live* point 1b, the case `**Each other commit**`, before `Then run the check
+  again.`: `Directly before that merge, look again for new reverts ([Land the reverted work
+  again](references/deploy.md#land-the-reverted-work-again)).`
+
+**Limits.**
+
+- Between the look and the merge there are still some seconds.
+- A revert that comes to live after the branch has merged live is not in the branch. So the look does not print it. The check of
+  point 1b prints it before the next promotion.
+- No test runs a PM or a merge on a forge. The git tests run the commands of the text in local repositories.
+- An installed PM has the new rules only after the next update.
+
+Verified against: https://git-scm.com/docs/git-merge-base (the best common ancestor of two commits), retrieved 2026-12-29.
+
+**Tests.** `tests/test_skill_texts.py`, class `MergedHotfixTest`:
+
+- Each new text, as a whole: A as a whole paragraph at its place, B as the whole point 1, C in the whole last case, and D in the
+  whole list of the cases of point 1b.
+- The git tests run the commands of `deploy.md`. Each one has a revert of work A and a revert of work B on live, as direct commits
+  and as pull requests with merge commits.
+- B comes to live after the steps are written and before the branch merges live. The look prints the revert of B. After step 2 for
+  B, the next promotion has both works.
+- The cause: without step 2 for B, the check of point 1b prints nothing after the merge, and the next promotion does not have B.
+- B comes to live after the branch has merged live. The look does not print it. After the merge, the check of point 1b prints it.
+
+`python3 scripts/upstream_sync.py --check` exits 0.
