@@ -73,8 +73,11 @@ No script checks these steps for you. Do them in this order.
    **Launch no plain card when the newest comment of a round has no card.** Its brief does not have the
    findings. So for each other card, first do the look "whether the newest round has its card" of
    [Send a worker back](#send-a-worker-back), point 2. When the round has no card, do what that look says.
-2. **Count the slots.** Read the card of each issue in work with `kanban_show`. When `concurrency`
-   worker cards are `ready` or `running`, wait for one of them.
+2. **Count the slots.** Read the newest worker card of each issue in work with `kanban_show`, and for
+   fix workers the newest card of each branch. A card holds a slot by the rule of SKILL.md Stage B
+   step 2: it is `ready` or `running`, or it is `review` and is not parked. For a fix worker, only the
+   comment `fix worker parked: <card id>` parks it. When `concurrency` cards hold a slot, launch
+   nothing. First gate a card in `review`, or wait for one that is `ready` or `running`.
 3. **Check the brief.** It has the fields of [issue-worker.md](issue-worker.md), fewer than 8192
    characters and no unfilled placeholder.
 4. **Make the worktree from the right base:**
@@ -186,10 +189,13 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    | Checkpoint | `checkpoint <k>: <what remains>, replacement spawned` | the same |
    | Tier step | `worker moved to the standard tier: <reason>` | `modelStandard` |
    | Escalation | `escalated: <reason>` | `modelStrong` |
-   | Answer | the answer | the same |
-   | Blocker that is gone | what changed | the same |
+   | Answer | the answer. For a fix worker, the comment starts with `applying: <old card id>: ` | the same |
+   | Blocker that is gone | what changed. For a fix worker, the comment starts with `applying: <old card id>: ` | the same |
 
    The limits of SKILL.md Stage C1 hold. Count the earlier comments before you post.
+
+   **For a fix worker, the comment of the rows `Checkpoint` and `Round that the operator allowed` has the line
+   `branch: <its branch>`, on a line of its own.** Only such comments count for `<k>`.
 
    No command counts the repair rounds in a card, so count them yourself. The command in
    [criteria.md](criteria.md#when-a-member-comes-back-again) prints the comments. The text below that command

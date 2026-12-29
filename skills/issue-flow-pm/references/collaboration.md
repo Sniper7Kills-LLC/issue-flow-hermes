@@ -246,6 +246,7 @@ step 3). What changed is then the answer.
 
 **For a fix worker, set no label in any step below, and give `cards.py answer` no `--status`.**
 Its issue is the tracking issue, and that issue keeps its label.
+The comment of step 3 starts with `applying: <card id>: `, with the id of its card.
 
 1. With `accepted: false`, do only the steps of
    [An answer for an issue that is not accepted](#an-answer-for-an-issue-that-is-not-accepted).

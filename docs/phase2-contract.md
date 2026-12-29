@@ -186,7 +186,7 @@ missing steps. On failure the stderr line names the step that failed.
 | `check --issue N --head-sha SHA --brief-file F [--tier standard\|strong \| --model M]` | 1. Refuse a brief over 8192 characters and refuse tier `light`; refuse an empty or unfilled brief, a brief without the head SHA or numbered criteria, and a tier without a model (12.27). Then refuse a card of this commit that has another brief (12.41). 2. When `.worktrees/check_<N>` exists, remove it with `git worktree remove -f -f`. 3. `worktree.py create --task check_<N> --detach SHA`. 4. Create the card: assignee `if-checker`, `--workspace dir:<path>`, `--skill issue-flow-checker`, `--idempotency-key if-check:<N>:<SHA>`, title `check #<N> @<first 7 of SHA>`. No forge write. | `{"card", "issue", "worktree", "headSha", "model"}`, and `warnings` when there is one (12.27) |
 | `check-verdict --issue N --card ID` | 1. `show --json`. Status not `done`: exit 2, no change. 2. Take `metadata` of the last run. 3. Remove `.worktrees/check_<N>` with `git worktree remove -f -f` when it exists. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "verdict": <metadata>, "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) or the `summary` is not the neutral one (12.53) |
 | `rework --issue N --card ID --findings-file F [--conflict] [--remote origin]` | The next repair round of the issue, or with `--conflict` a return that is no round. Card status must be `review` or `blocked`, else exit 2. For `triage`, the message names `answer` (12.122). Another open worker card of the issue: exit 2, no change (12.118). Refuse findings over 2048 characters. Section 12.110 has the steps, the models and the count. No label change, except when round 3 runs again for its missing comment (12.114). | `{"card", "issue", "requeued": true}`, and for a round the further keys of 12.110 |
-| `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. For `triage`, the message names `answer` (12.122). Another open worker card of the issue: exit 2, no change (12.121). A step of `step-up` or `escalate` that stopped: exit 2, no change (12.123). 2. `k` = 1 + the number of issue comments that start with `checkpoint `. When one of them names this card with its present number of runs, `k` is its number, and step 3 is done (12.123). 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`, with the lines of 12.110. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"` (12.27). No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
+| `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. For `triage`, the message names `answer` (12.122). Another open worker card of the issue: exit 2, no change (12.121). A step of `step-up` or `escalate` that stopped: exit 2, no change (12.123). 2. `k` = 1 + the number of issue comments that start with `checkpoint `. For a card whose branch starts with `fix/`, only the comments `checkpoint <k>: ` with the line `branch: <its branch>` count (12.138). When one of them names this card with its present number of runs, `k` is its number, and step 3 is done (12.123). 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`, with the lines of 12.110. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"` (12.27). No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
 | `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M] [--remote origin]` | It counts as one repair round, after the last round it exits 3, and it refuses a card on another provider (12.110). 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: one such comment names this card, and the card did not run since then (12.110, 12.123), or the only one is a comment of an older version whose step did not reach the card (12.118); then continue. 2. Card status must be `review`, `blocked` or `triage`, else exit 2. For `triage`, a new card takes the place of the steps 5 to 7 (12.122). Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. Another open worker card of the issue: exit 2, no change (12.120). 4. Issue comment `escalated: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
 | `wait --card ID [--card ID ...] [--timeout S] [--interval S] [--seen TEXT]` | Read only. See 12.25 and 12.41. | `{"reason", "cards", "parked", "seen", "waited"}` |
 | `requeue --card ID` | Free a `ready` card that the guard `active_pr` holds. Status not `ready`: exit 2. See 12.41. | `{"card", "requeued": true}` |
@@ -16126,7 +16126,8 @@ runs: <number of runs that the card had until then>
 - In each other case, the next checkpoint begins. A comment without the line `runs: ` counts as finished.
 - The line `card: ` is there because two cards of one issue can have the same number of runs.
 - The comments of another fix worker on the same tracking issue do not hide the open one.
-- The comment on the card does not change. The limit in SKILL.md counts the comments on the issue, as before.
+- The comment on the card does not change. The limit in SKILL.md counts the comments on the issue, as before. Since 12.138, for a
+  fix worker, the number and the limit count only the comments with the line `branch: ` of its branch.
 
 **4. No command reports a queue that did not happen.** When the new card of a round 3 is `archived` or `done`, the same command writes
 nothing and exits 2. It does so with and without the comment `worker launched: `, and also when the pull request is merged. When
@@ -17204,7 +17205,7 @@ the owner. The new text has none of them.
   instead.`
 - `collaboration.md`, "An answer to a parked question": `**For a fix worker, set no label in any step below, and give
   `cards.py answer` no `--status`.**` Its next sentence is `Its issue is the tracking issue, and that issue keeps its label.`
-  The command of each step stays.
+  Since 12.138, a third sentence names the first line of the comment of step 3. The command of each step stays.
 - `collaboration.md`, "Corrections reach work in flight": `a fix worker gets `cards.py answer` without `--status`, and you set no
   label for it`.
 - `worktrees.md`, row "answer after `blocked`": `A fix worker gets it without `--status`, and you set no label for it`.
@@ -17284,7 +17285,8 @@ followed one of them changed the label of a whole batch, or ran `cards.py answer
 
 **The one exception.** Stage C2 step 3: when no change of code can repair the failure, the tracking issue gets
 `status:blocked`. That step does not change. Since 12.135, it also removes that label when the cause is gone, and the
-paragraph on a fix worker ends with the sentences of 12.135.
+paragraph on a fix worker ends with the sentences of 12.135. Since 12.138, the rule on the end of the mark stands below that
+paragraph, and Stage A step 3 points to the way out of the label.
 
 **What stays.** `criteria.md` does not change. A fix pull request has no criteria check, and "Before the checks of a member"
 says so in the same list. The sentences of 12.133 and the older ones stay.
@@ -17295,7 +17297,8 @@ says so in the same list. The sentences of 12.133 and the older ones stay.
 - An installed PM has the rule only after the next update.
 
 **Tests.** `tests/test_skill_texts.py` `FixWorkerLabelTest` asserts the whole paragraph and its place between the paragraph on
-`triage` and the first outcome. It asserts the whole sentence of `issue-worker.md` and its place directly above the table.
+`triage` and the first outcome. Since 12.138, it asserts that the rule on the end of the mark stands directly below the paragraph,
+before the first outcome. It asserts the whole sentence of `issue-worker.md` and its place directly above the table.
 `python3 scripts/upstream_sync.py --check` exits 0.
 
 ### 12.135 A parked fix worker has a mark that each step reads
@@ -17316,21 +17319,14 @@ Stage C2 step 3 had no step that removes it. Smaller gaps of the same review are
 **The mark, and its exact text.** The paragraph on a fix worker in SKILL.md Stage C1 gets these sentences at its end:
 
 `**When the step parks a fix worker, the comment on the tracking issue starts with the line `fix worker parked: <card id>`.**
-The question, the findings or the `blocker` stands below it. The card is parked until its next run starts. This comment does
+The question, the findings or the `blocker` stands below it. This comment does
 what a label does for a member: the card holds no slot (Stage B step 2), its verdict is gated already (Phase 0 step 12), and
 its question is in the list of the open questions (Stage A step 4).`
 
-`cards.py answer` and `cards.py checkpoint` start a new run of the same card. That run ends the state, so no comment takes the
-mark back.
+At first, a sentence said that the card is parked until its next run starts. 12.138 replaces it with a rule of four ends.
 
-**The three readers.**
-
-- Stage B step 2: `For a fix worker, the comment `fix worker parked: <card id>` on the tracking issue parks it, too, as long as
-  the card had no run after it.`
-- Phase 0 step 12, after `unless its issue is already parked on that verdict`: `For a fix worker, the comment `fix worker
-  parked: <card id>` on the tracking issue says so, too, as long as the card had no run after it.`
-- Stage A step 4: `For a fix worker, the comment `fix worker parked: <card id>` on the tracking issue counts, too, as long as
-  the card had no run after it.`
+**The three readers.** 12.138 replaces the three sentences of this section. Each reader now names the mark and points to the rule
+on its end in Stage C1. For a fix worker, Stage B step 2 and Phase 0 step 12 no longer read the label of the tracking issue.
 
 **The way of the label.** `status:blocked` on the tracking issue stays the one exception of 12.134. It now has an end.
 
@@ -17475,7 +17471,128 @@ Reserved for issue #319. Not built yet.
 
 ### 12.138 The mark of a parked fix worker ends, and its counts are its own
 
-Reserved for issue #320. Not built yet.
+Issue #320, from an audit of `dev` at e11758f and two pending repairs of batch #307. This section extends 12.123, 12.133, 12.134
+and 12.135. It changes `cards.py checkpoint`, SKILL.md of the PM, `collaboration.md`, `headless-card.md`, `issue-worker.md` and
+`batching.md`. No plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of
+the owner. The new text has none of them.
+
+**Causes.**
+
+1. The mark of 12.135 ended only with a run of its card. But an answer to a card in `triage`, repair round 3 and each further run
+   in a session of a card make a new card. The old card then has no later run. So its answered question stayed in the list of the
+   open questions, and the PM could ask it again. A card that is queued again and does not run yet read as parked, too.
+2. The label of the tracking issue still parked a fix worker. An epic has `status:blocked` while its children are open, and a held
+   batch has `status:awaiting-review`. So a fix worker in `review` that waits for its gate was not counted, and one worker too many
+   started.
+3. The counts of a fix worker took in the work of others. A second fix for another failure had the same slug `ci-fix`, so it
+   started with the used repair rounds of the first one. `cards.py checkpoint` numbered the checkpoints of all fix workers of the
+   batch together, and the limit of three counted them together, too.
+4. Stage A step 3 sent a tracking issue with `status:blocked` to the steps of an answer. It did not name the way out of Stage C2
+   step 3.
+
+**1. When the mark ends.** SKILL.md Stage C1 has the rule, directly below the paragraph on a fix worker. No other place repeats it.
+**Exact text:**
+
+```
+**The mark ends with the first of these:**
+
+- the card is `ready` or `running`, or it had a run after the mark;
+- a newer comment `fix worker launched: <card id>` names another card of its branch;
+- a newer comment on the tracking issue starts with `applying: <card id>: `, with the id of the parked card: the question has its answer;
+- the card is `done` or `archived`.
+
+**When the answer is recorded and the card did not go on, ask nothing again.** Go on after step 3 of
+[An answer to a parked question](references/collaboration.md#an-answer-to-a-parked-question). When a newer card
+of its branch took over, go on with that card. The old card then holds no slot, and its verdict is gated already.
+```
+
+The last two sentences are for a session of a card. It cannot archive the old card, so that card stays in `review`, `blocked` or
+`triage`. Its mark ends with the comment of the new card. Without these sentences, the old card would hold a slot again, and the PM
+would read its old verdict again.
+
+- `collaboration.md`, "An answer to a parked question", the paragraph on a fix worker: `The comment of step 3 starts with
+  `applying: <card id>: `, with the id of its card.`
+- `headless-card.md`, "Send a worker back", the table of point 2. Row `Answer`: `the answer. For a fix worker, the comment starts
+  with `applying: <old card id>: ``. Row `Blocker that is gone`: `what changed. For a fix worker, the comment starts with
+  `applying: <old card id>: ``.
+
+**2. The three readers.** They take the place of the three sentences of 12.135.
+
+- Stage B step 2: `For a fix worker, only the comment `fix worker parked: <card id>` parks it, and never the label of the tracking
+  issue. Stage C1 says when that mark ends, and that an old card with a newer card of its branch holds no slot.` So a fix worker in
+  `review` without a mark counts as a slot, whatever label the tracking issue has. The one exception is an old card that a newer
+  card of its branch replaced. The step names it, because a PM that reads only this step would count that card.
+- Phase 0 step 12, after `unless its issue is already parked on that verdict`: `For a fix worker, only the comment `fix worker
+  parked: <card id>` says so, and never the label of the tracking issue. Stage C1 says when that mark ends.`
+- Stage A step 4: `For a fix worker, the comment `fix worker parked: <card id>` on the tracking issue counts as an open question
+  until that mark ends. Stage C1 says when it ends.`
+
+**The slots in a session of a card.** `headless-card.md`, "Launch a worker", point 2, counted only the cards that are `ready` or
+`running`. Stage B step 2 also counts a card in `review` that is not parked. So a session of a card started one worker too many
+when a card in `review` waited for its gate. **Exact text** of the point:
+
+```
+**Count the slots.** Read the newest worker card of each issue in work with `kanban_show`, and for
+fix workers the newest card of each branch. A card holds a slot by the rule of SKILL.md Stage B
+step 2: it is `ready` or `running`, or it is `review` and is not parked. For a fix worker, only the
+comment `fix worker parked: <card id>` parks it. When `concurrency` cards hold a slot, launch
+nothing. First gate a card in `review`, or wait for one that is `ready` or `running`.
+```
+
+It reads only the newest card, so an old card that a newer one replaced holds no slot here either.
+
+**3. The counts.**
+
+- SKILL.md Stage C2 step 3, in place of the sentence that began `A second fix with the same slug`: `A later fix for another failure
+  gets the next free slug: `ci-fix-2`, then `ci-fix-3`. So it starts with no used repair round. Use the same slug again only for
+  the same failure, and archive the first fix card first (`hermes kanban --board <slug> archive <card>`); after the archive the same
+  command makes a new card. The brief names the branch with the same slug.`
+- SKILL.md Stage C2 step 4: `The rule of step 3 on the slug holds here, too: a later fix for another conflict gets the next free
+  slug, `conflict-<dev>-2`. The brief names the branch with the same slug.`
+- `batching.md`, batch gate checklist, point 5: `A later fix for another conflict gets its own slug (SKILL.md Stage C2 step 4).`
+- `cards.py checkpoint`: for a card whose branch starts with `fix/`, only the comments `checkpoint <k>: ` with the line
+  `branch: <its branch>` count for `<k>`. A comment without that line does not count. A comment without a number and a colon, for
+  example `checkpoint discussion: <text>`, does not count either, also when it has that line. The branch
+  of a card without `branch_name` is the one in the line `branch: ` of its brief (12.118). For a member, nothing changes: each
+  checkpoint of its issue counts.
+- SKILL.md Stage C1, `checkpoint`, at the limit of three: `For a fix worker, count only the comments with the line
+  `branch: <its branch>`.`
+- `headless-card.md`, below the table of point 2: `**For a fix worker, the comment of the rows `Checkpoint` and `Round that the
+  operator allowed` has the line `branch: <its branch>`, on a line of its own.** Only such comments count for `<k>`.`
+- `issue-worker.md`, row `checkpoint`: ``cards.py checkpoint` posts the one terse `checkpoint <k>:` comment (the chain cap counts
+  these; for a fix worker, only the ones with the line `branch: <its branch>`).`
+
+**The gate of a fix worker.** The table of `issue-worker.md` holds for a fix worker, too. But its row `ready-to-merge` sent each
+worker to `cards.py check` and `cards.py merge`, and Stage C2 step 3 forbids both for the pull request of a fix. The row now
+starts with: `For a fix worker, `ready-to-merge` has its steps in SKILL.md Stage C2 steps 3 and 4: no checker card, and no
+`cards.py merge`.`
+
+**4. The way out of the label.** SKILL.md Stage A step 3, at the end of its first paragraph: `When Stage C2 step 3 set the label of
+a tracking issue, take the way out that stands there: first `forge.py status-clear`, then the answer to the fix worker.`
+
+**Limits.**
+
+- The mark stays a text. No script posts it or reads it.
+- Comments that an older version wrote have no card id behind `applying: `. For such a comment, the mark ends with one of the other
+  three points.
+- `cards.py` counts the repair rounds by the branch, as before.
+- An installed PM has the rules only after the next update.
+
+**Tests.**
+
+- `tests/test_cards.py` `CheckpointTest`: the tracking issue has two checkpoints of another branch, one without a line `branch: `
+  and one of the branch of the fix worker. The new comment starts with `checkpoint 2: `, for a card with `branch_name` and for a card
+  that has its branch only in the brief. With the same kinds of comments, a member gets `checkpoint 5: `.
+  Two comments of the branch without a number and a colon do not count for a fix worker. They count for a member, as before.
+- `tests/test_skill_texts.py` `EndOfTheMarkTest`: the whole rule of point 1, one whole sentence for each text of the points 3
+  and 4, the start of the row `ready-to-merge`, and the whole text of the point "Count the slots" of `headless-card.md`.
+  `ParkedFixWorkerTest` asserts the sentences of the three readers.
+  `FixWorkerLabelTest` asserts the paragraph on a fix worker and the place of the rule. `PmInACardTest` and `SixFaultsTest` assert
+  the changed rows of `headless-card.md`.
+
+`python3 scripts/upstream_sync.py --check` exits 0.
 
 ### 12.139 A check that a refused command stopped comes back
 

@@ -2430,8 +2430,10 @@ class PmInACardTest(TextCase):
             ("Checkpoint", "`checkpoint <k>: <what remains>, replacement spawned`", "the same"),
             ("Tier step", "`worker moved to the standard tier: <reason>`", "`modelStandard`"),
             ("Escalation", "`escalated: <reason>`", "`modelStrong`"),
-            ("Answer", "the answer", "the same"),
-            ("Blocker that is gone", "what changed", "the same"),
+            ("Answer", "the answer. For a fix worker, the comment starts with `applying: <old card id>: `",
+             "the same"),
+            ("Blocker that is gone",
+             "what changed. For a fix worker, the comment starts with `applying: <old card id>: `", "the same"),
         ])
 
     def test_the_traces_and_keys_are_the_ones_of_cards_py(self):
@@ -2784,7 +2786,8 @@ class SixFaultsTest(TextCase):
             "What changed is then the answer.",
         ])
         self.assert_rules(self.reference("headless-card.md"), [
-            "| Blocker that is gone | what changed | the same |",
+            "| Blocker that is gone | what changed. For a fix worker, the comment starts with "
+            "`applying: <old card id>: ` | the same |",
         ])
 
     def test_point_2_triage_does_not_schedule_an_issue_with_a_parked_card(self):
@@ -5183,10 +5186,12 @@ class FixWorkerLabelTest(TextCase):
             "When the cause is gone, `forge.py status-clear` removes that label (Stage C2 step 3), and this "
             "removal is a part of the exception. **When the step parks a fix worker, the comment on the tracking "
             "issue starts with the line `fix worker parked: <card id>`.** The question, the findings or the "
-            "`blocker` stands below it. The card is parked until its next run starts. This comment does what a "
+            "`blocker` stands below it. This comment does what a "
             "label does for a member: the card holds no slot (Stage B step 2), its verdict is gated already "
             "(Phase 0 step 12), and its question is in the list of the open questions (Stage A step 4).")
-        self.assertTrue(paragraphs[place[0] + 2].startswith("- **`needs-feedback`** → "))
+        # The rule on the end of the mark stands between them (12.138).
+        self.assertEqual(paragraphs[place[0] + 2], "**The mark ends with the first of these:**")
+        self.assertTrue(paragraphs[place[0] + 5].startswith("- **`needs-feedback`** → "))
 
     def test_the_rule_stands_directly_above_the_table_of_the_verdicts(self):
         paragraphs = self.paragraphs("issue-flow-pm/references/issue-worker.md",
@@ -5212,17 +5217,19 @@ class ParkedFixWorkerTest(TextCase):
     def test_each_reader_of_a_status_label_names_the_comment(self):
         for start, end, rule in (
                 ("2. **Fill the pipeline", "3. **Plan + claim",
-                 "For a fix worker, the comment `fix worker parked: <card id>` on the tracking issue parks it, too, "
-                 "as long as the card had no run after it."),
+                 "For a fix worker, only the comment `fix worker parked: <card id>` parks it, and never the label "
+                 "of the tracking issue. Stage C1 says when that mark ends, and that an old card with a newer card "
+                 "of its branch holds no slot."),
                 ("12. **State recovery.**", "## Stage A0 ",
-                 "unless its issue is already parked on that verdict. For a fix worker, the comment "
-                 "`fix worker parked: <card id>` on the tracking issue says so, too, as long as the card had no run "
-                 "after it."),
+                 "unless its issue is already parked on that verdict. For a fix worker, only the comment "
+                 "`fix worker parked: <card id>` says so, and never the label of the tracking issue. Stage C1 says "
+                 "when that mark ends."),
                 ("4. **Feedback policy", "5. If nothing is workable",
-                 "For a fix worker, the comment `fix worker parked: <card id>` on the tracking issue counts, too, "
-                 "as long as the card had no run after it.")):
+                 "For a fix worker, the comment `fix worker parked: <card id>` on the tracking issue counts as an "
+                 "open question until that mark ends. Stage C1 says when it ends.")):
             with self.subTest(step=start):
                 self.assert_rules(between(self.skill, start, end), [rule])
+        self.assertNotIn("as long as the card had no run after it", flat(self.skill))
 
     def test_the_label_of_the_exception_goes_away_before_the_fix_worker_goes_on(self):
         self.assert_rules(between(self.skill, "### C2 ", "### Promotion to live"), [
@@ -5261,6 +5268,103 @@ class ParkedFixWorkerTest(TextCase):
             "choice](references/deploy.md#after-the-choice).", lines)
         for line in lines:
             self.assertIn("the deploy of the hotfix is not `verified` → ", line)
+
+
+class EndOfTheMarkTest(TextCase):
+    """The mark of a parked fix worker ends, and its counts are its own (12.138)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-pm/SKILL.md")
+        cls.headless = read("issue-flow-pm/references/headless-card.md")
+
+    def test_stage_c1_has_the_four_ends_and_the_step_after_a_recorded_answer(self):
+        paragraphs = between(self.skill, "### C1 ", "### C2 ").split("\n\n")
+        place = paragraphs.index("**The mark ends with the first of these:**")
+        self.assertEqual(paragraphs[place + 1].splitlines(), [
+            "- the card is `ready` or `running`, or it had a run after the mark;",
+            "- a newer comment `fix worker launched: <card id>` names another card of its branch;",
+            "- a newer comment on the tracking issue starts with `applying: <card id>: `, with the id of the "
+            "parked card: the question has its answer;",
+            "- the card is `done` or `archived`.",
+        ])
+        self.assertEqual(
+            flat(paragraphs[place + 2]),
+            "**When the answer is recorded and the card did not go on, ask nothing again.** Go on after step 3 of "
+            "[An answer to a parked question](references/collaboration.md#an-answer-to-a-parked-question). When a "
+            "newer card of its branch took over, go on with that card. The old card then holds no slot, and its "
+            "verdict is gated already.")
+
+    def test_the_rule_stands_in_one_place(self):
+        self.assertEqual(flat(self.skill).count("The mark ends with the first of these:"), 1)
+        self.assertNotIn("parked until its next run starts", flat(self.skill))
+
+    def test_the_comment_with_the_answer_names_the_card(self):
+        section = between(read("issue-flow-pm/references/collaboration.md"), "### An answer to a parked question",
+                          "1. With `accepted: false`")
+        self.assert_rules(section, [
+            "Its issue is the tracking issue, and that issue keeps its label. The comment of step 3 starts with "
+            "`applying: <card id>: `, with the id of its card.",
+        ])
+
+    def test_a_fix_for_another_failure_gets_its_own_slug(self):
+        self.assert_rules(between(self.skill, "3. **CI runs once**", "4. **Conflict vs dev**"), [
+            "A later fix for another failure gets the next free slug: `ci-fix-2`, then `ci-fix-3`. So it starts "
+            "with no used repair round. Use the same slug again only for the same failure, and archive the first "
+            "fix card first (`hermes kanban --board <slug> archive <card>`); after the archive the same command "
+            "makes a new card. The brief names the branch with the same slug.",
+        ])
+        self.assert_rules(between(self.skill, "4. **Conflict vs dev**", "4b. **Authority gate.**"), [
+            "The rule of step 3 on the slug holds here, too: a later fix for another conflict gets the next free "
+            "slug, `conflict-<dev>-2`. The brief names the branch with the same slug.",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/batching.md"), [
+            "A later fix for another conflict gets its own slug (SKILL.md Stage C2 step 4).",
+        ])
+        self.assertNotIn("A second fix with the same slug", self.skill)
+
+    def test_the_checkpoints_of_a_fix_worker_count_by_its_branch(self):
+        bullet = [line for line in self.skill.splitlines() if line.startswith("- **`checkpoint`** → ")]
+        self.assertEqual(len(bullet), 1)
+        self.assert_rules(bullet[0], [
+            "Count the chain from those checkpoint comments, and reset it whenever a checkpoint's PR shows new "
+            "commits. For a fix worker, count only the comments with the line `branch: <its branch>`.",
+        ])
+        self.assert_rules(between(self.headless, "## Send a worker back", "## "), [
+            "**For a fix worker, the comment of the rows `Checkpoint` and `Round that the operator allowed` has "
+            "the line `branch: <its branch>`, on a line of its own.** Only such comments count for `<k>`.",
+        ])
+        row = [line for line in read("issue-flow-pm/references/issue-worker.md").splitlines()
+               if line.startswith("| `checkpoint` |")]
+        self.assertEqual(len(row), 1)
+        self.assert_rules(row[0], [
+            "`cards.py checkpoint` posts the one terse `checkpoint <k>:` comment (the chain cap counts these; for a "
+            "fix worker, only the ones with the line `branch: <its branch>`).",
+        ])
+
+    def test_the_row_ready_to_merge_sends_a_fix_worker_to_stage_c2(self):
+        row = [line for line in read("issue-flow-pm/references/issue-worker.md").splitlines()
+               if line.startswith("| `ready-to-merge` |")]
+        self.assertEqual(len(row), 1)
+        self.assertTrue(row[0].startswith(
+            "| `ready-to-merge` | For a fix worker, `ready-to-merge` has its steps in SKILL.md Stage C2 steps 3 "
+            "and 4: no checker card, and no `cards.py merge`. "), row[0][:200])
+
+    def test_a_session_of_a_card_counts_the_slots_by_the_rule_of_stage_b(self):
+        launch = between(self.headless, "## Launch a worker", "### ")
+        self.assertEqual(
+            flat(between(launch, "2. **Count the slots.**", "3. **Check the brief.**")),
+            "2. **Count the slots.** Read the newest worker card of each issue in work with `kanban_show`, and for "
+            "fix workers the newest card of each branch. A card holds a slot by the rule of SKILL.md Stage B step "
+            "2: it is `ready` or `running`, or it is `review` and is not parked. For a fix worker, only the comment "
+            "`fix worker parked: <card id>` parks it. When `concurrency` cards hold a slot, launch nothing. First "
+            "gate a card in `review`, or wait for one that is `ready` or `running`.")
+
+    def test_the_label_of_a_tracking_issue_has_its_way_out_in_stage_a(self):
+        self.assert_rules(between(self.skill, "3. **Unblock.**", "4. **Feedback policy"), [
+            "When Stage C2 step 3 set the label of a tracking issue, take the way out that stands there: first "
+            "`forge.py status-clear`, then the answer to the fix worker.",
+        ])
 
 
 class RefusedCommandTest(TextCase):
