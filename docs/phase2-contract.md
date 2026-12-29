@@ -1948,13 +1948,13 @@ agent.
   `host.request(RPC_WAIT, {job}, 45000)`, until `timeoutMs` has passed: then it rejects
   with an `AbortError`. A status of 400 or more rejects with
   `Error("<status>: <JSON body>")`, the shape `ctx.rest` throws. While the window shows another
-  host or profile, it sends no `RPC_WAIT` and asks again after the return (12.130).
+  host or profile, it sends no `RPC_WAIT` and asks again after the return (12.130, 12.144).
 - `host.request` uses the window's own gateway socket, so the agent Hermes is started for
   answers, whichever chat is in focus.
 - When the first `call` RPC fails with JSON-RPC error `-32601` (an older backend, or the
   plugin is switched off), nothing ran: the request goes to `ctx.rest`, and so does every
   later request of that page load. Any other RPC failure is the error of the request, except a
-  `wait` that a change of the host has ended (12.130). A
+  `wait` that a change of the host has ended (12.130, 12.144). A
   write is never sent a second time. When the window shows another host or profile since the
   RPC, a write does not go to `ctx.rest` either (12.119).
 - A host without `host.request` uses `ctx.rest` only.
@@ -16916,6 +16916,7 @@ Issue #298, from the findings 2 and 3 of the review of #295. This section descri
 It overrides sentences of 12.15, 12.96, 12.116, 12.119 and 12.124. Each of them names this section. The reader is the operator on the Projects
 page. No text of this section holds a token.
 Section 12.132 extends the rules for the result of an add. Section 12.140 does so for the result of the choice of an owner.
+Section 12.144 extends the rule on a `wait` that a change of the host has ended.
 
 **Cause.**
 
@@ -16965,7 +16966,8 @@ request went to.
 - When the app names another one, or none, the page sends nothing. It waits for the return, also when the page itself is closed. Then it asks again
   when the connection is open.
 - A `wait` that is on its way during the change can end with an error of the connection. That says nothing about the job, so the page asks again
-  after the return. At the same host, such an error is the error of the request, as before.
+  after the return. This holds also when the window is back before the error comes (12.144). At the same host, without a change, such an error is
+  the error of the request, as before.
 - The time for the request does not end while the window shows another host. After the return, the page asks at least once.
 - Until the answer is there, the form says `Sending… Creating the repository, cloning and creating the board can take a minute.`, and it sends nothing
   a second time.
@@ -17004,7 +17006,7 @@ methods and count each `wait`.
 
 Not run live at the time of writing: a change of the host, or a closed page, in the real app during one of these requests.
 
-The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`, and 12.140 to `0.15.1`).
+The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`, 12.140 to `0.15.1`, and 12.144 to `0.15.2`).
 
 ### 12.131 Reverted work is not lost at the next promotion
 
@@ -17168,7 +17170,7 @@ list as newer than the add, the run of the driver fails, too. The last two cases
 
 Not run live at the time of writing: a project that is removed and added again from another window.
 
-The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json` (12.140 raises it to `0.15.1`).
+The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json` (12.140 raises it to `0.15.1`, and 12.144 to `0.15.2`).
 
 ### 12.133 One next step for each case, and three rules for the PM
 
@@ -17860,7 +17862,7 @@ row.
 
 Not run live at the time of writing: a project that is removed and added again from another window.
 
-The plugin version is `0.15.1` in `plugin.yaml` and `dashboard/manifest.json`.
+The plugin version is `0.15.1` in `plugin.yaml` and `dashboard/manifest.json` (12.144 raises it to `0.15.2`).
 
 ### 12.141 A refused deploy check is read by one line for each deploy
 
@@ -17938,4 +17940,48 @@ Reserved for issue #334. Not built yet.
 
 ### 12.144 The result of an add stays when the window comes back to its host
 
-Reserved for issue #335. Not built yet.
+Issue #335, from the finding 6 of the review of #330. This section describes the desktop half, which the Webapp shows too. It overrides
+sentences of 12.15 and 12.130. Each of them names this section. The reader is the operator on the Projects page. No text of this section holds a
+token.
+
+**Cause.** A request over the RPC methods can give a job, and the page asks for the answer with `wait` (12.15). When the window goes to another
+host or profile, the `wait` of that moment fails. Section 12.130 takes this for the end of that `wait` and not of the job. The page decided it by
+the host at the moment of the failure. When the window went to the other host and back before the `wait` failed, the page saw the first host. It
+took the failure for an error of the job and showed `Hermes gateway unavailable`. The result of the add was lost for this page, although the
+project was added.
+
+**Behaviour.** This holds for each request over the RPC methods, and not only for an add.
+
+1. For each `wait`, the page notes whether the app named another host or profile after the page sent it. It listens to the app, because the page can
+   be closed. A moment in which the app names none is no other host.
+2. A `wait` that fails after such a change ends that `wait` and not the job, also when the first host shows again. The page asks with `wait` for the
+   same job again, when the connection is open.
+3. A `wait` that fails without such a change is an error of the request, as before. A short loss of the connection to the same host is no such
+   change. So is a change during an earlier `wait`.
+4. The page stops to listen when the `wait` ends, with each result.
+5. The first request (`call`) does not change. When it fails, nobody knows whether the route ran, so the page never sends it again.
+
+No text of the page changes.
+
+**Limit.** The time for the request stays as it is (12.15). As in 12.130, the page asks at least once after a change that ended a `wait`, also when
+the time is over then. A job that still runs after this `wait` ends the request as a time that is over does (12.15). For an add, the form says:
+
+`No answer within 620 seconds. The request may still be running on the host: reload the page in a while.`
+
+Not run live at the time of writing: a change of the host in the real app during a `wait`.
+
+#### Tests
+
+`DesktopHalf.test_stub_sdk_run` in `tests/test_projects_plugin.py` runs `tests/fixtures/projects/desktop/driver.mjs`. Its block "contract 12.144" has
+these cases. `check_page_state` compares their names with this table. The cases use the RPC methods and count each `wait`.
+
+| Case | Point |
+|---|---|
+| `` the window goes to another host or profile and back during the `wait` of an add `` | 1, 2 |
+| `` the window goes to another host or profile and back during the `wait` of the choice of an owner `` | 1, 2 |
+| `` the old `wait` fails after the return and before the connection is open `` | 2 |
+| `` the time of the request is over after the return, and the page asks once more `` | 2 |
+| `` a `wait` without a change of the host or profile shows its error, also after an earlier change `` | 3 |
+| `` the page stops to listen when the `wait` ends, with each result `` | 4 |
+
+The plugin version is `0.15.2` in `plugin.yaml` and `dashboard/manifest.json`.

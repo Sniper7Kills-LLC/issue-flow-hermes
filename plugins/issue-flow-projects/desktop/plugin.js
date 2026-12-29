@@ -237,10 +237,24 @@ function appPlace() {
 // knew, so it stops nothing.
 const isShown = place => place === null || appPlace() === place
 
+// Notes whether the app named another host or profile than `place` since this call (contract 12.144). It listens to the app,
+// because the page can be closed. `null` is a place that nobody knew, and a moment without a name is no other place.
+function watchPlace(place) {
+  let left = false
+  const look = () => {
+    const shown = appPlace()
+    if (place !== null && shown !== null && shown !== place) left = true
+  }
+  const stops = appAtoms().map(atom => atom.listen(look))
+  return { left: () => left, stop: () => stops.forEach(stop => stop()) }
+}
+
+const appAtoms = () => ['connectionId', 'gatewayProfile', 'gateway'].map(name => host?.state?.[name]).filter(Boolean)
+
 // Resolves when the app names `place` again and its connection is open. It listens to the app, because the page can be closed.
 function shownAgain(place) {
   return new Promise(resolve => {
-    const atoms = ['connectionId', 'gatewayProfile', 'gateway'].map(name => host?.state?.[name]).filter(Boolean)
+    const atoms = appAtoms()
     const look = () => {
       const socket = host?.state?.gateway?.get()
       if (!isShown(place) || (socket !== undefined && socket !== 'open')) return
@@ -4550,8 +4564,11 @@ export default {
         rpc = false // an older backend, or one that is switched off: nothing ran, so the HTTP route is asked
         return viaRest(method, path, body, timeoutMs)
       }
+      // The last `wait` ended with a change of the host. One more goes out when the connection is open, also when the time is
+      // over then (contract 12.144).
+      let cut = false
       while (answer && answer.done === false && typeof answer.job === 'string') {
-        if (!isShown(from)) {
+        if (cut || !isShown(from)) {
           // Another host does not know the job. The answer can be there after the return, also when the time is over then.
           await shownAgain(from)
           if (!isShown(from)) continue
@@ -4560,10 +4577,16 @@ export default {
           late.name = 'AbortError'
           throw late
         }
+        cut = false
+        const watch = watchPlace(from)
         try {
           answer = await host.request(RPC_WAIT, { job: answer.job }, RPC_MS)
         } catch (error) {
-          if (isShown(from)) throw error // else the change of the host has ended this request, and not the job
+          // A change of the host has ended this request, and not the job. The window can show the first host again.
+          if (!watch.left() && isShown(from)) throw error
+          cut = true
+        } finally {
+          watch.stop()
         }
       }
       if (!answer || answer.done !== true || typeof answer.status !== 'number') {
