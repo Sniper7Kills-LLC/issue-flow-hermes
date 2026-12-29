@@ -3125,6 +3125,14 @@ class FailedCheckTest(TextCase):
             "a repair round is left.",
         ])
 
+    def test_a_fix_worker_has_an_escalation_of_its_own(self):
+        # The sentence stands directly after the one that says what the script counts.
+        self.assert_rules(self.escalation, [
+            "(the upstream plugin writes the second form; both count). For a fix worker, it counts "
+            "only the comments with the line `branch: <its branch>`, so each fix worker has one "
+            "escalation of its own. When the escalation of that comment stopped before its end",
+        ])
+
     def test_no_text_still_allows_only_one_round(self):
         for name in ("issue-flow-pm/SKILL.md", "issue-flow-pm/references/issue-worker.md",
                      "issue-flow-worker/SKILL.md"):
