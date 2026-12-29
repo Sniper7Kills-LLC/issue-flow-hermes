@@ -25,6 +25,8 @@ Scope, deliberately narrow:
 * **One line for a project of another machine.** When `.issue-flow.hermes.local.json` names
   an `owner` other than `local`, the script prints only that fact. It fetches nothing and
   asks the forge nothing (contract 12.51).
+* **The toolchains.** A line names each tool of this machine that differs from the pin of a
+  tracked file, because a green local test then does not prove the one of CI (contract 12.151).
 * **Read-only, plus one `git fetch --prune`.** Nothing is created, labeled, or pushed.
   Label *creation* stays in Phase 0 where the PM can act on it; the script only reports
   what is missing.
@@ -42,6 +44,8 @@ Scope, deliberately narrow:
 import json
 import os
 import argparse
+import re
+import shutil
 import subprocess
 import sys
 
@@ -73,6 +77,15 @@ FETCH_TIMEOUT = 20
 FORGE_TIMEOUT = 10
 LIST_CAP = 10
 
+VERSION = r"[0-9]+(?:\.[0-9]+)*"
+PIN_FILES = {"go.mod": "go", ".nvmrc": "node", ".node-version": "node", ".python-version": "python3"}
+# The order of the tools is the order of the entries in the digest.
+VERSION_COMMANDS = {
+    "go": (["version"], rf"\bgo({VERSION})"),
+    "node": (["--version"], rf"\bv({VERSION})"),
+    "python3": (["--version"], rf"\bPython ({VERSION})"),
+}
+
 
 # The version of this port (the `version` of the issue-flow-pm skill), not the upstream
 # plugin version. `.issue-flow.hermes.json` records it as `pluginVersion`.
@@ -92,11 +105,11 @@ def off():
     return setting in {"off", "0", "false", "no"}
 
 
-def run(cmd, cwd, timeout=5):
+def run(cmd, cwd, timeout=5, env=None):
     """Command stdout, or None on any failure — the script never raises over a tool."""
     try:
         result = subprocess.run(
-            cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout
+            cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env
         )
     except Exception:
         return None
@@ -154,6 +167,70 @@ def leftover_worktrees(root):
             if branch.startswith("issue/") or branch.startswith("worktree-agent-"):
                 leftovers.append(f"{path} ({branch})")
     return leftovers
+
+
+def pin_of(path, name):
+    """Return the version that the file at `path` pins, or None when it names none."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except (OSError, UnicodeError):
+        return None
+    if name == "go.mod":
+        words = [line.split() for line in lines]
+        found = {w[0]: w[1] for w in words if len(w) > 1}
+        toolchain = found.get("toolchain", "")
+        pin = toolchain[2:] if toolchain.startswith("go") else found.get("go", "")
+    else:
+        pin = lines[0].strip() if lines else ""
+        if name != ".python-version":
+            pin = pin.removeprefix("v")
+    return pin if re.fullmatch(VERSION, pin) else None
+
+
+def machine_version(tool, root):
+    """Return the version of `tool` on this machine, or None when the command gives none."""
+    args, pattern = VERSION_COMMANDS[tool]
+    # Without `local`, go answers for the version that go.mod names, and not for its own.
+    env = dict(os.environ, GOTOOLCHAIN="local") if tool == "go" else None
+    found = re.search(pattern, run([tool] + args, root, env=env) or "")
+    return found.group(1) if found else None
+
+
+def differs(tool, version, pin):
+    """Tell whether a test with `version` of `tool` can differ from one with `pin`."""
+    have = [int(part) for part in version.split(".")]
+    want = [int(part) for part in pin.split(".")]
+    if have[:len(want)] == want:
+        return False
+    # An older Go gets the pinned version by itself.
+    return tool != "go" or have > want
+
+
+def toolchain_line(root):
+    """Return the line on the toolchains that differ from their pins, or None."""
+    pins = {tool: {} for tool in VERSION_COMMANDS}  # tool -> pin -> path of the first file
+    for path in (run(["git", "ls-files", "-z"], root) or "").split("\0"):
+        name = os.path.basename(path)
+        if name not in PIN_FILES:
+            continue
+        pin = pin_of(os.path.join(root, path), name)
+        if pin:
+            pins[PIN_FILES[name]].setdefault(pin, path)
+    entries = []
+    for tool, found in pins.items():
+        if not found:
+            continue
+        missing = shutil.which(tool) is None
+        version = None if missing else machine_version(tool, root)
+        for pin, path in found.items():
+            if missing:
+                entries.append(f"{tool} is not installed ({path}: {pin})")
+            elif version and differs(tool, version, pin):
+                entries.append(f"{tool} {version} ({path}: {pin})")
+    if not entries:
+        return None
+    return "- toolchains that differ from the pins: " + "; ".join(entries[:LIST_CAP])
 
 
 def spec_branch_model(root):
@@ -337,6 +414,9 @@ def digest(cwd):
             else "none"
         )
     )
+    toolchains = toolchain_line(root)
+    if toolchains:
+        lines.append(toolchains)
     lines.extend(forge_lines(root, config))
     lines.append(
         "(read-only snapshot — verify anything surprising; the judgment steps of "

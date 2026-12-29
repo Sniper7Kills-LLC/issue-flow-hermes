@@ -541,7 +541,7 @@ def make_guard_class(E):
             while i < len(g):
                 t = g[i]
                 if t == "-C" and i + 1 < len(g):
-                    d = None if d is None else self.resolve(global_opts[i + 1], E.State(d, st.vars))
+                    d = None if d is None else self.resolve(global_opts[i + 1], st.below(d))
                     i += 2
                 elif t == "-c" or (t.startswith("-c") and not t.startswith("--")):
                     kv = g[i + 1] if t == "-c" and i + 1 < len(g) else t[2:]
@@ -574,7 +574,7 @@ def make_guard_class(E):
                         j += 1
                 if len(pos) > 1:
                     raise E.Block("git init with more than one directory")
-                target = self.resolve(pos[0], E.State(d, st.vars)) if pos else d
+                target = self.resolve(pos[0], st.below(d)) if pos else d
                 if target not in self.folders:
                     raise E.Block("git init runs only in a planning folder (no new repository)")
                 return True
@@ -582,10 +582,10 @@ def make_guard_class(E):
             if root is None or root not in self.folders:
                 raise E.Block("git %s runs only in the repository of a planning folder (here: %s)"
                               % (sub, root or d))
-            if not self.interview and self.git_touches_copy(sub, rest, E.State(d, st.vars), root):
+            if not self.interview and self.git_touches_copy(sub, rest, st.below(d), root):
                 raise E.Block("git %s: %s" % (sub, COPY_REASON))
             if sub == "mv":
-                gst = E.State(d, st.vars)
+                gst = st.below(d)
                 fl, vals, pos = E.split_opts(rest, (), ())
                 for w in pos:
                     self.need_scratch(w, gst, "git mv")

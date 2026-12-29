@@ -65,8 +65,10 @@ notification*): that is how you learn that a card is `done`. Then run
 `metadata` of the card's last run, whatever the role: that is the verdict JSON. When a
 verdict names a `verdictFile`, read that file for the full report. A card that ends with no
 verdict: archive it (`hermes kanban --board <slug> archive <card>`) and launch the same
-card once more. A second run with no verdict is `partial` for that flow or role, and goes
-in the digest. Where this file says *a child*, it means a `delegate_task` child.
+card once more. When the error of the card has `Gateway draining`, do what *Reading a worker
+notification* of the skill `issue-flow-pm` says in place of that. A second run with no verdict is
+`partial` for that flow or role, and goes in the digest. Where this file says *a child*, it means a
+`delegate_task` child.
 
 This skill runs on **GitHub or Gitea**. All tracker interaction goes through the forge's
 CLI — `gh` or `tea` — falling back to that forge's MCP server when the CLI is

@@ -274,7 +274,7 @@ class CriteriaListTest(TextCase):
             "repository gets no file of the plan.",
         ])
 
-    def test_the_list_has_its_ten_points_with_a_bad_and_a_good_example(self):
+    def test_the_list_has_its_eleven_points_with_a_bad_and_a_good_example(self):
         text = read("issue-flow-pm/references/criteria.md")
         points = re.split(r"\n(?=\d+\. )", text)[1:]
         self.assertEqual([re.match(r"(\d+)\. \*\*(.+?)\*\*", flat(p)).groups() for p in points], [
@@ -290,6 +290,7 @@ class CriteriaListTest(TextCase):
             ("9", "One criterion says who can read a published result, and what is not in it."),
             ("10", "A criterion on many texts names the cases of a table, or a rule that a script can "
                    "count."),
+            ("11", "A criterion is one line."),
         ])
         for point in points:
             with self.subTest(point=point[:40]):
@@ -1491,7 +1492,7 @@ class PmRunRulesTest(TextCase):
 
     def test_43_a_list_of_tests_is_compared_with_the_test_runner(self):
         self.assert_rules(between(self.skill, "7. **CI check.**", "8. "), [
-            "7. **CI check.** Three questions, in order.",
+            "7. **CI check.** Four questions, in order.",
             "**Does the project run its tests through a list of its own?** Then compare the "
             "number of tests with the one of the test runner. Do it before the first gate, and "
             "after each change of the list",
@@ -3623,6 +3624,21 @@ class SecurityScanWordsTest(TextCase):
             'gh release create v<version> --verify-tag --title "issue-flow v<version>" --notes-file <file>\n'])
         self.assert_rules(after, ["A tag is never moved and never deleted."])
 
+    def test_the_hand_off_document_covers_a_promotion_that_got_no_tag(self):
+        """Contract 12.148."""
+        text = (ROOT / "docs" / "HANDOFF.md").read_text(encoding="utf-8")
+        self.assert_rules(between(text, "## Before each promotion into `main`", "\n## "), [
+            "Exit 1 also comes when the version has no tag and another commit on `main` has it already (contract "
+            "section 12.148). Then tag that commit as described below, or raise `version` in the same way.",
+        ])
+        after = between(text, "## After each promotion into `main`", "\n## ")
+        # The paragraph stands directly after the block of commands.
+        following = re.split(r"^```bash\n.*?^```\n", after, flags=re.M | re.S)[1].strip().split("\n\n")[0]
+        self.assertEqual(" ".join(following.split()),
+                         "Run all four commands in one session that a person started. Hermes refuses a release in a "
+                         "session that no person started, and it permits the push of a tag. When the tag is on the "
+                         "remote and only the release is missing, run only the last command.")
+
     def test_the_readme_names_the_version_the_tags_and_the_notice_of_hermes(self):
         """Contract 12.146."""
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -3630,9 +3646,18 @@ class SecurityScanWordsTest(TextCase):
             "It is the `version` line of the file `plugin.yaml` at the top of this repository.",
             "After each promotion into `main`, the merge commit gets the tag `v<version>` and a GitHub release that "
             "lists what changed. A tag is never moved. An update follows `main`, not the tags.",
-            "`issue-flow v0.1.0 (f5fadb4)`",
-            "One place still shows commits only: the notice of Hermes itself, "
+            "`issue-flow v0.1.0 (<commit>)`",
             "`Plugins updated automatically: issue-flow (<old> → <new>)`.",
+        ])
+
+    def test_the_readme_names_both_places_that_show_commits_only(self):
+        """Contract 12.155."""
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assert_rules(between(readme, "## Install and stay current\n", "### 1. Install"), [
+            "The texts of issue-flow name the version with the short commit, for example "
+            "`issue-flow v0.1.0 (<commit>)`. When the version cannot be read, they name the commit alone. "
+            "`install.sh` names only commits when the source changes during its run. The notice of Hermes itself "
+            "also shows commits only: `Plugins updated automatically: issue-flow (<old> → <new>)`.",
         ])
 
 
@@ -4235,7 +4260,8 @@ class TrustedTextTest(TextCase):
 
     def test_the_criteria_of_an_accepted_issue_are_quoted(self):
         self.assert_rules(read("issue-flow-pm/SKILL.md"), [
-            "Quote them as the script prints them. The accepted issue of a person without write access is no different. "
+            "Quote them as the script prints them. When a criterion has lines below it, quote these lines, too. "
+            "The accepted issue of a person without write access is no different. "
             "Its criteria are the one exception to the rule on the words of such a person "
             "([collaboration.md](references/collaboration.md#whose-text-an-agent-reads)).",
             "With `accepted: false`, start no check. Remove the `status:` label, post no comment, and list the issue in the "
@@ -5051,6 +5077,18 @@ class MergedHotfixTest(TextCase):
 
     MESSAGE = "git log --format=%H --grep='This reverts commit <commit of the revert>' <remote>/<dev>"
 
+    # Contract 12.156: a work can land and be reverted again, so the oldest revert is not always the first one.
+    CHAIN = ("When live has a chain of reverts, it is the oldest one that the check of *Promotion to live* point 1b "
+             "prints. A revert that dev has already does not count. So it can be the revert of a commit that brought "
+             "the work back. The check prints the revert itself. When a pull request brought it to live with a merge "
+             "commit, `<commit of the revert>` is that merge commit, as above. With one branch for dev and live, that "
+             "check prints nothing. There, it is the oldest revert after the newest commit that brought the work back.")
+
+    # Contract 12.154: the check leaves out merges, so it does not print the merge commit of a revert.
+    PRINTED_BY_BRINGING_BACK = "So it can be the revert of a commit that brought the work back."
+    PRINTS_THE_REVERT = ("The check prints the revert itself. When a pull request brought it to live with a merge "
+                         "commit, `<commit of the revert>` is that merge commit, as above.")
+
     def test_the_rule_before_the_steps_requires_both_commands(self):
         self.assertEqual(flat(self.again.split("\n\n")[2]), (
             f"**The reverted work has landed** when, after `{self.CHECK_FETCH}`, both commands say so: `{self.AFTER}` "
@@ -5058,8 +5096,7 @@ class MergedHotfixTest(TextCase):
             "without the work, and a squash can bring the work without the revert. `git revert` writes this line into "
             "its message, so keep the line. `<commit of the revert>` is the full SHA of the commit that the merge "
             "of the revert pull request put on the base branch, and not a commit of its head branch. Without a "
-            "pull request, it is the commit of the revert. When live has a chain of reverts, it is the oldest one: the "
-            "one that reverts the work, and never the revert of a revert. With "
+            f"pull request, it is the commit of the revert. {self.CHAIN} With "
             "one branch for dev and live, `<dev>` is that branch. A closed issue does not show that the work has landed."))
         self.assert_rules(self.again, [
             "So the hotfix also reverts the revert. On the branch of the hotfix, in this order: "
@@ -5244,9 +5281,9 @@ class MergedHotfixTest(TextCase):
         self.assertEqual(self.check(repo), revert + ' Revert "dev"')
 
     def test_the_promotion_has_the_check_between_point_1_and_point_2(self):
-        order = [self.promotion.index("\n" + start) for start in ("1. **", "1b. **", "2. **")]
+        order = [self.promotion.index("\n" + start) for start in ("1. **", "1b. **", "1c. **", "2. **")]
         self.assertEqual(order, sorted(order))
-        point = between(self.promotion, "1b. **", "2. **")
+        point = between(self.promotion, "1b. **", "1c. **")
         self.assertEqual([line.strip() for line in point.strip().split("\n")], [
             f"1b. **Live has no commit that dev does not know.** Run `{self.CHECK_FETCH}`, and then `{self.CHECK}`. "
             "Both must exit 0. Until they do, promote nothing. Do this check before you open or update the pull "
@@ -5280,8 +5317,8 @@ class MergedHotfixTest(TextCase):
         merged, none = self.again.strip().split("\n\n")[-2:]
         self.assertEqual(flat(merged), (
             "**The hotfix is merged into dev already** → its issue is closed, and its card has ended. Promote "
-            "nothing. Take the first of these that fits: a pull request into dev is open, and its branch has live → "
-            "that branch gets step 1 again, and step 2 for this work. Its issue gets the criterion, and you open no "
+            "nothing. Take the first of these that fits: dev and live are two branches, a pull request into dev is "
+            "open, and its branch has live → that branch gets step 1 again, and step 2 for this work. Its issue gets the criterion, and you open no "
             "new issue. A second hotfix issue is open, because the deploy of the first hotfix failed → do steps 1 to 3 "
             "above on that issue. An issue with the title `Land the reverted "
             "work of <sha> again` is open → go on with it. Neither → open an issue with that title and with `type:hotfix`, `priority:high` "
@@ -5392,12 +5429,12 @@ class MergedHotfixTest(TextCase):
 
     # Contract 12.147: more work can be reverted on live while the branch is built.
     LOOK_FETCH = "git fetch <remote>"
-    LOOK_BASE = "git merge-base <remote>/<live> <head of the branch>"
-    LOOK_LOG = "git log --no-merges --format='%H %s' <remote>/<dev>..<that commit>"
+    LOOK_BASE = "git merge-base --all <remote>/<live> <head of the branch>"
+    LOOK_LOG = "git log --no-merges --format='%H %s' <all these commits> --not <remote>/<dev>"
     LOOK = ("**Look again directly before the merge.** Someone can revert more work on live while the branch is built. "
             "This holds for each pull request into dev whose branch has live, with dev and live as two branches. Run "
-            f"`{LOOK_FETCH}`. Then `{LOOK_BASE}` prints the newest commit of live that the branch has. Then "
-            f"`{LOOK_LOG}` prints what the merge brings from live. Each command must exit 0. Until it does, do not "
+            f"`{LOOK_FETCH}`. Then `{LOOK_BASE}` prints the newest commits of live that the branch has: one, and "
+            f"sometimes more. Then `{LOOK_LOG}` prints what the merge brings from live. Each command must exit 0. Until it does, do not "
             "merge. **For each work that a printed revert takes out, this branch has step 2 below, or the operator said "
             "that the work does not come back.** Until this is true, do not merge. Decide each open work as above. When "
             "it comes back, this branch gets step 2 for it, and the issue of this branch gets the criterion. This holds "
@@ -5422,8 +5459,9 @@ class MergedHotfixTest(TextCase):
         """Run the look before the merge for the remote branch `branch`, and return the commits that it prints."""
         self.run_text(repo, self.command(self.LOOK_FETCH), self.NAMES)
         head = self.run_text(repo, f"git rev-parse origin/{branch}", {})
-        base = self.run_text(repo, self.command(self.LOOK_BASE), {**self.NAMES, "head of the branch": head})
-        log = self.run_text(repo, self.command(self.LOOK_LOG), {**self.NAMES, "that commit": base})
+        bases = self.run_text(repo, self.command(self.LOOK_BASE), {**self.NAMES, "head of the branch": head})
+        log = self.run_text(repo, self.command(self.LOOK_LOG),
+                            {**self.NAMES, "all these commits": " ".join(bases.split())})
         return [line.split()[0] for line in log.splitlines()]
 
     def two_works(self):
@@ -5551,6 +5589,125 @@ class MergedHotfixTest(TextCase):
                 self.land(repo, "dev", "again", "--no-ff")
                 self.assertEqual([line.split()[0] for line in self.check(repo).splitlines()], [printed_b])
 
+    def returned_work(self):
+        """Return a clone in which a hotfix brought the work back and is promoted.
+
+        Also return the names for the first revert, and the commit of the hotfix that brought the work back.
+        """
+        repo, names = self.failed_promotion()
+        self.bring_back(repo, names, "hotfix")
+        landing = self.run_text(repo, "git rev-parse HEAD", {})
+        self.run_text(repo, "echo fix > fix.txt && git add . && git commit -q -m fix && git push -q origin hotfix", {})
+        self.land(repo, "dev", "hotfix", "--no-ff")
+        self.promote(repo)
+        return repo, names, landing
+
+    def revert_chain(self, repo, commit, length):
+        """Revert `commit` on live, then each new revert, `length` times. Return the reverts, the oldest first."""
+        reverts = []
+        for _ in range(length):
+            self.commit_on(repo, "live", f"git revert --no-edit {commit}")
+            commit = self.run_text(repo, "git rev-parse origin/live", {})
+            reverts.append(commit)
+        return reverts
+
+    def test_a_work_that_landed_and_is_reverted_again_lands_with_the_oldest_printed_revert(self):
+        self.assertIn(self.CHAIN, flat(self.again))
+        for length in (1, 2, 3):
+            with self.subTest(length=length):
+                repo, first, landing = self.returned_work()
+                reverts = self.revert_chain(repo, landing, length)
+                again = {**first, "commit of the revert": reverts[0]}
+                self.assertEqual([line.split()[0] for line in self.check(repo).splitlines()], reverts[::-1])
+                # The first revert looks landed, although live can be without the work.
+                self.assertEqual(self.landing_evidence(repo, first), (0, [landing]))
+                self.assertEqual(self.landing_evidence(repo, again), (1, []))
+                self.assertEqual(self.bring_back(repo, again, "again"), int(length % 2 == 0))
+                self.run_text(repo, "git push -q origin again", {})
+                self.land(repo, "dev", "again", "--no-ff")
+                code, commits = self.landing_evidence(repo, again)
+                self.assertEqual(code, 0)
+                self.assertTrue(commits)
+                self.assertEqual(self.check(repo), "")
+                self.assertEqual(self.files(repo, self.promote(repo)), self.ALL)
+
+    def test_a_merge_of_live_without_step_2_loses_a_work_that_is_reverted_again(self):
+        # The first cause of 12.156.
+        self.assertIn(self.CHAIN, flat(self.again))
+        repo, first, landing = self.returned_work()
+        self.revert_chain(repo, landing, 1)
+        self.land(repo, "dev", "live", "--no-ff")
+        self.assertEqual(self.landing_evidence(repo, first), (0, [landing]))
+        self.assertEqual(self.check(repo), "")
+        self.assertEqual(self.files(repo, self.promote(repo)), ["base.txt", "fix.txt"])
+
+    def test_with_one_branch_the_revert_after_the_return_of_the_work_brings_it_back(self):
+        self.assertIn(self.CHAIN, flat(self.again))
+        tmp = tempfile.TemporaryDirectory(prefix="one-branch-")
+        self.addCleanup(tmp.cleanup)
+        self.run_text(tmp.name, "git init -q --bare -b dev origin.git && git clone -q origin.git repo", {})
+        repo = Path(tmp.name) / "repo"
+        self.run_text(repo, "git switch -q -c dev && echo base > base.txt && git add . && git commit -q -m base "
+                            "&& git push -q origin dev", {})
+        work = self.commit_on(repo, "dev", "echo work > work.txt && git add . && git commit -q -m work")
+        commits = [work]
+        # The revert R, the commit L that brings the work back, and the revert X.
+        for _ in range(3):
+            self.commit_on(repo, "dev", f"git revert --no-edit {commits[-1]}")
+            commits.append(self.run_text(repo, "git rev-parse origin/dev", {}))
+        _, first, landing, again = commits
+        names = {**self.NAMES, "live": "dev", "branch of the revert": "dev"}
+        self.assertEqual(self.run_text(repo, self.CHECK, names), "")
+        self.assertEqual(self.landing_evidence(repo, {**names, "commit of the revert": first}), (0, [landing]))
+        later = self.run_text(repo, f"git log --reverse --format=%H --grep='This reverts commit' {landing}..origin/dev", {})
+        self.assertEqual(later.split(), [again])
+        names = {**names, "commit of the revert": again}
+        self.assertEqual(self.bring_back(repo, names, "again"), 0)
+        self.assertEqual(self.files(repo, "HEAD"), ["base.txt", "work.txt"])
+
+    def two_merge_bases(self, style):
+        """Return a clone in which the branch `again` and live have two merge bases, and the two printed reverts.
+
+        The branch has the reverts of the works A and B, and step 2 for A only. A person promotes in spite of them.
+        """
+        repo, works = self.two_works()
+        a, printed_a = self.revert_on_live(repo, style, "A", works["A"])
+        _, printed_b = self.revert_on_live(repo, style, "B", works["B"])
+        self.run_text(repo, "git fetch -q origin && git switch -q --no-track -c again origin/dev", {})
+        self.run_text(repo, self.command("git merge <remote>/<branch of the revert>"), a)
+        self.step_2(repo, style, a)
+        # The date is later than each other one, so `git merge-base` prints the commit of dev.
+        self.commit_on(repo, "dev", "echo new > new.txt && git add . "
+                                    "&& GIT_COMMITTER_DATE=2035-01-01T00:00:00Z git commit -q -m new")
+        self.promote(repo)
+        self.run_text(repo, "git fetch -q origin && git switch -q again && git merge -q --no-edit origin/dev "
+                            "&& git push -q origin again", {})
+        return repo, printed_a, printed_b
+
+    def test_the_look_prints_the_second_revert_when_there_are_two_merge_bases(self):
+        self.assertIn(self.LOOK, flat(self.again))
+        for style in ("direct commit", "merge commit"):
+            with self.subTest(style=style):
+                repo, printed_a, printed_b = self.two_merge_bases(style)
+                head = self.run_text(repo, "git rev-parse origin/again", {})
+                bases = self.run_text(repo, f"git merge-base --all origin/live {head}", {}).split()
+                self.assertEqual(len(bases), 2)
+                # The commands of 12.147 miss both reverts: the second cause of 12.156.
+                old = self.run_text(repo, f"git merge-base origin/live {head}", {})
+                self.assertEqual(old, self.run_text(repo, "git rev-parse origin/dev", {}))
+                self.assertEqual(self.run_text(repo, f"git log --no-merges --format=%H origin/dev..{old}", {}), "")
+                self.assertEqual(self.look(repo, "again"), [printed_b, printed_a])
+
+    def test_the_look_prints_no_line_when_the_branch_has_nothing_of_live_that_dev_does_not_have(self):
+        repo = self.promoted()
+        self.commit_on(repo, "dev", "echo more > more.txt && git add . && git commit -q -m more")
+        for branch, step in (("without-live", "true"), ("with-live", "git merge -q --no-edit origin/live")):
+            with self.subTest(branch=branch):
+                self.run_text(repo, f"git fetch -q origin && git switch -q --no-track -c {branch} origin/dev && {step} "
+                                    f"&& echo x > {branch}.txt && git add . && git commit -q -m {branch} "
+                                    f"&& git push -q origin {branch}", {})
+                self.assertEqual(self.look(repo, branch), [])
+
     def test_exit_1_after_the_merge_leads_to_the_same_case(self):
         self.assert_rules(self.again, [
             "When it has not, for example after exit 1, promote nothing. Then take the case **The hotfix is merged into dev "
@@ -5618,6 +5775,62 @@ class MergedHotfixTest(TextCase):
             "The check of *Promotion to live* point 1b is one of these gates. Its expected result is no line, or only "
             "the empty commits that you name.",
         ])
+
+    # Contract 12.154: the hotfix of a second reverted work can still be open at a promotion.
+    OPEN_HOTFIX = (
+        "1c. **No reverted work goes live again without its fix.** With a deploy of live, a hotfix can bring a second "
+        "reverted work into dev, while the hotfix of that work is still open ([Land the reverted work "
+        "again](references/deploy.md#land-the-reverted-work-again)). So after the check of point 1b, each time, list "
+        "the open hotfix issues: `gh issue list --state open --label type:hotfix --limit 100 --json number --jq "
+        "'.[].number'`. On Gitea, read each page of the list. Take each one whose tracking issue has a comment "
+        "`revert offer: #<pr>` with a merged pull request. When its reverted work has landed in dev and its own fix "
+        "is not merged into dev, promote nothing until the fix is merged. The operator can say that the work goes "
+        "live without the fix. Then write his answer on the hotfix issue, and go on.")
+
+    def test_point_1c_stands_between_the_last_case_of_point_1b_and_point_2(self):
+        point = between(self.promotion, "1c. **", "2. **")
+        self.assertEqual(point.rstrip("\n"), self.OPEN_HOTFIX)
+        before = self.promotion[:self.promotion.index("\n1c. **")].split("\n")[-1]
+        self.assertTrue(before.startswith("   - **Each other commit** →"))
+
+    def test_only_point_1c_holds_a_promotion_with_a_work_whose_hotfix_is_open(self):
+        self.assertIn(self.OPEN_HOTFIX, self.promotion)
+        for style in ("direct commit", "merge commit"):
+            with self.subTest(style=style):
+                repo, works = self.two_works()
+                a, _ = self.revert_on_live(repo, style, "A", works["A"])
+                b, _ = self.revert_on_live(repo, style, "B", works["B"])
+                # The hotfix of A brings live into dev, so it has step 2 for both works and only the fix of A.
+                self.run_text(repo, "git fetch -q origin && git switch -q --no-track -c hotfix-a origin/dev", {})
+                self.run_text(repo, self.command("git merge <remote>/<branch of the revert>"), a)
+                self.step_2(repo, style, b, branch="hotfix-a")
+                self.step_2(repo, style, a, branch="hotfix-a")
+                self.run_text(repo, "echo fix > fix-a.txt && git add . && git commit -q -m fix-a "
+                                    "&& git push -q origin hotfix-a", {})
+                self.land(repo, "dev", "hotfix-a", "--no-ff")
+                self.assertEqual(self.check(repo), "")
+                code, commits = self.landing_evidence(repo, b)
+                self.assertEqual(code, 0)
+                self.assertTrue(commits)
+                # Without point 1c, this promotion ships work B, and the fix of B does not exist yet.
+                self.assertIn("b.txt", self.files(repo, self.promote(repo)))
+
+    def test_the_check_prints_the_revert_and_the_merge_commit_is_the_commit_of_the_revert(self):
+        self.assertIn(f"{self.PRINTED_BY_BRINGING_BACK} {self.PRINTS_THE_REVERT}", flat(self.again))
+        repo, works = self.two_works()
+        # L is the commit of the work, X is its revert, and M is the merge commit that brings X to live.
+        names, x = self.revert_on_live(repo, "merge commit", "A", works["A"])
+        m = names["commit of the revert"]
+        self.assertNotEqual(x, m)
+        self.assertEqual([line.split()[0] for line in self.check(repo).splitlines()], [x])
+        self.run_text(repo, "git fetch -q origin && git switch -q --no-track -c again origin/dev", {})
+        self.run_text(repo, self.command("git merge <remote>/<branch of the revert>"), names)
+        self.step_2(repo, "merge commit", names)
+        self.land(repo, "dev", "again", "--no-ff")
+        code, commits = self.landing_evidence(repo, names)
+        self.assertEqual(code, 0)
+        self.assertTrue(commits)
+        self.assertIn("a.txt", self.files(repo, self.promote(repo)))
 
 
 class ReworkLineTest(TextCase):
@@ -6263,6 +6476,142 @@ class RefusedCheckComesBackTest(TextCase):
             "When a refused command or tool call prevents the check, it is no fault of the code: change "
             "nothing for it, and name the exact command or tool call in `notesForPM`.",
         ])
+
+
+class ToolchainPinTest(TextCase):
+    def test_step_7_has_four_questions_and_the_last_one_is_on_the_toolchain(self):
+        step = between(read("issue-flow-pm/SKILL.md"), "7. **CI check.**", "8. **Documentation access")
+        questions = [flat(q).strip() for q in re.split(r"^   - ", step, flags=re.M)[1:]]
+        self.assertTrue(flat(step).startswith("7. **CI check.** Four questions, in order. "))
+        self.assertEqual(len(questions), 4)
+        self.assertEqual(questions[-1], (
+            "**Does the preflight name a toolchain that differs from its pin?** Then a green local "
+            "test does not prove the one of CI. Run the tests with the pinned version when this "
+            "machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. "
+            "A pin of two numbers gets `.0` at its end: `go1.26.0` for `1.26`. "
+            "Otherwise, name the version that ran in each check brief and on the batch pull request. "
+            "When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, "
+            "`.node-version` and `.python-version` against the ones of this machine."))
+
+
+class RefusedFormTest(TextCase):
+    """A refused form, a criterion with a list, and a card that ends while Hermes updates (12.150)."""
+
+    def test_the_worker_has_the_point_on_a_refused_form_after_the_permission_prompt(self):
+        rules = blocks(read("issue-flow-worker/SKILL.md"))
+        place = [i for i, rule in enumerate(rules)
+                 if rule.startswith("- **You cannot answer a permission prompt**")]
+        self.assertEqual(len(place), 1)
+        self.assertEqual(rules[place[0] + 1].strip(), (
+            "- **A refused form is no refused effect.** When the message has `command parser limit "
+            "or malformed executable payload`, the command is too long or too nested. Do the same "
+            "work with shorter plain commands, or with a script file in your scratch directory. Each "
+            "other refusal stays refused."))
+
+    def test_the_checker_names_the_two_exceptions_at_the_end_of_its_point(self):
+        rules = [rule.strip() for rule in blocks(read("issue-flow-checker/SKILL.md"))
+                 if rule.startswith("- **A refused command stays refused.**")]
+        self.assertEqual(rules, [
+            "- **A refused command stays refused.** Never reach the same result another way. Name the "
+            "command in `notes`. A criterion that you then cannot observe is `unclear`. Inline "
+            "interpreter code is always refused (`execute_code`, `python3 -c`, `node -e`, a heredoc "
+            "into an interpreter or into a script): do not try it. Write a probe input with a plain "
+            "`printf '<text>' > <scratch file>`. There are two exceptions, because they refuse the "
+            "form and not the effect. After `command parser limit or malformed executable payload`, "
+            "do the same work with shorter plain commands. After `cannot tell where '<path>' "
+            "points`, write that path out in full."])
+
+    def test_point_11_says_that_a_criterion_is_one_line(self):
+        text = read("issue-flow-pm/references/criteria.md")
+        self.assertEqual(flat(between(text, "11. ", "## ")).strip(), (
+            "11. **A criterion is one line.** A list below it can get lost on the way into the check "
+            "brief. When it needs a list, write the items into the line, or make a criterion of each "
+            "item. - Bad: The export has these columns: (and three lines below it) - Good: The "
+            "export has the columns `id`, `name` and `total`, in this order."))
+
+    def test_step_1c_quotes_the_lines_below_a_criterion(self):
+        step = between(read("issue-flow-pm/SKILL.md"), "  1c. **Independent criteria check.**",
+                       "  2. **Conflict vs the integration branch**")
+        self.assert_rules(step, [
+            "Quote them as the script prints them. When a criterion has lines below it, quote these "
+            "lines, too. The accepted issue of a person without write access is no different.",
+        ])
+
+    def test_a_draining_gateway_has_its_paragraph_after_the_list_of_the_events(self):
+        section = between(read("issue-flow-pm/SKILL.md"), "### Reading a worker notification",
+                          "### C1 ")
+        paragraphs = section.strip().split("\n\n")
+        self.assertTrue(paragraphs[-2].startswith("1. **For an issue you have already gated or freed**"))
+        self.assertIn("\n4. **No verdict JSON**", paragraphs[-2])
+        self.assertEqual(flat(paragraphs[-1]), (
+            "**A card that ended with `Gateway draining` in its error did not fail.** This comes before "
+            "each other rule for a card without a verdict, also for a checker card, a verify card and a "
+            "card of a project review. Hermes updates "
+            "itself, and no card runs until the update is done. Start no card, and queue none again. "
+            "The update also waits for this session. So write the next commands into your "
+            "`flow:status` block, and end the session. The next session queues the card again, as "
+            "after a restart of the machine (Phase 0 step 12). With an operator at the keyboard, "
+            "tell him so, and end your turn."))
+
+
+class BackgroundTmpdirTest(TextCase):
+    """A background command has no TMPDIR of the card, and one next step for a draining gateway (12.153)."""
+
+    SENTENCE = ("A command in the background does not get this value: one with `background=true`, with a "
+                "`timeout` above 600, or with `&` at its end. Write `export TMPDIR=<the full path> && ` "
+                "in front of it.")
+
+    def assert_sentence_after(self, text, before):
+        self.assertIn(f"{before} {self.SENTENCE}", flat(text))
+
+    def test_the_worker_has_the_sentence_after_the_one_on_its_test_runs(self):
+        self.assert_sentence_after(
+            read("issue-flow-worker/SKILL.md"),
+            "`TMPDIR` stays set in your shell, so `mktemp -d` and your test runs use the "
+            "directory, too.")
+
+    def test_the_checker_has_the_sentence_after_the_one_on_the_test_runs(self):
+        self.assert_sentence_after(
+            read("issue-flow-checker/SKILL.md"),
+            "`TMPDIR` stays set in your shell, so `mktemp -d` and the test runs use the "
+            "directory, too.")
+
+    def test_the_auditor_has_the_sentence_in_its_section_on_the_scratch_directory(self):
+        self.assert_sentence_after(
+            between(read("issue-flow-auditor/SKILL.md"), "## Scratch directory", "## "),
+            "Put every scratch file there, also the verdict file.")
+
+    def test_the_verifier_has_the_sentence_in_its_section_on_the_scratch_directory(self):
+        self.assert_sentence_after(
+            between(read("issue-flow-verifier/SKILL.md"), "## Scratch directory", "## "),
+            "Put every scratch file there, except the screenshot.")
+
+    def test_point_4_sends_a_draining_gateway_to_the_paragraph_below_the_list(self):
+        section = between(read("issue-flow-pm/SKILL.md"), "### Reading a worker notification",
+                          "### C1 ")
+        point = between(section, "4. **No verdict JSON**", "**A card that ended with")
+        self.assertEqual(flat(point).strip(), (
+            "4. **No verdict JSON** (a card that Hermes blocked after failed runs, or metadata "
+            "that does not parse) → when the error of the card has `Gateway draining`, do only "
+            "what the paragraph below this list says. Otherwise, run the card once more with a "
+            "card comment that asks for the verdict JSON: `cards.py checkpoint` with that request "
+            "as `--remaining` when the card is in `review`. This is no repair round; for a "
+            "`blocked` card (`cards.py block-reason` prints `\"verdict\": null`), "
+            "`cards.py answer --issue <n> --card <id> --text-file <file>` with that request as "
+            "the text. If the next run still returns none, treat it as `blocked` with what it did "
+            "say. Never hold the slot waiting for a notification that nothing will send."))
+
+
+class ReviewDrainingGatewayTest(TextCase):
+    """A card of a project review that ended while Hermes updates is not launched again (12.154)."""
+
+    def test_the_project_review_has_the_sentence_after_the_one_on_a_card_with_no_verdict(self):
+        self.assertIn(
+            "A card that ends with no verdict: archive it (`hermes kanban --board <slug> archive <card>`) and "
+            "launch the same card once more. When the error of the card has `Gateway draining`, do what "
+            "*Reading a worker notification* of the skill `issue-flow-pm` says in place of that. A second run "
+            "with no verdict is `partial` for that flow or role, and goes in the digest.",
+            flat(read("project-review/SKILL.md")))
 
 
 class ReadmeLastVersionsTest(TextCase):

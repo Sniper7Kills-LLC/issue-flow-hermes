@@ -89,6 +89,60 @@ class ReleaseCheck(unittest.TestCase):
         self.check("--commit", self.first, stdout="v0.1.0 is the tag of this commit.\n")
         self.check("--remote", str(self.remote), stdout="v0.2.0 has no tag yet.\n")
 
+    def push_main(self, commit):
+        self.git("push", "-q", "--force", "origin", f"{commit}:refs/heads/main")
+
+    def test_main_with_the_same_version_and_no_tag_is_refused(self):
+        """Contract 12.148."""
+        self.push_main(self.first)
+        self.commit('version: "0.1.0"')
+        for remote in ("origin", str(self.remote)):
+            with self.subTest(remote=remote):
+                self.check("--remote", remote, code=1,
+                           stderr=f"release_check.py: main ({self.first[:7]}) has v0.1.0 and no tag; "
+                                  "tag that commit, or raise \"version\" in plugin.yaml\n")
+
+    def test_the_commit_of_main_and_a_raised_version_pass(self):
+        """Contract 12.148."""
+        self.push_main(self.first)
+        self.check(stdout="v0.1.0 has no tag yet.\n")
+        self.commit('version: "0.2.0"')
+        self.check(stdout="v0.2.0 has no tag yet.\n")       # main has another version
+        self.tag("v0.1.0", self.first)
+        self.check(stdout="v0.2.0 has no tag yet.\n")
+
+    def test_a_commit_of_main_that_is_not_here(self):
+        """Contract 12.148."""
+        other = self.tmp / "other"
+        self.git("init", "-q", str(other), cwd=self.tmp)
+        self.git("commit", "-q", "--allow-empty", "-m", "elsewhere", cwd=other)
+        self.git("push", "-q", str(self.remote), "HEAD:refs/heads/main", cwd=other)
+        missing = self.git("rev-parse", "HEAD", cwd=other)
+        for remote, shown in (("origin", "origin"),
+                              (f"file://will:secret@{self.remote}", f"file://***@{self.remote}")):
+            with self.subTest(remote=shown):
+                self.check("--remote", remote, code=2,
+                           stderr=f"release_check.py: the commit {missing[:7]} of main is not here; "
+                                  f"run git fetch {shown} main\n")
+
+    def test_a_remote_without_a_branch_main_passes(self):
+        """Contract 12.148. `git ls-remote` also lists a branch whose name only ends in `refs/heads/main`."""
+        self.git("push", "-q", "origin", f"{self.first}:refs/heads/other/refs/heads/main")
+        self.commit('version: "0.1.0"')
+        self.check(stdout="v0.1.0 has no tag yet.\n")
+
+    def test_a_main_without_a_version_passes(self):
+        """Contract 12.148."""
+        without_line = self.commit("")
+        self.git("rm", "-q", "plugin.yaml")
+        self.git("commit", "-q", "-m", "gone")
+        without_file = self.git("rev-parse", "HEAD")
+        self.commit('version: "0.1.0"')
+        for name, commit in (("no line", without_line), ("no file", without_file)):
+            with self.subTest(name):
+                self.push_main(commit)
+                self.check(stdout="v0.1.0 has no tag yet.\n")
+
     def test_no_version_can_be_read(self):
         for line in ("", "version: 0.1.0", 'version: "0.1"'):
             with self.subTest(line):

@@ -62,7 +62,9 @@ own. Type your card id in place of `<card id>`; no shell variable holds it:
 export TMPDIR="$HERMES_HOME/cache/scratch/card-$HERMES_KANBAN_BOARD-<card id>" && mkdir -p "$TMPDIR" && echo "$TMPDIR"
 ```
 
-Put every scratch file there, except the screenshot. Do not delete the directory: the PM's
+Put every scratch file there, except the screenshot. A command in the background does not get
+this value: one with `background=true`, with a `timeout` above 600, or with `&` at its end.
+Write `export TMPDIR=<the full path> && ` in front of it. Do not delete the directory: the PM's
 `cards.py` removes it when it reads your verdict.
 
 ## Checks

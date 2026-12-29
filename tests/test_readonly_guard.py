@@ -794,6 +794,291 @@ class ScratchCommands(GuardCase):
                 self.assertIsNotNone(self.reason(command))
 
 
+OUTSIDE = "%s is outside the scratch directory (the checker is read-only; write under `mktemp -d`)"
+UNKNOWN_PLACE = "cannot tell where %r points; use a literal path under the scratch directory"
+CARD = "t_0a1b2c3d"
+
+
+class ShellCase(GuardCase):
+    """A card with its own directory below the scratch root that all cards share."""
+
+    def setUp(self):
+        super().setUp()
+        self.card = self.scratch / ("card-if-demo-%s" % CARD)
+        self.card.mkdir()
+        self.env.update(HERMES_KANBAN_BOARD="if-demo", HERMES_HOME=str(self.base / "hh"))
+        # A check of another card left this link in the shared root.
+        self.other = self.base / "other"
+        (self.other / "node_modules").mkdir(parents=True)
+        (self.scratch / "copy").mkdir()
+        os.symlink(self.other / "node_modules", self.scratch / "copy" / "node_modules")
+
+    def reason(self, command, card=CARD, **kw):
+        payload = self.payload("terminal", command=command)
+        payload["extra"] = {} if card is None else {"kanban_task_id": card}
+        kw.setdefault("roots", [str(self.scratch)])
+        return guard.evaluate(payload, environ=self.env, **kw)
+
+    def skill_lines(self, skill, *starts):
+        text = (ROOT / "skills" / skill / "SKILL.md").read_text()
+        return [line.strip().replace("<card id>", CARD) for line in text.splitlines()
+                if line.strip().startswith(starts)]
+
+
+class ShellValues(ShellCase):
+    """Contract 12.149: `$TMPDIR` is the directory of the card, and `$PWD` is the directory of the command."""
+
+    THROUGH = 'echo x > "$TMPDIR/copy/node_modules/a"'
+
+    def test_permits_the_copy_commands_beside_an_old_link_in_the_shared_root(self):
+        lines = self.skill_lines("issue-flow-checker", 'mkdir -p "$TMPDIR/copy"', "ln -s ")
+        self.assertEqual(len(lines), 2)
+        for line in lines:
+            with self.subTest(line):
+                self.assertIsNone(self.reason(line))
+
+    def test_refuses_a_write_through_a_link_in_the_directory_of_the_card(self):
+        (self.card / "copy").mkdir()
+        os.symlink(self.work, self.card / "copy" / "node_modules")
+        self.assertEqual(self.reason(self.THROUGH), "redirection >: " + OUTSIDE % (self.work / "a"))
+
+    def old_value_refusal(self):
+        """The refusal shows the value of the environment: the guard follows the old link."""
+        return "redirection >: " + OUTSIDE % (self.other / "node_modules" / "a")
+
+    def test_keeps_the_value_of_the_environment_without_a_card_id(self):
+        self.assertIsNone(self.reason(self.THROUGH))
+        for card in (None, "", "..", "a/b", "../" + self.card.name):
+            with self.subTest(card=card):
+                self.assertEqual(self.reason(self.THROUGH, card=card), self.old_value_refusal())
+
+    def test_keeps_the_value_of_the_environment_without_a_board(self):
+        del self.env["HERMES_KANBAN_BOARD"]
+        self.assertEqual(self.reason(self.THROUGH), self.old_value_refusal())
+
+    def test_keeps_the_value_of_the_environment_without_the_directory_of_the_card(self):
+        self.assertEqual(self.reason(self.THROUGH, card="t_ffffffff"), self.old_value_refusal())
+
+    def test_refuses_pwd_in_the_worktree_when_the_environment_names_a_scratch_directory(self):
+        self.env["PWD"] = str(self.run_dir)
+        self.assertEqual(self.reason('echo x > "$PWD/a.txt"'), "redirection >: " + OUTSIDE % (self.work / "a.txt"))
+
+    def test_permits_pwd_after_cd_into_the_scratch_directory(self):
+        self.env["PWD"] = str(self.work)
+        self.assertIsNone(self.reason('cd "$TMPDIR" && echo x > "$PWD/a.txt"'))
+        self.assertIsNone(self.reason('cd "$TMPDIR" && echo x > "${PWD}/a.txt"'))
+
+    def test_refuses_pwd_after_a_cd_that_the_guard_cannot_follow(self):
+        self.env["PWD"] = str(self.run_dir)
+        for change in ("cd -", "pushd /", "popd", 'cd "$X"'):
+            with self.subTest(change):
+                self.assertEqual(self.reason('cd "$TMPDIR" && %s && echo x > "$PWD/a.txt"' % change),
+                                 "redirection >: " + UNKNOWN_PLACE % "$PWD/a.txt")
+
+    def test_always_refuses_oldpwd(self):
+        self.env["OLDPWD"] = str(self.run_dir)
+        for command in ('echo x > "$OLDPWD/a.txt"', 'cd "$TMPDIR" && echo x > "$OLDPWD/a.txt"',
+                        'OLDPWD="$TMPDIR"; echo x > "$OLDPWD/a.txt"'):
+            with self.subTest(command):
+                self.assertEqual(self.reason(command), "redirection >: " + UNKNOWN_PLACE % "$OLDPWD/a.txt")
+
+    def test_does_not_know_a_pwd_that_the_command_assigns(self):
+        for start in ('PWD="$TMPDIR"', 'export PWD="$TMPDIR"', '{ PWD="$TMPDIR"; }', "read PWD",
+                      "printf -v PWD x", "unset PWD", "for PWD in /etc; do true; done"):
+            with self.subTest(start):
+                self.assertEqual(self.reason('cd "$TMPDIR"; %s; echo x > "$PWD/a.txt"' % start),
+                                 "redirection >: " + UNKNOWN_PLACE % "$PWD/a.txt")
+
+    def test_reads_the_path_after_the_options_of_cd(self):
+        self.assertIsNone(self.reason('cd -P "$TMPDIR" && echo x > "$PWD/a.txt"'))
+        for change in ("cd -P W", "cd -- W", "cd -L -- W"):
+            change = change.replace("W", str(self.work))
+            with self.subTest(change):
+                self.assertEqual(self.reason('cd "$TMPDIR"; %s; echo x > "$PWD/a.txt"' % change),
+                                 "redirection >: " + OUTSIDE % (self.work / "a.txt"))
+
+    def test_does_not_know_pwd_after_an_eval_that_changes_it(self):
+        for start in ("eval 'cd /etc'", "eval 'PWD=/etc'", "printf -vPWD %s /etc"):
+            with self.subTest(start):
+                self.assertEqual(self.reason('cd "$TMPDIR"; %s; echo x > "$PWD/a.txt"' % start),
+                                 "redirection >: " + UNKNOWN_PLACE % "$PWD/a.txt")
+
+    def test_knows_pwd_again_after_the_next_cd(self):
+        self.assertIsNone(self.reason('PWD=/etc; cd "$TMPDIR" && echo x > "$PWD/a.txt"'))
+
+
+class TmpdirStays(ShellCase):
+    """Contract 12.149: `TMPDIR` of the shell that stays never leaves the scratch directory."""
+
+    def outside(self, path):
+        return "TMPDIR: " + OUTSIDE % path
+
+    def unknown(self, value):
+        return "TMPDIR: " + UNKNOWN_PLACE % value
+
+    def test_refuses_a_value_outside_the_scratch_directory(self):
+        w = str(self.work)
+        for command in ("export TMPDIR=W", "TMPDIR=W", "declare -x TMPDIR=W", "typeset TMPDIR=W",
+                        "readonly TMPDIR=W", "command export TMPDIR=W", "{ TMPDIR=W; }",
+                        "if true; then TMPDIR=W; fi", "eval 'export TMPDIR=W'", "true && export TMPDIR=W",
+                        "true || export TMPDIR=W", "export TMPDIR=W; ls", "(true); export TMPDIR=W",
+                        "true | cat\nexport TMPDIR=W"):
+            command = command.replace("=W", "=" + w)
+            with self.subTest(command):
+                self.assertEqual(self.reason(command), self.outside(w))
+
+    def test_refuses_an_unknown_value(self):
+        for command, value in (('export TMPDIR="$X"', "$X"), ("TMPDIR=$X", "$X"),
+                               ('export TMPDIR="$(pwd)"', "$(...)"), ("export TMPDIR=", ""),
+                               ("export TMPDIR=sub", "sub"), ("read TMPDIR", "$TMPDIR"),
+                               ("printf -v TMPDIR x", "$TMPDIR"),
+                               ("for TMPDIR in a; do true; done", "$TMPDIR")):
+            with self.subTest(command):
+                self.assertEqual(self.reason(command), self.unknown(value))
+
+    def test_judges_the_value_at_the_end(self):
+        self.assertIsNone(self.reason("export TMPDIR=%s; export TMPDIR=%s" % (self.work, self.run_dir)))
+        self.assertEqual(self.reason("X=%s; export TMPDIR=$X; X=%s" % (self.work, self.run_dir)),
+                         self.outside(self.work))
+        self.assertEqual(self.reason("export TMPDIR+=/../.."), self.outside(self.base))
+        self.assertIsNone(self.reason("export TMPDIR+=/sub"))
+        self.assertIsNone(self.reason('export TMPDIR+=/a; export TMPDIR+=/b; export TMPDIR="$TMPDIR"'))
+        self.assertEqual(self.reason("{ TMPDIR=%s; }; export TMPDIR+=/y" % self.work),
+                         self.outside(self.work / "y"))
+        self.assertEqual(self.reason("printf -vTMPDIR x"), self.unknown("$TMPDIR"))
+
+    def test_permits_a_scratch_root_and_each_place_below_it(self):
+        for command in ("export TMPDIR=%s" % self.scratch, "export TMPDIR=%s" % self.run_dir,
+                        'export TMPDIR="$TMPDIR"', 'export TMPDIR="$(mktemp -d)"'):
+            with self.subTest(command):
+                self.assertIsNone(self.reason(command))
+
+    def test_refuses_a_scratch_root_that_is_the_worktree(self):
+        self.assertEqual(self.reason("export TMPDIR=%s" % self.work, roots=[str(self.work)]),
+                         self.outside(self.work))
+
+    def test_permits_the_startup_command_of_each_skill(self):
+        self.env.update(TMPDIR=str(self.base / "hh" / "cache" / "scratch"))
+        for skill in ("issue-flow-worker", "issue-flow-checker", "issue-flow-verifier", "issue-flow-auditor"):
+            with self.subTest(skill):
+                lines = self.skill_lines(skill, "export TMPDIR=")
+                self.assertEqual(len(lines), 1)
+                self.assertIsNone(self.reason(lines[0], roots=None))
+
+    def test_leaves_a_value_that_does_not_stay(self):
+        w = str(self.work)
+        for command in ("TMPDIR=W ls", "env TMPDIR=W ls", "(export TMPDIR=W)", "(true; export TMPDIR=W)",
+                        "echo $(export TMPDIR=W)", "sh -c 'export TMPDIR=W'", "export TMPDIR=W | cat",
+                        "true | export TMPDIR=W", "export TMPDIR=W &", "(eval 'export TMPDIR=W')",
+                        "bash <<EOF\nexport TMPDIR=W\nEOF"):
+            command = command.replace("=W", "=" + w)
+            with self.subTest(command):
+                self.assertIsNone(self.reason(command))
+
+
+class BackgroundCall(ShellCase):
+    """Contract 12.157: a command in the background does not get the `TMPDIR` of the card."""
+
+    THROUGH = ShellValues.THROUGH
+    old_value_refusal = ShellValues.old_value_refusal
+
+    def call(self, command, **tool_input):
+        payload = self.payload("terminal", command=command, **tool_input)
+        payload["extra"] = {"kanban_task_id": CARD}
+        return guard.evaluate(payload, environ=self.env, roots=[str(self.scratch)])
+
+    def test_refuses_the_write_with_background_true(self):
+        self.assertEqual(self.call(self.THROUGH, background=True), self.old_value_refusal())
+
+    def test_refuses_the_write_with_a_timeout_of_601(self):
+        self.assertEqual(self.call(self.THROUGH, timeout=601), self.old_value_refusal())
+
+    def test_refuses_the_write_with_an_ampersand_at_the_end(self):
+        for end in (" &", " &  \n"):
+            with self.subTest(end=end):
+                self.assertEqual(self.call(self.THROUGH + end), self.old_value_refusal())
+
+    def test_permits_the_write_in_the_foreground(self):
+        (self.card / "copy" / "node_modules").mkdir(parents=True)
+        self.assertIsNone(self.call(self.THROUGH))
+        self.assertIsNone(self.call(self.THROUGH, background=False))
+        self.assertIsNone(self.call(self.THROUGH, timeout=600))
+        self.assertIsNone(self.call(self.THROUGH + " && true"))
+
+    def test_permits_a_value_that_the_command_sets(self):
+        command = 'export TMPDIR=%s && echo x > "$TMPDIR/a"' % self.card
+        self.assertIsNone(self.call(command, background=True))
+
+    def test_takes_the_limit_from_the_environment(self):
+        self.env["TERMINAL_MAX_FOREGROUND_TIMEOUT"] = "900"
+        self.assertIsNone(self.call(self.THROUGH, timeout=601))
+        self.assertIsNone(self.call(self.THROUGH, timeout=900))
+        self.assertEqual(self.call(self.THROUGH, timeout=901), self.old_value_refusal())
+
+    def test_takes_a_limit_of_600_when_the_value_is_no_whole_number(self):
+        self.env["TERMINAL_MAX_FOREGROUND_TIMEOUT"] = "x"
+        self.assertIsNone(self.call(self.THROUGH, timeout=600))
+        self.assertEqual(self.call(self.THROUGH, timeout=601), self.old_value_refusal())
+
+
+class KeywordAndAssignment(ShellCase):
+    """Contract 12.152: keywords and assignments in front of a command do not hide it."""
+
+    AFTER_KEYWORD = {
+        "if": "if X=1 git push; then true; fi",
+        "then": "if true; then X=1 git push; fi",
+        "else": "if false; then true; else X=1 git push; fi",
+        "elif": "if false; then true; elif X=1 git push; then true; fi",
+        "do": "for a in b; do X=1 git push; done",
+        "while": "while X=1 git push; do break; done",
+        "until": "until X=1 git push; do break; done",
+        "!": "! X=1 git push",
+        "{": "{ X=1 git push; }",
+    }
+
+    def same_refusal(self, command, alone):
+        expected = self.term(alone)
+        self.assertIsNotNone(expected)
+        self.assertEqual(self.term(command), expected)
+
+    def test_refuses_a_push_behind_each_keyword_and_an_assignment(self):
+        for keyword, command in self.AFTER_KEYWORD.items():
+            with self.subTest(keyword):
+                subprocess.run(["bash", "-n", "-c", command], check=True)
+                self.same_refusal(command, "git push")
+
+    def test_refuses_a_command_behind_two_assignments_or_a_keyword_and_a_write(self):
+        self.same_refusal("{ X=1 Y=2 git push; }", "git push")
+        self.same_refusal("if true; then X=1 touch a.txt; fi", "touch a.txt")
+
+    def test_reads_time_as_a_keyword(self):
+        for command, alone in (("time export TMPDIR=W", "export TMPDIR=W"),
+                               ("time -p export TMPDIR=W", "export TMPDIR=W"),
+                               ("time X=1 git push", "git push"),
+                               ("time -- X=1 git push", "git push"),
+                               ("time -p -- X=1 git push", "git push"),
+                               ("X=1 ! time -p Y=2 git push", "git push")):
+            with self.subTest(command):
+                self.same_refusal(command, alone)
+        for command in ("time ls", "time -p git status"):
+            with self.subTest(command):
+                self.assertIsNone(self.term(command))
+
+    def test_permits_a_read_behind_a_keyword_and_an_assignment(self):
+        for command in ("{ X=1 git status; }", "if true; then X=1 ls; fi"):
+            with self.subTest(command):
+                self.assertIsNone(self.term(command))
+
+    def test_counts_an_assignment_of_tmpdir_behind_a_keyword_as_before(self):
+        self.same_refusal("if true; then X=1 TMPDIR=W ; fi", "TMPDIR=W")
+        self.same_refusal("{ X=1 export TMPDIR=W ; }", "export TMPDIR=W")
+
+    def test_does_not_take_a_value_from_an_assignment_behind_a_keyword(self):
+        # The group runs in a pipeline, so bash keeps the first value of D.
+        command = 'D=W ; { X=1 D=S ; } | cat; touch "$D/a"'
+        self.assertEqual(self.term(command), "touch: " + OUTSIDE % (self.work / "a"))
+
+
 class FailClosed(GuardCase):
     def test_bad_payloads_block(self):
         for bad in (None, [], "x", 3, {}, {"tool_name": ""}, {"tool_name": "terminal"},

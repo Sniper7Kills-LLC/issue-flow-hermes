@@ -3182,7 +3182,9 @@ the file that it names. A tracker comment or a card is never one. The five point
 **Worker.**
 
 - A refused command stays refused, also for its own temporary file. The worker leaves the file
-  and names it in `notesForPM`. It returns `blocked` only when the issue needs the command.
+  and names it in `notesForPM`. It returns `blocked` only when the issue needs the command. Since
+  section 12.150, a refused form is no refused effect: after `command parser limit or malformed
+  executable payload`, the worker does the same work with shorter plain commands or a script file.
 - A proof deletes nothing. It uses a new directory from `mktemp -d` and leaves it. The one
   exception is the `git rm` of the pre-patch check, which the same call restores from `HEAD`.
 - `execute_code` and inline interpreter code are refused. The worker edits with `patch` and
@@ -3252,6 +3254,7 @@ script. The changed files:
 8. Two issues that cannot pass without each other are one member.
 
 Section 12.97 adds point 10: a criterion on many texts names the cases of a table, or a rule that a script can count.
+Section 12.150 adds point 11: a criterion is one line.
 
 The PM reads each criterion of a member against this list before the first launch. When a
 criterion breaks a point, the PM rewrites it in the issue body and posts a decision comment. The
@@ -4891,11 +4894,16 @@ export TMPDIR="$HERMES_HOME/cache/scratch/card-$HERMES_KANBAN_BOARD-<card id>" &
   the environment of each child process (`scrub_kanban_env` in `agent/delegation_context.py`,
   Hermes commit `064c0c9df2`). It keeps `HERMES_KANBAN_BOARD` and `HERMES_HOME`.
 - `HERMES_HOME` of a card is `<Hermes root>/profiles/<profile>`.
-- The shell of a run keeps an exported variable between two `terminal` calls (checked in a live
-  worker run on 2026-12-25). So each later `mktemp -d` and each test run lands in the directory.
+- The shell of a run keeps an exported variable between two `terminal` calls in the foreground
+  (checked in a live worker run on 2026-12-25). So each later `mktemp -d` and each test run there
+  lands in the directory.
+- A command with `background=true` does not get the value. Section 12.153 has the sentence of the
+  runbooks that says what to write in front of it.
 - A second run of the same card makes the same path. The same command twice in one shell does,
   too, because the path does not start from `TMPDIR`.
 - The agent deletes nothing. `cards.py` removes the directory.
+- The read-only guard does not share the shell. Section 12.149 says how it knows this directory,
+  and when it refuses another value of `TMPDIR`.
 
 The path is longer than the older one. A program that puts a Unix socket below `TMPDIR` can pass
 the limit of 108 bytes of Linux.
@@ -6515,7 +6523,7 @@ the plugin version does not change.
    function at the base branch and quotes what is there.
 
 **Criteria** (`references/criteria.md`). Point 9: one criterion says who can read a published result,
-and what is not in it. It has one bad and one good example. No text of a skill names eight points. 12.97 adds point 10.
+and what is not in it. It has one bad and one good example. No text of a skill names eight points. 12.97 adds point 10, and 12.150 adds point 11.
 
 **The merge of a batch** (Stage C2 step 5). The merge names the head that was tested. On GitHub the
 merge gets `--match-head-commit <sha>`. GitHub refuses it when the head is another commit. Then the PM
@@ -7473,15 +7481,18 @@ After success, the last line on stdout of `--all` and `--update` is one of these
 lines `OPEN: ` of that section stand directly before it:
 
 ```
-issue-flow <sha7> is installed. Restart the gateway: the Python files of a plugin changed.
-issue-flow <sha7> is installed. No restart is needed.
+issue-flow v<version> (<sha7>) is installed. Restart the gateway: the Python files of a plugin changed.
+issue-flow v<version> (<sha7>) is installed. No restart is needed.
 ```
+
+Section 12.155 adds `v<version>` to the line. When the version cannot be read, the line has `<sha7>` alone in place of
+`v<version> (<sha7>)`. The two messages of the table above about a source that moved name only commits (section 12.155).
 
 "Changed" means the `.py` files of both plugins (section 12.71), compared with what was there before the run. A first
 install counts as changed, and so does an `unfinished.restart` that was true. An oversight plugin that was not installed
 before does not count (section 12.71). The plugin `issue-flow-channels` counts when it is enabled (section 12.85). Without a
 commit, the text has `without a
-commit` in place of `<sha7>`. A dry run has the last line `[dry-run] write <target>/issue-flow/applied.json`.
+commit` in place of `v<version> (<sha7>)`. A dry run has the last line `[dry-run] write <target>/issue-flow/applied.json`.
 
 #### Options that do not go together
 
@@ -8532,10 +8543,10 @@ ACTION NEEDED: Hermes still updates the plugin issue-flow. Remove it: hermes -p 
 
 The `.py` files of both plugins are compared, and since section 12.85 those of `issue-flow-channels` when it is enabled. An oversight
 plugin that was not installed before does not count, because no process runs it. The
-two texts:
+two texts (section 12.155 adds the version to the first one):
 
 ```
-issue-flow <sha7> is installed. Restart the gateway: the Python files of a plugin changed.
+issue-flow v<version> (<sha7>) is installed. Restart the gateway: the Python files of a plugin changed.
 install.sh: the files are in place, but a call of hermes failed. Run it again. Restart the gateway: the Python files of a plugin changed
 ```
 
@@ -11426,7 +11437,7 @@ Stage A0 step 3b and Stage E, "Stop", needed no change for the five subjects.
 | `session-config.md`, "prGranularity — batch vs per-issue" | "Epics still exist as trackers and still close when their children do." | "Epics still exist as trackers, and an epic still closes when its last child does." The exception of row 40 follows, with the place of the step in Stage C1 |
 | S, Stage A0 step 1, and `collaboration.md`, section 3 | "Skip only the comments that you or your scripts wrote." | "On the status issue, skip none. Everywhere else, skip only the comments that you or your scripts wrote." |
 | `collaboration.md`, "Same-login sessions" | "The rules above still hold." | The one exception is a comment that passes an order of the operator on |
-| S, Phase 0 step 7 | "Two questions, in order." | "Three questions, in order." |
+| S, Phase 0 step 7 | "Two questions, in order." | "Three questions, in order." Since section 12.151, the step has four questions |
 | S, "Hard rules", the rule on direct pushes (the sentence is a rule of its own now), and `batching.md`, "Keeping sub-issue PRs CI-free" | "A member merges only through `cards.py merge`." and "Members still merge only through `cards.py merge`" | "You merge a member only through `cards.py merge`." Under `propose-only`, a person merges it, and the command does the rest |
 | `references/forge.md`, the merge rows and "Never let a merge write its own commit message" | "A member merges only through" and "A batch member merges only through `cards.py merge`" | The PM merges a member only through the command. The case `propose-only` follows |
 | S, "The batch model", the point on the sub-merge | "The PM **sub-merges** each finished member into the integration branch with `cards.py merge` (Stage C1)." | The same, and the case `propose-only` |
@@ -12927,7 +12938,7 @@ file.
   link to a new part has a target. The rules with a scan, a browser or an auditor have the case without it. For each
   leftover, the text that holds now, and the old text is gone. This section has one row for each rule and each leftover.
   The steps of rule 6 stand in the order of the walk, and each place that the walk found has its new sentence.
-- `CriteriaListTest`: the ten points. No text of a skill names eight or nine points.
+- `CriteriaListTest`: the ten points, and since section 12.150 the eleven points. No text of a skill names eight or nine points.
 - `RunRulesTest`: the rule on `docs/specs/program/` stands in the new part of Stage C2.
 - `PmRunRulesTest`: the trigger of a complete batch comes after the quick tests.
 
@@ -17981,7 +17992,8 @@ The new text has none of them.
 
 **Behaviour.**
 
-1. With a chain of reverts on live, `<commit of the revert>` is the oldest one. It reverts the work. It is never the revert of a revert.
+1. With a chain of reverts on live, `<commit of the revert>` is the oldest one that point 1b prints. Section 12.156 has the rule, also
+   for one branch for dev and live. So it can be the revert of a revert.
 2. When the branch has the work back already, step 2 records that with an empty commit. The commit has the line that the rule "the
    reverted work has landed" looks for.
 3. A refused merge of a fix worker sets no label. The mark `fix worker parked: <card id>` of 12.138 parks the card.
@@ -18011,7 +18023,7 @@ The new text has none of them.
   that the PM takes at this time are not the last look. The rule there holds for each branch that has live. So a work that has a
   hotfix branch of its own gets step 2 on each other branch that has live, too.
 - `skills/issue-flow-pm/references/deploy.md`, "Land the reverted work again", after `Without a pull request, it is the commit of the
-  revert.`: `When live has a chain of reverts, it is the oldest one: the one that reverts the work, and never the revert of a revert.`
+  revert.`: the sentence on a chain of reverts. Section 12.156 gives it a new text.
 - The same section, step 2: `Then run `git revert <commit of the revert>`. Add `-m 1` when that commit is a merge commit. When it exits 1
   and `git status --porcelain` prints nothing, the branch has the work back already. Then record it: `git commit --allow-empty -m "Land
   the reverted work again" -m "This reverts commit <commit of the revert>."`.`
@@ -18252,7 +18264,7 @@ It writes nothing.
 
 | Case | Output | Exit |
 |---|---|---|
-| No tag `v<version>` | stdout: `v<version> has no tag yet.` | 0 |
+| No tag `v<version>`, and `main` of the remote does not stop it (section 12.148) | stdout: `v<version> has no tag yet.` | 0 |
 | The tag is on this commit | stdout: `v<version> is the tag of this commit.` | 0 |
 | The tag is on another commit | stderr: `release_check.py: v<version> is the tag of <first 7 characters> already; raise "version" in plugin.yaml` | 1 |
 | No version can be read, or the remote gives no answer | stderr: `release_check.py: <reason>` | 2 |
@@ -18276,11 +18288,13 @@ address are taken out of the line. The text of `git` on the remote is not printe
 
 - Before each promotion into `main`: `release_check.py --commit <commit>` must exit with 0. So a version that is tagged
   on another commit is refused. A member of the next batch then raises `version` in the top `plugin.yaml` first.
+  Section 12.148 also refuses a version that another commit on `main` has without a tag.
 - After each promotion: the merge commit on `main` gets the annotated tag `v<version>` and a GitHub release with a short
   list of what changed. A tag is never moved and never deleted.
 
-The update follows `main`, not the tags. The README names the version, the tags, and the one place that still shows
-commits only: the notice of Hermes itself. That notice comes from the commits of a Git install, and Hermes reads no tag
+The update follows `main`, not the tags. The README names the version, the tags, and the places that still show
+commits only: the notice of Hermes itself and, since section 12.155, `install.sh` when the source changes during its
+run. That notice comes from the commits of a Git install, and Hermes reads no tag
 for it. A feed (`update_url`) does not change that: each machine must first trust it, and the notice still names the
 installed commit.
 
@@ -18333,20 +18347,22 @@ looks only at the first revert. After the merge, point 1b prints nothing, and th
 - A. `skills/issue-flow-pm/references/deploy.md`, "Land the reverted work again", a new paragraph directly after the paragraph
   `**Live can have reverts of more than one work.**`: `**Look again directly before the merge.** Someone can revert more work on
   live while the branch is built. This holds for each pull request into dev whose branch has live, with dev and live as two
-  branches. Run `git fetch <remote>`. Then `git merge-base <remote>/<live> <head of the branch>` prints the newest commit of live
-  that the branch has. Then `git log --no-merges --format='%H %s' <remote>/<dev>..<that commit>` prints what the merge brings from
-  live. Each command must exit 0. Until it does, do not merge. **For each work that a printed revert takes out, this branch has
+  branches. Run `git fetch <remote>`. Then `git merge-base --all <remote>/<live> <head of the branch>` prints the newest commits of
+  live that the branch has: one, and sometimes more. Then `git log --no-merges --format='%H %s' <all these commits> --not
+  <remote>/<dev>` prints what the merge brings from live. Each command must exit 0. Until it does, do not merge. **For each work that a printed revert takes out, this branch has
   step 2 below, or the operator said that the work does not come back.** Until this is true, do not merge. Decide each open work as
   above. When it comes back, this branch gets step 2 for it, and the issue of this branch gets the criterion. This holds also when
   the work has a hotfix of its own, open or merged: without step 2 here, this merge takes the work out of dev. The result holds for
   this head, and a new head needs a new look. When a person merges, look before you ask them, and name the head. The head of such a
   pull request is a branch of its own, and never live itself.`
+  Section 12.156 gives the two sentences on `git merge-base` and `git log` their text.
 - B. The same section, point 1 of the merge steps, at its end: `For exit 0, look again for new reverts, as above.`
 - C. The same section, the case `**No hotfix belongs to the revert**`, after `merge live into dev with a pull request and a merge
   commit.`: `Look again directly before that merge, as above.`
 - C2. The same section, the case `**The hotfix is merged into dev already**`, the first of the points after `Take the first of these
-  that fits:`: `a pull request into dev is open, and its branch has live → that branch gets step 1 again, and step 2 for this work.
-  Its issue gets the criterion, and you open no new issue.` The other points stay as they are, in their order. The next one starts
+  that fits:`: `dev and live are two branches, a pull request into dev is open, and its branch has live → that branch gets step 1
+  again, and step 2 for this work. Its issue gets the criterion, and you open no new issue.` Section 12.156 adds the words on two
+  branches. The other points stay as they are, in their order. The next one starts
   a sentence now, so it starts with `A second hotfix issue`. The case `**No hotfix belongs to the revert**` does the steps of this
   case after a yes, so it needs no sentence of its own.
 - D. `skills/issue-flow-pm/SKILL.md`, *Promotion to live* point 1b, the case `**Each other commit**`, before `Then run the check
@@ -18358,6 +18374,8 @@ looks only at the first revert. After the merge, point 1b prints nothing, and th
 - The look depends only on the head of the branch. So a merge of exactly this head needs no second look.
 - A revert that comes to live after the branch has merged live is not in the branch. So the look does not print it. The check of
   point 1b prints it before the next promotion.
+- A work with a hotfix of its own can reach dev through the other branch before its fix. Section 12.154 adds point 1c of *Promotion
+  to live*, which holds the promotion until the fix is in dev.
 - No test runs a PM or a merge on a forge. The git tests run the commands of the text in local repositories.
 - An installed PM has the new rules only after the next update.
 
@@ -18380,3 +18398,630 @@ Verified against: https://git-scm.com/docs/git-merge-base (the best common ances
   orders. The check of point 1b prints nothing before it.
 
 `python3 scripts/upstream_sync.py --check` exits 0.
+
+### 12.148 The release check sees a promotion that got no tag
+
+Issue #346, from finding 2 of the audit of batch #331 and finding 4 of the review of #362. This section extends
+12.146. It changes `scripts/release_check.py`, `docs/HANDOFF.md` and the top `plugin.yaml`.
+
+#### Causes
+
+1. `release_check.py` looked only at the tags. A promotion can stop between the merge into `main` and the tag. Then no
+   tag exists. The next commit kept the version, and the check said `v<version> has no tag yet.` with exit 0. So two
+   merges into `main` got one version, and the first one never got its tag and its release.
+2. The steps after a promotion did not say who runs them. In a session that no person started, Hermes refuses a release
+   and permits the push of a tag. Such a session can push the tag and then stop before the release.
+3. After the tag `v0.1.0`, the next promotion needs another version. The top `plugin.yaml` still had `0.1.0`.
+
+#### The check of `main`
+
+The check reads `main` only when the remote has no tag `v<version>`. It takes the commit of `refs/heads/main` from
+`git ls-remote -- <remote> refs/heads/main`. It takes this exact name only, because the pattern also lists a longer name
+with the same end. It reads `plugin.yaml` of that commit from the repository. It fetches nothing itself and writes
+nothing.
+
+| Case, without a tag `v<version>` | Output | Exit |
+|---|---|---|
+| `main` is another commit and has the same version | stderr: `release_check.py: main (<first 7 characters>) has v<version> and no tag; tag that commit, or raise "version" in plugin.yaml` | 1 |
+| The repository does not have the commit of `main` | stderr: `release_check.py: the commit <first 7 characters> of main is not here; run git fetch <remote> main` | 2 |
+| `main` is the checked commit, or has another version | stdout: `v<version> has no tag yet.` | 0 |
+| The remote has no branch `main`, or `plugin.yaml` of `main` has no version | stdout: `v<version> has no tag yet.` | 0 |
+
+`<remote>` is the word of the option, without the user part and the query of an address. A commit of `main` without a
+`plugin.yaml` has no version. A second `git ls-remote` that gives no answer ends with 2 and the reason
+`the remote <remote> gives no answer`, as in 12.146. The other cases of the table in 12.146 stay.
+
+#### The hand-off document
+
+`docs/HANDOFF.md`, "After each promotion into `main`", has this paragraph directly after the block of commands:
+
+> Run all four commands in one session that a person started. Hermes refuses a release in a session that no person
+> started, and it permits the push of a tag. When the tag is on the remote and only the release is missing, run only the
+> last command.
+
+"Before each promotion into `main`" has these sentences on exit 1, after the case of the tag:
+
+> Exit 1 also comes when the version has no tag and another commit on `main` has it already (contract section 12.148).
+> Then tag that commit as described below, or raise `version` in the same way.
+
+#### The version
+
+`version` in the top `plugin.yaml` is `0.2.0`. No other version changes. Section 12.146 names the other versions.
+
+#### Tests
+
+- `tests/test_release_check.py`: a `main` with the same version and no tag; the commit of `main` itself and a raised
+  version, before and after the tag on `main`; a commit of `main` that the repository does not have, also with a
+  password in the address; a remote without a branch `main`, with a branch whose name ends in `refs/heads/main`; a
+  `main` without a version line and without a `plugin.yaml`. Each test asserts both whole outputs.
+- `tests/test_skill_texts.py`: the paragraph at its place and the sentences on exit 1.
+
+### 12.149 The read-only guard knows the TMPDIR of the card and the PWD of the command
+
+**Cause.** `hooks/readonly-guard.py` takes the value of a variable from its own environment when
+the command does not set it. The hook is another process than the shell. For two variables, its
+value is not the value of the shell.
+
+1. `$TMPDIR`. The startup command of 12.43 sets it to the directory of the card. The value stays in
+   the shell. In the hook, `TMPDIR` is still the scratch root of the profile, which all cards share.
+   One card left a link below that root. The guard then refused a copy command of 12.43 in each
+   later check, and the message named the worktree of the other card. The other direction was open,
+   too: after `export TMPDIR=<worktree>` in one call, the guard permitted `echo x > "$TMPDIR/a"` in
+   the next one.
+2. `$PWD`. The guard did not take it from the directory that it follows through `cd`. With a value
+   below a scratch root, the guard permitted `echo x > "$PWD/a.txt"` in the worktree.
+
+**Behaviour.**
+
+1. **`$TMPDIR` is the directory of the card.** The input of the hook has the card id in
+   `extra.kanban_task_id`. When the command does not set `TMPDIR`, its value is
+   `<TMPDIR of the environment>/card-<HERMES_KANBAN_BOARD>-<card id>`, if this directory exists.
+   This holds for a `terminal` call. In each of these cases it is the `TMPDIR` of the environment:
+   - the call goes into the background (12.157);
+   - there is no card id;
+   - the card id has another form than `task_workspace` accepts;
+   - there is no board;
+   - there is no such directory.
+   The scratch roots do not change.
+2. **`$PWD` is the directory that the guard follows.** It is the start directory of the command.
+   After `cd <path>` it is that path, also with the options `-L`, `-P`, `-e`, `-@` and `--`. The
+   guard does not know the directory after `cd -`, `pushd`, `popd` or a `cd` to an unknown path.
+   Then the value is unknown, and a write there is refused. The environment is never read for it.
+3. **A `PWD` that the command assigns is unknown**, until the next `cd`. `read PWD`,
+   `printf -v PWD`, `unset PWD`, `for PWD` and `select PWD` assign it, too. After an `eval` that
+   changes the directory or `PWD`, it is unknown as well.
+4. **`$OLDPWD` is always unknown.**
+5. **`TMPDIR` never leaves the scratch directory.** The rule holds when a command assigns `TMPDIR`
+   in the shell that stays. The guard judges the value at the end of the command. It refuses the
+   command when that value is not a scratch root and not below one. It refuses an unknown value,
+   too. A relative value is unknown, because it points to another place after each `cd`.
+   - These assign in the shell that stays: `TMPDIR=<value>`, also after `export`, `declare`,
+     `local`, `readonly`, `typeset`, `command`, `builtin`, `then`, `do`, `{` or another keyword of
+     12.152, and in `eval`.
+   - `read TMPDIR`, `printf -v TMPDIR`, `for TMPDIR` and `select TMPDIR` give an unknown value.
+   - These do not stay: a prefix of one command (`TMPDIR=<path> <command>`), a subshell, a command
+     substitution, a shell that the command starts, a part of a pipeline and a background command.
+   - `TMPDIR+=<value>` adds to the value before it.
+6. `hooks/planning-guard.py` uses the same class. Points 2, 3 and 4 hold there, too. A `git`
+   command with `-C <dir>` keeps the `$PWD` of the shell. Its other results do not change.
+
+**Messages.** The texts of a refused `TMPDIR`. They stand in the message of the guard as each other
+reason does.
+
+```
+TMPDIR: <path> is outside the scratch directory (the checker is read-only; write under `mktemp -d`)
+TMPDIR: cannot tell where '<value>' points; use a literal path under the scratch directory
+```
+
+- `<path>` is the real path of the value.
+- `<value>` is the value part of the assignment without its quotes. For `+=` it is the added part.
+  A command substitution in it is shown as `$(...)`. For `read`, `printf -v`, `for` and `select` it
+  is `$TMPDIR`.
+- A write to `$PWD` or `$OLDPWD` with an unknown value has the present text, for example
+  `redirection >: cannot tell where '$OLDPWD/a.txt' points; use a literal path under the scratch
+  directory`.
+
+**Limits.**
+
+- The guard is a net against mistakes, and no sandbox.
+- A variable of another name that an earlier call set stays unknown, and a write to it is refused.
+- The guard does not evaluate conditions. It takes the last assignment in the order of the text.
+- Of a group in braces that is piped or runs in the background, the guard sees only the part next
+  to the `|` or `&` as a subshell. It can refuse more than it must there. The same holds after the
+  `)` of a `case` pattern inside a subshell.
+- `unset TMPDIR` is no assignment. After it, the guard still reads the earlier value of `$TMPDIR`.
+- As with a relative path, the guard does not see that a `cd` in a subshell ends with it. The same
+  holds for the directory of `find -execdir` and of `env -C`.
+- The commands in the skills do not change.
+
+**Tests.** `ShellValues` and `TmpdirStays` in `tests/test_readonly_guard.py`, and `ShellDirectory`
+in `tests/test_planning_guard.py`. They use a temporary directory as the scratch root.
+
+### 12.150 A refused form, a criterion with a list, and a card that ends while Hermes updates
+
+Issue #349. Only texts and the tests that assert them change.
+
+**Causes.**
+
+1. **A refused form reads like a refused effect.** Hermes refuses a very long or deeply nested command with `command parser
+   limit or malformed executable payload`. It refuses the form and not what the command does. The runbooks said only that a
+   refused command stays refused. Two workers stopped for the PM because of it: one for a read-only search, one for a chain of
+   test commands.
+2. **A criterion with a list below it loses the list.** A check brief that takes one line for each criterion leaves the lines
+   below it out. The checker then says `unclear`.
+3. **An update of Hermes looks like a fault of a card.** While Hermes updates itself, its dispatcher still claims cards, and
+   each one ends at once with `Gateway draining` in its error. After two of these ends, Hermes blocks the card with `gave_up`.
+   The update waits for the PM session, too. The skill said nothing about it, so the PM could start the card again and again.
+
+**Behaviour, texts and places.**
+
+- A. `skills/issue-flow-worker/SKILL.md`, a new point directly after the point "You cannot answer a permission prompt":
+
+  > - **A refused form is no refused effect.** When the message has `command parser limit or malformed executable payload`, the command is too long or too nested. Do the same work with shorter plain commands, or with a script file in your scratch directory. Each other refusal stays refused.
+
+- B. `skills/issue-flow-checker/SKILL.md`, at the end of the point "A refused command stays refused.":
+
+  > There are two exceptions, because they refuse the form and not the effect. After `command parser limit or malformed executable payload`, do the same work with shorter plain commands. After `cannot tell where '<path>' points`, write that path out in full.
+
+- C. `skills/issue-flow-pm/references/criteria.md`, a new point 11 at the end of the numbered list:
+
+  > 11. **A criterion is one line.** A list below it can get lost on the way into the check brief. When it needs a list, write the items into the line, or make a criterion of each item.
+  >    - Bad: The export has these columns: (and three lines below it)
+  >    - Good: The export has the columns `id`, `name` and `total`, in this order.
+
+- D. `skills/issue-flow-pm/SKILL.md`, Stage C1 step 1c, directly after the sentence "Quote them as the script prints them.":
+
+  > When a criterion has lines below it, quote these lines, too.
+
+- E. `skills/issue-flow-pm/SKILL.md`, *Reading a worker notification*, a new paragraph after the numbered list that says how to
+  read an event:
+
+  > **A card that ended with `Gateway draining` in its error did not fail.** Hermes updates itself, and no card runs until the update is done. Start no card, and queue none again. The update also waits for this session. So write the next commands into your `flow:status` block, and end the session. The next session queues the card again, as after a restart of the machine (Phase 0 step 12). With an operator at the keyboard, tell him so, and end your turn.
+
+  Point 4 of the same list asks a card without a verdict JSON to run once more. Section 12.153 changes the start of that
+  point, so that it sends such a card to this paragraph. Section 12.154 adds a second sentence to the paragraph: it comes before
+  each other rule for a card without a verdict.
+
+**Limits.**
+
+- No script and no hook changes. The message `cannot tell where '<path>' points` of the read-only guard stays as it is.
+- An installed profile has the new texts only after the next update.
+- No test runs a card while Hermes updates, and no test sends a command that the parser refuses.
+
+**Tests.** `tests/test_skill_texts.py`, class `RefusedFormTest`. Each test ignores line breaks.
+
+- A: the whole point, as the next one after the point on the permission prompt.
+- B: the whole point of the checker, with the new sentences at its end.
+- C: the whole point 11, as the last one of the list. `CriteriaListTest` counts eleven points, each with a bad and a good
+  example.
+- D: the new sentence between the sentence before it and the one after it, in step 1c. `TrustedTextTest` has the same text.
+- E: the whole paragraph, as the last one of *Reading a worker notification*, directly after the numbered list.
+
+`python3 -m unittest tests.test_upstream_sync` passes.
+
+### 12.151 The preflight names a toolchain that differs from its pin
+
+Issue #350.
+
+**Cause.** `go.mod` named Go 1.26.0, and CI and the production build used it. The machine of the workers had Go 1.27.5. A
+worker and two checks had green tests. In CI, the same test needed 516 seconds, because the standard library of 1.26.0 had the
+fault. Nothing told the PM that the local tests ran with another version.
+
+**The pins.** `preflight.py` reads the tracked files (`git ls-files`) of the names below, in each directory.
+
+| File | Pin | Command |
+|---|---|---|
+| `go.mod` | the version of the line `toolchain go<version>`, else the one of the line `go <version>` | `go version`, with `GOTOOLCHAIN=local` |
+| `.nvmrc`, `.node-version` | the first line, without a leading `v` | `node --version` |
+| `.python-version` | the first line | `python3 --version` |
+
+**The comparison.**
+
+1. A pin has only numbers and dots. Another value (`lts/*`, `node`, an empty file) gives nothing.
+2. The version is equal when it begins with the numbers of the pin: the pin `24` fits `24.24.0`, and the pin `2` does not.
+3. For Go, only a newer version on the machine differs. With an older one, Go gets the pinned version by itself.
+4. When a version differs or the command is missing, the digest has one line, directly after the line of the worktrees:
+
+   ```text
+   - toolchains that differ from the pins: go 1.27.5 (listener/go.mod: 1.26.0); node is not installed (.nvmrc: 24)
+   ```
+
+   The form of an entry is `<tool> <version> (<path>: <pin>)` or `<tool> is not installed (<path>: <pin>)`. The line has one
+   entry for each pair of tool and pin, with the path of the first file in the order of `git ls-files`. The entries stand in
+   the order go, node, python3. There are at most 10 entries (`LIST_CAP`).
+5. When nothing differs, the digest has no such line. A command that fails in another way or needs more than 5 seconds gives
+   nothing. The script still exits 0.
+
+**The commands.** Each one runs in the root of the repository, at most once. A file that the script cannot read gives nothing.
+
+**Phase 0 step 7** of `skills/issue-flow-pm/SKILL.md` has four questions now. The last one is new:
+
+> - **Does the preflight name a toolchain that differs from its pin?** Then a green local test does not prove the one of CI. Run the tests with the pinned version when this machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. A pin of two numbers gets `.0` at its end: `go1.26.0` for `1.26`. Otherwise, name the version that ran in each check brief and on the batch pull request. When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, `.node-version` and `.python-version` against the ones of this machine.
+
+Section 12.157 adds the sentence on a pin of two numbers and the last sentence.
+
+**Limits.**
+
+- The script installs no toolchain.
+- It does not read `packageManager`, because the package managers change to that version by themselves.
+- It reads the files of the checkout where it runs, and not the ones of another branch.
+
+Verified against: https://go.dev/doc/toolchain (`GOTOOLCHAIN=local`, the lines `go` and `toolchain`), retrieved 2026-12-29.
+
+**Tests.** No test needs a real `go`, `node` or `python3`. Each one has fakes on a `PATH` of its own.
+
+- `tests/test_preflight.py` `PreflightTest`:
+  - The whole line of point 4, directly after the line of the worktrees.
+  - No line in each of these cases: the versions are equal; the pin `24` and node 24.24.0; the pins `lts/*`, `node` and an
+    empty file; an older Go than the pin; an untracked `go.mod`; no file with a pin; a fake command that exits 1; an output
+    with no version.
+  - The line `toolchain go1.26.3` wins over the line `go 1.26.0`. The pin `2` does not fit node 24.24.0. Two files with the
+    same pin give one entry with the path of the first one.
+  - The order of the tools, and the limit of 10 entries.
+  - The entry of `python3`.
+  - `go` gets `GOTOOLCHAIN=local`.
+  - A command that needs more than 5 seconds gives no line.
+- `tests/test_skill_texts.py` `ToolchainPinTest`: step 7 has four questions, its first sentence says so, and the last question
+  is the whole new text. `PmRunRulesTest` has the new first sentence, too.
+
+### 12.152 The guard judges a command behind a keyword and an assignment
+
+Issue #356.
+
+**Cause.** `hooks/readonly-guard.py` removed the assignments at the start of a command first, and then
+the shell keywords. In `{ X=1 git push; }`, the assignment stands behind the brace. So the guard took
+`X=1` as the name of the command. No rule matches that name, and the command passed.
+`hooks/planning-guard.py` uses the same class. The guard also read `time` only as a program that runs
+another one. So `time export TMPDIR=<worktree>` passed, although the value stays in the shell.
+
+**Behaviour.**
+
+1. The guard removes keywords and assignments at the start of a command in each order, until the first
+   word is neither of the two. Then it judges the rest. So a command behind a keyword and an assignment
+   gets the same result, with the same reason, as the command alone.
+2. The keywords are `if`, `then`, `else`, `elif`, `do`, `while`, `until`, `!`, `{`, `}`, `fi`, `done`,
+   `esac`, `in`, `coproc`, `time` and `time -p`. A `--` behind `time` or `time -p` goes with it. A
+   `time` with another option is the program. The guard reads it as before.
+3. The rules of 12.149 on `TMPDIR` and `PWD` stay: an assignment behind a keyword counts as it does
+   there. For another variable, the guard takes no value from an assignment behind a keyword, as
+   before.
+
+**Messages.** No message changes.
+
+**Limits.**
+
+- The guard is a net against mistakes, and no sandbox.
+- The guard can keep an old value of a variable after an assignment behind a keyword, as before. In
+  `D=<scratch>; { D=<worktree>; }; touch "$D/a"`, it permits the write.
+
+**Tests.** The tests of a refused command fail on the code before this section.
+
+- `tests/test_readonly_guard.py`, class `KeywordAndAssignment`:
+  - `X=1 git push` behind each of `if`, `then`, `else`, `elif`, `do`, `while`, `until`, `!` and `{` gets
+    the reason of `git push`. `bash -n` accepts each of these command lines.
+  - Two assignments behind `{` get the reason of `git push`. A write behind `then` and an assignment
+    gets the reason of `touch a.txt`.
+  - `time export TMPDIR=<worktree>` and `time -p export TMPDIR=<worktree>` get the reason of
+    `export TMPDIR=<worktree>`. `time X=1 git push`, also with `--`, gets the reason of `git push`.
+    `time ls` and `time -p git status` are permitted.
+  - `{ X=1 git status; }` and `if true; then X=1 ls; fi` are permitted.
+  - An assignment of `TMPDIR` behind a keyword gets the reason of the assignment alone. The guard takes
+    no value of another variable from an assignment behind a keyword.
+- `tests/test_planning_guard.py`, class `KeywordAndAssignment`: in a planning room,
+  `{ X=1 git push; }` gets the reason of `git push`.
+
+### 12.153 A background command has no TMPDIR of the card, and one next step for a draining gateway
+
+Issue #357. Only texts and the tests that assert them change.
+
+**Causes.**
+
+1. **A background command does not have the `TMPDIR` of the card.** `export` keeps a value for each later `terminal` call in
+   the foreground. A command with `background=true` gets the directory of the shell, but no exported value. There, `TMPDIR`
+   is the scratch root that all cards share. The runbooks said that `TMPDIR` stays set in the shell. So `mktemp -d` and a test
+   run in the background wrote into the shared root, and no sweep removes these files.
+2. **Two next steps for one card.** *Reading a worker notification* of the PM skill said in point 4 that a card without a
+   verdict JSON runs once more. The paragraph on `Gateway draining` below the list (12.150) says that such a card must not run
+   now. A card that ended with `Gateway draining` has no verdict JSON, so both held.
+
+**Behaviour, texts and places.**
+
+- A. One text in four runbooks. Section 12.157 has widened it to each way into the background:
+
+  > A command in the background does not get this value: one with `background=true`, with a `timeout` above 600, or with `&` at its end. Write `export TMPDIR=<the full path> && ` in front of it.
+
+  Its places:
+
+  - `skills/issue-flow-worker/SKILL.md`, directly after "so `mktemp -d` and your test runs use the directory, too."
+  - `skills/issue-flow-checker/SKILL.md`, directly after "so `mktemp -d` and the test runs use the directory, too."
+  - `skills/issue-flow-auditor/SKILL.md`, section "Scratch directory", directly after "Put every scratch file there, also the
+    verdict file."
+  - `skills/issue-flow-verifier/SKILL.md`, section "Scratch directory", directly after "Put every scratch file there, except
+    the screenshot."
+
+- B. `skills/issue-flow-pm/SKILL.md`, *Reading a worker notification*, the start of point 4. The point begins like this, and
+  the rest of it stays:
+
+  > 4. **No verdict JSON** (a card that Hermes blocked after failed runs, or metadata that does not parse) → when the error of the card has `Gateway draining`, do only what the paragraph below this list says. Otherwise, run the card once more with a card comment that asks for the verdict JSON:
+
+**Limits.**
+
+- No script and no hook changes.
+- An installed profile has the new texts only after the next update.
+- No test starts a background command, and no test runs a card while Hermes updates.
+
+**Tests.** `tests/test_skill_texts.py`, class `BackgroundTmpdirTest`. Each test ignores line breaks.
+
+- A: for each of the four runbooks, the sentence together with the sentence before it. For the auditor and the verifier, the
+  test reads only the section "Scratch directory".
+- B: the whole point 4.
+
+`python3 -m unittest tests.test_upstream_sync tests.test_readonly_guard` passes.
+
+### 12.154 No reverted work goes live again without its fix, and one rule for a draining gateway
+
+Issue #363, from finding 1 of the audit of `dev` at c72e071, a note of the check of #357 and both checks of #365. This section
+extends 12.147, 12.150 and 12.156. It changes SKILL.md of the PM, `deploy.md`, SKILL.md of `project-review` and
+`tests/test_skill_texts.py`. No script, no hook and no plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of the owner.
+The new text has none of them.
+
+**Causes.**
+
+1. **A reverted work can go live again without its fix.** Dev and live are two branches, and live is deployed. Live has a revert of
+   work A and a revert of work B, and each work has a hotfix that is still open. The branch of the first hotfix brings live into dev,
+   so it must also bring back work B (12.147). Then its fix is promoted. The promotion also ships work B, and the fix of B is not
+   there yet. No step before a promotion looked at the open hotfix of B.
+2. **A card that ended with `Gateway draining` still had two next steps.** The paragraph of 12.150 says to start no card. Point 4 of
+   the list names it since 12.153. More places say to run a card without a verdict again: for a checker card, for one of two checks,
+   for a verify card and for a card of a project review.
+3. **Two commits for one revert.** The check of *Promotion to live* point 1b leaves out merges. For a revert that came to live
+   through a merge commit, it prints the commit of the head branch. "Land the reverted work again" said that
+   `<commit of the revert>` is the commit on the base branch, and then that it is the oldest one that the check prints.
+
+**Behaviour.**
+
+1. After the check of point 1b, each time, the PM looks at the open hotfix issues of merged revert offers. When the reverted work of
+   one has landed in dev and its fix is not merged into dev, the PM promotes nothing. The operator can say that the work goes live
+   without the fix.
+2. The paragraph on `Gateway draining` comes before each other rule for a card without a verdict.
+3. For a revert that a merge commit brought to live, `<commit of the revert>` is that merge commit.
+
+**Exact new texts and places:**
+
+- A. `skills/issue-flow-pm/SKILL.md`, *Promotion to live*, a new point 1c directly after the last case of point 1b:
+
+  > 1c. **No reverted work goes live again without its fix.** With a deploy of live, a hotfix can bring a second reverted work into dev, while the hotfix of that work is still open ([Land the reverted work again](references/deploy.md#land-the-reverted-work-again)). So after the check of point 1b, each time, list the open hotfix issues: `gh issue list --state open --label type:hotfix --limit 100 --json number --jq '.[].number'`. On Gitea, read each page of the list. Take each one whose tracking issue has a comment `revert offer: #<pr>` with a merged pull request. When its reverted work has landed in dev and its own fix is not merged into dev, promote nothing until the fix is merged. The operator can say that the work goes live without the fix. Then write his answer on the hotfix issue, and go on.
+
+- B. `skills/issue-flow-pm/SKILL.md`, *Reading a worker notification*, the paragraph on `Gateway draining`, a new second sentence
+  directly after its bold first sentence:
+
+  > This comes before each other rule for a card without a verdict, also for a checker card, a verify card and a card of a project review.
+
+- C. `skills/project-review/SKILL.md`, directly after the sentence "A card that ends with no verdict: archive it
+  (`hermes kanban --board <slug> archive <card>`) and launch the same card once more.":
+
+  > When the error of the card has `Gateway draining`, do what *Reading a worker notification* of the skill `issue-flow-pm` says in place of that.
+
+- D. `skills/issue-flow-pm/references/deploy.md`, "Land the reverted work again", directly after the sentence "So it can be the
+  revert of a commit that brought the work back.":
+
+  > The check prints the revert itself. When a pull request brought it to live with a merge commit, `<commit of the revert>` is that merge commit, as above.
+
+**Limits.**
+
+- A hotfix issue that a person closed without a merge does not hold a promotion. The close was a decision.
+- A revert that a person made by hand, without a comment `revert offer: `, has no open hotfix that this check sees. Point 1b and the
+  question of 12.142 are the net for it.
+
+**Tests.** `tests/test_skill_texts.py`:
+
+- A: class `MergedHotfixTest`, the whole point 1c, directly after the case `**Each other commit**` and before point 2.
+- A, the cause, in a real git repository: live has a revert of work A and a revert of work B. A hotfix branch for A has live and
+  step 2 of `deploy.md` for both works. After its merge into dev, the check of point 1b prints nothing, both commands of "The
+  reverted work has landed" say that work B has landed, and a promotion ships work B. So only point 1c holds this promotion.
+- B: class `RefusedFormTest`, the whole paragraph.
+- C: class `ReviewDrainingGatewayTest`, the new sentence together with the sentence before it.
+- D: class `MergedHotfixTest`, the new sentences together with the sentence before them.
+- D, in a real git repository: a work landed with the commit L, and a revert X of L comes to live through a merge commit M. The
+  check of point 1b prints X and not M. After steps 1 and 2 of `deploy.md` for M on a branch from dev, and the merge into dev, both
+  commands of "The reverted work has landed" say yes for M, and live has the work after the next promotion.
+
+`python3 -m unittest tests.test_upstream_sync` passes.
+
+### 12.155 The messages of install.sh name the version
+
+This section builds issue #364. It changes the last line of 12.65 and 12.71, and it adds an exception to 12.146.
+
+**Cause.** Since 12.146, the messages of `scripts/projects.py` name a commit as `v<version> (<short commit>)`. The
+README says that the texts do so. The last line of `install.sh` still named only the short commit.
+
+#### The last line
+
+The last line of a run of `--all` or `--update` that succeeded is one of these. `<restart sentence>` is one of the two
+sentences of 12.65.
+
+| Case | Line |
+|---|---|
+| A commit and a version | `issue-flow v<version> (<sha7>) is installed. <restart sentence>` |
+| A commit, and the version cannot be read | `issue-flow <sha7> is installed. <restart sentence>` |
+| No commit, with or without a version | `issue-flow without a commit is installed. <restart sentence>` |
+
+`<version>` is the one of the top `plugin.yaml` of the source. The rule is the one of `plugin_version` in
+`scripts/projects.py`: the whole line `version: "<number>.<number>.<number>"`, with the quotes and nothing behind it.
+The version cannot be read when the file has no such line or cannot be read. That is never an error of the run.
+`install.sh` reads the file while it builds, before it looks at the commit of the source a second time.
+
+**The exception.** The two messages of 12.65 about a source that moved stay as they are:
+
+```
+the source moved from <sha7> to <sha7> during the run
+the source moved from <sha7> to no commit during the run
+```
+
+They compare two commits, and the version is often the same. The README says it in this sentence:
+"`install.sh` names only commits when the source changes during its run." The example of a name in the README is
+`issue-flow v0.1.0 (<commit>)`. The commit `f5fadb4` of the older example does not have the tag `v0.1.0`.
+
+#### The readers of the line
+
+`scripts/projects.py`, the page, the plugins and the tests were searched for ` is installed.` and for a pattern on the
+short commit.
+
+- `projects.py update` looks in the last line for `Restart the gateway: ` only. That part does not change.
+- The pattern `NAMED_COMMIT` of `projects.py` compares messages of `projects.py`. It reads no line of `install.sh`.
+- The page and the plugins do not read the line.
+- `tests/test_install.py` and `tests/test_self_update_spike.py` expect the whole line or its first part. The fake
+  `install.sh` of `tests/test_update_command.py` writes it.
+
+#### Tests
+
+- `tests/test_install.py`, class `VersionInTheLastLine`: the whole line of `--all` and of `--update` with the version of
+  the source; the same result of `plugin_version` and `install.sh` for seven version lines; a source without a
+  `plugin.yaml`; a run without a commit. The other classes expect the line with the version of the source.
+- `tests/test_self_update_spike.py`: the line with the version of the commit of the checkout.
+- `tests/test_update_command.py`: the fake `install.sh` writes the line with a version.
+- `tests/test_skill_texts.py`: the whole sentences of the README on the names of versions.
+
+### 12.156 A work that landed and is reverted again, two merge bases, and one branch
+
+Issue #365, from the findings 1, 2 and 3 of the review of #362. This section extends 12.142 and 12.147. It changes `deploy.md` and
+`tests/test_skill_texts.py`. No script, no hook and no plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of the owner.
+The new text has none of them.
+
+**Cause.** All three are in "Land the reverted work again".
+
+1. A work that landed once and is reverted on live again counts as landed. Live has the revert R of work A. A hotfix brings A back with
+   the commit L, which reverts R, and it is promoted. Then a person reverts L on live with the commit X. The check of *Promotion to
+   live* point 1b prints only X. The text said to use the oldest revert of the chain, and never the revert of a revert. So it sent the
+   PM to R, and both commands of "The reverted work has landed" say yes for R before any step. When the PM leaves out step 2, the next
+   promotion loses A with no message.
+2. The look before the merge can miss a revert. The branch of the hotfix has live. A person promotes in spite of the printed reverts,
+   and dev is then merged into that branch. Now live and the branch have two merge bases. `git merge-base` prints one of them, and the
+   look prints nothing.
+3. With one branch for dev and live, "its branch has live" fits each open pull request. So a reverted work can go to a pull request
+   that has nothing to do with it.
+
+**Behaviour.**
+
+1. With a chain of reverts, the PM takes the oldest one that point 1b prints. A revert that dev has already does not count.
+2. With one branch for dev and live, it is the oldest revert after the newest commit that brought the work back.
+3. The look before the merge takes all merge bases of live and the head of the branch.
+4. A reverted work goes to an open pull request that has live only with dev and live as two branches.
+
+**Exact new texts** in `skills/issue-flow-pm/references/deploy.md`, "Land the reverted work again":
+
+- A. In place of the sentence on a chain of reverts: `When live has a chain of reverts, it is the oldest one that the check of
+  *Promotion to live* point 1b prints. A revert that dev has already does not count. So it can be the revert of a commit that brought
+  the work back. With one branch for dev and live, that check prints nothing. There, it is the oldest revert after the newest commit
+  that brought the work back.` Section 12.154 adds two sentences before the one on one branch: they say which commit of a printed
+  revert is `<commit of the revert>`.
+- B. In `**Look again directly before the merge.**`, in place of the two sentences on `git merge-base` and `git log`: `Then
+  `git merge-base --all <remote>/<live> <head of the branch>` prints the newest commits of live that the branch has: one, and sometimes
+  more. Then `git log --no-merges --format='%H %s' <all these commits> --not <remote>/<dev>` prints what the merge brings from live.`
+- C. In `**The hotfix is merged into dev already**`, the first of the points: `dev and live are two branches, a pull request into dev
+  is open, and its branch has live → that branch gets step 1 again, and step 2 for this work.`
+
+**Limits.**
+
+- With one branch for dev and live, the PM finds the revert in the history. No command of the text prints it.
+- No test runs a PM or a merge on a forge. The git tests run git in local repositories.
+- An installed PM has the new rules only after the next update.
+
+Verified against: https://git-scm.com/docs/git-merge-base (`--all` prints all merge bases) and https://git-scm.com/docs/git-rev-list
+(`--not` excludes the commits that follow it), retrieved 2026-12-29.
+
+**Tests.** `tests/test_skill_texts.py`, class `MergedHotfixTest`:
+
+- Each new text, as a whole: A in the whole paragraph on "The reverted work has landed", B in the whole paragraph of the look, and C
+  in the whole case of the merged hotfix.
+- Cause 1: a chain of one, two and three reverts on L. In each case, both commands of "The reverted work has landed" say yes for R
+  before any step, and not for X. After steps 1 and 2 for X on a branch from dev, and the merge into dev, they say yes for X. The check
+  of point 1b then prints nothing, and live has work A after the next promotion.
+- Cause 1 without step 2: the next promotion does not have work A, and point 1b prints nothing.
+- One branch for dev and live: R, L and X are on that branch. X is the oldest revert after L, and after `git revert X` the branch has
+  work A.
+- Cause 2: two merge bases, with the reverts as direct commits and as pull requests with merge commits. A later commit date on dev
+  makes `git merge-base` print the commit of dev. So the old command prints one commit, and the old look prints no line. The new look
+  prints the revert of the second work, and the revert of the first one.
+- The new look prints no line for a branch that has nothing of live that dev does not have, with and without a merge of live.
+
+`python3 -m unittest tests.test_upstream_sync` passes.
+
+### 12.157 A command in the background has another TMPDIR for the guard, and two rests of the toolchain check
+
+Issue #369.
+
+**Causes.**
+
+1. **The guard permits a write into the worktree that it refused before 12.149.** Since 12.149, `hooks/readonly-guard.py`
+   reads `$TMPDIR` as the directory of the card in each `terminal` call. A command in the background does not have that value:
+   there, `TMPDIR` is the scratch root of the profile (12.153). With an old link `<scratch root>/copy/node_modules` into a
+   worktree, `echo x > "$TMPDIR/copy/node_modules/a"` with `background=true` writes into that worktree, and the guard
+   permitted it.
+2. **`background=true` is not the only way into the background.** Hermes also starts a command there when its `timeout` is
+   above 600 seconds, and when the command ends with a single `&`. The runbooks named only `background=true`.
+3. **A Go pin of two numbers gives a toolchain that does not exist.** For `go 1.26` in `go.mod`, Phase 0 step 7 of the PM
+   skill led to `GOTOOLCHAIN=go1.26`. From Go 1.21 on, the first release has three numbers: `go1.26.0`.
+4. **Without a digest, nobody compares the toolchains.** The preflight prints nothing without `.issue-flow.json` or with
+   `ISSUE_FLOW_PREFLIGHT=off`. Step 7 asked only what the preflight names.
+
+**Behaviour.**
+
+1. `hooks/readonly-guard.py`: a `terminal` call goes into the background when one of these is true:
+   - `background` in its input is true;
+   - `timeout` in its input is a number above the limit. The limit is `TERMINAL_MAX_FOREGROUND_TIMEOUT` of the environment
+     when that is a whole number, else 600;
+   - the command, without the space at its end, ends with `&` and not with `&&`.
+
+   For such a call, the value of `$TMPDIR` is the one of the environment, as before 12.149. A value that the command itself
+   sets counts as in 12.149. Each other call keeps the rule of 12.149.
+
+**Texts and places.** No message of the guard changes.
+
+- A. The sentence on background commands in the four runbooks, in the places of 12.153:
+
+  > A command in the background does not get this value: one with `background=true`, with a `timeout` above 600, or with `&` at its end. Write `export TMPDIR=<the full path> && ` in front of it.
+
+- B. `skills/issue-flow-pm/SKILL.md`, Phase 0 step 7, the point on the toolchain: directly after "for Go, write
+  `GOTOOLCHAIN=go<version>` in front of the test command.":
+
+  > A pin of two numbers gets `.0` at its end: `go1.26.0` for `1.26`.
+
+- C. The same point, at its end:
+
+  > When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, `.node-version` and `.python-version` against the ones of this machine.
+
+**Limits.**
+
+- The guard is a net against mistakes, and no sandbox. It reads only these three ways into the background. It does not read
+  a `&` in the middle of a command, or one with a comment behind it.
+- The rule on `&` reads only the last character. A foreground command that ends with `&` in a comment or as `\&` counts as
+  a background call, too.
+- Before Go 1.21, a name with two numbers such as `go1.20` is a toolchain. The sentence on `.0` does not say that.
+- The runbooks name the limit 600. A machine with another `TERMINAL_MAX_FOREGROUND_TIMEOUT` has another limit.
+- An installed profile has the new texts only after the next update.
+- No test starts a background command.
+
+Verified against: https://go.dev/doc/toolchain (the names of the toolchains: `go1.21` and `go1.22` are none), retrieved
+2026-12-29. The three ways into the background: `tools/terminal_tool.py` and `tools/terminal_tool_guards.py` of Hermes,
+commit `d8778557d3`.
+
+**Tests.**
+
+- `tests/test_readonly_guard.py`, class `BackgroundCall`. A card has its directory, and an old link
+  `<scratch root>/copy/node_modules` leads out of the scratch directory.
+  - `echo x > "$TMPDIR/copy/node_modules/a"` is refused with `background` true, with `timeout` 601, and with ` &` at its end.
+    These tests fail on the code before this section.
+  - With a real directory `copy/node_modules` in the directory of the card, the same command is permitted without
+    `background`, with `timeout` 600, and with `&& true` at its end.
+  - `export TMPDIR=<directory of the card> && echo x > "$TMPDIR/a"` is permitted with `background` true.
+  - With `TERMINAL_MAX_FOREGROUND_TIMEOUT=900`, a `timeout` of 601 is no background call. With the value `x`, the limit
+    is 600.
+- `tests/test_skill_texts.py`: `BackgroundTmpdirTest` has the new sentence, together with the sentence before it, for each
+  of the four runbooks. `ToolchainPinTest` has the whole point on the toolchain.
+
+`python3 -m unittest tests.test_upstream_sync tests.test_planning_guard` passes.
