@@ -569,6 +569,7 @@ is an accelerator, never a dependency.
      - A reviewer requested changes: a member goes back to its worker (Stage C1). A batch PR gets a fix worker. After the fix, request the review again. A review that approves and also asks for a change is a requested change (Stage A0 step 2).
      - When the PR still waits, carry it in the digest. Do nothing else with it. Do not request the review again in each session.
    - Recently merged batch PRs whose deployment hasn't been confirmed → resume Stage D.
+     - The newest comment on the check of this deploy is `deploy check refused: <card id>` → do not read the verdict of that card again. When the operator allowed the command (a comment, or the `OPS:` card is `done`), archive that card and run `cards.py verify` again. When he did not yet, name it in the digest, and ask nothing again.
    - Tracking issues labeled **`status:deploy-failed`** → a deployment failed and its fix never landed. Check for the hotfix issue:
      - An open hotfix issue that nobody works on → schedule it.
      - The hotfix is merged and its deploy is green (`verified`) → do *Deploy failed* step 4. It closes a revert pull request that is still open, and then this is the one next step.
@@ -1567,9 +1568,12 @@ On the watch's verdict:
   - **`broken` / `unreachable`** → this is a failed deploy. Follow **Deploy failed**
     below, with cause `code-regression` unless the verifier's evidence points at
     config/secret/infra. **Exception:** an `unreachable` from a refused command or tool call is
-    no failed deploy. Open no hotfix issue and offer no revert. Keep `status:deploying`, and give
-    the exact command or tool call to the operator. When it is allowed, archive the verify card
-    and run `cards.py verify` again.
+    no failed deploy. Open no hotfix issue and offer no revert. Keep `status:deploying`. Before
+    you give the command to the operator, post one comment on the tracking issue. Its first line
+    is `deploy check refused: <verify card id>`. Below it stands the exact command or tool call.
+    A value that is a secret is written as `<secret>`. Post the comment once for one card. Then
+    give the exact command or tool call to the operator. When it is allowed, archive the verify
+    card and run `cards.py verify` again.
 - **`failed`** / **`rolled-back`** → follow **Deploy failed** below. For a rollback,
   also capture what the platform did.
 - **`timed-out`** → a deployment was observed but never went terminal inside the watch

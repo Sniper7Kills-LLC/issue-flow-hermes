@@ -2611,8 +2611,9 @@ function useMoves(api, load, alive, registry, machines, kept) {
   const readAt = useRef(new Map()) // slug -> when (`now`) the state file came last
   const reading = useRef(new Map()) // slug -> the newest read that runs
   const [released, setReleased] = useState(new Map())
-  // { slug, key, texts, seen }: what the last choice of an owner said (contract 12.130). It has no control to close it, so it goes
-  // away with the page that has shown it in the open project. `seen`: this page has.
+  // { slug, key, addedAt, list, stamp, texts, seen }: what the last choice of an owner said (contract 12.130), for one entry of
+  // the registry (12.140). `list` and `stamp`: the source and its count at the end of the write. It has no control to close it, so
+  // it goes away with the page that has shown it in the open project. `seen`: this page has.
   const named = useBySlug(kept.named)
   useEffect(() => () => named.all().forEach(note => { if (note.seen) named.drop(note.slug) }), [])
   const list = useRef(null)
@@ -2638,9 +2639,18 @@ function useMoves(api, load, alive, registry, machines, kept) {
     const later = unsent.get(slug)
     return notices.get(slug) || (later && isSameProject(later, { slug, key }) && !hasNewer(later) ? later.text : '')
   }
-  function namedNote({ slug, key }) {
-    const note = named.get(slug)
-    return note && isSameProject(note, { slug, key }) ? note : null
+  function namedNote(project) {
+    const note = named.get(project.slug)
+    return note && isSameEntry(note, project) ? note : null
+  }
+  // A list that is newer than the choice and does not have the entry takes the result away for good (contract 12.140). `source`:
+  // the source of the list. An older list cannot say that the entry is gone.
+  function checkNamed(source) {
+    if (source.answer === undefined) return
+    for (const note of named.all()) {
+      const isNewer = note.list !== source || note.stamp !== source.stamp
+      if (isNewer && !source.answer.some(p => isSameEntry(note, p))) named.drop(note.slug)
+    }
   }
   // A newer state of the last move says more than the sentence of a click that sent nothing.
   function hasNewer({ slug, seen }) {
@@ -2877,8 +2887,8 @@ function useMoves(api, load, alive, registry, machines, kept) {
   }
 
   // Name another owner. The text says why nothing changed, or is '' after a change.
-  // `project`: the key of the row at the click on `It runs on <M>`.
-  async function nameOwner(slug, owner, project) {
+  // `project` and `addedAt`: the key and the time of the add of the row at the click on `It runs on <M>`.
+  async function nameOwner(slug, owner, project, addedAt) {
     let answer
     do {
       answer = await ask(owner)
@@ -2896,7 +2906,8 @@ function useMoves(api, load, alive, registry, machines, kept) {
     const result = await api.call('POST', '/projects/' + encodeURIComponent(slug) + '/owner', { owner }, 620000)
       .finally(() => { if (!alive.current) api.sources.changed('list') })
     const texts = [...(result.warnings || []), ...(result.gateway ? ['Restart the gateway of this machine.'] : [])]
-    if (texts.length) named.set(slug, { slug, key: project, texts, seen: false })
+    const source = api.sources.get('list')
+    if (texts.length) named.set(slug, { slug, key: project, addedAt, list: source, stamp: source.stamp, texts, seen: false })
     if (!alive.current) return ''
     api.wanted = slug // the row of the new owner takes the place of this one, and gets the focus (contract 12.101)
     registry.name(slug, owner)
@@ -2907,19 +2918,19 @@ function useMoves(api, load, alive, registry, machines, kept) {
   // The registry names another owner, for example after `set --owner`: this machine does not count as owner any more.
   const checkOwners = projects => forget(slug => projects.some(p => p.slug === slug && p.owner && p.owner !== 'local'))
   const moveOf = slug => starts.get(slug) || states.get(slug)
-  function viewOf({ slug, owner, key }) {
+  function viewOf({ slug, owner, key, addedAt }) {
     const move = moveOf(slug)
     // Without the state of the last move, the page does not know which answers are too old. So no answer counts.
     const known = !!move && move.state !== 'unknown'
     const counted = answers.filter(a => known && a.asked > (move.since || 0)).map(a => [a.machine, ownerIn(a, slug, key)]).filter(([, owns]) => owns !== null)
     return moveView({ slug, owner: owner || 'local', move, hidden: closed.get(slug), released: released.get(slug),
-      answers: new Map(counted), machines: list.current, notice: noticeOf({ slug, key }) || namedNote({ slug, key }) })
+      answers: new Map(counted), machines: list.current, notice: noticeOf({ slug, key }) || namedNote({ slug, key, addedAt }) })
   }
   // The row appears, or its tab does, or `forced`: the operator clicked `Refresh`. The rule is that of `askAll`.
   const visit = (slug, forced) => { if (forced || !(reading.current.has(slug) || isRecent(readAt.current.get(slug)))) read(slug) }
   // `useLastMove` leaves a move that runs to its timer. A move of an older page is read at once, too.
   useEffect(() => { for (const slug of kept.sent.keys()) read(slug) }, [])
-  return { states, namedNote, say, noticeOf, clearNotices, machines: list.current, answers, oldBackend, isAnother, read, visit, run, hide, askAll, nameOwner, checkOwners, moveOf, viewOf }
+  return { states, namedNote, checkNamed, say, noticeOf, clearNotices, machines: list.current, answers, oldBackend, isAnother, read, visit, run, hide, askAll, nameOwner, checkOwners, moveOf, viewOf }
 }
 
 // Read the last move of a row when the row appears, on a return to the tab and on Refresh, and every three seconds while it is open.
@@ -2935,7 +2946,7 @@ function ProjectBody({ project, api, moves, view, content, isCurrent }) {
   const { slug, owner } = project
   const named = moves.namedNote(project)
   useEffect(() => { if (isCurrent && named) named.seen = true }, [isCurrent, named])
-  const [open, setOpen] = useState(null) // { kind: 'move' | 'take' | 'name', machine, project }: `project` is the key of the row at the click
+  const [open, setOpen] = useState(null) // { kind: 'move' | 'take' | 'name', machine, project }: `project` and `addedAt` are of the row at the click
   // Kept above the rows: the owner of the row can change before the text is there.
   const notice = moves.noticeOf(project), setNotice = (text, key = project.key) => moves.say(slug, key, text)
   const kind = view.report ? view.report.kind : ''
@@ -2943,7 +2954,7 @@ function ProjectBody({ project, api, moves, view, content, isCurrent }) {
   const move = moves.moveOf(slug)
   // A new report takes the place of an open preview or question. Another window can have made it.
   useEffect(() => { if (kind) setOpen(null) }, [kind, move?.since])
-  const start = (kind, machine) => { setNotice(''); setOpen({ kind, machine, project: project.key }) }
+  const start = (kind, machine) => { setNotice(''); setOpen({ kind, machine, project: project.key, addedAt: project.addedAt }) }
   const stop = text => { setOpen(null); setNotice(text || '', open?.project) }
   const run = async (plan, key, again) => { stop(); setNotice(await moves.run(plan, key, again), key) }
   // The report of a refusal can stay when the slug goes to another project. It belongs to the project of its request.
@@ -2964,7 +2975,7 @@ function ProjectBody({ project, api, moves, view, content, isCurrent }) {
     content,
     // The key: a sentence that comes or goes above the question must not start its form again.
     shown ? h('div', { key: 'question:' + shown.kind + ':' + shown.machine, ref: focus.question, tabIndex: -1 }, shown.kind === 'name'
-      ? h(OwnerQuestion, { key: 'name:' + shown.machine, slug, project: shown.project, machine: shown.machine, moves, close: stop })
+      ? h(OwnerQuestion, { key: 'name:' + shown.machine, slug, project: shown.project, addedAt: shown.addedAt, machine: shown.machine, moves, close: stop })
       : h(MoveForm, { key: shown.kind + ':' + shown.machine, slug, project: shown.project, take: shown.kind === 'take', api, moves, run, close: stop, machines: moves.machines || [],
         source: shown.kind === 'take' ? shown.machine : owner && owner !== 'local' ? owner : '' }))
       : view.reopen || view.usual ? div(S.row,
@@ -2972,7 +2983,7 @@ function ProjectBody({ project, api, moves, view, content, isCurrent }) {
         view.usual ? sbtn(view.usual, () => start('move', ''), false, 'move:') : null) : null)
 }
 
-function OwnerQuestion({ slug, project, machine, moves, close }) {
+function OwnerQuestion({ slug, project, addedAt, machine, moves, close }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const pending = useRef(false)
@@ -2982,7 +2993,7 @@ function OwnerQuestion({ slug, project, machine, moves, close }) {
     setSaving(true)
     setError('')
     try {
-      close(await moves.nameOwner(slug, machine, project))
+      close(await moves.nameOwner(slug, machine, project, addedAt))
     } catch (e) {
       pending.current = false
       setSaving(false)
@@ -4171,6 +4182,7 @@ function ProjectsPage({ api }) {
     name: (slug, owner) => api.sources.edit('list', old => old.map(p => p.slug === slug ? { ...p, owner } : p)),
     again: () => { if (list.run) doubted.current = true; else load() }
   }, machines.answer, kept)
+  useEffect(() => moves.checkNamed(list))
   // `list` and not `shownRows`: a request can ask after its page is gone, and only the source has the newest list then.
   const drafts = useDrafts(api, kept, list)
   const ideaQuestions = api.ideaQuestions = useBySlug()

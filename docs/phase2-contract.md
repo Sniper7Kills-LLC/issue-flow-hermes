@@ -16913,7 +16913,7 @@ real board.
 Issue #298, from the findings 2 and 3 of the review of #295. This section describes the desktop half, which the Webapp shows too.
 It overrides sentences of 12.15, 12.96, 12.116, 12.119 and 12.124. Each of them names this section. The reader is the operator on the Projects
 page. No text of this section holds a token.
-Section 12.132 extends the rules for the result of an add.
+Section 12.132 extends the rules for the result of an add. Section 12.140 does so for the result of the choice of an owner.
 
 **Cause.**
 
@@ -16945,7 +16945,8 @@ does not have this project (12.132). The new project does not open in a page tha
 
 These rules hold for the texts on the owner:
 
-- The result belongs to one project: the slug and the `key` are compared as for the open project (12.116).
+- The result belongs to one entry of the registry: the slug, the `key` and the `addedAt` are compared (12.140). A newer list without this entry
+  takes it away for good.
 - The row in the list says `Check move details.`, as for each result of this kind.
 - The texts have no control to close them, in an open page either. They go away with the page that has shown them in the open project. A page that
   showed only the list does not take them away.
@@ -17001,7 +17002,7 @@ methods and count each `wait`.
 
 Not run live at the time of writing: a change of the host, or a closed page, in the real app during one of these requests.
 
-The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`).
+The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`, and 12.140 to `0.15.1`).
 
 ### 12.131 Reverted work is not lost at the next promotion
 
@@ -17094,6 +17095,7 @@ each promotion, too.
 Issue #302, from finding 4 of the audit of batch #293 and a note of the second check of #298. This section describes the desktop half, which the
 Webapp shows too. It overrides sentences of 12.116, 12.119 and 12.130. Each of them names this section. The reader is the operator on the Projects
 page. No text of this section holds a token.
+Section 12.140 applies the identity of an entry to the result of the choice of an owner, too.
 
 **Cause.** Since 12.130, the result of the last add stays until `Close`. The page compared it with a project by the slug only. The operator adds a
 project and does not click `Close`. Then the project is removed, and another window or the command line adds another one with the same slug. The page
@@ -17165,7 +17167,7 @@ list as newer than the add, the run of the driver fails, too. The last two cases
 
 Not run live at the time of writing: a project that is removed and added again from another window.
 
-The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json`.
+The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json` (12.140 raises it to `0.15.1`).
 
 ### 12.133 One next step for each case, and three rules for the PM
 
@@ -17408,8 +17410,9 @@ second rule for it. `cards.py verify` returns the old card until that card is ar
 **Exact texts:**
 
 - `skills/issue-flow-pm/SKILL.md`, Stage D, at `broken` / `unreachable`: `**Exception:** an `unreachable` from a refused command
-  or tool call is no failed deploy. Open no hotfix issue and offer no revert. Keep `status:deploying`, and give the exact command
-  or tool call to the operator. When it is allowed, archive the verify card and run `cards.py verify` again.`
+  or tool call is no failed deploy. Open no hotfix issue and offer no revert. Keep `status:deploying`.` and `When it is allowed,
+  archive the verify card and run `cards.py verify` again.` Since section 12.139, the PM posts a comment between these two texts,
+  before it gives the command to the operator.
 - `skills/issue-flow-pm/references/deploy.md`, the table row `succeeded`: `An `unreachable` from a refused command or tool call is
   no failed deploy: see [SKILL.md Stage D](../SKILL.md#stage-d--monitor-deployment-post-merge).`
 - The same file, "The deploy-verifier agent (browser check)", after the sentence on the routing of a failed deploy: `The exception
@@ -17419,7 +17422,8 @@ second rule for it. `cards.py verify` returns the old card until that card is ar
 #### 4. An explorer that is blocked
 
 **Exact text** of `skills/project-review/SKILL.md`, Phase 2: `A `blocked` from a refused command or tool call is no finding. Give
-the exact command or tool call to the operator, and run that explorer again after it is allowed.`
+the exact command or tool call to the operator, and run that explorer again after it is allowed.` Section 12.139 adds how the
+check comes back: the archive of the old card, and the line for the next review.
 
 #### 5. A new quality file
 
@@ -17553,8 +17557,124 @@ Reserved for issue #320. Not built yet.
 
 ### 12.139 A check that a refused command stopped comes back
 
-Reserved for issue #321. Not built yet.
+Issue #321. This section extends 12.136. It changes texts of the skills only. No script, no hook and no plugin changes, and
+the plugin version does not change.
+
+**Readers:** each user of these skills; must not see: a name of a machine, a person, a customer, a channel or a project of the
+owner, or a secret value of a refused command. The new text has none of them.
+
+**Cause.** Section 12.136 says that a check that a refused command or tool call prevents is no failed deploy and no finding of a
+review. It does not say how the check comes back.
+
+1. **A project review.** An explorer that is `blocked` by a refused command gives no finding. The summary issue still has the
+   marker of the run. The next review takes its scope from that marker, so it leaves out the flow that nobody walked.
+2. **A deploy.** The exception of Stage D leaves no comment on the tracking issue, and Phase 0 has no line for it. A new session
+   runs `cards.py verify`. That command gives the finished card back, with the old `unreachable`. The PM can then ask the
+   operator again for a command that he already allowed.
+3. `project-review` says to run the blocked explorer again. `cards.py review-card` refuses that while the old card is `done`.
+4. The row of `status:deploy-failed` in `labels.md`, and the preview check of the worker, do not name the exception.
+
+#### 1. A flow that nobody walked comes into the next review
+
+**Exact texts** of `skills/project-review/SKILL.md`:
+
+- Phase 2, after the sentence on the refused command: `Archive the old explorer card first (`hermes kanban --board <slug>
+  archive <card>`), because `cards.py review-card` does not start a finished card again.`
+- Phase 5: `**A flow that a refused command stopped.** When a flow of the scope has no walk at the end of the run because of a
+  refused command or tool call, the body of the summary issue has this line, below the outcomes:` Then the line `Flows that
+  nobody walked: <flow> (#<issue>, #<issue>); <flow> (#<issue>).` Then `It names the issues of each flow. Below it stands the
+  exact refused command or tool call. A value that is a secret is written as `<secret>`. The digest has both, too.`
+- Phase 0 step 4: `When the last review has a line `Flows that nobody walked: `, take the issues of that line into the scope,
+  too, also when they closed before that review. The marker of that run still counts as the last review. Those flows come first
+  under `MAX_FLOWS`.` The last sentence keeps the cap of the flows from leaving such a flow out again.
+- Phase 0 step 4, after the rule that skips a run without a sign-in: `The `Flows that nobody walked: ` line of such a run needs
+  no issue numbers.`
+
+A run without a sign-in keeps its first line, `Not a full review:`, and the next run still skips it.
+
+#### 2. A deploy check that waits for a permission
+
+**Exact texts:**
+
+- `skills/issue-flow-pm/SKILL.md`, Stage D, in the exception: `Keep `status:deploying`. Before you give the command to the
+  operator, post one comment on the tracking issue. Its first line is `deploy check refused: <verify card id>`. Below it stands
+  the exact command or tool call. A value that is a secret is written as `<secret>`. Post the comment once for one card. Then
+  give the exact command or tool call to the operator.`
+- The same file, Phase 0 step 12, below `Recently merged batch PRs whose deployment hasn't been confirmed`: `The newest comment
+  on the check of this deploy is `deploy check refused: <card id>` → do not read the verdict of that card again. When the
+  operator allowed the command (a comment, or the `OPS:` card is `done`), archive that card and run `cards.py verify` again.
+  When he did not yet, name it in the digest, and ask nothing again.`
+- `skills/issue-flow-pm/references/deploy.md`, "Recovery note": `A deploy with a comment `deploy check refused: <card id>` is
+  none of these either, and SKILL.md Phase 0 step 12 has its step.`
+
+#### 3. The two texts without the exception
+
+**Exact texts:**
+
+- `skills/issue-flow-pm/references/labels.md`, the table row of `status:deploy-failed`: `Not for an `unreachable` from a refused
+  command or tool call, which keeps `status:deploying`.`
+- `skills/issue-flow-worker/SKILL.md`, the preview check: `When a refused command or tool call prevents the check, it is no
+  fault of the code: change nothing for it, and name the exact command or tool call in `notesForPM`.`
+
+**Tests.** `tests/test_skill_texts.py` `RefusedCheckComesBackTest`: one whole sentence, or more, for each changed text of a
+skill. `RefusedCommandTest` takes the two parts of the Stage D exception of 12.136.
+
+**Limits.**
+
+- No test runs a real review or a real deploy check with a refused command. The rules are texts of the skills.
+- The rule of 12.136 stays: such a check is never a pass. The deploy keeps `status:deploying` until a check ran.
+- `cards.py verify` and `cards.py review-card` do not change.
 
 ### 12.140 The result of an owner belongs to one entry of the registry
 
-Reserved for issue #322. Not built yet.
+Issue #322, from finding 7 of the audit of `dev` at e11758f. This section describes the desktop half, which the Webapp shows too. It overrides
+sentences of 12.130 and 12.132. Each of them names this section. The reader is the operator on the Projects page. No text of this section
+holds a token.
+
+**Cause.** Section 12.132 made the result of an add belong to one entry of the registry. The same clone can be removed and added again. The
+result of the choice of an owner still compared only the slug and the `key`, and a list without the project did not take it away. The operator
+names an owner, closes the page and opens it again. Then a list has no project, and a later list has the same `key`, another `addedAt` and the
+owner of this machine. The new entry showed the old warnings and `Restart the gateway of this machine.`.
+
+#### The identity of the entry
+
+The result of the choice of an owner keeps the `key` and the `addedAt` of the row at the click on `It runs on <M>`. It shows only at the entry
+of the same project, as 12.132 compares it:
+
+- The slug and the `key` are equal, compared as for the open project (12.116). With a null `key` on one side, only the slug counts here.
+- `addedAt` is equal, or missing in both.
+
+The page offers `It runs on <M>` only for a row with a `key`. So the result does not have to take a `key` from a later list.
+
+#### When the result goes away
+
+It goes away for good when a list that the page read shows that this entry is gone or is another one. The result leaves the store of 12.116, so
+it does not come back. A list that is older than the choice takes nothing away, as in 12.132:
+
+- The page notes the state of the list when the write ends. This list never counts.
+- A read that runs at that moment does not count either. The page starts a new one (12.99).
+- A failed read gives no list, so the result stays. The list without the card counts is a list.
+
+All other rules of 12.130 stay. The result shows once in the open project, also when the page was closed during the write. It goes away with the
+page that has shown it. No text changes.
+
+**A limit.** `addedAt` has whole seconds. The same clone that is removed and added again in the same second counts as the same entry. This stays
+as it is, as in 12.132.
+
+#### Tests
+
+`DesktopHalf.test_stub_sdk_run` in `tests/test_projects_plugin.py` runs `tests/fixtures/projects/desktop/driver.mjs`. Its block "contract 12.140"
+has these cases. `check_page_state` compares their names with this table.
+
+| Case | It checks |
+|---|---|
+| `` another entry gets the slug of the one with the new owner `` | The same clone, another clone and a missing clone, each with another `addedAt`. A list without the project comes first, or not. The page is open, or it was closed and opened again. No text of the old entry shows, also in the page after that. |
+| `` a list without the project takes the result of the owner away for good `` | Then a list has the same entry as before the choice. The old texts do not come back. |
+| `` a normal choice of an owner shows its result, also with a list from before the end of the write `` | A read from before the end of the write, the list that the page has at that end, and a failed read. The page stays open, or it was closed and opened again. |
+| `` the result of an owner stays when the `key` goes away and comes back `` | A null `key` in a later list does not take the result away. |
+
+The first two cases fail on the code before this section. The other two describe what stays as it was.
+
+Not run live at the time of writing: a project that is removed and added again from another window.
+
+The plugin version is `0.15.1` in `plugin.yaml` and `dashboard/manifest.json`.
