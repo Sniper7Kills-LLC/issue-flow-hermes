@@ -18370,6 +18370,8 @@ looks only at the first revert. After the merge, point 1b prints nothing, and th
 - The look depends only on the head of the branch. So a merge of exactly this head needs no second look.
 - A revert that comes to live after the branch has merged live is not in the branch. So the look does not print it. The check of
   point 1b prints it before the next promotion.
+- A work with a hotfix of its own can reach dev through the other branch before its fix. Section 12.154 adds point 1c of *Promotion
+  to live*, which holds the promotion until the fix is in dev.
 - No test runs a PM or a merge on a forge. The git tests run the commands of the text in local repositories.
 - An installed PM has the new rules only after the next update.
 
@@ -18515,7 +18517,8 @@ Issue #349. Only texts and the tests that assert them change.
   > **A card that ended with `Gateway draining` in its error did not fail.** Hermes updates itself, and no card runs until the update is done. Start no card, and queue none again. The update also waits for this session. So write the next commands into your `flow:status` block, and end the session. The next session queues the card again, as after a restart of the machine (Phase 0 step 12). With an operator at the keyboard, tell him so, and end your turn.
 
   Point 4 of the same list asks a card without a verdict JSON to run once more. Section 12.153 changes the start of that
-  point, so that it sends such a card to this paragraph.
+  point, so that it sends such a card to this paragraph. Section 12.154 adds a second sentence to the paragraph: it comes before
+  each other rule for a card without a verdict.
 
 **Limits.**
 
@@ -18750,7 +18753,75 @@ nothing.
 
 ### 12.154 No reverted work goes live again without its fix, and one rule for a draining gateway
 
-Reserved for issue #363. Not built yet.
+Issue #363, from finding 1 of the audit of `dev` at c72e071, a note of the check of #357 and both checks of #365. This section
+extends 12.147, 12.150 and 12.156. It changes SKILL.md of the PM, `deploy.md`, SKILL.md of `project-review` and
+`tests/test_skill_texts.py`. No script, no hook and no plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of the owner.
+The new text has none of them.
+
+**Causes.**
+
+1. **A reverted work can go live again without its fix.** Dev and live are two branches, and live is deployed. Live has a revert of
+   work A and a revert of work B, and each work has a hotfix that is still open. The branch of the first hotfix brings live into dev,
+   so it must also bring back work B (12.147). Then its fix is promoted. The promotion also ships work B, and the fix of B is not
+   there yet. No step before a promotion looked at the open hotfix of B.
+2. **A card that ended with `Gateway draining` still had two next steps.** The paragraph of 12.150 says to start no card. Point 4 of
+   the list names it since 12.153. More places say to run a card without a verdict again: for a checker card, for one of two checks,
+   for a verify card and for a card of a project review.
+3. **Two commits for one revert.** The check of *Promotion to live* point 1b leaves out merges. For a revert that came to live
+   through a merge commit, it prints the commit of the head branch. "Land the reverted work again" said that
+   `<commit of the revert>` is the commit on the base branch, and then that it is the oldest one that the check prints.
+
+**Behaviour.**
+
+1. After the check of point 1b, each time, the PM looks at the open hotfix issues of merged revert offers. When the reverted work of
+   one has landed in dev and its fix is not merged into dev, the PM promotes nothing. The operator can say that the work goes live
+   without the fix.
+2. The paragraph on `Gateway draining` comes before each other rule for a card without a verdict.
+3. For a revert that a merge commit brought to live, `<commit of the revert>` is that merge commit.
+
+**Exact new texts and places:**
+
+- A. `skills/issue-flow-pm/SKILL.md`, *Promotion to live*, a new point 1c directly after the last case of point 1b:
+
+  > 1c. **No reverted work goes live again without its fix.** With a deploy of live, a hotfix can bring a second reverted work into dev, while the hotfix of that work is still open ([Land the reverted work again](references/deploy.md#land-the-reverted-work-again)). So after the check of point 1b, each time, list the open hotfix issues: `gh issue list --state open --label type:hotfix --limit 100 --json number,title`. On Gitea, read each page of the list. Take each one whose tracking issue has a comment `revert offer: #<pr>` with a merged pull request. When its reverted work has landed in dev and its own fix is not merged into dev, promote nothing until the fix is merged. The operator can say that the work goes live without the fix. Then write his answer on the hotfix issue, and go on.
+
+- B. `skills/issue-flow-pm/SKILL.md`, *Reading a worker notification*, the paragraph on `Gateway draining`, a new second sentence
+  directly after its bold first sentence:
+
+  > This comes before each other rule for a card without a verdict, also for a checker card, a verify card and a card of a project review.
+
+- C. `skills/project-review/SKILL.md`, directly after the sentence "A card that ends with no verdict: archive it
+  (`hermes kanban --board <slug> archive <card>`) and launch the same card once more.":
+
+  > When the error of the card has `Gateway draining`, do what *Reading a worker notification* of the skill `issue-flow-pm` says in place of that.
+
+- D. `skills/issue-flow-pm/references/deploy.md`, "Land the reverted work again", directly after the sentence "So it can be the
+  revert of a commit that brought the work back.":
+
+  > The check prints the revert itself. When a pull request brought it to live with a merge commit, `<commit of the revert>` is that merge commit, as above.
+
+**Limits.**
+
+- A hotfix issue that a person closed without a merge does not hold a promotion. The close was a decision.
+- A revert that a person made by hand, without a comment `revert offer: `, has no open hotfix that this check sees. Point 1b and the
+  question of 12.142 are the net for it.
+
+**Tests.** `tests/test_skill_texts.py`:
+
+- A: class `MergedHotfixTest`, the whole point 1c, directly after the case `**Each other commit**` and before point 2.
+- A, the cause, in a real git repository: live has a revert of work A and a revert of work B. A hotfix branch for A has live and
+  step 2 of `deploy.md` for both works. After its merge into dev, the check of point 1b prints nothing, both commands of "The
+  reverted work has landed" say that work B has landed, and a promotion ships work B. So only point 1c holds this promotion.
+- B: class `RefusedFormTest`, the whole paragraph.
+- C: class `ReviewDrainingGatewayTest`, the new sentence together with the sentence before it.
+- D: class `MergedHotfixTest`, the new sentences together with the sentence before them.
+- D, in a real git repository: a work landed with the commit L, and a revert X of L comes to live through a merge commit M. The
+  check of point 1b prints X and not M. After steps 1 and 2 of `deploy.md` for M on a branch from dev, and the merge into dev, both
+  commands of "The reverted work has landed" say yes for M, and live has the work after the next promotion.
+
+`python3 -m unittest tests.test_upstream_sync` passes.
 
 ### 12.155 The messages of install.sh name the version
 
@@ -18789,7 +18860,8 @@ The new text has none of them.
 - A. In place of the sentence on a chain of reverts: `When live has a chain of reverts, it is the oldest one that the check of
   *Promotion to live* point 1b prints. A revert that dev has already does not count. So it can be the revert of a commit that brought
   the work back. With one branch for dev and live, that check prints nothing. There, it is the oldest revert after the newest commit
-  that brought the work back.`
+  that brought the work back.` Section 12.154 adds two sentences before the one on one branch: they say which commit of a printed
+  revert is `<commit of the revert>`.
 - B. In `**Look again directly before the merge.**`, in place of the two sentences on `git merge-base` and `git log`: `Then
   `git merge-base --all <remote>/<live> <head of the branch>` prints the newest commits of live that the branch has: one, and sometimes
   more. Then `git log --no-merges --format='%H %s' <all these commits> --not <remote>/<dev>` prints what the merge brings from live.`

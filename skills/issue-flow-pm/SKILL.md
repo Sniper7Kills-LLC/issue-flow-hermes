@@ -1071,7 +1071,9 @@ Read each event in this order:
    run still returns none, treat it as `blocked` with what it did say. Never hold the slot
    waiting for a notification that nothing will send.
 
-**A card that ended with `Gateway draining` in its error did not fail.** Hermes updates itself, and
+**A card that ended with `Gateway draining` in its error did not fail.** This comes before each
+other rule for a card without a verdict, also for a checker card, a verify card and a card of a
+project review. Hermes updates itself, and
 no card runs until the update is done. Start no card, and queue none again. The update also waits
 for this session. So write the next commands into your `flow:status` block, and end the session. The
 next session queues the card again, as after a restart of the machine (Phase 0 step 12). With an
@@ -1521,6 +1523,7 @@ This section applies when dev and live are two branches. The promotion is never 
    - **The commit is a revert** → promote nothing. The merge would remove the reverted work from live, with no message. First do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again) for all printed reverts together, and then run the check again. The printed commit can be one of the head branch of the revert pull request. That section says which commit you use.
    - **The commit changes no file** (`git show --stat --format= <commit>` prints nothing) → go on. It is an empty commit that started CI or a deploy.
    - **Each other commit** → it went into live and not through dev. Bring it into dev first, with a pull request that merges `<remote>/<live>` into dev with a merge commit. Directly before that merge, look again for new reverts ([Land the reverted work again](references/deploy.md#land-the-reverted-work-again)). Then run the check again.
+1c. **No reverted work goes live again without its fix.** With a deploy of live, a hotfix can bring a second reverted work into dev, while the hotfix of that work is still open ([Land the reverted work again](references/deploy.md#land-the-reverted-work-again)). So after the check of point 1b, each time, list the open hotfix issues: `gh issue list --state open --label type:hotfix --limit 100 --json number,title`. On Gitea, read each page of the list. Take each one whose tracking issue has a comment `revert offer: #<pr>` with a merged pull request. When its reverted work has landed in dev and its own fix is not merged into dev, promote nothing until the fix is merged. The operator can say that the work goes live without the fix. Then write his answer on the hotfix issue, and go on.
 2. **Before the review, one auditor card reads the end state of dev.** A member check sees one change. The auditor looks for the faults between two parts. Run `git fetch <remote>`, and make a checkout at the head of dev (`git worktree add --detach .worktrees/audit <remote>/<dev>`). Write the brief to a file, and launch the card:
 
    `python3 ${HERMES_SKILL_DIR}/scripts/cards.py review-card --role auditor --run <YYYY-MM-DD>-<slug> --brief-file <file> --tier standard`

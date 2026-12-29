@@ -261,6 +261,8 @@ is the full SHA of the commit that the merge of the revert pull request put on t
 and not a commit of its head branch. Without a pull request, it is the commit of the revert.
 When live has a chain of reverts, it is the oldest one that the check of *Promotion to live* point 1b prints. A
 revert that dev has already does not count. So it can be the revert of a commit that brought the work back.
+The check prints the revert itself. When a pull request brought it to live with a merge commit,
+`<commit of the revert>` is that merge commit, as above.
 With one branch for dev and live, that check prints nothing. There, it is the oldest revert after the newest
 commit that brought the work back. With one branch for dev and live, `<dev>` is that branch. A closed issue does
 not show that the work has landed.
