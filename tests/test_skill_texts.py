@@ -5207,6 +5207,24 @@ class MergedHotfixTest(TextCase):
         self.assertCountEqual(commits, [squash, repair])
         self.assertEqual(self.files(repo, self.promote(repo)), self.ALL)
 
+    def test_a_revert_can_have_a_title_that_begins_with_reapply(self):
+        """Contract 12.159: the title or the message tells that a commit is a revert.
+
+        Git writes a title with `Reapply` from version 2.43 on.
+        """
+        look = "git show -s --format=%B <commit>"
+        self.assertIn(f"`{look}`", flat(self.promotion))
+        with tempfile.TemporaryDirectory(prefix="reapply-") as tmp:
+            self.run_text(tmp, "git init -q -b dev . && git commit -q --allow-empty -m base "
+                               "&& echo work > work.txt && git add . && git commit -q -m work", {})
+            for title in ('Revert "work"', 'Reapply "work"', 'Revert "Reapply "work""', 'Reapply "Reapply "work""'):
+                with self.subTest(title):
+                    reverted = self.run_text(tmp, "git rev-parse HEAD", {})
+                    self.run_text(tmp, "git revert --no-edit HEAD", {})
+                    self.assertEqual(self.run_text(tmp, "git show -s --format=%s HEAD", {}), title)
+                    self.assertIn(f"This reverts commit {reverted}.",
+                                  self.run_text(tmp, look, {"commit": "HEAD"}).split("\n"))
+
     def test_the_check_prints_the_revert_until_the_steps_for_the_merged_hotfix_are_done(self):
         repo, names = self.merged_hotfix("echo fix > fix.txt")
         revert = names["commit of the revert"]
@@ -5293,7 +5311,9 @@ class MergedHotfixTest(TextCase):
             "request, and again directly before the merge (point 6). No line: go on. When a case changes dev while dev "
             "is on hold, end the hold first, with the comment of point 4. The next head gets a new review. "
             f"{self.REVERT_FIRST} For each line, take the case that fits:",
-            "- **The commit is a revert** → promote nothing. The merge would remove the reverted work from live, with "
+            "- **The commit is a revert** (its title begins with `Revert` or `Reapply`, or "
+            "`git show -s --format=%B <commit>` has a line that begins with `This reverts commit`) → promote "
+            "nothing. The merge would remove the reverted work from live, with "
             "no message. First do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again) "
             "for all printed reverts together, and then run the check again. The printed commit can be one of the "
             "head branch of the revert pull request. That section says which commit you use.",
@@ -6492,6 +6512,7 @@ class ToolchainPinTest(TextCase):
             "test does not prove the one of CI. Run the tests with the pinned version when this "
             "machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. "
             "A pin of two numbers gets `.0` at its end: `go1.26.0` for `1.26`. "
+            "When a tool has more than one pin, use the one of the module whose tests run. "
             "When this machine cannot, name the version that ran in each check brief and on the batch "
             "pull request. "
             "When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, "
