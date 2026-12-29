@@ -16717,7 +16717,8 @@ No text of the port on the merges of an unattended run, on `prAuthority` or on `
   `revert offer: #<pr>`, and that pull request is merged, also by a
   person → do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and watch the deploy of that merge
   as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, the tracking issue has the verdict of
-  that deploy, or the reverted work has landed (the rule stands at the start of that section).` (12.137) and `An open hotfix issue, and no comment `revert offer: ` → do the revert offer of *Deploy failed* step 3
+  that deploy, or the reverted work has landed (the rule stands at the start of that section).` (12.137; since 12.141, one more
+  sentence follows it) and `An open hotfix issue, and no comment `revert offer: ` → do the revert offer of *Deploy failed* step 3
   now.`
 - `skills/issue-flow-pm/references/deploy.md`, "Revert offer": the commands, the two forms of the comment, the steps after the
   choice and "Land the reverted work again". It says: `**Never merge the revert on your own authority, with any value of
@@ -17409,7 +17410,8 @@ second rule for it. `cards.py verify` returns the old card until that card is ar
 - `skills/issue-flow-pm/SKILL.md`, Stage D, at `broken` / `unreachable`: `**Exception:** an `unreachable` from a refused command
   or tool call is no failed deploy. Open no hotfix issue and offer no revert. Keep `status:deploying`.` and `When it is allowed,
   archive the verify card and run `cards.py verify` again.` Since section 12.139, the PM posts a comment between these two texts,
-  before it gives the command to the operator.
+  before it gives the command to the operator. Section 12.141 replaces `Keep `status:deploying`.` with a sentence that keeps the
+  label that the issue has.
 - `skills/issue-flow-pm/references/deploy.md`, the table row `succeeded`: `An `unreachable` from a refused command or tool call is
   no failed deploy: see [SKILL.md Stage D](../SKILL.md#stage-d--monitor-deployment-post-merge).`
 - The same file, "The deploy-verifier agent (browser check)", after the sentence on the routing of a failed deploy: `The exception
@@ -17458,6 +17460,8 @@ refused command or tool call prevents could also end in `broken`, and the except
   D](../SKILL.md#stage-d--monitor-deployment-post-merge).`
 - `skills/issue-flow-pm/references/labels.md`, at `deploying` → `deploy-failed`: `The one exception is an `unreachable` from a
   refused command or tool call, which keeps `status:deploying`.`
+  Section 12.141 replaces `which keeps `status:deploying`` in this text and in the one above with
+  `which keeps the label that the issue has`.
 - `skills/issue-flow-verifier/SKILL.md`, at the fallback without a browser: `When a refused command or tool call prevents the
   check, the outcome is `unreachable` and never `broken`.`
 
@@ -17529,6 +17533,7 @@ That does not show that dev has the work. A squash can keep the message that res
   When it has landed, look at the newest deploy that has it. After `verified`, do *Deploy failed* step 4. While it runs, or
   before it starts, keep the label and wait. With dev and live as two branches and a deploy of live, it starts with the next
   promotion. When it failed, its own issue has the next steps: keep the label until a later deploy that has the work is `verified`.`
+  Section 12.141 adds one sentence after `(the rule stands at the start of that section).`
 - `skills/issue-flow-pm/references/deploy.md`, "After the choice", the point of the revert: `Do the steps of [Land the reverted
   work again](#land-the-reverted-work-again). Do them also when the hotfix is merged into dev already: the case with that name
   there has the steps.` The sentence of the issue said "its last case", which is no longer true with the case for no hotfix.
@@ -17539,6 +17544,7 @@ That does not show that dev has the work. A squash can keep the message that res
   writes this line into its message, so keep the line. `<commit of the revert>` is the full SHA of the commit that the pull
   request of the revert put on its branch. Without a pull request, it is the commit of the revert. With one branch for dev and
   live, `<dev>` is that branch. A closed issue does not show that the work has landed.`
+  Section 12.141 replaces the sentence on `<commit of the revert>`, so that it names the commit on the base branch.
 - Step 1: `Merge the branch that has the revert into it, after a fetch: `git merge <remote>/<branch of the revert>`. For a
   revert of the offer, that is the deploy branch. For a revert that *Promotion to live* point 1b prints, that is live.`
 - Step 2: `Then run `git revert <commit of the revert>`. Add `-m 1` when that commit is a merge commit.`
@@ -17564,7 +17570,7 @@ That does not show that dev has the work. A squash can keep the message that res
 - `labels.md`, row `status:deploy-failed`: `Cleared as SKILL.md *Deploy failed* step 4 says.` Below the table:
   `SKILL.md *Deploy failed* step 4 says when `deploy-failed` is cleared.`
 - `deploy.md`, "After the choice", the last point starts with `**No answer, the revert pull request is still open, and the deploy
-  of the hotfix is `verified`**`.
+  of the hotfix is `verified`**`. Section 12.141 takes `No answer, ` out of that start, and changes the last sentence of the point.
 - SKILL.md, Stage C2 step 5: `A pull request that merges live into dev (*Promotion to live* point 1b) gets `--merge`, too:
   after a squash, the check there prints the same commits again.`
 
@@ -17771,10 +17777,12 @@ A run without a sign-in keeps its first line, `Not a full review:`, and the next
   operator, post one comment on the tracking issue. Its first line is `deploy check refused: <verify card id>`. Below it stands
   the exact command or tool call. A value that is a secret is written as `<secret>`. Post the comment once for one card. Then
   give the exact command or tool call to the operator.`
+  Section 12.141 replaces `Keep `status:deploying`.` in this text.
 - The same file, Phase 0 step 12, below `Recently merged batch PRs whose deployment hasn't been confirmed`: `The newest comment
   on the check of this deploy is `deploy check refused: <card id>` → do not read the verdict of that card again. When the
   operator allowed the command (a comment, or the `OPS:` card is `done`), archive that card and run `cards.py verify` again.
   When he did not yet, name it in the digest, and ask nothing again.`
+  Section 12.141 moves this line to the first level, before the line on the batch PRs, and gives it a new text.
 - `skills/issue-flow-pm/references/deploy.md`, "Recovery note": `A deploy with a comment `deploy check refused: <card id>` is
   none of these either, and SKILL.md Phase 0 step 12 has its step.`
 
@@ -17784,6 +17792,7 @@ A run without a sign-in keeps its first line, `Not a full review:`, and the next
 
 - `skills/issue-flow-pm/references/labels.md`, the table row of `status:deploy-failed`: `Not for an `unreachable` from a refused
   command or tool call, which keeps `status:deploying`.`
+  Section 12.141 replaces `which keeps `status:deploying`` with `which keeps the label that the issue has`.
 - `skills/issue-flow-worker/SKILL.md`, the preview check: `When a refused command or tool call prevents the check, it is no
   fault of the code: change nothing for it, and name the exact command or tool call in `notesForPM`.`
 
@@ -17793,7 +17802,8 @@ skill. `RefusedCommandTest` takes the two parts of the Stage D exception of 12.1
 **Limits.**
 
 - No test runs a real review or a real deploy check with a refused command. The rules are texts of the skills.
-- The rule of 12.136 stays: such a check is never a pass. The deploy keeps `status:deploying` until a check ran.
+- The rule of 12.136 stays: such a check is never a pass. The deploy keeps `status:deploying` until a check ran. Section 12.141
+  changes the second sentence: the deploy keeps the label that the issue has until a check ran.
 - `cards.py verify` and `cards.py review-card` do not change.
 
 ### 12.140 The result of an owner belongs to one entry of the registry
@@ -17843,8 +17853,10 @@ has these cases. `check_page_state` compares their names with this table.
 | `` a list without the project takes the result of the owner away for good `` | Then a list has the same entry as before the choice. The old texts do not come back. |
 | `` a normal choice of an owner shows its result, also with a list from before the end of the write `` | A read from before the end of the write, the list that the page has at that end, and a failed read. The page stays open, or it was closed and opened again. |
 | `` the result of an owner stays when the `key` goes away and comes back `` | A null `key` in a later list does not take the result away. |
+| `` a list from before the end of the write takes no result of an owner away `` | The page has a list without the project at the end of the write. The page stays open, or it was closed and opened again. The result shows after that (12.141). |
 
-The first two cases fail on the code before this section. The other two describe what stays as it was.
+The first two cases fail on the code before this section. The other three describe what stays as it was. Section 12.141 adds the last
+row.
 
 Not run live at the time of writing: a project that is removed and added again from another window.
 
@@ -17852,4 +17864,66 @@ The plugin version is `0.15.1` in `plugin.yaml` and `dashboard/manifest.json`.
 
 ### 12.141 A refused deploy check is read by one line for each deploy
 
-Reserved for issue #328. Not built yet.
+Issue #328. This section extends 12.139 and overrides sentences of 12.136, 12.137 and 12.139. Each of them names this section. It changes
+texts of the skills, their tests and one driver case. No script, no hook and no plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of the owner.
+The new text has none of them.
+
+**Cause.**
+
+1. A refused command can stop the check of the deploy of a revert, of a hotfix or of a promotion. The tracking issue then gets the comment
+   `deploy check refused: <card id>` and no verdict. The line of Phase 0 step 12 that reads this comment stood only below `Recently merged
+   batch PRs`. The line of the merged revert says to watch that deploy until the tracking issue has its verdict. `cards.py verify` then
+   gives the old finished card back, with its old `unreachable`. So the PM can ask the operator the same question again. Stage D and two
+   references said to keep `status:deploying`, also where the label is `status:deploy-failed`.
+2. "Land the reverted work again" said that `<commit of the revert>` is the commit "that the pull request of the revert put on its branch".
+   A reader can take a commit of the head branch. After a squash, that commit is never in dev, so the work never counts as landed.
+3. The operator chose the revert, its pull request is still open, and the deploy of the hotfix is `verified`. "After the choice" sends the
+   PM to its last point. That point started with `No answer`, and here there is an answer.
+4. In 12.140, no driver case failed when a list from before the end of the write took the result of an owner away (the guard `isNewer` in
+   `checkNamed` of `plugin.js`). The behaviour was right.
+
+#### 1. The exact texts of `skills/issue-flow-pm/SKILL.md`
+
+- Phase 0 step 12, a line of the first level, directly before `Recently merged batch PRs whose deployment hasn't been confirmed`. It
+  replaces the line below that one:
+  `The newest comment on the check of a deploy is `deploy check refused: <card id>` → do this for that deploy, before each line below. It
+  holds for the deploy of a batch, a standalone issue, a hotfix, a revert and a promotion. Do not read the verdict of that card again. When
+  the operator allowed the command (a comment, or the `OPS:` card is `done`), archive that card and run `cards.py verify` again. When he
+  did not yet, name it in the digest, and ask nothing again. The other steps of the issue go on.`
+- The same step, the line of the merged revert, after `(the rule stands at the start of that section).`:
+  `When the check of a deploy was refused, the line on `deploy check refused: <card id>` above has the step for that deploy.`
+- Stage D, in the exception, in place of `Keep `status:deploying`.`:
+  `Keep the label that the issue has: `status:deploying`, or `status:deploy-failed` for the deploy of a revert.`
+
+#### 2. The exact texts of `skills/issue-flow-pm/references/deploy.md`
+
+- "PM reaction (Stage D)": `The one exception is an `unreachable` from a refused command or tool call, which keeps the label that the issue
+  has: see [SKILL.md Stage D](../SKILL.md#stage-d--monitor-deployment-post-merge).`
+- "After the choice", the point of the revert, after `For each other end, comment the verdict and tell the operator.`:
+  `When a refused command or tool call stopped the check, do the exception of SKILL.md Stage D in place of that.`
+- "After the choice", the start of the last point: `**The revert pull request is still open, and the deploy of the hotfix is `verified`**`.
+  The point holds with an answer and without one. Its last sentence: `Archive the card `OPS:` of this choice when it is not `done`.`
+- "Land the reverted work again": `` `<commit of the revert>` is the full SHA of the commit that the merge of the revert pull request put on
+  the base branch, and not a commit of its head branch.`` The sentence `Without a pull request, it is the commit of the revert.` stays.
+
+#### 3. The exact texts of `skills/issue-flow-pm/references/labels.md`
+
+- The row of `status:deploy-failed`: `Not for an `unreachable` from a refused command or tool call, which keeps the label that the issue
+  has.`
+- Below the table, at `deploying` → `deploy-failed`: `The one exception is an `unreachable` from a refused command or tool call, which keeps
+  the label that the issue has.`
+
+#### Tests
+
+- `tests/test_skill_texts.py`: one whole sentence, or more, for each changed text. `RefusedCommandTest`, `RefusedCheckComesBackTest`,
+  `MergedHotfixTest` and `RevertOfferTest` take the new texts. The new line of Phase 0 is compared as a whole line, with the line after it.
+- `tests/fixtures/projects/desktop/driver.mjs`, the block "contract 12.140", has the case `` a list from before the end of the write takes
+  no result of an owner away ``. The table of section 12.140 has its row. The case fails when `isNewer &&` is taken out of `checkNamed`.
+
+**Limits.**
+
+- No test runs a real deploy check with a refused command. The rules are texts of the skills.
+- `cards.py verify` does not change. `plugin.js` does not change.
+- The rows of Stage D for `timed-out` and for a second run with no verdict keep `status:deploying`. They are other cases.

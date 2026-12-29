@@ -6552,6 +6552,18 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       }
       assert.deepEqual(await resultSays(), [true, TEXTS])
     }
+    // Contract 12.141: the page has this list at the end of the write, so the list is older than the choice.
+    owned['a list from before the end of the write takes no result of an owner away'] = async () => {
+      for (const closed of [false, true]) {
+        const { h, post } = await chosen()
+        await click('Refresh'); await serve(h, 1, [], WITHOUT)
+        if (closed) leave()
+        await end(post, OWNER_RESULT)
+        if (closed) await back(h, [], THERE); else await serve(h, 1, [], THERE)
+        if (!isOpen()) await openProject('widgets')
+        assert.deepEqual(ownerSays(), TEXTS, String(closed))
+      }
+    }
 
     for (const [section, scenario, all] of [['12.116', 'pageState', cases], ['12.119', 'otherHost', others], ['12.124', 'moveShows', starts], ['12.130', 'keptResult', results],
       ['12.132', 'addIdentity', belongs], ['12.140', 'ownerEntry', owned]]) {
