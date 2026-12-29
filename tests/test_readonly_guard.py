@@ -889,6 +889,20 @@ class ShellValues(ShellCase):
                 self.assertEqual(self.reason('cd "$TMPDIR"; %s; echo x > "$PWD/a.txt"' % start),
                                  "redirection >: " + UNKNOWN_PLACE % "$PWD/a.txt")
 
+    def test_reads_the_path_after_the_options_of_cd(self):
+        self.assertIsNone(self.reason('cd -P "$TMPDIR" && echo x > "$PWD/a.txt"'))
+        for change in ("cd -P W", "cd -- W", "cd -L -- W"):
+            change = change.replace("W", str(self.work))
+            with self.subTest(change):
+                self.assertEqual(self.reason('cd "$TMPDIR"; %s; echo x > "$PWD/a.txt"' % change),
+                                 "redirection >: " + OUTSIDE % (self.work / "a.txt"))
+
+    def test_does_not_know_pwd_after_an_eval_that_changes_it(self):
+        for start in ("eval 'cd /etc'", "eval 'PWD=/etc'", "printf -vPWD %s /etc"):
+            with self.subTest(start):
+                self.assertEqual(self.reason('cd "$TMPDIR"; %s; echo x > "$PWD/a.txt"' % start),
+                                 "redirection >: " + UNKNOWN_PLACE % "$PWD/a.txt")
+
     def test_knows_pwd_again_after_the_next_cd(self):
         self.assertIsNone(self.reason('PWD=/etc; cd "$TMPDIR" && echo x > "$PWD/a.txt"'))
 
@@ -928,6 +942,10 @@ class TmpdirStays(ShellCase):
                          self.outside(self.work))
         self.assertEqual(self.reason("export TMPDIR+=/../.."), self.outside(self.base))
         self.assertIsNone(self.reason("export TMPDIR+=/sub"))
+        self.assertIsNone(self.reason('export TMPDIR+=/a; export TMPDIR+=/b; export TMPDIR="$TMPDIR"'))
+        self.assertEqual(self.reason("{ TMPDIR=%s; }; export TMPDIR+=/y" % self.work),
+                         self.outside(self.work / "y"))
+        self.assertEqual(self.reason("printf -vTMPDIR x"), self.unknown("$TMPDIR"))
 
     def test_permits_a_scratch_root_and_each_place_below_it(self):
         for command in ("export TMPDIR=%s" % self.scratch, "export TMPDIR=%s" % self.run_dir,

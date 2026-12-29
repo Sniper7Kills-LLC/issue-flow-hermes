@@ -18368,11 +18368,12 @@ value is not the value of the shell.
    - there is no such directory.
    The scratch roots do not change.
 2. **`$PWD` is the directory that the guard follows.** It is the start directory of the command.
-   After `cd <path>` it is that path. The guard does not know the directory after `cd -`, `pushd`,
-   `popd` or a `cd` to an unknown path. Then the value is unknown, and a write there is refused. The
-   environment is never read for it.
+   After `cd <path>` it is that path, also with the options `-L`, `-P`, `-e`, `-@` and `--`. The
+   guard does not know the directory after `cd -`, `pushd`, `popd` or a `cd` to an unknown path.
+   Then the value is unknown, and a write there is refused. The environment is never read for it.
 3. **A `PWD` that the command assigns is unknown**, until the next `cd`. `read PWD`,
-   `printf -v PWD`, `unset PWD`, `for PWD` and `select PWD` assign it, too.
+   `printf -v PWD`, `unset PWD`, `for PWD` and `select PWD` assign it, too. After an `eval` that
+   changes the directory or `PWD`, it is unknown as well.
 4. **`$OLDPWD` is always unknown.**
 5. **`TMPDIR` never leaves the scratch directory.** The rule holds when a command assigns `TMPDIR`
    in the shell that stays. The guard judges the value at the end of the command. It refuses the
@@ -18396,8 +18397,9 @@ TMPDIR: cannot tell where '<value>' points; use a literal path under the scratch
 ```
 
 - `<path>` is the real path of the value.
-- `<value>` is the text of the assignment as the command has it. A command substitution in it is
-  shown as `$(...)`. For `read`, `printf -v`, `for` and `select` it is `$TMPDIR`.
+- `<value>` is the value part of the assignment without its quotes. For `+=` it is the added part.
+  A command substitution in it is shown as `$(...)`. For `read`, `printf -v`, `for` and `select` it
+  is `$TMPDIR`.
 - A write to `$PWD` or `$OLDPWD` with an unknown value has the present text, for example
   `redirection >: cannot tell where '$OLDPWD/a.txt' points; use a literal path under the scratch
   directory`.
@@ -18407,8 +18409,10 @@ TMPDIR: cannot tell where '<value>' points; use a literal path under the scratch
 - The guard is a net against mistakes, and no sandbox.
 - A variable of another name that an earlier call set stays unknown, and a write to it is refused.
 - The guard does not evaluate conditions. It takes the last assignment in the order of the text.
-- A group in braces that is piped or runs in the background counts as the shell that stays, except
-  for its last command. The guard can refuse more than it must there.
+- Of a group in braces that is piped or runs in the background, the guard sees only the part next
+  to the `|` or `&` as a subshell. It can refuse more than it must there. The same holds after the
+  `)` of a `case` pattern inside a subshell.
+- `unset TMPDIR` is no assignment. After it, the guard still reads the earlier value of `$TMPDIR`.
 - As with a relative path, the guard does not see that a `cd` in a subshell ends with it. The same
   holds for the directory of `find -execdir` and of `env -C`.
 - The commands in the skills do not change.

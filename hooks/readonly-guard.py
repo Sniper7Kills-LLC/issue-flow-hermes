@@ -550,8 +550,8 @@ def builtin_assigns(words):
         return set(args[:1])
     if name in ("read", "unset"):
         return set(args)
-    if name == "printf" and args[:1] == ["-v"]:
-        return set(args[1:2])
+    if name == "printf" and args and args[0].startswith("-v"):
+        return {args[0][2:]} if args[0][2:] else set(args[1:2])
     return set()
 
 INLINE_CODE = re.compile(
@@ -765,13 +765,13 @@ class Guard:
             else:
                 ex = self.expand(val, st)
                 value = ex if ex is not None else UNKNOWN
-            if name == "TMPDIR" and not seg.sub:
-                end = value
-                if a.text.startswith("TMPDIR+="):
-                    old = self.expand("$TMPDIR", st)
-                    end = UNKNOWN if old is None or value == UNKNOWN else old + value
-                st.tmpdir = (val.replace(UNKNOWN, "$(...)").replace(DOLLAR, "$"), end)
-            if persist:
+            stays = name == "TMPDIR" and not seg.sub
+            if a.text.startswith("TMPDIR+="):
+                old = self.expand("$TMPDIR", st)
+                value = UNKNOWN if old is None or value == UNKNOWN else old + value
+            if stays:
+                st.tmpdir = (val.replace(UNKNOWN, "$(...)").replace(DOLLAR, "$"), value)
+            if persist or stays:
                 st.vars[name] = value
             elif name == "PWD":
                 st.vars[name] = UNKNOWN
@@ -861,6 +861,9 @@ class Guard:
         if cmd == "eval":
             inner = st.copy()
             self.analyze_text(" ".join(argt), inner, depth + 1)
+            # The guard does not follow the text of `eval` for relative paths, so it cannot name `$PWD` after it.
+            if inner.cwd != st.cwd or "PWD" in inner.vars:
+                st.vars["PWD"] = UNKNOWN
             if seg is not None and not seg.sub:
                 st.tmpdir = inner.tmpdir
             return
@@ -868,7 +871,12 @@ class Guard:
             self.run_shell(args, st, depth, seg)
             return
         if cmd == "cd":
-            st.cwd = self.resolve(args[0], st) if args and argt[0] not in ("-",) else None
+            i = 0
+            while i < len(argt) and argt[i] in ("-L", "-P", "-e", "-@", "--"):
+                i += 1
+                if argt[i - 1] == "--":
+                    break
+            st.cwd = self.resolve(args[i], st) if i < len(args) and argt[i] != "-" else None
             st.vars.pop("PWD", None)   # `cd` sets PWD again
             return
         if cmd in ("pushd", "popd"):
