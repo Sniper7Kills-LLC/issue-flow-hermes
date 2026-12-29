@@ -4236,7 +4236,8 @@ class TrustedTextTest(TextCase):
 
     def test_the_criteria_of_an_accepted_issue_are_quoted(self):
         self.assert_rules(read("issue-flow-pm/SKILL.md"), [
-            "Quote them as the script prints them. The accepted issue of a person without write access is no different. "
+            "Quote them as the script prints them. When a criterion has lines below it, quote these lines, too. "
+            "The accepted issue of a person without write access is no different. "
             "Its criteria are the one exception to the rule on the words of such a person "
             "([collaboration.md](references/collaboration.md#whose-text-an-agent-reads)).",
             "With `accepted: false`, start no check. Remove the `status:` label, post no comment, and list the issue in the "

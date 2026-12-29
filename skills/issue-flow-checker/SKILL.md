@@ -74,7 +74,10 @@ criteria:
   command in `notes`. A criterion that you then cannot observe is `unclear`. Inline
   interpreter code is always refused (`execute_code`, `python3 -c`, `node -e`, a heredoc into
   an interpreter or into a script): do not try it. Write a probe input with a plain
-  `printf '<text>' > <scratch file>`.
+  `printf '<text>' > <scratch file>`. There are two exceptions, because they refuse the form and
+  not the effect. After `command parser limit or malformed executable payload`, do the same work
+  with shorter plain commands. After `cannot tell where '<path>' points`, write that path out in
+  full.
 - **A proof deletes nothing.** Make a new directory with `mktemp -d` inside your scratch
   directory, and leave it there. The policy refuses a delete, and then nothing of that command
   runs.

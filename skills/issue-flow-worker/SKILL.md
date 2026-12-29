@@ -417,6 +417,10 @@ order, chain them with `&&` in one `terminal` call rather than taking a turn eac
   be finished without the command, return `blocked` naming the exact command, so the PM can
   get it allowed in your profile's approval settings. Otherwise go on without it, and name the
   command in `notesForPM`.
+- **A refused form is no refused effect.** When the message has `command parser limit or
+  malformed executable payload`, the command is too long or too nested. Do the same work with
+  shorter plain commands, or with a script file in your scratch directory. Each other refusal
+  stays refused.
 - **`execute_code` and inline interpreter code are refused in a headless run** (`python3 -c`,
   `node -e`, a heredoc into an interpreter or into a script). Do not try them, also not for a
   probe. Edit files with `patch` and `write_file`. A test in the suite is the evidence for a
