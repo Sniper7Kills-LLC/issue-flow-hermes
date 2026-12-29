@@ -3607,6 +3607,34 @@ class SecurityScanWordsTest(TextCase):
             "A verdict other than `safe` stops the promotion, and the command then exits with 1.",
         ])
 
+    def test_the_hand_off_document_has_the_version_steps_of_a_promotion(self):
+        """Contract 12.146."""
+        text = (ROOT / "docs" / "HANDOFF.md").read_text(encoding="utf-8")
+        before = between(text, "## Before each promotion into `main`", "\n## ")
+        self.assert_rules(before, [
+            "python3 scripts/release_check.py --commit <commit>",
+            "A member of the next batch then raises `version` in the top `plugin.yaml` first.",
+        ])
+        after = between(text, "## After each promotion into `main`", "\n## ")
+        self.assertEqual(re.findall(r"^```bash\n(.*?)^```$", after, re.M | re.S), [
+            "git fetch origin main\n"
+            'git tag -a v<version> <merge commit> -m "issue-flow v<version>"\n'
+            "git push origin v<version>\n"
+            'gh release create v<version> --verify-tag --title "issue-flow v<version>" --notes-file <file>\n'])
+        self.assert_rules(after, ["A tag is never moved and never deleted."])
+
+    def test_the_readme_names_the_version_the_tags_and_the_notice_of_hermes(self):
+        """Contract 12.146."""
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assert_rules(between(readme, "## Install and stay current\n", "### 1. Install"), [
+            "It is the `version` line of the file `plugin.yaml` at the top of this repository.",
+            "After each promotion into `main`, the merge commit gets the tag `v<version>` and a GitHub release that "
+            "lists what changed. A tag is never moved. An update follows `main`, not the tags.",
+            "`issue-flow v0.1.0 (f5fadb4)`",
+            "One place still shows commits only: the notice of Hermes itself, "
+            "`Plugins updated automatically: issue-flow (<old> → <new>)`.",
+        ])
+
 
 class ReadmeInstallTest(TextCase):
     """The README says how to install, stay current, stop and go back, with whole commands (12.70)."""
