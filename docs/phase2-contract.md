@@ -19122,7 +19122,8 @@ or a project of the owner. The new text has none of them.
    Section 12.149 named only `unset`.
 3. **A revert can have a title that does not say so.** Git 2.43 and later gives the revert of a commit `Revert "..."` the title
    `Reapply "..."`. The check of *Promotion to live* point 1b prints titles. A PM that reads only titles can take the case "Each
-   other commit", and then the merge takes the work out of dev.
+   other commit", and then the merge takes the work out of dev. The message does not always say so either. The revert button of
+   GitHub writes `Reverts <owner>/<repo>#<number>` into the message, and not the line `This reverts commit`.
 4. **Several `go.mod` files had no clear next step.** The digest has one entry for each pin. Phase 0 step 7 spoke of one version
    and one test command. A `go.mod` below `testdata/` or `vendor/` gave an entry, too, and it belongs to no module of the
    project.
@@ -19142,7 +19143,9 @@ or a project of the owner. The new text has none of them.
 - A. *Promotion to live* point 1b, in the case "The commit is a revert", directly after the bold words and before the arrow, in
   brackets:
 
-  > (`git show -s --format=%B <commit>` has a line that begins with `This reverts commit`, also when the title begins with `Reapply`)
+  > (its title begins with `Revert` or `Reapply`, or `git show -s --format=%B <commit>` has a line that begins with `This reverts commit`)
+
+  Each one of the two is enough.
 
 - B. Phase 0 step 7, the point on the toolchain, directly after the sentence that ends with "`go1.26.0` for `1.26`.":
 
@@ -19153,7 +19156,7 @@ or a project of the owner. The new text has none of them.
 - Git writes `Reapply` only for the revert of a commit whose title begins with `Revert "` and not with `Revert "Revert "`. A
   chain of reverts in git 2.98.0 has the titles `Revert "work"`, `Reapply "work"`, `Revert "Reapply "work""` and
   `Reapply "Reapply "work""`. Each message has the line `This reverts commit`.
-- A person can change the message of a revert. The text A does not find such a commit.
+- A person can change the title and the message of a revert. The text A does not find such a commit.
 - For `timeout`, the schema has a whole number. Hermes keeps a text such as `600.5` as it is. The guard counts it as a number
   all the same.
 - The rule of the folders holds for each file with a pin, not only for `go.mod`.

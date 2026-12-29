@@ -5208,7 +5208,7 @@ class MergedHotfixTest(TextCase):
         self.assertEqual(self.files(repo, self.promote(repo)), self.ALL)
 
     def test_a_revert_can_have_a_title_that_begins_with_reapply(self):
-        """Contract 12.159: the message tells whether a commit is a revert, and the title does not.
+        """Contract 12.159: the title or the message tells that a commit is a revert.
 
         Git writes a title with `Reapply` from version 2.43 on.
         """
@@ -5311,9 +5311,9 @@ class MergedHotfixTest(TextCase):
             "request, and again directly before the merge (point 6). No line: go on. When a case changes dev while dev "
             "is on hold, end the hold first, with the comment of point 4. The next head gets a new review. "
             f"{self.REVERT_FIRST} For each line, take the case that fits:",
-            "- **The commit is a revert** (`git show -s --format=%B <commit>` has a line that begins with "
-            "`This reverts commit`, also when the title begins with `Reapply`) → promote nothing. The merge would "
-            "remove the reverted work from live, with "
+            "- **The commit is a revert** (its title begins with `Revert` or `Reapply`, or "
+            "`git show -s --format=%B <commit>` has a line that begins with `This reverts commit`) → promote "
+            "nothing. The merge would remove the reverted work from live, with "
             "no message. First do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again) "
             "for all printed reverts together, and then run the check again. The printed commit can be one of the "
             "head branch of the revert pull request. That section says which commit you use.",
