@@ -17529,6 +17529,20 @@ would read its old verdict again.
 - Stage A step 4: `For a fix worker, the comment `fix worker parked: <card id>` on the tracking issue counts as an open question
   until that mark ends. Stage C1 says when it ends.`
 
+**The slots in a session of a card.** `headless-card.md`, "Launch a worker", point 2, counted only the cards that are `ready` or
+`running`. Stage B step 2 also counts a card in `review` that is not parked. So a session of a card started one worker too many
+when a card in `review` waited for its gate. **Exact text** of the point:
+
+```
+**Count the slots.** Read the newest worker card of each issue in work with `kanban_show`, and for
+fix workers the newest card of each branch. A card holds a slot by the rule of SKILL.md Stage B
+step 2: it is `ready` or `running`, or it is `review` and is not parked. For a fix worker, only the
+comment `fix worker parked: <card id>` parks it. When `concurrency` cards hold a slot, launch
+nothing. First gate a card in `review`, or wait for one that is `ready` or `running`.
+```
+
+It reads only the newest card, so an old card that a newer one replaced holds no slot here either.
+
 **3. The counts.**
 
 - SKILL.md Stage C2 step 3, in place of the sentence that began `A second fix with the same slug`: `A later fix for another failure
@@ -17573,7 +17587,8 @@ a tracking issue, take the way out that stands there: first `forge.py status-cle
   that has its branch only in the brief. With the same kinds of comments, a member gets `checkpoint 5: `.
   Two comments of the branch without a number and a colon do not count for a fix worker. They count for a member, as before.
 - `tests/test_skill_texts.py` `EndOfTheMarkTest`: the whole rule of point 1, one whole sentence for each text of the points 3
-  and 4, and the start of the row `ready-to-merge`. `ParkedFixWorkerTest` asserts the sentences of the three readers.
+  and 4, the start of the row `ready-to-merge`, and the whole text of the point "Count the slots" of `headless-card.md`.
+  `ParkedFixWorkerTest` asserts the sentences of the three readers.
   `FixWorkerLabelTest` asserts the paragraph on a fix worker and the place of the rule. `PmInACardTest` and `SixFaultsTest` assert
   the changed rows of `headless-card.md`.
 

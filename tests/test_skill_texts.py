@@ -5350,6 +5350,16 @@ class EndOfTheMarkTest(TextCase):
             "| `ready-to-merge` | For a fix worker, `ready-to-merge` has its steps in SKILL.md Stage C2 steps 3 "
             "and 4: no checker card, and no `cards.py merge`. "), row[0][:200])
 
+    def test_a_session_of_a_card_counts_the_slots_by_the_rule_of_stage_b(self):
+        launch = between(self.headless, "## Launch a worker", "### ")
+        self.assertEqual(
+            flat(between(launch, "2. **Count the slots.**", "3. **Check the brief.**")),
+            "2. **Count the slots.** Read the newest worker card of each issue in work with `kanban_show`, and for "
+            "fix workers the newest card of each branch. A card holds a slot by the rule of SKILL.md Stage B step "
+            "2: it is `ready` or `running`, or it is `review` and is not parked. For a fix worker, only the comment "
+            "`fix worker parked: <card id>` parks it. When `concurrency` cards hold a slot, launch nothing. First "
+            "gate a card in `review`, or wait for one that is `ready` or `running`.")
+
     def test_the_label_of_a_tracking_issue_has_its_way_out_in_stage_a(self):
         self.assert_rules(between(self.skill, "3. **Unblock.**", "4. **Feedback policy"), [
             "When Stage C2 step 3 set the label of a tracking issue, take the way out that stands there: first "
