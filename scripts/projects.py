@@ -7960,8 +7960,12 @@ INSTALL_OPEN = "OPEN: "         # a line on stdout for each point that needs a p
 BOARD_GONE = "the board {} of the project {} is not there"
 UNINSTALLED = ("issue-flow was uninstalled on this machine, and nothing is updated. "
                "Remove the plugin: hermes -p default plugins remove issue-flow")
-# The texts for the Discord channels (contracts 12.68 and 12.80). Only the commit is put into them. A reason comes from
-# the output of another program and can name another project, so no channel gets it.
+# The line of the top `plugin.yaml` that names the version of issue-flow (contract 12.146).
+VERSION_LINE = re.compile(r'^version: "([0-9]+\.[0-9]+\.[0-9]+)"$', re.MULTILINE)
+# The name of a commit with its version. An older version of this script put the short commit alone into a text.
+NAMED_COMMIT = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+ \(([0-9a-f]{7})\)")
+# The texts for the Discord channels (contracts 12.68 and 12.80). Only the name of the commit is put into them. A
+# reason comes from the output of another program and can name another project, so no channel gets it.
 TELL_RESTART = ("issue-flow {} is in use on this machine. Please restart the gateway at a quiet moment: "
                 "a plugin of issue-flow still runs the old version.")
 TELL_NOT_IN_USE = {
@@ -8073,6 +8077,31 @@ def checkout_commit(home):
     return full_commit(result.stdout.strip()) if result.returncode == 0 else None
 
 
+def plugin_version(text):
+    """The version that the text of a top `plugin.yaml` names, or None (contract 12.146)."""
+    found = VERSION_LINE.search(text)
+    return found[1] if found else None
+
+
+def commit_name(home, commit):
+    """The name of a commit in a text: `v<version> (<short commit>)`, or the short commit alone (contract 12.146).
+
+    The version is the one of this commit, because the version in use and the one of the checkout can differ."""
+    short = commit[:7]
+    try:
+        result = run([git_bin(), f"--git-dir={tracked_folder(home) / '.git'}", "show", f"{commit}:plugin.yaml"],
+                     check=False)
+    except ProjectsError:
+        return short
+    version = plugin_version(result.stdout) if result.returncode == 0 else None
+    return f"v{version} ({short})" if version else short
+
+
+def same_notice(stored, text):
+    """Are these two texts for a channel the same, apart from the version? (contract 12.146)"""
+    return stored is not None and text is not None and NAMED_COMMIT.sub(r"\1", stored) == NAMED_COMMIT.sub(r"\1", text)
+
+
 def by_hand_since(home, stored):
     """Did a run of `install.sh --all` by hand end after the result in `update.json`? No, when a time cannot be read.
 
@@ -8162,9 +8191,9 @@ def update_failure(home, commit, message, points):
 
 
 def waiting_result(home, commit, busy, points):
-    short = commit[:7]
-    return update_result(home, "waiting", commit, CARD_RUNS.format(short, busy["card"], busy["board"])
-                         if busy["card"] else BOARD_UNREAD.format(short, busy["board"]), points=points)
+    name = commit_name(home, commit)
+    return update_result(home, "waiting", commit, CARD_RUNS.format(name, busy["card"], busy["board"])
+                         if busy["card"] else BOARD_UNREAD.format(name, busy["board"]), points=points)
 
 
 def run_installer(home):
@@ -8232,8 +8261,8 @@ def tell_channels(home, state, commit, applied=None, restart=False):
     if state == "applied" and restart:
         told = told_part({}, "told")        # each restart is a new one, also when the text is the one of the last time
     in_use = commit if state == "applied" else applied
-    text = TELL_RESTART.format(in_use[:7]) if in_use else None
-    again = state in ("current", "waiting") and text is not None and to_tell["message"] == text
+    text = TELL_RESTART.format(commit_name(home, in_use)) if in_use else None
+    again = state in ("current", "waiting") and same_notice(to_tell["message"], text)
     if not (again or restart or state in TELL_NOT_IN_USE):
         save_told(path, told, {"message": None, "channels": []})
         return []
@@ -8242,8 +8271,8 @@ def tell_channels(home, state, commit, applied=None, restart=False):
     except ProjectsError as error:
         return [{"slug": None, "error": str(error)}]
     if state in TELL_NOT_IN_USE:
-        text = TELL_NOT_IN_USE[state].format(commit[:7] if commit else "(unknown commit)")
-    done = told["channels"] if told["message"] == text else []
+        text = TELL_NOT_IN_USE[state].format(commit_name(home, commit) if commit else "(unknown commit)")
+    done = told["channels"] if same_notice(told["message"], text) else []
     slugs = {}          # channel: the first project that has it
     for entry in data["projects"]:
         channel = entry.get("discordChannel")
@@ -8300,7 +8329,7 @@ def bring_into_use(home):
         raise update_failure(home, None, "there is no tracked install: " + (
             f"the commit of {folder} cannot be read" if folder.exists() else f"{folder} is missing"), failed)
     if applied_commit(home) == commit:
-        return update_result(home, "current", commit, IN_USE.format(commit[:7]),
+        return update_result(home, "current", commit, IN_USE.format(commit_name(home, commit)),
                              points=[*failed, *last_open(home, stored)])
     busy, _ = look_at_boards(home)
     if busy:
@@ -8313,7 +8342,7 @@ def bring_into_use(home):
         return waiting_result(home, commit, busy, failed)
     if done.returncode == 3 and stop:
         reason = remote_reason(stop[len(INSTALL_STOP):], None, INSTALL_LINE_MAX)
-        message = f"issue-flow {commit[:7]} is here and not in use: {reason}."
+        message = f"issue-flow {commit_name(home, commit)} is here and not in use: {reason}."
         return update_result(home, "stopped", commit, message, points=failed)
     lines = done.stdout.strip().splitlines() or [""]
     points = [remote_reason(same_names(home, line[len(INSTALL_OPEN):]), None, INSTALL_LINE_MAX)
@@ -8323,11 +8352,11 @@ def bring_into_use(home):
         # The last line can end with a full stop, and it stands in the middle of this sentence.
         line = (remote_reason(stderr, None, INSTALL_LINE_MAX).removesuffix(".")
                 or f"install.sh ended with exit {done.returncode}")
-        raise update_failure(home, commit, f"issue-flow {commit[:7]} is not completely in place: {line}; "
-                                           "run projects.py update again", points)
+        raise update_failure(home, commit, f"issue-flow {commit_name(home, commit)} is not completely in place: "
+                                           f"{line}; run projects.py update again", points)
     # Hermes can move the checkout before install.sh reads its commit. applied.json has the one that was installed.
     commit = applied_commit(home) or commit
-    message = [IN_USE.format(commit[:7])]
+    message = [IN_USE.format(commit_name(home, commit))]
     try:
         busy, gone = look_at_boards(home, unread=False)
     except ProjectsError:           # the files are in place, so a registry that cannot be read is no failure here
@@ -8356,7 +8385,7 @@ def main_state(home, record, commit):
 def cmd_version(home, args):
     applied, commit = applied_commit(home), checkout_commit(home)
     pinned = ahead = latest = None
-    message = [UNINSTALLED + "." if is_uninstalled(home) else IN_USE.format(applied[:7]) if applied
+    message = [UNINSTALLED + "." if is_uninstalled(home) else IN_USE.format(commit_name(home, applied)) if applied
                else "The commit in use is not known."]
     if commit is None:
         message.append("There is no tracked install.")
@@ -8367,13 +8396,13 @@ def cmd_version(home, args):
             if not pinned:          # Hermes does not look for a pinned install
                 ahead, latest = main_state(home, record, commit)
         if commit != applied:
-            message.append(f"The checkout has {commit[:7]}, which is not in use yet.")
+            message.append(f"The checkout has {commit_name(home, commit)}, which is not in use yet.")
         if pinned:
             message.append("The install is pinned.")
         elif ahead is None:
             message.append("Hermes has not looked at main for this version yet.")
         else:
-            message.append(f"main is ahead: {latest[:7]}." if ahead else "main is not ahead.")
+            message.append(f"main is ahead: {commit_name(home, latest)}." if ahead else "main is not ahead.")
     return {"applied": applied, "checkout": commit, "pinned": pinned, "mainAhead": ahead, "latest": latest,
             "message": " ".join(message), "update": read_quiet(home / "issue-flow" / "update.json") or None}
 

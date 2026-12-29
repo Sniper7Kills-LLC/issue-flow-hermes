@@ -4737,6 +4737,63 @@ class RoundOfOtherCommandsTest(RoundCase):
         self.assert_refused(self.argv(card),
                             "rework: branch fix/19-ci has no open pull request")
 
+    OTHER_FIX = "escalated: too hard\n\ncard: t_fix1\nbranch: fix/19-ci-fix\nruns: 0"
+    SECOND_FIX = "fix/19-ci-fix-2"
+
+    def second_fix(self):
+        return self.card(cid="t_fix2", status="blocked", branch_name=self.SECOND_FIX)
+
+    def second_trace(self):
+        return f"escalated: too hard\n\ncard: t_fix2\nbranch: {self.SECOND_FIX}\nruns: 0"
+
+    def test_each_fix_worker_has_one_escalation_of_its_own(self):
+        self.comments(self.OTHER_FIX)
+        card = self.second_fix()
+        self.assertEqual(self.ok(*self.escalate(card)), {
+            "card": card, "issue": 19, "model": "m-strong", "requeued": True})
+        self.assertEqual(self.traces(), [self.OTHER_FIX, self.second_trace()])
+        self.assertEqual(self.hermes_writes(), [
+            ["set-model", card, "m-strong"],
+            ["comment", card, "escalation: too hard"],
+            ["unblock", card, "--reason", "escalated"]])
+        self.assertEqual((self.task(card)["status"], self.task(card)["model_override"]),
+                         ("ready", "m-strong"))
+
+    def test_a_fix_worker_has_no_second_escalation(self):
+        for first in ("escalated: earlier reason", "escalated to Opus: earlier reason"):
+            with self.subTest(first=first):
+                before = [self.OTHER_FIX,
+                          f"{first}\n\ncard: t_old\nbranch: {self.SECOND_FIX}\nruns: 0"]
+                self.comments(*before)
+                card = self.second_fix()
+                self.hermes_log.unlink(missing_ok=True)
+                result = self.cli(*self.escalate(card))
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (3, "", "cards.py: forge: issue 19 was already escalated\n"))
+                self.assertEqual(self.traces(), before)
+                self.assertEqual(self.hermes_writes(), [])
+
+    def test_a_stopped_escalation_of_a_fix_worker_goes_on_beside_another_one(self):
+        for other in ("before", "after"):
+            with self.subTest(other=other):
+                self.comments(*([self.OTHER_FIX] if other == "before" else []))
+                card = self.second_fix()
+                self.set_hermes(**{**self.hermes(), "failOn": f"set-model {card} m-strong"})
+                self.assertEqual(self.cli(*self.escalate(card)).returncode, 1)
+                if other == "after":
+                    self.comments(self.second_trace(), self.OTHER_FIX)
+                before = self.traces()
+                self.ok(*self.escalate(card))
+                self.assertEqual(self.traces(), before)
+                self.assertEqual((self.task(card)["status"], self.task(card)["model_override"]),
+                                 ("ready", "m-strong"))
+
+    def test_an_escalation_without_a_branch_line_does_not_count_for_a_fix_worker(self):
+        self.comments("escalated: too hard")
+        card = self.second_fix()
+        self.ok(*self.escalate(card))
+        self.assertEqual(self.traces(), ["escalated: too hard", self.second_trace()])
+
     def test_both_are_refused_after_the_last_round(self):
         self.settings(designWorker=None)
         self.used(2)

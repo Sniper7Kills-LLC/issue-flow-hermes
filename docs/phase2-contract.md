@@ -187,7 +187,7 @@ missing steps. On failure the stderr line names the step that failed.
 | `check-verdict --issue N --card ID` | 1. `show --json`. Status not `done`: exit 2, no change. 2. Take `metadata` of the last run. 3. Remove `.worktrees/check_<N>` with `git worktree remove -f -f` when it exists. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "verdict": <metadata>, "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) or the `summary` is not the neutral one (12.53) |
 | `rework --issue N --card ID --findings-file F [--conflict] [--remote origin]` | The next repair round of the issue, or with `--conflict` a return that is no round. Card status must be `review` or `blocked`, else exit 2. For `triage`, the message names `answer` (12.122). Another open worker card of the issue: exit 2, no change (12.118). Refuse findings over 2048 characters. Section 12.110 has the steps, the models and the count. No label change, except when round 3 runs again for its missing comment (12.114). | `{"card", "issue", "requeued": true}`, and for a round the further keys of 12.110 |
 | `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. For `triage`, the message names `answer` (12.122). Another open worker card of the issue: exit 2, no change (12.121). A step of `step-up` or `escalate` that stopped: exit 2, no change (12.123). 2. `k` = 1 + the number of issue comments that start with `checkpoint `. For a card whose branch starts with `fix/`, only the comments `checkpoint <k>: ` with the line `branch: <its branch>` count (12.138). When one of them names this card with its present number of runs, `k` is its number, and step 3 is done (12.123). 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`, with the lines of 12.110. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"` (12.27). No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
-| `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M] [--remote origin]` | It counts as one repair round, after the last round it exits 3, and it refuses a card on another provider (12.110). 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Exception, for a rerun after a failure part-way: one such comment names this card, and the card did not run since then (12.110, 12.123), or the only one is a comment of an older version whose step did not reach the card (12.118); then continue. 2. Card status must be `review`, `blocked` or `triage`, else exit 2. For `triage`, a new card takes the place of the steps 5 to 7 (12.122). Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. Another open worker card of the issue: exit 2, no change (12.120). 4. Issue comment `escalated: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
+| `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M] [--remote origin]` | It counts as one repair round, after the last round it exits 3, and it refuses a card on another provider (12.110). 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Since 12.143, for a card whose branch starts with `fix/`, only the comments with the line `branch: <its branch>` count. Exception, for a rerun after a failure part-way: one such comment names this card, and the card did not run since then (12.110, 12.123), or the only one is a comment of an older version whose step did not reach the card (12.118); then continue. 2. Card status must be `review`, `blocked` or `triage`, else exit 2. For `triage`, a new card takes the place of the steps 5 to 7 (12.122). Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. Another open worker card of the issue: exit 2, no change (12.120). 4. Issue comment `escalated: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
 | `wait --card ID [--card ID ...] [--timeout S] [--interval S] [--seen TEXT]` | Read only. See 12.25 and 12.41. | `{"reason", "cards", "parked", "seen", "waited"}` |
 | `requeue --card ID` | Free a `ready` card that the guard `active_pr` holds. Status not `ready`: exit 2. See 12.41. | `{"card", "requeued": true}` |
 | `merge --issue N --card ID --pr P --check ID [--check2 ID] --title T [--remote origin]` | Merge one member with green checks on its head commit, then `finish` it, which removes the scratch directory of the card (12.43). See 12.26. | `{"card", "issue", "pr", "headSha", "mergeSha", "base", "criteria", ...}` and the keys of `finish` |
@@ -1948,13 +1948,13 @@ agent.
   `host.request(RPC_WAIT, {job}, 45000)`, until `timeoutMs` has passed: then it rejects
   with an `AbortError`. A status of 400 or more rejects with
   `Error("<status>: <JSON body>")`, the shape `ctx.rest` throws. While the window shows another
-  host or profile, it sends no `RPC_WAIT` and asks again after the return (12.130).
+  host or profile, it sends no `RPC_WAIT` and asks again after the return (12.130, 12.144).
 - `host.request` uses the window's own gateway socket, so the agent Hermes is started for
   answers, whichever chat is in focus.
 - When the first `call` RPC fails with JSON-RPC error `-32601` (an older backend, or the
   plugin is switched off), nothing ran: the request goes to `ctx.rest`, and so does every
   later request of that page load. Any other RPC failure is the error of the request, except a
-  `wait` that a change of the host has ended (12.130). A
+  `wait` that a change of the host has ended (12.130, 12.144). A
   write is never sent a second time. When the window shows another host or profile since the
   RPC, a write does not go to `ctx.rest` either (12.119).
 - A host without `host.request` uses `ctx.rest` only.
@@ -7676,7 +7676,9 @@ the profiles use come into place only when `install.sh --update` runs (12.65). N
 running card first, and no command said which commit is in use.
 
 `<home>` is the Hermes home of the command (10.2). The checkout is always `<home>/plugins/issue-flow`, also when the
-installed `<home>/issue-flow/projects.py` runs. In a message, a commit has its first 7 characters. A message names card
+installed `<home>/issue-flow/projects.py` runs. In a message, a commit has its first 7 characters, and since section
+12.146 also its version when it can be read. So `<new>`, `<applied>`, `<checkout>` and `<latest>` in the messages below
+are such a name. A message names card
 ids, boards and commits. It never has the title of a card. `update` and `version` work without `projects.json`: then
 there is no board to read.
 
@@ -7861,7 +7863,8 @@ version of issue-flow is in use.
 #### `projects.py update --tell`
 
 It does what `update` does (12.67). Then it posts one message in the Discord channel of each project that belongs to this
-machine and has a channel. It does so for three results only. `<new>` is the commit with 7 characters.
+machine and has a channel. It does so for three results only. `<new>` is the commit with 7 characters. Since section
+12.146 it is `v<version> (<commit>)` when the version can be read.
 
 `applied` with `restart` true (the text of 12.72):
 
@@ -7889,7 +7892,8 @@ in the text. The bot needs the permissions View Channel and Send Messages.
 ```
 
 **What a channel must not see** (changed by 12.80). Each channel belongs to one project, and the reason of a `stopped` or a
-`failed` comes from the output of another program. So no channel gets it, and only the commit is put into a text. The output
+`failed` comes from the output of another program. So no channel gets it, and only the commit is put into a text, since
+section 12.146 with its version. The output
 of `update`, `update.json` and the page keep the reason. 12.67 already takes the user part and the query of an address out of
 it, and anything that looks like a token or a password. No text for a channel has the title of a card: this command does not
 write one, and `install.sh` does not read one.
@@ -7902,7 +7906,8 @@ write one, and `install.sh` does not read one.
 ```
 
 - `told` has the text that was posted last, and the channels that got it. The same text is not posted there again, also when
-  the next runs give the same result. A `stopped` or a `failed` with another reason and the same commit has the same text
+  the next runs give the same result. A text with the version and the same text without it count as the same text, here and
+  in `toTell` (section 12.146). A `stopped` or a `failed` with another reason and the same commit has the same text
   (12.80). Another text is posted, and it replaces the one in `told`. An `applied` with `restart` true starts
   with an empty `told`, so each restart is posted, also a second one for the same commit (section 12.75).
 - `toTell` has the last text and the channels that did not get it. The command writes it before the first post and after each
@@ -7995,11 +8000,13 @@ This section builds issue 4 of the split in 12.63.
 **Cause** (issue #135). `install.sh --update` (12.65) and `projects.py update --tell` (12.67, 12.68) existed, and nothing
 called them. The repository had no `plugin.yaml` at the top, so Hermes could not install and update it.
 
-`<home>` is the home of the profile that holds the plugin. `<new>` is a commit with its first 7 characters.
+`<home>` is the home of the profile that holds the plugin. `<new>` is a commit with its first 7 characters, since section
+12.146 also with its version.
 
 #### The plugin
 
-- `plugin.yaml` at the top has three keys: `name: issue-flow`, `version: "0.1.0"` and `description`. It declares no tool, no
+- `plugin.yaml` at the top has three keys: `name: issue-flow`, `version: "0.1.0"` and `description`. Section 12.146 raises
+  the version for each release. It declares no tool, no
   hook, no capability and no Python package. A later version that declares one is not taken without a person (12.63,
   question 4).
 - `__init__.py` at the top has `register(ctx)`. It registers one idle task and does nothing else. It reads and writes no file
@@ -10017,8 +10024,8 @@ the reason today. But a list of forbidden words cannot be complete.
 
 #### Behaviour
 
-`projects.py update --tell` posts one of two fixed texts. `<new>` is the first 7 characters of the commit, or
-`(unknown commit)` without one.
+`projects.py update --tell` posts one of two fixed texts. `<new>` is the first 7 characters of the commit, since section
+12.146 with its version, or `(unknown commit)` without one.
 
 For `stopped`:
 
@@ -14540,7 +14547,7 @@ no second comment and makes no second card. This holds for `rework`, `escalate` 
   12.122, the first line of each kind counts: `card: `, `branch: ` and `runs: `.
 - For `escalate`, that comment is the one escalation of the issue. The comment of another card is never open, also not with the
   same reason. So an older tier step with the same reason counts. Since 12.123, an open comment of this card counts also beside
-  the escalation of another card.
+  the escalation of another card. Since 12.143, for a fix worker, only the escalation comments of its branch count.
 - No comment on the card decides. Hermes writes the comment `UNBLOCK: <reason>` before it unblocks the card
   (`hermes_cli/kanban.py`, `_commented`). So the comment is there also after an `unblock` that failed.
 - A card that is `ready` or `running` has started. `rework` and `step-up` then exit 2. `escalate` exits 2 for `ready`, and 3 for
@@ -14959,7 +14966,7 @@ stands above it. `<what>` is one of these:
 | `<what>` | Command |
 |---|---|
 | `the repair rounds` | `rework`, `escalate`, `step-up`, `merge` with one check. Since 12.123, `answer` and `checkpoint`, too |
-| `the escalations` | `escalate`, when only its second look fails |
+| `the escalations` | `escalate`, when only its second look fails. Since 12.143, `escalate` has no second look, and it names `the repair rounds` |
 | `the checkpoints` | `checkpoint` |
 | `the comment "<first line>"` | A trace, for example `the comment "worker launched: t_x"`, and `forge.py comment --once` |
 | `the comments that start with "<P>" or "<P>"` | `forge.py comments --prefix` |
@@ -16717,7 +16724,8 @@ No text of the port on the merges of an unattended run, on `prAuthority` or on `
   `revert offer: #<pr>`, and that pull request is merged, also by a
   person → do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and watch the deploy of that merge
   as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, the tracking issue has the verdict of
-  that deploy, or the reverted work has landed (the rule stands at the start of that section).` (12.137) and `An open hotfix issue, and no comment `revert offer: ` → do the revert offer of *Deploy failed* step 3
+  that deploy, or the reverted work has landed (the rule stands at the start of that section).` (12.137; since 12.141, one more
+  sentence follows it) and `An open hotfix issue, and no comment `revert offer: ` → do the revert offer of *Deploy failed* step 3
   now.`
 - `skills/issue-flow-pm/references/deploy.md`, "Revert offer": the commands, the two forms of the comment, the steps after the
   choice and "Land the reverted work again". It says: `**Never merge the revert on your own authority, with any value of
@@ -16915,6 +16923,7 @@ Issue #298, from the findings 2 and 3 of the review of #295. This section descri
 It overrides sentences of 12.15, 12.96, 12.116, 12.119 and 12.124. Each of them names this section. The reader is the operator on the Projects
 page. No text of this section holds a token.
 Section 12.132 extends the rules for the result of an add. Section 12.140 does so for the result of the choice of an owner.
+Section 12.144 extends the rule on a `wait` that a change of the host has ended.
 
 **Cause.**
 
@@ -16964,7 +16973,8 @@ request went to.
 - When the app names another one, or none, the page sends nothing. It waits for the return, also when the page itself is closed. Then it asks again
   when the connection is open.
 - A `wait` that is on its way during the change can end with an error of the connection. That says nothing about the job, so the page asks again
-  after the return. At the same host, such an error is the error of the request, as before.
+  after the return. This holds also when the window is back before the error comes (12.144). At the same host, without a change, such an error is
+  the error of the request, as before.
 - The time for the request does not end while the window shows another host. After the return, the page asks at least once.
 - Until the answer is there, the form says `Sending… Creating the repository, cloning and creating the board can take a minute.`, and it sends nothing
   a second time.
@@ -17003,7 +17013,7 @@ methods and count each `wait`.
 
 Not run live at the time of writing: a change of the host, or a closed page, in the real app during one of these requests.
 
-The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`, and 12.140 to `0.15.1`).
+The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`, 12.140 to `0.15.1`, and 12.144 to `0.15.2`).
 
 ### 12.131 Reverted work is not lost at the next promotion
 
@@ -17046,7 +17056,8 @@ the owner. The new text has none of them.
   - `**Merge the pull request of such a hotfix with a merge commit, and never with a squash.** With dev and live as two branches, a
     squash leaves the revert out of the history of dev. The next promotion then removes the reverted work again, with no message.
     The rule also holds with one branch, where a squash loses nothing.`
-  - Before the merge: `git merge-base --is-ancestor <commit of the revert> <head of the hotfix>`.
+  - Before the merge: `git merge-base --is-ancestor <commit of the revert> <head of the hotfix>`. Since 12.147, the point of this
+    command ends with `For exit 0, look again for new reverts, as above.`
   - After the merge, `git fetch <remote> <dev>` must exit 0 first. Then do both checks of 12.137.
   - `git merge-base` answers with exit 0 or exit 1. Each other exit code is no answer, and an unknown commit gives 128. Section
     12.133 has the next step.
@@ -17167,7 +17178,7 @@ list as newer than the add, the run of the driver fails, too. The last two cases
 
 Not run live at the time of writing: a project that is removed and added again from another window.
 
-The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json` (12.140 raises it to `0.15.1`).
+The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json` (12.140 raises it to `0.15.1`, and 12.144 to `0.15.2`).
 
 ### 12.133 One next step for each case, and three rules for the PM
 
@@ -17409,7 +17420,8 @@ second rule for it. `cards.py verify` returns the old card until that card is ar
 - `skills/issue-flow-pm/SKILL.md`, Stage D, at `broken` / `unreachable`: `**Exception:** an `unreachable` from a refused command
   or tool call is no failed deploy. Open no hotfix issue and offer no revert. Keep `status:deploying`.` and `When it is allowed,
   archive the verify card and run `cards.py verify` again.` Since section 12.139, the PM posts a comment between these two texts,
-  before it gives the command to the operator.
+  before it gives the command to the operator. Section 12.141 replaces `Keep `status:deploying`.` with a sentence that keeps the
+  label that the issue has.
 - `skills/issue-flow-pm/references/deploy.md`, the table row `succeeded`: `An `unreachable` from a refused command or tool call is
   no failed deploy: see [SKILL.md Stage D](../SKILL.md#stage-d--monitor-deployment-post-merge).`
 - The same file, "The deploy-verifier agent (browser check)", after the sentence on the routing of a failed deploy: `The exception
@@ -17458,6 +17470,8 @@ refused command or tool call prevents could also end in `broken`, and the except
   D](../SKILL.md#stage-d--monitor-deployment-post-merge).`
 - `skills/issue-flow-pm/references/labels.md`, at `deploying` → `deploy-failed`: `The one exception is an `unreachable` from a
   refused command or tool call, which keeps `status:deploying`.`
+  Section 12.141 replaces `which keeps `status:deploying`` in this text and in the one above with
+  `which keeps the label that the issue has`.
 - `skills/issue-flow-verifier/SKILL.md`, at the fallback without a browser: `When a refused command or tool call prevents the
   check, the outcome is `unreachable` and never `broken`.`
 
@@ -17515,10 +17529,12 @@ That does not show that dev has the work. A squash can keep the message that res
     take the case that fits:`
   - `**The commit is a revert** → promote nothing. The merge would remove the reverted work from live, with no message. First do
     [Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and then run the check again.`
+    Section 12.142 adds `for all printed reverts together` to its second sentence, and two sentences at the end of this case.
   - `**The commit changes no file** (`git show --stat --format= <commit>` prints nothing) → go on. It is an empty commit that
     started CI or a deploy.`
   - `**Each other commit** → it went into live and not through dev. Bring it into dev first, with a pull request that merges
     `<remote>/<live>` into dev with a merge commit. Then run the check again.`
+    Section 12.147 adds one sentence before `Then run the check again.`, on the look for new reverts before that merge.
 - The same section, point 6: `Directly before the merge, run the check of point 1b again.`
 - The same file, Phase 0 step 12, the line of the green hotfix: `The hotfix is merged and its deploy is green (`verified`) → when
   a pull request of a comment `revert offer: #<pr>` is merged, take the line on that merged
@@ -17529,6 +17545,7 @@ That does not show that dev has the work. A squash can keep the message that res
   When it has landed, look at the newest deploy that has it. After `verified`, do *Deploy failed* step 4. While it runs, or
   before it starts, keep the label and wait. With dev and live as two branches and a deploy of live, it starts with the next
   promotion. When it failed, its own issue has the next steps: keep the label until a later deploy that has the work is `verified`.`
+  Section 12.141 adds one sentence after `(the rule stands at the start of that section).`
 - `skills/issue-flow-pm/references/deploy.md`, "After the choice", the point of the revert: `Do the steps of [Land the reverted
   work again](#land-the-reverted-work-again). Do them also when the hotfix is merged into dev already: the case with that name
   there has the steps.` The sentence of the issue said "its last case", which is no longer true with the case for no hotfix.
@@ -17539,9 +17556,13 @@ That does not show that dev has the work. A squash can keep the message that res
   writes this line into its message, so keep the line. `<commit of the revert>` is the full SHA of the commit that the pull
   request of the revert put on its branch. Without a pull request, it is the commit of the revert. With one branch for dev and
   live, `<dev>` is that branch. A closed issue does not show that the work has landed.`
+  Section 12.141 replaces the sentence on `<commit of the revert>`, so that it names the commit on the base branch.
+  Section 12.142 adds the sentence on a chain of reverts. It also adds the paragraph on reverts of more than one work, before
+  the steps.
 - Step 1: `Merge the branch that has the revert into it, after a fetch: `git merge <remote>/<branch of the revert>`. For a
   revert of the offer, that is the deploy branch. For a revert that *Promotion to live* point 1b prints, that is live.`
 - Step 2: `Then run `git revert <commit of the revert>`. Add `-m 1` when that commit is a merge commit.`
+  Section 12.142 adds the step for a branch that has the work back already.
 - Point 3 of the merge steps: `After the merge, first run `git fetch <remote> <dev>`. It must exit 0. Until it does, promote
   nothing. Then the reverted work must have landed (both commands above). When it has not, for example after exit 1, promote
   nothing. Then take the case **The hotfix is merged into dev already** below.`
@@ -17552,8 +17573,11 @@ That does not show that dev has the work. A squash can keep the message that res
   Link the hotfix and the revert in it. Its branch starts from dev. Do steps 1 and 2 above on it, and leave out step 3, because
   dev has the fix. In each case, the issue has the criterion above, and its pull request is merged with a merge commit, as above.
   It is done when the reverted work has landed.`
+  Section 12.147 adds a first point after `Take the first of these that fits:`, for a pull request that is open and has live.
 - The second: `**No hotfix belongs to the revert** → promote nothing, and ask the operator if the work comes back. After a yes,
   do the steps of the case above. After a no, merge live into dev with a pull request and a merge commit. Then dev does not have the work either.`
+  Section 12.142 gives this case a new text, for a chain on live that brought the work back and for reverts of more than one
+  work.
 - The same file, "A release that another role runs", point 1 of the merge card: `The check of *Promotion to live* point 1b is one
   of these gates. Its expected result is no line, or only the empty commits that you name.`
 - SKILL.md, *Deploy failed* step 4 starts with `**Clear it when the fix deploys.** When the hotfix's own Stage D returns
@@ -17564,7 +17588,7 @@ That does not show that dev has the work. A squash can keep the message that res
 - `labels.md`, row `status:deploy-failed`: `Cleared as SKILL.md *Deploy failed* step 4 says.` Below the table:
   `SKILL.md *Deploy failed* step 4 says when `deploy-failed` is cleared.`
 - `deploy.md`, "After the choice", the last point starts with `**No answer, the revert pull request is still open, and the deploy
-  of the hotfix is `verified`**`.
+  of the hotfix is `verified`**`. Section 12.141 takes `No answer, ` out of that start, and changes the last sentence of the point.
 - SKILL.md, Stage C2 step 5: `A pull request that merges live into dev (*Promotion to live* point 1b) gets `--merge`, too:
   after a squash, the check there prints the same commits again.`
 
@@ -17707,9 +17731,11 @@ a tracking issue, take the way out that stands there: first `forge.py status-cle
 **Limits.**
 
 - The mark stays a text. No script posts it or reads it.
+- Section 12.142 adds one case that posts the mark: a merge of a fix worker that Hermes refuses.
 - Comments that an older version wrote have no card id behind `applying: `. For such a comment, the mark ends with one of the other
   three points.
-- `cards.py` counts the repair rounds by the branch, as before.
+- `cards.py` counts the repair rounds by the branch, as before. Since 12.143, `cards.py escalate` counts the escalation of a fix
+  worker by the branch, too.
 - An installed PM has the rules only after the next update.
 
 **Tests.**
@@ -17771,10 +17797,13 @@ A run without a sign-in keeps its first line, `Not a full review:`, and the next
   operator, post one comment on the tracking issue. Its first line is `deploy check refused: <verify card id>`. Below it stands
   the exact command or tool call. A value that is a secret is written as `<secret>`. Post the comment once for one card. Then
   give the exact command or tool call to the operator.`
+  Section 12.141 replaces `Keep `status:deploying`.` in this text.
 - The same file, Phase 0 step 12, below `Recently merged batch PRs whose deployment hasn't been confirmed`: `The newest comment
   on the check of this deploy is `deploy check refused: <card id>` → do not read the verdict of that card again. When the
   operator allowed the command (a comment, or the `OPS:` card is `done`), archive that card and run `cards.py verify` again.
   When he did not yet, name it in the digest, and ask nothing again.`
+  Section 12.141 moves this line to the first level, before the line on the batch PRs, and gives it a new text. Section 12.142
+  adds the case that the operator does not allow the command.
 - `skills/issue-flow-pm/references/deploy.md`, "Recovery note": `A deploy with a comment `deploy check refused: <card id>` is
   none of these either, and SKILL.md Phase 0 step 12 has its step.`
 
@@ -17784,6 +17813,7 @@ A run without a sign-in keeps its first line, `Not a full review:`, and the next
 
 - `skills/issue-flow-pm/references/labels.md`, the table row of `status:deploy-failed`: `Not for an `unreachable` from a refused
   command or tool call, which keeps `status:deploying`.`
+  Section 12.141 replaces `which keeps `status:deploying`` with `which keeps the label that the issue has`.
 - `skills/issue-flow-worker/SKILL.md`, the preview check: `When a refused command or tool call prevents the check, it is no
   fault of the code: change nothing for it, and name the exact command or tool call in `notesForPM`.`
 
@@ -17793,7 +17823,8 @@ skill. `RefusedCommandTest` takes the two parts of the Stage D exception of 12.1
 **Limits.**
 
 - No test runs a real review or a real deploy check with a refused command. The rules are texts of the skills.
-- The rule of 12.136 stays: such a check is never a pass. The deploy keeps `status:deploying` until a check ran.
+- The rule of 12.136 stays: such a check is never a pass. The deploy keeps `status:deploying` until a check ran. Section 12.141
+  changes the second sentence: the deploy keeps the label that the issue has until a check ran.
 - `cards.py verify` and `cards.py review-card` do not change.
 
 ### 12.140 The result of an owner belongs to one entry of the registry
@@ -17843,9 +17874,509 @@ has these cases. `check_page_state` compares their names with this table.
 | `` a list without the project takes the result of the owner away for good `` | Then a list has the same entry as before the choice. The old texts do not come back. |
 | `` a normal choice of an owner shows its result, also with a list from before the end of the write `` | A read from before the end of the write, the list that the page has at that end, and a failed read. The page stays open, or it was closed and opened again. |
 | `` the result of an owner stays when the `key` goes away and comes back `` | A null `key` in a later list does not take the result away. |
+| `` a list from before the end of the write takes no result of an owner away `` | The page has a list without the project at the end of the write. The page stays open, or it was closed and opened again. The result shows after that (12.141). |
 
-The first two cases fail on the code before this section. The other two describe what stays as it was.
+The first two cases fail on the code before this section. The other three describe what stays as it was. Section 12.141 adds the last
+row.
 
 Not run live at the time of writing: a project that is removed and added again from another window.
 
-The plugin version is `0.15.1` in `plugin.yaml` and `dashboard/manifest.json`.
+The plugin version is `0.15.1` in `plugin.yaml` and `dashboard/manifest.json` (12.144 raises it to `0.15.2`).
+
+### 12.141 A refused deploy check is read by one line for each deploy
+
+Issue #328. This section extends 12.139 and overrides sentences of 12.136, 12.137 and 12.139. Each of them names this section. It changes
+texts of the skills, their tests and one driver case. No script, no hook and no plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of the owner.
+The new text has none of them.
+
+**Cause.**
+
+1. A refused command can stop the check of the deploy of a revert, of a hotfix or of a promotion. The tracking issue then gets the comment
+   `deploy check refused: <card id>` and no verdict. The line of Phase 0 step 12 that reads this comment stood only below `Recently merged
+   batch PRs`. The line of the merged revert says to watch that deploy until the tracking issue has its verdict. `cards.py verify` then
+   gives the old finished card back, with its old `unreachable`. So the PM can ask the operator the same question again. Stage D and two
+   references said to keep `status:deploying`, also where the label is `status:deploy-failed`.
+2. "Land the reverted work again" said that `<commit of the revert>` is the commit "that the pull request of the revert put on its branch".
+   A reader can take a commit of the head branch. After a squash, that commit is never in dev, so the work never counts as landed.
+3. The operator chose the revert, its pull request is still open, and the deploy of the hotfix is `verified`. "After the choice" sends the
+   PM to its last point. That point started with `No answer`, and here there is an answer.
+4. In 12.140, no driver case failed when a list from before the end of the write took the result of an owner away (the guard `isNewer` in
+   `checkNamed` of `plugin.js`). The behaviour was right.
+
+#### 1. The exact texts of `skills/issue-flow-pm/SKILL.md`
+
+- Phase 0 step 12, a line of the first level, directly before `Recently merged batch PRs whose deployment hasn't been confirmed`. It
+  replaces the line below that one:
+  `The newest comment on the check of a deploy is `deploy check refused: <card id>` → do this for that deploy, before each line below. It
+  holds for the deploy of a batch, a standalone issue, a hotfix, a revert and a promotion. Do not read the verdict of that card again. When
+  the operator allowed the command (a comment, or the `OPS:` card is `done`), archive that card and run `cards.py verify` again. When he
+  did not yet, name it in the digest, and ask nothing again. The other steps of the issue go on.`
+  Section 12.142 adds sentences before the last one, for a command that the operator does not allow.
+- The same step, the line of the merged revert, after `(the rule stands at the start of that section).`:
+  `When the check of a deploy was refused, the line on `deploy check refused: <card id>` above has the step for that deploy.`
+- Stage D, in the exception, in place of `Keep `status:deploying`.`:
+  `Keep the label that the issue has: `status:deploying`, or `status:deploy-failed` for the deploy of a revert.`
+
+#### 2. The exact texts of `skills/issue-flow-pm/references/deploy.md`
+
+- "PM reaction (Stage D)": `The one exception is an `unreachable` from a refused command or tool call, which keeps the label that the issue
+  has: see [SKILL.md Stage D](../SKILL.md#stage-d--monitor-deployment-post-merge).`
+- "After the choice", the point of the revert, after `For each other end, comment the verdict and tell the operator.`:
+  `When a refused command or tool call stopped the check, do the exception of SKILL.md Stage D in place of that.`
+- "After the choice", the start of the last point: `**The revert pull request is still open, and the deploy of the hotfix is `verified`**`.
+  The point holds with an answer and without one. Its last sentence: `Archive the card `OPS:` of this choice when it is not `done`.`
+- "Land the reverted work again": `` `<commit of the revert>` is the full SHA of the commit that the merge of the revert pull request put on
+  the base branch, and not a commit of its head branch.`` The sentence `Without a pull request, it is the commit of the revert.` stays.
+  Section 12.142 adds one sentence after it, on a chain of reverts.
+
+#### 3. The exact texts of `skills/issue-flow-pm/references/labels.md`
+
+- The row of `status:deploy-failed`: `Not for an `unreachable` from a refused command or tool call, which keeps the label that the issue
+  has.`
+- Below the table, at `deploying` → `deploy-failed`: `The one exception is an `unreachable` from a refused command or tool call, which keeps
+  the label that the issue has.`
+
+#### Tests
+
+- `tests/test_skill_texts.py`: one whole sentence, or more, for each changed text. `RefusedCommandTest`, `RefusedCheckComesBackTest`,
+  `MergedHotfixTest` and `RevertOfferTest` take the new texts. The new line of Phase 0 is compared as a whole line, with the line after it.
+- `tests/fixtures/projects/desktop/driver.mjs`, the block "contract 12.140", has the case `` a list from before the end of the write takes
+  no result of an owner away ``. The table of section 12.140 has its row. The case fails when `isNewer &&` is taken out of `checkNamed`.
+
+**Limits.**
+
+- No test runs a real deploy check with a refused command. The rules are texts of the skills.
+- `cards.py verify` does not change. `plugin.js` does not change.
+- The rows of Stage D for `timed-out` and for a second run with no verdict keep `status:deploying`. They are other cases.
+
+### 12.142 A chain of reverts, a refused merge of a fix worker, and a refused check without a permission
+
+Issue #333, from the findings 1, 2, 4 and 5 of the review of #330, and from #340 and #341. This section extends 12.131, 12.137, 12.138, 12.139 and 12.141. It
+changes SKILL.md of the PM, `deploy.md`, `headless-card.md` and `tests/test_skill_texts.py`. No script, no hook and no plugin changes,
+and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of the owner.
+The new text has none of them.
+
+**Cause.**
+
+1. A person merges a revert with a merge commit. The check of *Promotion to live* point 1b then prints the commit of the head branch.
+   Since 12.141, `deploy.md` says that `<commit of the revert>` is the commit on the base branch. Point 1b did not say that the two can
+   differ.
+2. In a session of a card, Hermes refuses the merge of a pull request. "A merge that Hermes refuses" in `headless-card.md` set
+   `status:awaiting-review` on the issue. For a fix worker, that is the tracking issue, which must keep its label (12.134). The card also
+   kept its slot, because only the comment `fix worker parked: <card id>` parks it (12.138). With `concurrency: 1`, nothing more started.
+3. A refused deploy check had no step for the case that the operator does not allow the command. A session of a card cannot archive the
+   old verify card. So the operator needs two commands, and the text named one.
+4. Live can have a revert and a later revert of that revert. The work is in live then. "Land the reverted work again" stopped there,
+   because `git revert` has nothing to do and exits 1. When the PM took the second revert in place of the first one, its steps took the
+   work out.
+5. The case `**No hotfix belongs to the revert**` asked the operator if the work comes back, also when the last revert of a chain had
+   brought it back. After a no, the merge of live into dev kept the work (#340).
+6. For the deploy of a revert, the line on a refused check must not give another next step than "After the choice" gives (#341).
+7. Live can have reverts of more than one work. A merge of live brings all of them into dev at once, and the check of point 1b then
+   prints nothing. The steps took one revert at a time. So the other work was lost with no message, after a yes and after a no.
+
+**Behaviour.**
+
+1. With a chain of reverts on live, `<commit of the revert>` is the oldest one. It reverts the work. It is never the revert of a revert.
+2. When the branch has the work back already, step 2 records that with an empty commit. The commit has the line that the rule "the
+   reverted work has landed" looks for.
+3. A refused merge of a fix worker sets no label. The mark `fix worker parked: <card id>` of 12.138 parks the card.
+4. When the operator does not allow the command of a deploy check, the PM asks him once to look at the page. His words are the verdict,
+   `verified` or `broken`. For the deploy of a revert, "After the choice" has the next step. For each other deploy, Stage D has it.
+5. A session of a card gives the operator both commands for a new check.
+6. With no hotfix, a chain on live that brought the work back needs no question. The PM lands the work in dev.
+7. Before the PM merges live into a branch or into dev, he takes all printed reverts together. He decides for each work if it comes
+   back, and he asks the operator about the others in one question. One branch merges live once and reverts each revert of a work
+   that comes back, the newest one first.
+
+**Exact new texts:**
+
+- `skills/issue-flow-pm/SKILL.md`, *Promotion to live* point 1b, the second sentence after `promote nothing.` of the case
+  `**The commit is a revert**`: `First do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again) for all
+  printed reverts together, and then run the check again.`
+- The same case, at its end:
+  `The printed commit can be one of the head branch of the revert pull request. That section says which commit you use.`
+- `skills/issue-flow-pm/references/deploy.md`, "Land the reverted work again", a new paragraph directly before `So the hotfix also
+  reverts the revert.`: `**Live can have reverts of more than one work.** A merge of live brings all of them into dev at once, and
+  the check of *Promotion to live* point 1b then prints nothing. So before you merge live into a branch or into dev, take all
+  reverts that this check prints, and of each chain the oldest one. Decide for each work if it comes back. It does when a hotfix
+  belongs to its revert, or when live has the work again. For the others, ask the operator in one question. Then do all of them on
+  one branch: step 1 below once, and step 2 for each work that comes back, the newest revert first. The issue has the criterion
+  below for each of these works, and each of them must have landed.`
+  Since 12.147, the paragraph `**Look again directly before the merge.**` stands between this paragraph and the steps. The reverts
+  that the PM takes at this time are not the last look. The rule there holds for each branch that has live. So a work that has a
+  hotfix branch of its own gets step 2 on each other branch that has live, too.
+- `skills/issue-flow-pm/references/deploy.md`, "Land the reverted work again", after `Without a pull request, it is the commit of the
+  revert.`: `When live has a chain of reverts, it is the oldest one: the one that reverts the work, and never the revert of a revert.`
+- The same section, step 2: `Then run `git revert <commit of the revert>`. Add `-m 1` when that commit is a merge commit. When it exits 1
+  and `git status --porcelain` prints nothing, the branch has the work back already. Then record it: `git commit --allow-empty -m "Land
+  the reverted work again" -m "This reverts commit <commit of the revert>."`.`
+- `skills/issue-flow-pm/references/headless-card.md`, "A merge that Hermes refuses", point 2: `Set `status:awaiting-review` on the issue.
+  For a fix worker, set no label. Post a comment on the tracking issue in its place, with the first line `fix worker parked: <card id>`.
+  Then the card holds no slot.`
+- `skills/issue-flow-pm/SKILL.md`, Phase 0 step 12, the line on `deploy check refused: <card id>`, after `When he did not yet, name it in
+  the digest, and ask nothing again.`: `When he does not allow it, ask him once to look at the page himself. His words are the verdict of
+  this deploy, `verified` or `broken`, as from a verifier. For the deploy of a revert, [After the choice](references/deploy.md#after-the-choice)
+  has the next step. For each other deploy, Stage D has it. Write into the comment that a person checked the page. Without his words, the
+  deploy stays as it is.` The sentence `The other steps of the issue go on.` stays at the end of the line.
+- `skills/issue-flow-pm/references/deploy.md`, "Land the reverted work again", the last case, in place of its text of 12.137:
+  `**No hotfix belongs to the revert** → promote nothing. When the last revert of a chain on live brought the work back, live has the
+  work: do the steps of the case above, and ask nothing. Otherwise, ask the operator if the work comes back. After a yes, do the steps
+  of the case above. After a no, look at the other reverts that the check prints. When the work of one of them comes back, its
+  branch merges live, and there you leave out step 2 for this work. When none comes back, merge live into dev with a pull request
+  and a merge commit. Then dev does not have the work either.`
+  Section 12.147 adds `Look again directly before that merge, as above.` before the last sentence. It also adds a first point to
+  "the case above", for a pull request that is open and has live. So a yes leads to that branch, and not to a new issue.
+- `skills/issue-flow-pm/references/headless-card.md`, "What Hermes permits in a card", point 7, at its end: `For a check that a refused
+  command stopped, give the operator two commands in this order: `hermes kanban --board <slug> archive <card id>` for the old card, and
+  then the `cards.py verify` command.`
+
+**Limits.**
+
+- Step 2 looks at the content. When the work was changed on live after it came back, `git revert` can stop with a conflict. The worker
+  keeps the work and the change.
+- A work that comes back and builds on one that does not: `git revert` stops with a conflict, and the worker asks.
+- A person who says that the page works is no check by an agent. The comment says so.
+- The rule "the reverted work has landed" does not look at the content. With a chain of three reverts, the second one has the line
+  `This reverts commit <commit of the revert>.` in its message. So a merge of live into dev alone satisfies both commands, and dev does
+  not have the work. This happens only when a person merges live into dev without the steps. Point 1b takes the case of the revert
+  first, and that case has the steps. So the rule stays as it is.
+- No test runs a real merge that Hermes refuses, or a real deploy check with a refused command. The rules are texts of the skills.
+- An installed PM has the new rules only after the next update.
+
+**Tests.** `tests/test_skill_texts.py`, with the commands from the text of the skill and of `deploy.md`:
+
+- `MergedHotfixTest`: chains of 1, 2, 3 and 4 reverts on live, each one as direct commits and as pull requests with merge commits. Steps
+  1 and 2 run on a branch from dev. `git revert` exits 1 for the chains of 2 and 4, and the empty commit records the work. After the merge
+  into dev, the reverted work has landed, the check of point 1b prints nothing, and the next promotion has the work.
+- The same class: the limit of the chain of three.
+- The same class: two works with a revert each on live, in two files, as direct commits and as pull requests with merge commits.
+  Both come back, only the older revert or only the newer one is taken back, and none comes back. The next promotion has exactly
+  the works that come back. One more test has the limit of a work that builds on one that stays out.
+- `MergedHotfixTest` and `RefusedCheckComesBackTest`: one whole sentence, or more, for each changed text. `PmNotesTest` has the archive
+  command in its list of the commands for the operator.
+
+`python3 scripts/upstream_sync.py --check` exits 0.
+
+### 12.143 Each fix worker has one escalation of its own
+
+Issue #334, from finding 3 of the review of #330. This section extends 12.110, 12.118, 12.123 and 12.138. It overrides sentences of
+5, 12.110 and 12.113. Each of them names this section. It changes `cards.py escalate` and SKILL.md of the PM. No plugin changes, and
+the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of the owner.
+The new text has none of them.
+
+**Cause.** The issue of a fix worker is the tracking issue of the batch. Since 12.110 and 12.138, its repair rounds and its checkpoints
+count only the comments with the line `branch: <its branch>`. `cards.py escalate` still counted each `escalated: ` comment of that issue.
+So after the fix worker `ci-fix` escalated, `ci-fix-2` got `forge: issue <n> was already escalated` and exit 3. It never had an
+escalation.
+
+**Behaviour.**
+
+1. For a card whose branch starts with `fix/`, `cards.py escalate` counts only the `escalated: ` and `escalated to Opus: ` comments
+   with the line `branch: <its branch>`.
+2. It takes these comments from the comments of the repair rounds. So one function, `round_comments`, has the rule of the branch for both.
+3. A comment of the same branch still counts. A second escalation of that fix worker exits 3 and changes nothing.
+4. A stopped escalation of that branch still goes on and posts no second comment (12.118, 12.123). The comment of another fix worker
+   does not stop it, before or after its own comment.
+5. For a member, nothing changes. A comment without the line `branch: ` still counts there.
+
+**Exact texts.** No message of a script changes. `escalate` reads the comments once. So it no longer names `the escalations` in the
+message of 12.113 about an access that could not be read. It names `the repair rounds`.
+
+SKILL.md of the PM, "Escalation to the strong tier", the point **Count first**, after the sentence on what `cards.py escalate` counts:
+``For a fix worker, it counts only the comments with the line `branch: <its branch>`, so each fix worker has one escalation of its own.``
+
+**Limit.** An escalation of a fix worker by an older version has no line `branch: `. It does not count any more, as for the repair
+rounds. Also, a step of that version that stopped does not go on by its comment. The limit of the repair rounds of that branch still
+holds.
+
+#### Tests
+
+- `tests/test_cards.py`, `RoundOfOtherCommandsTest`: the second fix worker of a tracking issue escalates. A second escalation of the
+  same branch exits 3 with the whole message. A stopped escalation goes on beside another one, before and after it. A comment without
+  the line `branch: ` does not count for a fix worker. The tests of a member do not change.
+- `tests/test_skill_texts.py`: the new sentence of SKILL.md, as a whole, directly after the sentence before it.
+
+### 12.144 The result of an add stays when the window comes back to its host
+
+Issue #335, from the finding 6 of the review of #330. This section describes the desktop half, which the Webapp shows too. It overrides
+sentences of 12.15 and 12.130. Each of them names this section. The reader is the operator on the Projects page. No text of this section holds a
+token.
+
+**Cause.** A request over the RPC methods can give a job, and the page asks for the answer with `wait` (12.15). When the window goes to another
+host or profile, the `wait` of that moment fails. Section 12.130 takes this for the end of that `wait` and not of the job. The page decided it by
+the host at the moment of the failure. When the window went to the other host and back before the `wait` failed, the page saw the first host. It
+took the failure for an error of the job and showed `Hermes gateway unavailable`. The result of the add was lost for this page, although the
+project was added.
+
+**Behaviour.** This holds for each request over the RPC methods, and not only for an add.
+
+1. For each `wait`, the page notes whether the app named another host or profile after the page sent it. It listens to the app, because the page can
+   be closed. A moment in which the app names none is no other host. While the app names none, the rule of 12.130 holds: the page sends
+   nothing, waits for the return and asks again.
+2. A `wait` that fails after such a change ends that `wait` and not the job, also when the first host shows again. The page asks with `wait` for the
+   same job again, when the connection is open.
+3. A `wait` that fails without such a change is an error of the request, as before. A short loss of the connection to the same host is no such
+   change. So is a change during an earlier `wait`.
+4. The page stops to listen when the `wait` ends, with each result.
+5. The first request (`call`) does not change. When it fails, nobody knows whether the route ran, so the page never sends it again.
+
+No text of the page changes.
+
+**Limit.** The time for the request stays as it is (12.15). As in 12.130, the page asks at least once after a change that ended a `wait`, also when
+the time is over then. A job that still runs after this `wait` ends the request as a time that is over does (12.15). For an add, the form says:
+
+`No answer within 620 seconds. The request may still be running on the host: reload the page in a while.`
+
+Not run live at the time of writing: a change of the host in the real app during a `wait`.
+
+#### Tests
+
+`DesktopHalf.test_stub_sdk_run` in `tests/test_projects_plugin.py` runs `tests/fixtures/projects/desktop/driver.mjs`. Its block "contract 12.144" has
+these cases. `check_page_state` compares their names with this table. The cases use the RPC methods and count each `wait`.
+
+| Case | Point |
+|---|---|
+| `` the window goes to another host or profile and back during the `wait` of an add `` | 1, 2 |
+| `` the window goes to another host or profile and back during the `wait` of the choice of an owner `` | 1, 2 |
+| `` the old `wait` fails after the return and before the connection is open `` | 2 |
+| `` the time of the request is over after the return, and the page asks once more `` | 2 |
+| `` a `wait` without a change of the host or profile shows its error, also after an earlier change `` | 3 |
+| `` the page stops to listen when the `wait` ends, with each result `` | 4 |
+
+The plugin version is `0.15.2` in `plugin.yaml` and `dashboard/manifest.json`.
+
+### 12.145 The README describes what the last versions brought
+
+Issue #336, from the order of the operator of 2026-12-29. This section extends 12.128, 12.131, 12.137, 12.142 and 12.146. It
+changes `README.md`, `docs/HANDOFF.md` and `tests/test_skill_texts.py`. No skill, no script and no plugin changes, and the plugin
+version does not change. It adds no message.
+
+**Readers:** everyone who can read this public repository; must not see: a name of a machine of the owner in new text, a person, a
+customer, a channel, a project of the owner or a secret. The new text has none of them.
+
+**Cause.** The README had no text on the failed deploy with its revert offer, on reverted work at a promotion, on weakened tests,
+on documented behaviour that an issue reports as a defect, and on a type of defect that comes back. "What has run" named only the
+tests of 2026-12-01. "Limits" named no source. The title of `docs/HANDOFF.md` said "state on 2026-12-01" for the whole file.
+
+**Behaviour.**
+
+1. The README says each of the five parts in one to three sentences, with its contract section.
+   "When a deploy fails" ends with its own paragraph: "These paragraphs are short forms. The contract sections have the exceptions."
+2. The exit test of 2026-12-01 shows the open batch pull request but no initial label. The README gives no initial label.
+   The PM skill gives the provider rule for round 3. The promotion reports say what the auditors read, not when each part merged.
+   "What has run" and "Limits" name a source for each part. What has no proof is in "Limits". A transfer between two machines
+   stays there until the move test has passed. A claim that no source in this repository or on its tracker shows is not in the
+   README (decided:pm). So the cost table of the test of 2026-12-01 is gone, and one sentence names `usage.py`.
+3. The part on updates, "Install and stay current", has the text of 12.146. It does not change.
+4. `docs/HANDOFF.md` says first that it is a record, which sections are of 2026-12-01, and that the present state is on the
+   tracker.
+
+**Places that changed.**
+
+| Place | Change |
+|---|---|
+| `README.md`, "One issue, from ready to merged" | Weakened tests, documented behaviour, a defect that comes back |
+| `README.md`, "When a deploy fails" (new) | The hotfix, the revert offer and reverted work |
+| `README.md`, "What has run" | The work on this repository, with its sources. One single-issue batch, a verifier card and a headless PM run of the tests of 2026-12. The cost table is gone |
+| `README.md`, "Limits" | A source for each limit. The project review with its three roles stays. A real revert, and sections 12.20 to 12.106. The answers of the operator in the project channel (#250). The point on Gitea says only that no live run is shown |
+| `README.md`, "Status: early" | No live run of the project review is shown |
+| `README.md`, "Development" | The text of the link to `docs/HANDOFF.md` |
+| `docs/HANDOFF.md`, title and first paragraph | The title is `Handoff`. The first paragraph says what is a record |
+
+**The security scan.** The scan of Hermes (12.63) of the tree with these changes gives `safe`.
+
+**Limits.** The README repeats what the sources said on 2026-12-29. A later live run changes "What has run" and "Limits" by hand.
+
+**Tests.** `tests/test_skill_texts.py` `ReadmeLastVersionsTest`: whole sentences of the five parts and their places, of "What has
+run" and "Limits" with their sources, that the cost table and the claims without a source are gone, that no place says that
+a part of the project review ran, the first paragraph of `docs/HANDOFF.md`, the text of the link and the table of this section.
+
+### 12.146 Releases have a version and a GitHub tag, and the texts name it
+
+This section builds issue #337. It changes 12.67, 12.68, 12.69 and 12.80: a name of a commit in a message has the
+version. Each place names it.
+
+**Cause.** The operator wants a version and not a commit. The repository had no tag and no GitHub release, and the top
+`plugin.yaml` said `version: "0.1.0"` in each version. Each text of issue-flow named a commit with 7 characters.
+
+#### The name of a commit
+
+`version` in the top `plugin.yaml` is the version of issue-flow. `projects.py` reads it from the commit that it names,
+with `git --git-dir=<home>/plugins/issue-flow/.git show <commit>:plugin.yaml`. It takes the whole line
+`version: "<version>"`. A version has the form `<number>.<number>.<number>`.
+
+| Case | Name |
+|---|---|
+| The line can be read | `v0.1.0 (f5fadb4)` |
+| No checkout, no `git`, a commit that the checkout does not have, no such line, or another form | `f5fadb4` |
+
+A failure to read is never an error of the command. The version in use and the one of the checkout can differ, and each
+one comes from its own commit. The name takes the place of the short commit in each text:
+
+```
+issue-flow <name> is in use.
+issue-flow <name> is here and not in use yet: the card <id> on the board <board> is running. The next look is in about one hour.
+issue-flow <name> is here and not in use yet: the board <board> cannot be read. The next look is in about one hour.
+issue-flow <name> is here and not in use: <reason>.
+issue-flow <name> is not completely in place: <last line>; run projects.py update again
+The checkout has <name>, which is not in use yet.
+main is ahead: <name>.
+issue-flow <name> is in use on this machine. Please restart the gateway at a quiet moment: a plugin of issue-flow still runs the old version.
+issue-flow <name> is on this machine and not in use. The version before stays in use. The Projects page has the reason.
+issue-flow <name> is on this machine and not in use. Some files can be new already. The Projects page has the reason.
+```
+
+The commit of `main` is mostly not in the checkout, so its name is mostly the short commit. `(unknown commit)` stays as
+it is. The JSON fields keep the full commits, because pinning needs them. `update.json` keeps its form, and its
+`version` stays 1. The page shows the messages word for word, so no file of a plugin changes.
+
+**No second message.** `told` and `toTell` can hold a text of an older version, with the commit alone. A text with
+`v<version> (<commit>)` and the same text with `<commit>` count as the same text, in both directions. So no channel gets
+the same message a second time. A channel in `toTell` still gets its message, in the new form.
+
+`PLUGIN_VERSION` in `preflight.py`, `pluginVersion` in `.issue-flow.hermes.json`, the `version` lines of the skills and
+the versions of the plugins below `plugins/` are other numbers. This section does not change them.
+
+#### `scripts/release_check.py [--commit <commit>] [--remote <remote>]`
+
+The defaults are `HEAD` and `origin`. It runs in the repository that it checks. It reads `plugin.yaml` of the commit,
+and the tags with `git ls-remote --tags <remote>`. For an annotated tag, the commit is the one of the line with `^{}`.
+It writes nothing.
+
+| Case | Output | Exit |
+|---|---|---|
+| No tag `v<version>` | stdout: `v<version> has no tag yet.` | 0 |
+| The tag is on this commit | stdout: `v<version> is the tag of this commit.` | 0 |
+| The tag is on another commit | stderr: `release_check.py: v<version> is the tag of <first 7 characters> already; raise "version" in plugin.yaml` | 1 |
+| No version can be read, or the remote gives no answer | stderr: `release_check.py: <reason>` | 2 |
+
+`<reason>` is one of these. `<commit>` and `<remote>` are the words of the options.
+
+```
+the commit <commit> cannot be read
+plugin.yaml of <commit> cannot be read
+plugin.yaml of <commit> has no line version: "<number>.<number>.<number>"
+the remote <remote> gives no answer
+cannot run <git>: <error>
+```
+
+A wrong option also ends with 2, and the line has the text of the option parser. The user part and the query of an
+address are taken out of the line. The text of `git` on the remote is not printed. `git` never asks for a password.
+
+#### The steps of a promotion
+
+`docs/HANDOFF.md` has them, for this repository only.
+
+- Before each promotion into `main`: `release_check.py --commit <commit>` must exit with 0. So a version that is tagged
+  on another commit is refused. A member of the next batch then raises `version` in the top `plugin.yaml` first.
+- After each promotion: the merge commit on `main` gets the annotated tag `v<version>` and a GitHub release with a short
+  list of what changed. A tag is never moved and never deleted.
+
+The update follows `main`, not the tags. The README names the version, the tags, and the one place that still shows
+commits only: the notice of Hermes itself. That notice comes from the commits of a Git install, and Hermes reads no tag
+for it. A feed (`update_url`) does not change that: each machine must first trust it, and the notice still names the
+installed commit.
+
+Verified against: https://git-scm.com/docs/git-ls-remote (output of an annotated tag) and
+https://cli.github.com/manual/gh_release_create (`--verify-tag`, `--title`, `--notes-file`), retrieved 2026-12-29.
+
+#### Tests
+
+- `tests/test_update_command.py`: `NamedUpdates` has each message of `update` with a version and the forms that are not
+  read. `NamedVersion` has three commits with three versions, and a commit of `main` that the checkout does not have.
+  `NamedTell` has each text of a channel, and the stored texts of both forms. The older classes have no `plugin.yaml` in
+  their checkout, so they assert each text without a version.
+- `tests/test_release_check.py`: each row of the table and each reason, with a bare repository as the remote.
+- `tests/test_self_update.py` asserts the form of the version line and not one version.
+- `tests/test_skill_texts.py`: the steps in `docs/HANDOFF.md` and the sentences of the README.
+
+### 12.147 A second revert on live while a hotfix is built is not lost
+
+Issue #345, from finding 1 of the audit of batch #331. This section extends 12.131, 12.137 and 12.142. It changes SKILL.md of the PM,
+`deploy.md` and `tests/test_skill_texts.py`. No script, no hook and no plugin changes, and the plugin version does not change.
+
+**Readers:** each PM that has this skill; must not see: a name of a machine, a person, a customer, a channel or a project of the owner.
+The new text has none of them.
+
+**Cause.** Since 12.142, the PM takes all reverts that the check of *Promotion to live* point 1b prints, before he merges live into a
+branch or into dev. He does this when he writes the steps into the hotfix issue. The worker merges live later. A person can revert a
+second work on live between the two. Then the branch has that revert, and nobody decided about its work. The gate before the merge
+looks only at the first revert. After the merge, point 1b prints nothing, and the next promotion loses the second work with no message.
+
+**Behaviour.**
+
+1. Directly before the merge of a pull request into dev whose branch has live, the PM looks again. This holds with dev and live as
+   two branches. The look prints the commits that the merge brings from live.
+2. Until each command of the look exits 0, the PM does not merge.
+3. One rule decides about the merge. For each work that a printed revert takes out, the branch has step 2, or the operator said that
+   the work does not come back. Until this is true, the PM does not merge. A work that comes back goes on the branch that has live
+   and is there already, and the issue of this branch gets the criterion.
+   - The rule holds also when the work has a hotfix of its own, open or merged. The merge brings the revert into dev, and the other
+     branch lands later. A promotion between the two loses the work.
+   - When the hotfix of the work is merged already, or no hotfix belongs to the revert, the PM opens no new issue while such a
+     branch is there.
+4. The look is part of the merge of a hotfix that brings reverted work back, of the merge of the case without a hotfix, and of the
+   merge of the case `**Each other commit**` of point 1b.
+5. The result of a look holds for its head. A new head needs a new look. When a person merges, the PM looks before he asks them,
+   and names the head.
+6. The head of such a pull request is a branch of its own, and never live itself. So step 2 is never a commit on live.
+
+**Exact new texts:**
+
+- A. `skills/issue-flow-pm/references/deploy.md`, "Land the reverted work again", a new paragraph directly after the paragraph
+  `**Live can have reverts of more than one work.**`: `**Look again directly before the merge.** Someone can revert more work on
+  live while the branch is built. This holds for each pull request into dev whose branch has live, with dev and live as two
+  branches. Run `git fetch <remote>`. Then `git merge-base <remote>/<live> <head of the branch>` prints the newest commit of live
+  that the branch has. Then `git log --no-merges --format='%H %s' <remote>/<dev>..<that commit>` prints what the merge brings from
+  live. Each command must exit 0. Until it does, do not merge. **For each work that a printed revert takes out, this branch has
+  step 2 below, or the operator said that the work does not come back.** Until this is true, do not merge. Decide each open work as
+  above. When it comes back, this branch gets step 2 for it, and the issue of this branch gets the criterion. This holds also when
+  the work has a hotfix of its own, open or merged: without step 2 here, this merge takes the work out of dev. The result holds for
+  this head, and a new head needs a new look. When a person merges, look before you ask them, and name the head. The head of such a
+  pull request is a branch of its own, and never live itself.`
+- B. The same section, point 1 of the merge steps, at its end: `For exit 0, look again for new reverts, as above.`
+- C. The same section, the case `**No hotfix belongs to the revert**`, after `merge live into dev with a pull request and a merge
+  commit.`: `Look again directly before that merge, as above.`
+- C2. The same section, the case `**The hotfix is merged into dev already**`, the first of the points after `Take the first of these
+  that fits:`: `a pull request into dev is open, and its branch has live → that branch gets step 1 again, and step 2 for this work.
+  Its issue gets the criterion, and you open no new issue.` The other points stay as they are, in their order. The next one starts
+  a sentence now, so it starts with `A second hotfix issue`. The case `**No hotfix belongs to the revert**` does the steps of this
+  case after a yes, so it needs no sentence of its own.
+- D. `skills/issue-flow-pm/SKILL.md`, *Promotion to live* point 1b, the case `**Each other commit**`, before `Then run the check
+  again.`: `Directly before that merge, look again for new reverts ([Land the reverted work
+  again](references/deploy.md#land-the-reverted-work-again)).`
+
+**Limits.**
+
+- The look depends only on the head of the branch. So a merge of exactly this head needs no second look.
+- A revert that comes to live after the branch has merged live is not in the branch. So the look does not print it. The check of
+  point 1b prints it before the next promotion.
+- No test runs a PM or a merge on a forge. The git tests run the commands of the text in local repositories.
+- An installed PM has the new rules only after the next update.
+
+Verified against: https://git-scm.com/docs/git-merge-base (the best common ancestor of two commits), retrieved 2026-12-29.
+
+**Tests.** `tests/test_skill_texts.py`, class `MergedHotfixTest`:
+
+- Each new text, as a whole: A as a whole paragraph at its place, B as the whole point 1, C in the whole last case, C2 in the whole
+  case of the merged hotfix, and D in the whole list of the cases of point 1b.
+- The git tests run the commands of `deploy.md`. Each one has a revert of work A and a revert of work B on live, as direct commits
+  and as pull requests with merge commits.
+- B comes to live after the steps are written and before the branch merges live. The look prints the revert of B. After step 2 for
+  B, the next promotion has both works.
+- The cause: without step 2 for B, the check of point 1b prints nothing after the merge, and the next promotion does not have B.
+- B comes to live after the branch has merged live. The look does not print it. After the merge, the check of point 1b prints it.
+- Two hotfix branches are open, one for each work. Both have live with both reverts, and the look prints both reverts for each one.
+  Each branch has step 2 for both works. One lands, a promotion runs, the other one lands, and a promotion runs again. Each
+  promotion has both works, in both orders.
+- The reason for the rule: when each branch has step 2 for its own work only, the first promotion loses the other work, in both
+  orders. The check of point 1b prints nothing before it.
+
+`python3 scripts/upstream_sync.py --check` exits 0.
