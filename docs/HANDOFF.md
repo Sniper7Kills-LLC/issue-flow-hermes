@@ -253,7 +253,7 @@ this version on both machines and before the first transfer (README, section "Tw
 
 ## The unattended run on thebeast (2026-12-25)
 
-One PM session worked the backlog of this repository. The contract sections 12.20 to 12.147, 12.149 to 12.153, and 12.157 are built.
+One PM session worked the backlog of this repository. The contract sections 12.20 to 12.157 are built.
 
 | Batch | Contract |
 |---|---|
@@ -284,6 +284,7 @@ One PM session worked the backlog of this repository. The contract sections 12.2
 | #323 a revert after a merged hotfix is not lost, the mark of a parked fix worker ends, a check that a refused command stopped comes back, and the result of an owner belongs to one entry | 12.137 to 12.140 |
 | #331 the rests of the audit of batch #323, the six findings of the review of #330, the README, and a version with a GitHub tag, and a second revert on live | 12.141 to 12.147 |
 | #351 the findings of the PM runs: the read-only guard and the shell of a card, a refused form, a background command, `Gateway draining`, and a toolchain that differs from its pin | 12.149 to 12.153, and 12.157 |
+| #367 the findings of the review of `v0.1.0`: reverts on live, a release that got no tag, the version in the messages of `install.sh`, and `version` 0.2.0 | 12.148, 12.154 to 12.156 |
 
 The Projects plugin is version 0.7.0, and the plugin `issue-flow` at the top is 0.1.0. The oversight plugin is 0.1.0 and is not enabled.
 
