@@ -54,9 +54,9 @@ printf '{"version": 1, "commit": "%s", "appliedAt": "2026-12-26T14:00:00Z", "sou
 echo "if-pm: installed"
 [ -z "${FAKE_INSTALL_OPEN:-}" ] || printf '%s\n' "$FAKE_INSTALL_OPEN"
 if [ "$mode" = restart ]; then
-  echo "issue-flow ${commit:0:7} is installed. Restart the gateway: the Python files of a plugin changed."
+  echo "issue-flow v7.8.9 (${commit:0:7}) is installed. Restart the gateway: the Python files of a plugin changed."
 else
-  echo "issue-flow ${commit:0:7} is installed. No restart is needed."
+  echo "issue-flow v7.8.9 (${commit:0:7}) is installed. No restart is needed."
 fi
 '''
 OLD = "0123456789abcdef0123456789abcdef01234567"

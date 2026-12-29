@@ -166,9 +166,10 @@ issue-flow has a version, for example `0.1.0`. It is the `version` line of the f
 top of this repository. After each promotion into `main`, the merge commit gets the tag `v<version>` and a
 GitHub release that lists what changed. A tag is never moved. An update follows `main`, not the tags.
 
-The texts of issue-flow name the version with the short commit, for example `issue-flow v0.1.0 (f5fadb4)`.
-When the version cannot be read, they name the commit alone. One place still shows commits only: the notice
-of Hermes itself, `Plugins updated automatically: issue-flow (<old> → <new>)`.
+The texts of issue-flow name the version with the short commit, for example `issue-flow v0.1.0 (<commit>)`.
+When the version cannot be read, they name the commit alone. `install.sh` names only commits when the source
+changes during its run. The notice of Hermes itself also shows commits only:
+`Plugins updated automatically: issue-flow (<old> → <new>)`.
 
 **Read these two points before you install:**
 

@@ -3631,9 +3631,18 @@ class SecurityScanWordsTest(TextCase):
             "It is the `version` line of the file `plugin.yaml` at the top of this repository.",
             "After each promotion into `main`, the merge commit gets the tag `v<version>` and a GitHub release that "
             "lists what changed. A tag is never moved. An update follows `main`, not the tags.",
-            "`issue-flow v0.1.0 (f5fadb4)`",
-            "One place still shows commits only: the notice of Hermes itself, "
+            "`issue-flow v0.1.0 (<commit>)`",
             "`Plugins updated automatically: issue-flow (<old> → <new>)`.",
+        ])
+
+    def test_the_readme_names_both_places_that_show_commits_only(self):
+        """Contract 12.155."""
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assert_rules(between(readme, "## Install and stay current\n", "### 1. Install"), [
+            "The texts of issue-flow name the version with the short commit, for example "
+            "`issue-flow v0.1.0 (<commit>)`. When the version cannot be read, they name the commit alone. "
+            "`install.sh` names only commits when the source changes during its run. The notice of Hermes itself "
+            "also shows commits only: `Plugins updated automatically: issue-flow (<old> → <new>)`.",
         ])
 
 

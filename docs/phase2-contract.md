@@ -7481,15 +7481,18 @@ After success, the last line on stdout of `--all` and `--update` is one of these
 lines `OPEN: ` of that section stand directly before it:
 
 ```
-issue-flow <sha7> is installed. Restart the gateway: the Python files of a plugin changed.
-issue-flow <sha7> is installed. No restart is needed.
+issue-flow v<version> (<sha7>) is installed. Restart the gateway: the Python files of a plugin changed.
+issue-flow v<version> (<sha7>) is installed. No restart is needed.
 ```
+
+Section 12.155 adds `v<version>` to the line. When the version cannot be read, the line has `<sha7>` alone in place of
+`v<version> (<sha7>)`. The two messages of the table above about a source that moved name only commits (section 12.155).
 
 "Changed" means the `.py` files of both plugins (section 12.71), compared with what was there before the run. A first
 install counts as changed, and so does an `unfinished.restart` that was true. An oversight plugin that was not installed
 before does not count (section 12.71). The plugin `issue-flow-channels` counts when it is enabled (section 12.85). Without a
 commit, the text has `without a
-commit` in place of `<sha7>`. A dry run has the last line `[dry-run] write <target>/issue-flow/applied.json`.
+commit` in place of `v<version> (<sha7>)`. A dry run has the last line `[dry-run] write <target>/issue-flow/applied.json`.
 
 #### Options that do not go together
 
@@ -8540,10 +8543,10 @@ ACTION NEEDED: Hermes still updates the plugin issue-flow. Remove it: hermes -p 
 
 The `.py` files of both plugins are compared, and since section 12.85 those of `issue-flow-channels` when it is enabled. An oversight
 plugin that was not installed before does not count, because no process runs it. The
-two texts:
+two texts (section 12.155 adds the version to the first one):
 
 ```
-issue-flow <sha7> is installed. Restart the gateway: the Python files of a plugin changed.
+issue-flow v<version> (<sha7>) is installed. Restart the gateway: the Python files of a plugin changed.
 install.sh: the files are in place, but a call of hermes failed. Run it again. Restart the gateway: the Python files of a plugin changed
 ```
 
@@ -18287,8 +18290,9 @@ address are taken out of the line. The text of `git` on the remote is not printe
 - After each promotion: the merge commit on `main` gets the annotated tag `v<version>` and a GitHub release with a short
   list of what changed. A tag is never moved and never deleted.
 
-The update follows `main`, not the tags. The README names the version, the tags, and the one place that still shows
-commits only: the notice of Hermes itself. That notice comes from the commits of a Git install, and Hermes reads no tag
+The update follows `main`, not the tags. The README names the version, the tags, and the places that still show
+commits only: the notice of Hermes itself and, since section 12.155, `install.sh` when the source changes during its
+run. That notice comes from the commits of a Git install, and Hermes reads no tag
 for it. A feed (`update_url`) does not change that: each machine must first trust it, and the notice still names the
 installed commit.
 
@@ -18697,7 +18701,57 @@ Reserved for issue #363. Not built yet.
 
 ### 12.155 The messages of install.sh name the version
 
-Reserved for issue #364. Not built yet.
+This section builds issue #364. It changes the last line of 12.65 and 12.71, and it adds an exception to 12.146.
+
+**Cause.** Since 12.146, the messages of `scripts/projects.py` name a commit as `v<version> (<short commit>)`. The
+README says that the texts do so. The last line of `install.sh` still named only the short commit.
+
+#### The last line
+
+The last line of a run of `--all` or `--update` that succeeded is one of these. `<restart sentence>` is one of the two
+sentences of 12.65.
+
+| Case | Line |
+|---|---|
+| A commit and a version | `issue-flow v<version> (<sha7>) is installed. <restart sentence>` |
+| A commit, and the version cannot be read | `issue-flow <sha7> is installed. <restart sentence>` |
+| No commit, with or without a version | `issue-flow without a commit is installed. <restart sentence>` |
+
+`<version>` is the one of the top `plugin.yaml` of the source. The rule is the one of `plugin_version` in
+`scripts/projects.py`: the whole line `version: "<number>.<number>.<number>"`, with the quotes and nothing behind it.
+The version cannot be read when the file has no such line or cannot be read. That is never an error of the run.
+`install.sh` reads the file while it builds, before it looks at the commit of the source a second time.
+
+**The exception.** The two messages of 12.65 about a source that moved stay as they are:
+
+```
+the source moved from <sha7> to <sha7> during the run
+the source moved from <sha7> to no commit during the run
+```
+
+They compare two commits, and the version is often the same. The README says it in this sentence:
+"`install.sh` names only commits when the source changes during its run." The example of a name in the README is
+`issue-flow v0.1.0 (<commit>)`. The commit `f5fadb4` of the older example does not have the tag `v0.1.0`.
+
+#### The readers of the line
+
+`scripts/projects.py`, the page, the plugins and the tests were searched for ` is installed.` and for a pattern on the
+short commit.
+
+- `projects.py update` looks in the last line for `Restart the gateway: ` only. That part does not change.
+- The pattern `NAMED_COMMIT` of `projects.py` compares messages of `projects.py`. It reads no line of `install.sh`.
+- The page and the plugins do not read the line.
+- `tests/test_install.py` and `tests/test_self_update_spike.py` expect the whole line or its first part. The fake
+  `install.sh` of `tests/test_update_command.py` writes it.
+
+#### Tests
+
+- `tests/test_install.py`, class `VersionInTheLastLine`: the whole line of `--all` and of `--update` with the version of
+  the source; the same result of `plugin_version` and `install.sh` for seven version lines; a source without a
+  `plugin.yaml`; a run without a commit. The other classes expect the line with the version of the source.
+- `tests/test_self_update_spike.py`: the line with the version of the commit of the checkout.
+- `tests/test_update_command.py`: the fake `install.sh` writes the line with a version.
+- `tests/test_skill_texts.py`: the whole sentences of the README on the names of versions.
 
 ### 12.156 A work that landed and is reverted again, two merge bases, and one branch
 
