@@ -838,6 +838,48 @@ class CheckpointTest(CardsTest):
                                  "finish the tests")["k"], 1)
         self.assertEqual(self.bodies(), before)
 
+    def of_two_branches(self, own):
+        """Two checkpoints of another branch, one without a line `branch: `, and one of `own`."""
+        return [self.trace(1, "t_other", 0, branch="fix/19-other"),
+                self.trace(2, "t_other", 1, branch="fix/19-other"),
+                "checkpoint 3: finish the tests, replacement spawned",
+                self.trace(1, "t_old", 0, branch=own)]
+
+    def test_a_fix_worker_counts_only_the_checkpoints_of_its_branch(self):
+        # Contract 12.138. A card that a session of a card made has its branch only in the brief.
+        for fields in ({"branch_name": "fix/19-ci"},
+                       {"branch_name": None, "body": "branch: fix/19-ci"}):
+            with self.subTest(fields=fields):
+                self.set_hermes(cards={}, keys={})
+                card = self.add_card(**fields)
+                before = self.of_two_branches("fix/19-ci")
+                self.set_comments(*before)
+                self.assertEqual(self.ok("checkpoint", "--issue", "19", "--card", card, "--remaining",
+                                         "finish the tests"), {"card": card, "issue": 19, "k": 2})
+                self.assertEqual(self.bodies(), [*before, self.trace(2, card, 0, branch="fix/19-ci")])
+
+    def test_a_fix_worker_counts_no_comment_without_a_number(self):
+        # Contract 12.138. For a member, such a comment counts as before.
+        for branch, k in (("fix/19-ci", 2), (BRANCH, 4)):
+            with self.subTest(branch=branch):
+                self.set_hermes(cards={}, keys={})
+                card = self.add_card(branch_name=branch)
+                before = [f"checkpoint discussion: is the limit right?\n\nbranch: {branch}",
+                          f"checkpoint 1 has a gap\n\nbranch: {branch}",
+                          self.trace(1, "t_old", 0, branch=branch)]
+                self.set_comments(*before)
+                self.assertEqual(self.ok("checkpoint", "--issue", "19", "--card", card, "--remaining",
+                                         "finish the tests"), {"card": card, "issue": 19, "k": k})
+                self.assertEqual(self.bodies(), [*before, self.trace(k, card, 0, branch=branch)])
+
+    def test_a_member_counts_each_checkpoint_of_its_issue(self):
+        card = self.add_card()
+        before = self.of_two_branches(BRANCH)
+        self.set_comments(*before)
+        self.assertEqual(self.ok("checkpoint", "--issue", "19", "--card", card, "--remaining",
+                                 "finish the tests"), {"card": card, "issue": 19, "k": 5})
+        self.assertEqual(self.bodies(), [*before, self.trace(5, card, 0)])
+
     def test_a_line_of_a_stranger_does_not_count(self):
         card = self.add_card()
         self.set_gh(labels=[], permissions={"out": "read"}, comments=[

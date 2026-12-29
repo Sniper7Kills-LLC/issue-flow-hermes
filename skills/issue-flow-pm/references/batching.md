@@ -351,7 +351,8 @@ Batch complete = every member `status:batched` or terminally parked.
    --fix --slug conflict-<dev>` on the tracking issue, which merges `<remote>/<dev>` into
    `fix/<tracking issue>-conflict-<dev>` (brief template: SKILL.md Stage C2 step 4). The PM
    merges that fix PR with a merge commit (`--merge`, body `[skip ci]`), never a squash: a
-   squash drops the dev parent and the batch PR stays conflicting.
+   squash drops the dev parent and the batch PR stays conflicting. A later fix for another
+   conflict gets its own slug (SKILL.md Stage C2 step 4).
 6. **A changed trigger or branch list of a deploy workflow:** read what the merge itself
    starts, before the merge. A deploy needs the approval that a deploy needs.
 
