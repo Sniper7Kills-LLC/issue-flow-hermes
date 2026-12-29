@@ -5772,11 +5772,11 @@ class MergedHotfixTest(TextCase):
         "1c. **No reverted work goes live again without its fix.** With a deploy of live, a hotfix can bring a second "
         "reverted work into dev, while the hotfix of that work is still open ([Land the reverted work "
         "again](references/deploy.md#land-the-reverted-work-again)). So after the check of point 1b, each time, list "
-        "the open hotfix issues: `gh issue list --state open --label type:hotfix --limit 100 --json number,title`. On "
-        "Gitea, read each page of the list. Take each one whose tracking issue has a comment `revert offer: #<pr>` "
-        "with a merged pull request. When its reverted work has landed in dev and its own fix is not merged into dev, "
-        "promote nothing until the fix is merged. The operator can say that the work goes live without the fix. Then "
-        "write his answer on the hotfix issue, and go on.")
+        "the open hotfix issues: `gh issue list --state open --label type:hotfix --limit 100 --json number --jq "
+        "'.[].number'`. On Gitea, read each page of the list. Take each one whose tracking issue has a comment "
+        "`revert offer: #<pr>` with a merged pull request. When its reverted work has landed in dev and its own fix "
+        "is not merged into dev, promote nothing until the fix is merged. The operator can say that the work goes "
+        "live without the fix. Then write his answer on the hotfix issue, and go on.")
 
     def test_point_1c_stands_between_the_last_case_of_point_1b_and_point_2(self):
         point = between(self.promotion, "1c. **", "2. **")
