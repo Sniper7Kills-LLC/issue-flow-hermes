@@ -18738,6 +18738,9 @@ Issue #369.
 
 - The guard is a net against mistakes, and no sandbox. It reads only these three ways into the background. It does not read
   a `&` in the middle of a command, or one with a comment behind it.
+- The rule on `&` reads only the last character. A foreground command that ends with `&` in a comment or as `\&` counts as
+  a background call, too.
+- Before Go 1.21, a name with two numbers such as `go1.20` is a toolchain. The sentence on `.0` does not say that.
 - The runbooks name the limit 600. A machine with another `TERMINAL_MAX_FOREGROUND_TIMEOUT` has another limit.
 - An installed profile has the new texts only after the next update.
 - No test starts a background command.
