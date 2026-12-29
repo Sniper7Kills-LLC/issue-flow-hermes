@@ -52,7 +52,9 @@ refused command.
 7. **Park each card that drives a browser: a verifier card and an explorer card.** Only one browser
    card may run, and Hermes refuses the list that shows it. Give the exact `cards.py verify` or
    `cards.py review-card` command and the text of the brief to the operator, in a comment on the
-   issue and in the result.
+   issue and in the result. For a check that a refused command stopped, give the operator two commands in
+   this order: `hermes kanban --board <slug> archive <card id>` for the old card, and then the
+   `cards.py verify` command.
 8. **Work in the main checkout of the project.** It is the first path of `git worktree list`. Run each
    command below there, not in the workspace of this card.
 
@@ -361,7 +363,9 @@ another branch are permitted. So the merge of a member into its integration bran
 When the loop or the card needs a merge:
 
 1. Finish each gate. Post the results on the pull request.
-2. Set `status:awaiting-review` on the issue.
+2. Set `status:awaiting-review` on the issue. For a fix worker, set no label. Post a comment on the
+   tracking issue in its place, with the first line `fix worker parked: <card id>`. Then the card holds no
+   slot.
 3. Give the exact merge command to the operator, in a comment on the issue and in the summary of
    the card. It names the head that was tested (SKILL.md Stage C2 step 5). For a member on GitHub, it is
    `gh pr merge <pr> --squash --subject "<title> (#<pr>)" --body "[skip ci]" --match-head-commit <sha>`.

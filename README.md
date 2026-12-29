@@ -131,6 +131,14 @@ This way installs issue-flow as a plugin of Hermes. Hermes then keeps it current
 `main`. It was built and tested with Hermes 1.1.0. The other requirements are the ones of
 [the install by hand](#install-by-hand).
 
+issue-flow has a version, for example `0.1.0`. It is the `version` line of the file `plugin.yaml` at the
+top of this repository. After each promotion into `main`, the merge commit gets the tag `v<version>` and a
+GitHub release that lists what changed. A tag is never moved. An update follows `main`, not the tags.
+
+The texts of issue-flow name the version with the short commit, for example `issue-flow v0.1.0 (f5fadb4)`.
+When the version cannot be read, they name the commit alone. One place still shows commits only: the notice
+of Hermes itself, `Plugins updated automatically: issue-flow (<old> → <new>)`.
+
 **Read these two points before you install:**
 
 - Everyone who can merge into `main` of this repository changes the code on this machine, within

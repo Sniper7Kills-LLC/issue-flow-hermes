@@ -96,7 +96,9 @@ class Plugin(unittest.TestCase):
 
     def test_the_manifest_declares_a_name_a_version_and_a_description_only(self):
         lines = (ROOT / "plugin.yaml").read_text(encoding="utf-8").splitlines()
-        self.assertEqual(lines[:2], ["name: issue-flow", 'version: "0.1.0"'])
+        self.assertEqual(lines[0], "name: issue-flow")
+        # The form of contract 12.146, so that a new version needs no change here.
+        self.assertRegex(lines[1], r'\Aversion: "[0-9]+\.[0-9]+\.[0-9]+"\Z')
         self.assertEqual([line.split(":")[0] for line in lines], ["name", "version", "description"])
 
     def test_register_registers_the_one_task_and_does_nothing_else(self):
@@ -210,6 +212,11 @@ class WholeWay(OneRunBase):
             {"version": 1, "projects": [{"slug": "one", "board": "if-one"}], "clients": []}))
         self.card("done")
 
+    def name(self, commit):
+        """The name of a commit in a text (contract 12.146). Each commit of these tests has the version of this tree."""
+        lines = (ROOT / "plugin.yaml").read_text(encoding="utf-8").splitlines()
+        return f"issue-flow v{lines[1].split(chr(34))[1]} ({commit[:7]})"
+
     def card(self, status):
         """The one card of the board of the project."""
         (self.boards / "if-one.json").write_text(json.dumps(
@@ -247,16 +254,16 @@ class WholeWay(OneRunBase):
         new = self.new_commit()
         self.pull()
         self.assert_in_use(self.first)
-        self.assertEqual(self.task(), [("INFO", f"issue-flow {new[:7]} is in use." + RESTART)])
+        self.assertEqual(self.task(), [("INFO", f"{self.name(new)} is in use." + RESTART)])
         self.assert_in_use(new)
-        self.assertEqual(self.task(), [("INFO", f"issue-flow {new[:7]} is in use.")])
+        self.assertEqual(self.task(), [("INFO", f"{self.name(new)} is in use.")])
         self.assertFalse((self.tmp / "another-home").exists())
 
     def test_a_running_card_holds_the_old_files(self):
         new = self.new_commit()
         self.pull()
         self.card("running")
-        message = (f"issue-flow {new[:7]} is here and not in use yet: the card t_1 on the board if-one is running. "
+        message = (f"{self.name(new)} is here and not in use yet: the card t_1 on the board if-one is running. "
                    "The next look is in about one hour.")
         self.assertEqual(self.task(), [("INFO", message)])
         self.assert_in_use(self.first)
@@ -264,7 +271,7 @@ class WholeWay(OneRunBase):
         self.assertEqual(stored, {"version": 1, "at": stored["at"], "state": "waiting", "checkout": new,
                                   "message": message, "restartSince": None, "open": []})
         self.card("done")
-        self.assertEqual(self.task(), [("INFO", f"issue-flow {new[:7]} is in use." + RESTART)])
+        self.assertEqual(self.task(), [("INFO", f"{self.name(new)} is in use." + RESTART)])
         self.assert_in_use(new)
 
     def test_a_changed_skill_is_an_open_point(self):
@@ -294,13 +301,13 @@ class WholeWay(OneRunBase):
         (folder,) = (self.profile("if-worker") / "replaced-skills").iterdir()
         point = f"the skill issue-flow-worker of if-worker was changed; the old folder is in {folder}"
         sentence = f" 1 point needs a person: {point}."
-        message = (f"issue-flow {new[:7]} is not completely in place: install.sh: the files are in place, but a call of hermes "
+        message = (f"{self.name(new)} is not completely in place: install.sh: the files are in place, but a call of hermes "
                    "failed. Run it again. Restart the gateway: the Python files of a plugin changed; run projects.py update again")
         self.assertEqual((level, line), ("WARNING", f"projects.py: {message}.{sentence}"))
         stored = self.stored()
         self.assertEqual((stored["state"], stored["message"], stored["open"]), ("failed", message, [point]))
         del self.env["FAKE_TOOLS_FAIL"]
-        self.assertEqual(self.task(), [("INFO", f"issue-flow {new[:7]} is in use." + RESTART + sentence)])
+        self.assertEqual(self.task(), [("INFO", f"{self.name(new)} is in use." + RESTART + sentence)])
         self.assert_in_use(new)
         self.assertEqual((self.stored()["state"], self.stored()["open"]), ("applied", [point]))
         self.new_commit()
@@ -322,7 +329,7 @@ class WholeWay(OneRunBase):
                 self.pull()
                 self.task()
                 stored = self.stored()
-                self.assertTrue(stored["message"].startswith(f"issue-flow {new[:7]} is in use." + restart), stored["message"])
+                self.assertTrue(stored["message"].startswith(f"{self.name(new)} is in use." + restart), stored["message"])
                 self.assertEqual((stored["open"], RESTART in stored["message"]), (points, bool(restart)))
                 self.assertEqual((self.profile("if-pm") / rel).read_bytes(), (self.repo / rel).read_bytes())
                 self.assertEqual(self.task()[0][1].count(RESTART), 0)
@@ -334,7 +341,7 @@ class WholeWay(OneRunBase):
             {"issue-flow": {"pinned": True, "revision": self.first, "source": f"file://{self.repo}"}}, indent=2))
         new = self.new_commit()
         self.git("-C", str(self.clone), "fetch", "-q")
-        message = f"issue-flow {self.first[:7]} is in use."
+        message = f"{self.name(self.first)} is in use."
         self.assertNotEqual(new, self.first)
         self.assertEqual(self.task(), [("INFO", message)])
         self.assert_in_use(self.first)
