@@ -1,6 +1,9 @@
-# Handoff: state on 2026-12-01
+# Handoff
 
-For the next working session. Read `design.md` first.
+This file is a record and not the present state. The sections "Done", "State of the build
+machine", "Next: phase 2" and "Phase 3 and the gap closing" are a record of 2026-12-01. The
+later sections have their own dates. The present state is on the tracker. For the next
+working session, read `design.md` first.
 
 ## Before each promotion into `main`
 

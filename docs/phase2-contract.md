@@ -18154,7 +18154,49 @@ The plugin version is `0.15.2` in `plugin.yaml` and `dashboard/manifest.json`.
 
 ### 12.145 The README describes what the last versions brought
 
-Reserved for issue #336. Not built yet.
+Issue #336, from the order of the operator of 2026-12-29. This section extends 12.128, 12.131, 12.137, 12.142 and 12.146. It
+changes `README.md`, `docs/HANDOFF.md` and `tests/test_skill_texts.py`. No skill, no script and no plugin changes, and the plugin
+version does not change. It adds no message.
+
+**Readers:** everyone who can read this public repository; must not see: a name of a machine of the owner in new text, a person, a
+customer, a channel, a project of the owner or a secret. The new text has none of them.
+
+**Cause.** The README had no text on the failed deploy with its revert offer, on reverted work at a promotion, on weakened tests,
+on documented behaviour that an issue reports as a defect, and on a type of defect that comes back. "What has run" named only the
+tests of 2026-12-01. "Limits" named no source. The title of `docs/HANDOFF.md` said "state on 2026-12-01" for the whole file.
+
+**Behaviour.**
+
+1. The README says each of the five parts in one to three sentences, with its contract section.
+   "When a deploy fails" ends with its own paragraph: "These paragraphs are short forms. The contract sections have the exceptions."
+2. The exit test of 2026-12-01 shows the open batch pull request but no initial label. The README gives no initial label.
+   The PM skill gives the provider rule for round 3. The promotion reports say what the auditors read, not when each part merged.
+   "What has run" and "Limits" name a source for each part. What has no proof is in "Limits". A transfer between two machines
+   stays there until the move test has passed. A claim that no source in this repository or on its tracker shows is not in the
+   README (decided:pm). So the cost table of the test of 2026-12-01 is gone, and one sentence names `usage.py`.
+3. The part on updates, "Install and stay current", has the text of 12.146. It does not change.
+4. `docs/HANDOFF.md` says first that it is a record, which sections are of 2026-12-01, and that the present state is on the
+   tracker.
+
+**Places that changed.**
+
+| Place | Change |
+|---|---|
+| `README.md`, "One issue, from ready to merged" | Weakened tests, documented behaviour, a defect that comes back |
+| `README.md`, "When a deploy fails" (new) | The hotfix, the revert offer and reverted work |
+| `README.md`, "What has run" | The work on this repository, with its sources. One single-issue batch, a verifier card and a headless PM run of the tests of 2026-12. The cost table is gone |
+| `README.md`, "Limits" | A source for each limit. The project review with its three roles stays. A real revert, and sections 12.20 to 12.106. The answers of the operator in the project channel (#250). The point on Gitea says only that no live run is shown |
+| `README.md`, "Status: early" | No live run of the project review is shown |
+| `README.md`, "Development" | The text of the link to `docs/HANDOFF.md` |
+| `docs/HANDOFF.md`, title and first paragraph | The title is `Handoff`. The first paragraph says what is a record |
+
+**The security scan.** The scan of Hermes (12.63) of the tree with these changes gives `safe`.
+
+**Limits.** The README repeats what the sources said on 2026-12-29. A later live run changes "What has run" and "Limits" by hand.
+
+**Tests.** `tests/test_skill_texts.py` `ReadmeLastVersionsTest`: whole sentences of the five parts and their places, of "What has
+run" and "Limits" with their sources, that the cost table and the claims without a source are gone, that no place says that
+a part of the project review ran, the first paragraph of `docs/HANDOFF.md`, the text of the link and the table of this section.
 
 ### 12.146 Releases have a version and a GitHub tag, and the texts name it
 
