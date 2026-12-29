@@ -6098,5 +6098,116 @@ class RefusedCheckComesBackTest(TextCase):
         ])
 
 
+class ReadmeLastVersionsTest(TextCase):
+    """The README describes what the last versions brought (12.145)."""
+
+    GITHUB = "https://github.com/Sniper7Kills-LLC/issue-flow-hermes"
+    CONTRACT = "[contract](docs/phase2-contract.md)"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        cls.issue = between(cls.readme, "### One issue, from ready to merged", "### ")
+        cls.deploy = between(cls.readme, "### When a deploy fails", "### ")
+        cls.ran = between(cls.readme, "## What has run\n", "## ")
+        cls.limits = between(cls.readme, "## Limits\n", "## ")
+
+    def test_the_section_of_one_issue_has_the_three_rules_of_the_checks(self):
+        self.assert_rules(self.issue, [
+            "**Weakened tests.** The checker names each existing test that the branch deletes, skips or weakens. When no "
+            f"acceptance criterion requires such an edit, the check fails ({self.CONTRACT}, section 12.128, point 1).",
+            "**Documented behaviour.** When an issue reports as a defect what the documentation of the project "
+            "describes, the worker asks before it changes any code. It does not ask when the issue, the plan or an "
+            f"answer says that the documentation must change ({self.CONTRACT}, section 12.128, point 3).",
+            "**A defect that comes back.** When a member of a batch goes back to its worker for a defect, the PM records "
+            "the type of the defect on the tracking issue. When one of the 10 batches that closed before had a type of "
+            "this batch, too, the PM proposes one check. It adds no check without a yes "
+            f"({self.CONTRACT}, section 12.128, point 4).",
+        ])
+        self.assertLess(self.issue.index("opens one pull\nrequest"), self.issue.index("**A defect that comes back.**"))
+
+    def test_a_section_says_what_happens_when_a_deploy_fails(self):
+        self.assert_rules(self.deploy, [
+            "In a repository with a deploy target, when the fault is in the code, the PM opens a hotfix issue, and a "
+            "worker starts on it at once. When a merge into the deploy branch brought the fault in, the PM also "
+            "prepares a revert pull request beside the hotfix, and the operator chooses. The PM never merges the revert "
+            f"by itself, and the hotfix goes on at the same time ({self.CONTRACT}, section 12.128, point 2).",
+            "**Reverted work.** With separate dev and live branches, the PM looks before each promotion for reverts on "
+            "the live branch that the dev branch does not have. It promotes nothing until the dev branch has the "
+            "reverted work again, or the operator has said that the work stays out. The PM asks the operator this when "
+            "no hotfix belongs to the revert and the live branch does not have the work "
+            f"({self.CONTRACT}, sections 12.131, 12.137 and 12.142).",
+        ])
+        self.assertLess(self.readme.index("### When a deploy fails"), self.readme.index("### Roles"))
+
+    def test_what_has_run_names_the_work_on_this_repository_with_its_sources(self):
+        pulls = ", ".join(f"[#{n}]({self.GITHUB}/pull/{n})" for n in (64, 94, 119, 158, 199, 234, 263, 295, 330))
+        comments = [f"[#{n}]({self.GITHUB}/issues/{n})" for n in (214, 250, 256, 319)]
+        self.assert_rules(self.ran, [
+            "Since 2026-12-25, this repository is built with issue-flow itself. The sources are merged pull "
+            f"requests into `main` ({pulls}) and the [closed batches]({self.GITHUB}/issues?q=is%3Aissue+is%3Aclosed+"
+            "label%3Atype%3Abatch).",
+            "- Models of two providers checked each member. The run had repair rounds, an escalation, a worker question "
+            "that the PM answered, fix workers and the design worker. These cards ran with the skills installed from "
+            "the commit 2517b26, not with the texts of that run ([handoff](docs/HANDOFF.md), \"Seen live in this "
+            "run\").",
+            "- Four issues had a third repair round on a model of the other provider: a comment `repair round 3 of 3` "
+            f"on {', '.join(comments[:-1])} and {comments[-1]}.",
+            "- On 2026-12-27, one machine updated to the commit d2e0e96. The plugin `issue-flow-channels` made a "
+            "thread, filed two chats and wrote the topics there ([handoff](docs/HANDOFF.md), \"Not run live\").",
+            "- Contract sections 12.66, 12.69 and 12.70 have runs with the real Hermes in a temporary home "
+            "([handoff](docs/HANDOFF.md), \"Not run live\").",
+            "- An auditor card read the end state before a promotion into `main` "
+            f"([#295]({self.GITHUB}/pull/295), [#330]({self.GITHUB}/pull/330)).",
+            "On a private test repository, 2026-12-01 ([details](docs/exit-test-2026-12-01.md)):",
+            "The table and its numbers are from that test.",
+            "| worker | 11 | 125 | $3.26 |",
+        ])
+
+    def test_limits_keeps_what_has_no_proof_with_its_sources(self):
+        self.assert_rules(self.limits, [
+            "- **Not shown in a live run yet:** the light-to-standard step; the explorer and the scribe of the project "
+            "review; the hand-off of a plan; a transfer between two machines; the oversight agent; a real failed "
+            "deploy with a revert. Sources: [handoff](docs/HANDOFF.md), \"Not run live\" and the \"Open\" list of "
+            f"2026-12-02; {self.CONTRACT}, section 12.128, \"Limits\".",
+            "- **Contract sections 12.20 to 12.106:** the handoff records no live run for what they add, with the "
+            "exceptions above ([handoff](docs/HANDOFF.md), \"Not run live\").",
+            "Nothing ran against a Gitea server ([handoff](docs/HANDOFF.md), the \"Open\" list of 2026-12-02).",
+            "([spike](docs/spike-2026-12-01.md), question 3)",
+            f"({self.CONTRACT}, section 12.23)",
+            "([PM skill](skills/issue-flow-pm/SKILL.md), \"Hard rules\")",
+            "([handoff](docs/HANDOFF.md), \"Test repositories\")",
+            f"a bound channel answered by the PM ([#250]({self.GITHUB}/issues/250))",
+            "New repositories are GitHub only ([projects.py](scripts/projects.py)).",
+            "([its test](tests/test_mirror_filter.py))",
+        ])
+
+    def test_the_handoff_says_first_that_it_is_a_record(self):
+        text = (ROOT / "docs" / "HANDOFF.md").read_text(encoding="utf-8")
+        self.assertEqual(flat(text[:text.index("\n## ")]).strip(),
+                         "# Handoff This file is a record and not the present state. The sections \"Done\", \"State of "
+                         "the build machine\", \"Next: phase 2\" and \"Phase 3 and the gap closing\" are a record of "
+                         "2026-12-01. The later sections have their own dates. The present state is on the tracker. "
+                         "For the next working session, read `design.md` first.")
+
+    def test_the_link_to_the_handoff_does_not_promise_the_present_state(self):
+        self.assert_rules(between(self.readme, "## Development\n", "## "), [
+            "- [Handoff: dated records and the steps of a promotion](docs/HANDOFF.md)",
+        ])
+
+    def test_the_contract_section_lists_the_places_that_changed(self):
+        contract = (ROOT / "docs" / "phase2-contract.md").read_text(encoding="utf-8")
+        section = between(contract, "### 12.145 ", "### 12.146 ")
+        self.assertNotIn("Not built yet", section)
+        self.assert_rules(section, [
+            "| `README.md`, \"One issue, from ready to merged\" |",
+            "| `README.md`, \"When a deploy fails\" (new) |",
+            "| `README.md`, \"What has run\" |",
+            "| `README.md`, \"Limits\" |",
+            "| `README.md`, \"Development\" |",
+            "| `docs/HANDOFF.md`, title and first paragraph |",
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()

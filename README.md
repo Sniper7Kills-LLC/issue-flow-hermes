@@ -76,8 +76,37 @@ sequenceDiagram
     end
 ```
 
+**Weakened tests.** The checker names each existing test that the branch deletes, skips or
+weakens. When no acceptance criterion requires such an edit, the check fails
+([contract](docs/phase2-contract.md), section 12.128, point 1).
+
+**Documented behaviour.** When an issue reports as a defect what the documentation of the
+project describes, the worker asks before it changes any code. It does not ask when the
+issue, the plan or an answer says that the documentation must change
+([contract](docs/phase2-contract.md), section 12.128, point 3).
+
 When every member of a batch is merged into the batch branch, the PM opens one pull
 request from the batch branch, runs the full suite, and waits for a human review.
+
+**A defect that comes back.** When a member of a batch goes back to its worker for a defect,
+the PM records the type of the defect on the tracking issue. When one of the 10 batches that
+closed before had a type of this batch, too, the PM proposes one check. It adds no check
+without a yes ([contract](docs/phase2-contract.md), section 12.128, point 4).
+
+### When a deploy fails
+
+In a repository with a deploy target, when the fault is in the code, the PM opens a hotfix
+issue, and a worker starts on it at once. When a merge into the deploy branch brought the
+fault in, the PM also prepares a revert pull request beside the hotfix, and the operator
+chooses. The PM never merges the revert by itself, and the hotfix goes on at the same time
+([contract](docs/phase2-contract.md), section 12.128, point 2).
+
+**Reverted work.** With separate dev and live branches, the PM looks before each promotion
+for reverts on the live branch that the dev branch does not have. It promotes nothing until
+the dev branch has the reverted work again, or the operator has said that the work stays
+out. The PM asks the operator this when no hotfix belongs to the revert and the live branch
+does not have the work ([contract](docs/phase2-contract.md), sections 12.131, 12.137 and
+12.142).
 
 ### Roles
 
@@ -959,6 +988,38 @@ Their exact interface is in [docs/phase2-contract.md](docs/phase2-contract.md).
 
 ## What has run
 
+Since 2026-12-25, this repository is built with issue-flow itself. The sources are merged
+pull requests into `main`
+([#64](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/64),
+[#94](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/94),
+[#119](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/119),
+[#158](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/158),
+[#199](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/199),
+[#234](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/234),
+[#263](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/263),
+[#295](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/295),
+[#330](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/330)) and the
+[closed batches](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues?q=is%3Aissue+is%3Aclosed+label%3Atype%3Abatch).
+
+- Models of two providers checked each member. The run had repair rounds, an escalation, a
+  worker question that the PM answered, fix workers and the design worker. These cards ran
+  with the skills installed from the commit 2517b26, not with the texts of that run
+  ([handoff](docs/HANDOFF.md), "Seen live in this run").
+- Four issues had a third repair round on a model of the other provider: a comment
+  `repair round 3 of 3` on
+  [#214](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/214),
+  [#250](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/250),
+  [#256](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/256) and
+  [#319](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/319).
+- On 2026-12-27, one machine updated to the commit d2e0e96. The plugin `issue-flow-channels`
+  made a thread, filed two chats and wrote the topics there
+  ([handoff](docs/HANDOFF.md), "Not run live").
+- Contract sections 12.66, 12.69 and 12.70 have runs with the real Hermes in a temporary home
+  ([handoff](docs/HANDOFF.md), "Not run live").
+- An auditor card read the end state before a promotion into `main`
+  ([#295](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/295),
+  [#330](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/pull/330)).
+
 On a private test repository, 2026-12-01 ([details](docs/exit-test-2026-12-01.md)):
 
 - A three-issue batch from `status:ready` to an open batch pull request, with a checkpoint
@@ -976,24 +1037,35 @@ own estimate at API prices):
 | verifier | 1 | 7 | $0.15 |
 
 One strong-tier run was $1.68 of the worker total. A light-tier worker run cost $0.02 to
-$0.03. The PM session is not in these numbers and costs more than its cards.
+$0.03. The PM session is not in these numbers and costs more than its cards. The table and its
+numbers are from that test.
 
 ## Limits
 
-- **Not shown in a live run yet:** the light-to-standard step; the project review with its
-  three roles; the hand-off of a plan; a transfer between two machines; the oversight agent.
+- **Not shown in a live run yet:** the light-to-standard step; the explorer and the scribe of
+  the project review; the hand-off of a plan; a transfer between two machines; the oversight
+  agent; a real failed deploy with a revert. Sources: [handoff](docs/HANDOFF.md), "Not run
+  live" and the "Open" list of 2026-12-02; [contract](docs/phase2-contract.md), section
+  12.128, "Limits".
+- **Contract sections 12.20 to 12.106:** the handoff records no live run for what they add,
+  with the exceptions above ([handoff](docs/HANDOFF.md), "Not run live").
 - **Gitea:** the command forms come from the upstream reference only. Nothing ran against
-  a Gitea server.
+  a Gitea server ([handoff](docs/HANDOFF.md), the "Open" list of 2026-12-02).
 - **Events:** a card created through the CLI does not wake the PM session. The PM waits
-  for its cards with `cards.py wait`.
+  for its cards with `cards.py wait` ([spike](docs/spike-2026-12-01.md), question 3).
 - **One machine for each project:** the board, the worktrees and the profiles are local. A
   [transfer](#two-machines) moves a project to another machine, without its cards. Two operators
-  coordinate through the forge, as with the other harnesses.
-- **Browser:** one browser-driving card at a time (verifier or explorer).
+  coordinate through the forge, as with the other harnesses
+  ([contract](docs/phase2-contract.md), section 12.23).
+- **Browser:** one browser-driving card at a time (verifier or explorer)
+  ([PM skill](skills/issue-flow-pm/SKILL.md), "Hard rules").
 - **Projects page:** run for real once each: a new GitHub repository, a new Discord channel
-  and category, a bound channel answered by the PM. Not run: unbinding, removing a project,
-  cloning a URL. New repositories are GitHub only.
-- **`repo-mirror`** needs `git-filter-repo`, and its test is skipped when that is missing.
+  and category ([handoff](docs/HANDOFF.md), "Test repositories"), a bound channel answered by
+  the PM ([#250](https://github.com/Sniper7Kills-LLC/issue-flow-hermes/issues/250)). Not run:
+  unbinding, removing a project, cloning a URL. New repositories are GitHub only
+  ([projects.py](scripts/projects.py)).
+- **`repo-mirror`** needs `git-filter-repo`, and its test is skipped when that is missing
+  ([its test](tests/test_mirror_filter.py)).
 
 ## Development
 
@@ -1013,7 +1085,7 @@ Documents:
 - [Script contract](docs/phase2-contract.md)
 - [Hermes capabilities the design depends on](docs/hermes-capabilities.md)
 - [Platform spike](docs/spike-2026-12-01.md) and [exit test](docs/exit-test-2026-12-01.md)
-- [Handoff: current state and open items](docs/HANDOFF.md)
+- [Handoff: dated records and the steps of a promotion](docs/HANDOFF.md)
 
 ## License
 
