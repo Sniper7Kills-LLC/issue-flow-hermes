@@ -28,8 +28,9 @@ When the working directory is not inside a git worktree (a Kanban scratch worksp
 `evaluate`), writes are allowed only under the scratch roots, plus the card's own workspace when the
 hook input identifies it (`task_workspace`).
 The hook is not the shell of the command (contract 12.149). `$TMPDIR` is the directory of the card
-(`card_tmpdir`), `$PWD` is the directory that the guard follows, and `$OLDPWD` is unknown. A command
-may not leave `TMPDIR` of its shell outside the scratch directory (`check_tmpdir`).
+(`card_tmpdir`), except in a call that goes into the background (`in_background`, contract 12.157).
+`$PWD` is the directory that the guard follows, and `$OLDPWD` is unknown. A command may not leave
+`TMPDIR` of its shell outside the scratch directory (`check_tmpdir`).
 Best effort, not a sandbox: it cannot see what a test script or `python file.py` does, and it
 treats inline interpreter code (`python -c ...`) heuristically. See docs in the module bottom.
 """
@@ -1476,6 +1477,21 @@ def card_tmpdir(payload, environ):
     return path if os.path.isdir(path) else None
 
 
+def in_background(args, environ):
+    """True when Hermes starts the `terminal` call in the background (contract 12.157).
+
+    Such a command does not get the values that an earlier call exported."""
+    try:
+        limit = int(environ.get("TERMINAL_MAX_FOREGROUND_TIMEOUT", ""))
+    except ValueError:
+        limit = 600
+    timeout = args.get("timeout")
+    command = args["command"].rstrip()
+    return bool(args.get("background") is True
+                or isinstance(timeout, (int, float)) and timeout > limit
+                or command.endswith("&") and not command.endswith("&&"))
+
+
 def task_workspace(cwd, payload, environ):
     """The card's own Kanban scratch workspace, or None.
 
@@ -1572,7 +1588,7 @@ def evaluate(payload, environ=None, roots=None):
         cmd = args.get("command")
         if not isinstance(cmd, str):
             return "terminal call without a command string"
-        card = card_tmpdir(payload, environ)
+        card = None if in_background(args, environ) else card_tmpdir(payload, environ)
         st = State(start, {"TMPDIR": card} if card else None)
         g.analyze_text(cmd, st)
         g.check_tmpdir(st)

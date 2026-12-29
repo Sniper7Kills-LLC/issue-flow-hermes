@@ -6488,7 +6488,10 @@ class ToolchainPinTest(TextCase):
             "**Does the preflight name a toolchain that differs from its pin?** Then a green local "
             "test does not prove the one of CI. Run the tests with the pinned version when this "
             "machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. "
-            "Otherwise, name the version that ran in each check brief and on the batch pull request."))
+            "A pin of two numbers gets `.0` at its end: `go1.26.0` for `1.26`. "
+            "Otherwise, name the version that ran in each check brief and on the batch pull request. "
+            "When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, "
+            "`.node-version` and `.python-version` against the ones of this machine."))
 
 
 class RefusedFormTest(TextCase):
@@ -6554,8 +6557,9 @@ class RefusedFormTest(TextCase):
 class BackgroundTmpdirTest(TextCase):
     """A background command has no TMPDIR of the card, and one next step for a draining gateway (12.153)."""
 
-    SENTENCE = ("A command with `background=true` does not get this value: write "
-                "`export TMPDIR=<the full path> && ` in front of it.")
+    SENTENCE = ("A command in the background does not get this value: one with `background=true`, with a "
+                "`timeout` above 600, or with `&` at its end. Write `export TMPDIR=<the full path> && ` "
+                "in front of it.")
 
     def assert_sentence_after(self, text, before):
         self.assertIn(f"{before} {self.SENTENCE}", flat(text))

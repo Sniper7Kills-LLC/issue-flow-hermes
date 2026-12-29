@@ -18399,6 +18399,63 @@ Verified against: https://git-scm.com/docs/git-merge-base (the best common ances
 
 `python3 scripts/upstream_sync.py --check` exits 0.
 
+### 12.148 The release check sees a promotion that got no tag
+
+Issue #346, from finding 2 of the audit of batch #331 and finding 4 of the review of #362. This section extends
+12.146. It changes `scripts/release_check.py`, `docs/HANDOFF.md` and the top `plugin.yaml`.
+
+#### Causes
+
+1. `release_check.py` looked only at the tags. A promotion can stop between the merge into `main` and the tag. Then no
+   tag exists. The next commit kept the version, and the check said `v<version> has no tag yet.` with exit 0. So two
+   merges into `main` got one version, and the first one never got its tag and its release.
+2. The steps after a promotion did not say who runs them. In a session that no person started, Hermes refuses a release
+   and permits the push of a tag. Such a session can push the tag and then stop before the release.
+3. After the tag `v0.1.0`, the next promotion needs another version. The top `plugin.yaml` still had `0.1.0`.
+
+#### The check of `main`
+
+The check reads `main` only when the remote has no tag `v<version>`. It takes the commit of `refs/heads/main` from
+`git ls-remote -- <remote> refs/heads/main`. It takes this exact name only, because the pattern also lists a longer name
+with the same end. It reads `plugin.yaml` of that commit from the repository. It fetches nothing itself and writes
+nothing.
+
+| Case, without a tag `v<version>` | Output | Exit |
+|---|---|---|
+| `main` is another commit and has the same version | stderr: `release_check.py: main (<first 7 characters>) has v<version> and no tag; tag that commit, or raise "version" in plugin.yaml` | 1 |
+| The repository does not have the commit of `main` | stderr: `release_check.py: the commit <first 7 characters> of main is not here; run git fetch <remote> main` | 2 |
+| `main` is the checked commit, or has another version | stdout: `v<version> has no tag yet.` | 0 |
+| The remote has no branch `main`, or `plugin.yaml` of `main` has no version | stdout: `v<version> has no tag yet.` | 0 |
+
+`<remote>` is the word of the option, without the user part and the query of an address. A commit of `main` without a
+`plugin.yaml` has no version. A second `git ls-remote` that gives no answer ends with 2 and the reason
+`the remote <remote> gives no answer`, as in 12.146. The other cases of the table in 12.146 stay.
+
+#### The hand-off document
+
+`docs/HANDOFF.md`, "After each promotion into `main`", has this paragraph directly after the block of commands:
+
+> Run all four commands in one session that a person started. Hermes refuses a release in a session that no person
+> started, and it permits the push of a tag. When the tag is on the remote and only the release is missing, run only the
+> last command.
+
+"Before each promotion into `main`" has these sentences on exit 1, after the case of the tag:
+
+> Exit 1 also comes when the version has no tag and another commit on `main` has it already (contract section 12.148).
+> Then tag that commit as described below, or raise `version` in the same way.
+
+#### The version
+
+`version` in the top `plugin.yaml` is `0.2.0`. No other version changes. Section 12.146 names the other versions.
+
+#### Tests
+
+- `tests/test_release_check.py`: a `main` with the same version and no tag; the commit of `main` itself and a raised
+  version, before and after the tag on `main`; a commit of `main` that the repository does not have, also with a
+  password in the address; a remote without a branch `main`, with a branch whose name ends in `refs/heads/main`; a
+  `main` without a version line and without a `plugin.yaml`. Each test asserts both whole outputs.
+- `tests/test_skill_texts.py`: the paragraph at its place and the sentences on exit 1.
+
 ### 12.149 The read-only guard knows the TMPDIR of the card and the PWD of the command
 
 **Cause.** `hooks/readonly-guard.py` takes the value of a variable from its own environment when
@@ -18420,6 +18477,7 @@ value is not the value of the shell.
    `extra.kanban_task_id`. When the command does not set `TMPDIR`, its value is
    `<TMPDIR of the environment>/card-<HERMES_KANBAN_BOARD>-<card id>`, if this directory exists.
    This holds for a `terminal` call. In each of these cases it is the `TMPDIR` of the environment:
+   - the call goes into the background (12.157);
    - there is no card id;
    - the card id has another form than `task_workspace` accepts;
    - there is no board;
@@ -18578,7 +18636,9 @@ fault. Nothing told the PM that the local tests ran with another version.
 
 **Phase 0 step 7** of `skills/issue-flow-pm/SKILL.md` has four questions now. The last one is new:
 
-> - **Does the preflight name a toolchain that differs from its pin?** Then a green local test does not prove the one of CI. Run the tests with the pinned version when this machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. Otherwise, name the version that ran in each check brief and on the batch pull request.
+> - **Does the preflight name a toolchain that differs from its pin?** Then a green local test does not prove the one of CI. Run the tests with the pinned version when this machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. A pin of two numbers gets `.0` at its end: `go1.26.0` for `1.26`. Otherwise, name the version that ran in each check brief and on the batch pull request. When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, `.node-version` and `.python-version` against the ones of this machine.
+
+Section 12.157 adds the sentence on a pin of two numbers and the last sentence.
 
 **Limits.**
 
@@ -18666,9 +18726,9 @@ Issue #357. Only texts and the tests that assert them change.
 
 **Behaviour, texts and places.**
 
-- A. One sentence in four runbooks:
+- A. One text in four runbooks. Section 12.157 has widened it to each way into the background:
 
-  > A command with `background=true` does not get this value: write `export TMPDIR=<the full path> && ` in front of it.
+  > A command in the background does not get this value: one with `background=true`, with a `timeout` above 600, or with `&` at its end. Write `export TMPDIR=<the full path> && ` in front of it.
 
   Its places:
 
@@ -18697,63 +18757,6 @@ Issue #357. Only texts and the tests that assert them change.
 - B: the whole point 4.
 
 `python3 -m unittest tests.test_upstream_sync tests.test_readonly_guard` passes.
-
-### 12.148 The release check sees a promotion that got no tag
-
-Issue #346, from finding 2 of the audit of batch #331 and finding 4 of the review of #362. This section extends
-12.146. It changes `scripts/release_check.py`, `docs/HANDOFF.md` and the top `plugin.yaml`.
-
-#### Causes
-
-1. `release_check.py` looked only at the tags. A promotion can stop between the merge into `main` and the tag. Then no
-   tag exists. The next commit kept the version, and the check said `v<version> has no tag yet.` with exit 0. So two
-   merges into `main` got one version, and the first one never got its tag and its release.
-2. The steps after a promotion did not say who runs them. In a session that no person started, Hermes refuses a release
-   and permits the push of a tag. Such a session can push the tag and then stop before the release.
-3. After the tag `v0.1.0`, the next promotion needs another version. The top `plugin.yaml` still had `0.1.0`.
-
-#### The check of `main`
-
-The check reads `main` only when the remote has no tag `v<version>`. It takes the commit of `refs/heads/main` from
-`git ls-remote -- <remote> refs/heads/main`. It takes this exact name only, because the pattern also lists a longer name
-with the same end. It reads `plugin.yaml` of that commit from the repository. It fetches nothing itself and writes
-nothing.
-
-| Case, without a tag `v<version>` | Output | Exit |
-|---|---|---|
-| `main` is another commit and has the same version | stderr: `release_check.py: main (<first 7 characters>) has v<version> and no tag; tag that commit, or raise "version" in plugin.yaml` | 1 |
-| The repository does not have the commit of `main` | stderr: `release_check.py: the commit <first 7 characters> of main is not here; run git fetch <remote> main` | 2 |
-| `main` is the checked commit, or has another version | stdout: `v<version> has no tag yet.` | 0 |
-| The remote has no branch `main`, or `plugin.yaml` of `main` has no version | stdout: `v<version> has no tag yet.` | 0 |
-
-`<remote>` is the word of the option, without the user part and the query of an address. A commit of `main` without a
-`plugin.yaml` has no version. A second `git ls-remote` that gives no answer ends with 2 and the reason
-`the remote <remote> gives no answer`, as in 12.146. The other cases of the table in 12.146 stay.
-
-#### The hand-off document
-
-`docs/HANDOFF.md`, "After each promotion into `main`", has this paragraph directly after the block of commands:
-
-> Run all four commands in one session that a person started. Hermes refuses a release in a session that no person
-> started, and it permits the push of a tag. When the tag is on the remote and only the release is missing, run only the
-> last command.
-
-"Before each promotion into `main`" has these sentences on exit 1, after the case of the tag:
-
-> Exit 1 also comes when the version has no tag and another commit on `main` has it already (contract section 12.148).
-> Then tag that commit as described below, or raise `version` in the same way.
-
-#### The version
-
-`version` in the top `plugin.yaml` is `0.2.0`. No other version changes. Section 12.146 names the other versions.
-
-#### Tests
-
-- `tests/test_release_check.py`: a `main` with the same version and no tag; the commit of `main` itself and a raised
-  version, before and after the tag on `main`; a commit of `main` that the repository does not have, also with a
-  password in the address; a remote without a branch `main`, with a branch whose name ends in `refs/heads/main`; a
-  `main` without a version line and without a `plugin.yaml`. Each test asserts both whole outputs.
-- `tests/test_skill_texts.py`: the paragraph at its place and the sentences on exit 1.
 
 ### 12.154 No reverted work goes live again without its fix, and one rule for a draining gateway
 
@@ -18947,3 +18950,78 @@ Verified against: https://git-scm.com/docs/git-merge-base (`--all` prints all me
 - The new look prints no line for a branch that has nothing of live that dev does not have, with and without a merge of live.
 
 `python3 -m unittest tests.test_upstream_sync` passes.
+
+### 12.157 A command in the background has another TMPDIR for the guard, and two rests of the toolchain check
+
+Issue #369.
+
+**Causes.**
+
+1. **The guard permits a write into the worktree that it refused before 12.149.** Since 12.149, `hooks/readonly-guard.py`
+   reads `$TMPDIR` as the directory of the card in each `terminal` call. A command in the background does not have that value:
+   there, `TMPDIR` is the scratch root of the profile (12.153). With an old link `<scratch root>/copy/node_modules` into a
+   worktree, `echo x > "$TMPDIR/copy/node_modules/a"` with `background=true` writes into that worktree, and the guard
+   permitted it.
+2. **`background=true` is not the only way into the background.** Hermes also starts a command there when its `timeout` is
+   above 600 seconds, and when the command ends with a single `&`. The runbooks named only `background=true`.
+3. **A Go pin of two numbers gives a toolchain that does not exist.** For `go 1.26` in `go.mod`, Phase 0 step 7 of the PM
+   skill led to `GOTOOLCHAIN=go1.26`. From Go 1.21 on, the first release has three numbers: `go1.26.0`.
+4. **Without a digest, nobody compares the toolchains.** The preflight prints nothing without `.issue-flow.json` or with
+   `ISSUE_FLOW_PREFLIGHT=off`. Step 7 asked only what the preflight names.
+
+**Behaviour.**
+
+1. `hooks/readonly-guard.py`: a `terminal` call goes into the background when one of these is true:
+   - `background` in its input is true;
+   - `timeout` in its input is a number above the limit. The limit is `TERMINAL_MAX_FOREGROUND_TIMEOUT` of the environment
+     when that is a whole number, else 600;
+   - the command, without the space at its end, ends with `&` and not with `&&`.
+
+   For such a call, the value of `$TMPDIR` is the one of the environment, as before 12.149. A value that the command itself
+   sets counts as in 12.149. Each other call keeps the rule of 12.149.
+
+**Texts and places.** No message of the guard changes.
+
+- A. The sentence on background commands in the four runbooks, in the places of 12.153:
+
+  > A command in the background does not get this value: one with `background=true`, with a `timeout` above 600, or with `&` at its end. Write `export TMPDIR=<the full path> && ` in front of it.
+
+- B. `skills/issue-flow-pm/SKILL.md`, Phase 0 step 7, the point on the toolchain: directly after "for Go, write
+  `GOTOOLCHAIN=go<version>` in front of the test command.":
+
+  > A pin of two numbers gets `.0` at its end: `go1.26.0` for `1.26`.
+
+- C. The same point, at its end:
+
+  > When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, `.node-version` and `.python-version` against the ones of this machine.
+
+**Limits.**
+
+- The guard is a net against mistakes, and no sandbox. It reads only these three ways into the background. It does not read
+  a `&` in the middle of a command, or one with a comment behind it.
+- The rule on `&` reads only the last character. A foreground command that ends with `&` in a comment or as `\&` counts as
+  a background call, too.
+- Before Go 1.21, a name with two numbers such as `go1.20` is a toolchain. The sentence on `.0` does not say that.
+- The runbooks name the limit 600. A machine with another `TERMINAL_MAX_FOREGROUND_TIMEOUT` has another limit.
+- An installed profile has the new texts only after the next update.
+- No test starts a background command.
+
+Verified against: https://go.dev/doc/toolchain (the names of the toolchains: `go1.21` and `go1.22` are none), retrieved
+2026-12-29. The three ways into the background: `tools/terminal_tool.py` and `tools/terminal_tool_guards.py` of Hermes,
+commit `d8778557d3`.
+
+**Tests.**
+
+- `tests/test_readonly_guard.py`, class `BackgroundCall`. A card has its directory, and an old link
+  `<scratch root>/copy/node_modules` leads out of the scratch directory.
+  - `echo x > "$TMPDIR/copy/node_modules/a"` is refused with `background` true, with `timeout` 601, and with ` &` at its end.
+    These tests fail on the code before this section.
+  - With a real directory `copy/node_modules` in the directory of the card, the same command is permitted without
+    `background`, with `timeout` 600, and with `&& true` at its end.
+  - `export TMPDIR=<directory of the card> && echo x > "$TMPDIR/a"` is permitted with `background` true.
+  - With `TERMINAL_MAX_FOREGROUND_TIMEOUT=900`, a `timeout` of 601 is no background call. With the value `x`, the limit
+    is 600.
+- `tests/test_skill_texts.py`: `BackgroundTmpdirTest` has the new sentence, together with the sentence before it, for each
+  of the four runbooks. `ToolchainPinTest` has the whole point on the toolchain.
+
+`python3 -m unittest tests.test_upstream_sync tests.test_planning_guard` passes.

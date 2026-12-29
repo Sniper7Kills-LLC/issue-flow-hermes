@@ -976,6 +976,51 @@ class TmpdirStays(ShellCase):
                 self.assertIsNone(self.reason(command))
 
 
+class BackgroundCall(ShellCase):
+    """Contract 12.157: a command in the background does not get the `TMPDIR` of the card."""
+
+    THROUGH = ShellValues.THROUGH
+    old_value_refusal = ShellValues.old_value_refusal
+
+    def call(self, command, **tool_input):
+        payload = self.payload("terminal", command=command, **tool_input)
+        payload["extra"] = {"kanban_task_id": CARD}
+        return guard.evaluate(payload, environ=self.env, roots=[str(self.scratch)])
+
+    def test_refuses_the_write_with_background_true(self):
+        self.assertEqual(self.call(self.THROUGH, background=True), self.old_value_refusal())
+
+    def test_refuses_the_write_with_a_timeout_of_601(self):
+        self.assertEqual(self.call(self.THROUGH, timeout=601), self.old_value_refusal())
+
+    def test_refuses_the_write_with_an_ampersand_at_the_end(self):
+        for end in (" &", " &  \n"):
+            with self.subTest(end=end):
+                self.assertEqual(self.call(self.THROUGH + end), self.old_value_refusal())
+
+    def test_permits_the_write_in_the_foreground(self):
+        (self.card / "copy" / "node_modules").mkdir(parents=True)
+        self.assertIsNone(self.call(self.THROUGH))
+        self.assertIsNone(self.call(self.THROUGH, background=False))
+        self.assertIsNone(self.call(self.THROUGH, timeout=600))
+        self.assertIsNone(self.call(self.THROUGH + " && true"))
+
+    def test_permits_a_value_that_the_command_sets(self):
+        command = 'export TMPDIR=%s && echo x > "$TMPDIR/a"' % self.card
+        self.assertIsNone(self.call(command, background=True))
+
+    def test_takes_the_limit_from_the_environment(self):
+        self.env["TERMINAL_MAX_FOREGROUND_TIMEOUT"] = "900"
+        self.assertIsNone(self.call(self.THROUGH, timeout=601))
+        self.assertIsNone(self.call(self.THROUGH, timeout=900))
+        self.assertEqual(self.call(self.THROUGH, timeout=901), self.old_value_refusal())
+
+    def test_takes_a_limit_of_600_when_the_value_is_no_whole_number(self):
+        self.env["TERMINAL_MAX_FOREGROUND_TIMEOUT"] = "x"
+        self.assertIsNone(self.call(self.THROUGH, timeout=600))
+        self.assertEqual(self.call(self.THROUGH, timeout=601), self.old_value_refusal())
+
+
 class KeywordAndAssignment(ShellCase):
     """Contract 12.152: keywords and assignments in front of a command do not hide it."""
 
