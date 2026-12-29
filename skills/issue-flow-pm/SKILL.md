@@ -434,7 +434,7 @@ is an accelerator, never a dependency.
      That independent run (test/lint/typecheck/build) — not a worker's self-reported `localChecks` — is the batch gate.
    - **Does the CI honor `[skip ci]`?** (GitHub Actions does natively; Gitea Actions does natively from Gitea 1.20. Both key on the head commit message.) If the provider doesn't (or workflows use `workflow_dispatch`/schedule triggers that don't care), fall back to the alternatives in [references/batching.md](references/batching.md) (path filters, branch filters excluding `epic/**`+`batch/**` — proposing that workflow edit to the user once).
    - **Does the project run its tests through a list of its own?** Then compare the number of tests with the one of the test runner. Do it before the first gate, and after each change of the list ([worktrees.md](references/worktrees.md#suite-runs)).
-   - **Does the preflight name a toolchain that differs from its pin?** Then a green local test does not prove the one of CI. Run the tests with the pinned version when this machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. A pin of two numbers gets `.0` at its end: `go1.26.0` for `1.26`. Otherwise, name the version that ran in each check brief and on the batch pull request. When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, `.node-version` and `.python-version` against the ones of this machine.
+   - **Does the preflight name a toolchain that differs from its pin?** Then a green local test does not prove the one of CI. Run the tests with the pinned version when this machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. A pin of two numbers gets `.0` at its end: `go1.26.0` for `1.26`. When this machine cannot, name the version that ran in each check brief and on the batch pull request. When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, `.node-version` and `.python-version` against the ones of this machine.
 8. **Documentation access — offer the MCP servers that provide it.** Workers must
    read real API docs rather than assume ([references/external-apis.md](../../references/external-apis.md)),
    and a connected documentation MCP server is far better at that than `web_extract`. So
@@ -1076,8 +1076,9 @@ other rule for a card without a verdict, also for a checker card, a verify card 
 project review. Hermes updates itself, and
 no card runs until the update is done. Start no card, and queue none again. The update also waits
 for this session. So write the next commands into your `flow:status` block, and end the session. The
-next session queues the card again, as after a restart of the machine (Phase 0 step 12). With an
-operator at the keyboard, tell him so, and end your turn.
+next session queues the card again, as after a restart of the machine (Phase 0 step 12). For a
+verify card and for a card of `cards.py review-card`, the next session archives the card and runs
+the same command again. With an operator at the keyboard, tell him so, and end your turn.
 
 ### C1 — Sub-merge gate (on each worker verdict)
 
