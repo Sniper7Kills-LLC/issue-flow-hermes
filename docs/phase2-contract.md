@@ -17843,8 +17843,10 @@ has these cases. `check_page_state` compares their names with this table.
 | `` a list without the project takes the result of the owner away for good `` | Then a list has the same entry as before the choice. The old texts do not come back. |
 | `` a normal choice of an owner shows its result, also with a list from before the end of the write `` | A read from before the end of the write, the list that the page has at that end, and a failed read. The page stays open, or it was closed and opened again. |
 | `` the result of an owner stays when the `key` goes away and comes back `` | A null `key` in a later list does not take the result away. |
+| `` a list from before the end of the write takes no result of an owner away `` | The page has a list without the project at the end of the write. The page stays open, or it was closed and opened again. The result shows after that (12.141). |
 
-The first two cases fail on the code before this section. The other two describe what stays as it was.
+The first two cases fail on the code before this section. The other three describe what stays as it was. Section 12.141 adds the last
+row.
 
 Not run live at the time of writing: a project that is removed and added again from another window.
 
