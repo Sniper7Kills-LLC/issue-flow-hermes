@@ -1024,10 +1024,14 @@ class KeywordAndAssignment(ShellCase):
             with self.subTest(command):
                 self.assertIsNone(self.term(command))
 
-    def test_keeps_the_value_of_an_assignment_behind_a_keyword(self):
-        self.assertEqual(self.term('D=S ; { D=W ; }; touch "$D/a"'),
-                         "touch: " + OUTSIDE % (self.work / "a"))
-        self.assertIsNone(self.term('D=W ; if true; then D=S ; fi; touch "$D/a"'))
+    def test_counts_an_assignment_of_tmpdir_behind_a_keyword_as_before(self):
+        self.same_refusal("if true; then X=1 TMPDIR=W ; fi", "TMPDIR=W")
+        self.same_refusal("{ X=1 export TMPDIR=W ; }", "export TMPDIR=W")
+
+    def test_does_not_take_a_value_from_an_assignment_behind_a_keyword(self):
+        # The group runs in a pipeline, so bash keeps the first value of D.
+        command = 'D=W ; { X=1 D=S ; } | cat; touch "$D/a"'
+        self.assertEqual(self.term(command), "touch: " + OUTSIDE % (self.work / "a"))
 
 
 class FailClosed(GuardCase):

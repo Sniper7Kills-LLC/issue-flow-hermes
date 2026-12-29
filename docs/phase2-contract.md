@@ -18563,16 +18563,17 @@ another one. So `time export TMPDIR=<worktree>` passed, although the value stays
 2. The keywords are `if`, `then`, `else`, `elif`, `do`, `while`, `until`, `!`, `{`, `}`, `fi`, `done`,
    `esac`, `in`, `coproc`, `time` and `time -p`. A `--` behind `time` or `time -p` goes with it. A
    `time` with another option is the program. The guard reads it as before.
-3. An assignment behind a keyword counts as one without the keyword. The rules of 12.149 on `TMPDIR`
-   and `PWD` stay. For another variable, the guard now knows the value after `{ X=<value>; }`. Before,
-   it kept the earlier value.
+3. The rules of 12.149 on `TMPDIR` and `PWD` stay: an assignment behind a keyword counts as it does
+   there. For another variable, the guard takes no value from an assignment behind a keyword, as
+   before.
 
 **Messages.** No message changes.
 
 **Limits.**
 
 - The guard is a net against mistakes, and no sandbox.
-- As in 12.149, the guard does not evaluate conditions.
+- The guard can keep an old value of a variable after an assignment behind a keyword, as before. In
+  `D=<scratch>; { D=<worktree>; }; touch "$D/a"`, it permits the write.
 
 **Tests.** The tests of a refused command fail on the code before this section.
 
@@ -18585,7 +18586,8 @@ another one. So `time export TMPDIR=<worktree>` passed, although the value stays
     `export TMPDIR=<worktree>`. `time X=1 git push`, also with `--`, gets the reason of `git push`.
     `time ls` and `time -p git status` are permitted.
   - `{ X=1 git status; }` and `if true; then X=1 ls; fi` are permitted.
-  - The guard knows the value of an assignment behind `{` and behind `then`.
+  - An assignment of `TMPDIR` behind a keyword gets the reason of the assignment alone. The guard takes
+    no value of another variable from an assignment behind a keyword.
 - `tests/test_planning_guard.py`, class `KeywordAndAssignment`: in a planning room,
   `{ X=1 git push; }` gets the reason of `git push`.
 

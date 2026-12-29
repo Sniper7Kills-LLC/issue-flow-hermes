@@ -536,17 +536,20 @@ KEYWORDS = ("if", "then", "else", "elif", "do", "while", "until", "!", "{", "}",
 
 
 def split_start(words):
-    """The assignments at the start of a command, and the words from its name on.
+    """The assignments at the start of a command, the words from its name on, and whether an
+    assignment stood behind a keyword.
 
     bash takes keywords and assignments in front of a name, so one pass for each kind leaves an
     assignment as the name, and no rule matches it."""
-    words, assigns = list(words), []
+    words, assigns, keyword, behind = list(words), [], False, False
     while words:
         text = words[0].text
         if ASSIGN.match(text):
             assigns.append(words.pop(0))
+            behind = behind or keyword
         elif text in KEYWORDS:
             words.pop(0)
+            keyword = True
         elif text == "time":
             i = 1
             for option in ("-p", "--"):
@@ -555,10 +558,10 @@ def split_start(words):
             # With another option it is the program `time`: `run_argv` removes it with its options.
             if i < len(words) and words[i].text.startswith("-"):
                 break
-            words = words[i:]
+            words, keyword = words[i:], True
         else:
             break
-    return assigns, words
+    return assigns, words, behind
 
 
 def plain_builtin(words):
@@ -751,11 +754,11 @@ class Guard:
         for w in seg.words:
             for inner in w.subs:
                 self.analyze_text(inner, st.copy(), depth + 1)
-        assigns, words = split_start(seg.words)
+        assigns, words, behind = split_start(seg.words)
         self.note_builtin(seg, plain_builtin(words), st)
         if words and words[0].text in ("for", "case", "select", "function"):
             return
-        self.note_assigns(seg, assigns, words, st)
+        self.note_assigns(seg, assigns, words, st, behind)
         if not words:
             if seg.redirs and any(r.heredoc for r in seg.redirs):
                 pass
@@ -769,9 +772,12 @@ class Guard:
         if "TMPDIR" in names and words[0].lit() != "unset" and not seg.sub:
             st.tmpdir = ("$TMPDIR", UNKNOWN)
 
-    def note_assigns(self, seg, assigns, words, st):
-        """Keep what the assignments of one command leave in the shell."""
-        persist = not words or words[0].text in EXPORTERS
+    def note_assigns(self, seg, assigns, words, st, behind=False):
+        """Keep what the assignments of one command leave in the shell.
+
+        `behind` says that an assignment stood behind a keyword. Such a command can be a part of a
+        group or a condition that the guard does not follow, so only `TMPDIR` and `PWD` change."""
+        persist = not behind and (not words or words[0].text in EXPORTERS)
         rest = plain_builtin(words)
         if rest and rest[0].text not in EXPORTERS:
             return
