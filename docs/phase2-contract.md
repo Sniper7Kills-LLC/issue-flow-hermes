@@ -18686,3 +18686,19 @@ Issue #357. Only texts and the tests that assert them change.
 - B: the whole point 4.
 
 `python3 -m unittest tests.test_upstream_sync tests.test_readonly_guard` passes.
+
+### 12.148 The release check sees a promotion that got no tag
+
+Reserved for issue #346. Not built yet.
+
+### 12.154 No reverted work goes live again without its fix, and one rule for a draining gateway
+
+Reserved for issue #363. Not built yet.
+
+### 12.155 The messages of install.sh name the version
+
+Reserved for issue #364. Not built yet.
+
+### 12.156 A work that landed and is reverted again, two merge bases, and one branch
+
+Reserved for issue #365. Not built yet.
