@@ -11426,7 +11426,7 @@ Stage A0 step 3b and Stage E, "Stop", needed no change for the five subjects.
 | `session-config.md`, "prGranularity — batch vs per-issue" | "Epics still exist as trackers and still close when their children do." | "Epics still exist as trackers, and an epic still closes when its last child does." The exception of row 40 follows, with the place of the step in Stage C1 |
 | S, Stage A0 step 1, and `collaboration.md`, section 3 | "Skip only the comments that you or your scripts wrote." | "On the status issue, skip none. Everywhere else, skip only the comments that you or your scripts wrote." |
 | `collaboration.md`, "Same-login sessions" | "The rules above still hold." | The one exception is a comment that passes an order of the operator on |
-| S, Phase 0 step 7 | "Two questions, in order." | "Three questions, in order." |
+| S, Phase 0 step 7 | "Two questions, in order." | "Three questions, in order." Since section 12.151, the step has four questions |
 | S, "Hard rules", the rule on direct pushes (the sentence is a rule of its own now), and `batching.md`, "Keeping sub-issue PRs CI-free" | "A member merges only through `cards.py merge`." and "Members still merge only through `cards.py merge`" | "You merge a member only through `cards.py merge`." Under `propose-only`, a person merges it, and the command does the rest |
 | `references/forge.md`, the merge rows and "Never let a merge write its own commit message" | "A member merges only through" and "A batch member merges only through `cards.py merge`" | The PM merges a member only through the command. The case `propose-only` follows |
 | S, "The batch model", the point on the sub-merge | "The PM **sub-merges** each finished member into the integration branch with `cards.py merge` (Stage C1)." | The same, and the case `propose-only` |
@@ -18349,4 +18349,63 @@ Reserved for issue #349. Not built yet.
 
 ### 12.151 The preflight names a toolchain that differs from its pin
 
-Reserved for issue #350. Not built yet.
+Issue #350.
+
+**Cause.** `go.mod` named Go 1.26.0, and CI and the production build used it. The machine of the workers had Go 1.27.5. A
+worker and two checks had green tests. In CI, the same test needed 516 seconds, because the standard library of 1.26.0 had the
+fault. Nothing told the PM that the local tests ran with another version.
+
+**The pins.** `preflight.py` reads the tracked files (`git ls-files`) of the names below, in each directory.
+
+| File | Pin | Command |
+|---|---|---|
+| `go.mod` | the version of the line `toolchain go<version>`, else the one of the line `go <version>` | `go version`, with `GOTOOLCHAIN=local` |
+| `.nvmrc`, `.node-version` | the first line, without a leading `v` | `node --version` |
+| `.python-version` | the first line | `python3 --version` |
+
+**The comparison.**
+
+1. A pin has only numbers and dots. Another value (`lts/*`, `node`, an empty file) gives nothing.
+2. The version is equal when it begins with the numbers of the pin: the pin `24` fits `24.24.0`, and the pin `2` does not.
+3. For Go, only a newer version on the machine differs. With an older one, Go gets the pinned version by itself.
+4. When a version differs or the command is missing, the digest has one line, directly after the line of the worktrees:
+
+   ```text
+   - toolchains that differ from the pins: go 1.27.5 (listener/go.mod: 1.26.0); node is not installed (.nvmrc: 24)
+   ```
+
+   The form of an entry is `<tool> <version> (<path>: <pin>)` or `<tool> is not installed (<path>: <pin>)`. The line has one
+   entry for each pair of tool and pin, with the path of the first file in the order of `git ls-files`. The entries stand in
+   the order go, node, python3. There are at most 10 entries (`LIST_CAP`).
+5. When nothing differs, the digest has no such line. A command that fails in another way or needs more than 5 seconds gives
+   nothing. The script still exits 0.
+
+**The commands.** Each one runs in the root of the repository, at most once. A file that the script cannot read gives nothing.
+
+**Phase 0 step 7** of `skills/issue-flow-pm/SKILL.md` has four questions now. The last one is new:
+
+> - **Does the preflight name a toolchain that differs from its pin?** Then a green local test does not prove the one of CI. Run the tests with the pinned version when this machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. Otherwise, name the version that ran in each check brief and on the batch pull request.
+
+**Limits.**
+
+- The script installs no toolchain.
+- It does not read `packageManager`, because the package managers change to that version by themselves.
+- It reads the files of the checkout where it runs, and not the ones of another branch.
+
+Verified against: https://go.dev/doc/toolchain (`GOTOOLCHAIN=local`, the lines `go` and `toolchain`), retrieved 2026-12-29.
+
+**Tests.** No test needs a real `go`, `node` or `python3`. Each one has fakes on a `PATH` of its own.
+
+- `tests/test_preflight.py` `PreflightTest`:
+  - The whole line of point 4, directly after the line of the worktrees.
+  - No line in each of these cases: the versions are equal; the pin `24` and node 24.24.0; the pins `lts/*`, `node` and an
+    empty file; an older Go than the pin; an untracked `go.mod`; no file with a pin; a fake command that exits 1; an output
+    with no version.
+  - The line `toolchain go1.26.3` wins over the line `go 1.26.0`. The pin `2` does not fit node 24.24.0. Two files with the
+    same pin give one entry with the path of the first one.
+  - The order of the tools, and the limit of 10 entries.
+  - The entry of `python3`.
+  - `go` gets `GOTOOLCHAIN=local`.
+  - A command that needs more than 5 seconds gives no line.
+- `tests/test_skill_texts.py` `ToolchainPinTest`: step 7 has four questions, its first sentence says so, and the last question
+  is the whole new text. `PmUnattendedTest` has the new first sentence, too.

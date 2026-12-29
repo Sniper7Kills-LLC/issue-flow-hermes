@@ -425,7 +425,7 @@ is an accelerator, never a dependency.
    Record the answers in the run configuration's `deploy` block (step 11). No deploy
    target found → skip Stage D, and tell the user once that deployments are not
    monitored.
-7. **CI check.** Three questions, in order.
+7. **CI check.** Four questions, in order.
    - **Is there any CI at all?** If the repo has no workflows, say so plainly — *"there is
      no CI in this repo, so the batch gate verifies nothing on its own"* — and repeat it
      in the first digest. Until a CI workflow exists (Epic 0 lands one), a suite run comes before each merge of a batch.
@@ -434,6 +434,7 @@ is an accelerator, never a dependency.
      That independent run (test/lint/typecheck/build) — not a worker's self-reported `localChecks` — is the batch gate.
    - **Does the CI honor `[skip ci]`?** (GitHub Actions does natively; Gitea Actions does natively from Gitea 1.20. Both key on the head commit message.) If the provider doesn't (or workflows use `workflow_dispatch`/schedule triggers that don't care), fall back to the alternatives in [references/batching.md](references/batching.md) (path filters, branch filters excluding `epic/**`+`batch/**` — proposing that workflow edit to the user once).
    - **Does the project run its tests through a list of its own?** Then compare the number of tests with the one of the test runner. Do it before the first gate, and after each change of the list ([worktrees.md](references/worktrees.md#suite-runs)).
+   - **Does the preflight name a toolchain that differs from its pin?** Then a green local test does not prove the one of CI. Run the tests with the pinned version when this machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. Otherwise, name the version that ran in each check brief and on the batch pull request.
 8. **Documentation access — offer the MCP servers that provide it.** Workers must
    read real API docs rather than assume ([references/external-apis.md](../../references/external-apis.md)),
    and a connected documentation MCP server is far better at that than `web_extract`. So
