@@ -27,6 +27,9 @@ directory outside the worktree (`mktemp -d`, `$TMPDIR`, /tmp, /var/tmp). Blocked
 When the working directory is not inside a git worktree (a Kanban scratch workspace, see
 `evaluate`), writes are allowed only under the scratch roots, plus the card's own workspace when the
 hook input identifies it (`task_workspace`).
+The hook is not the shell of the command (contract 12.149). `$TMPDIR` is the directory of the card
+(`card_tmpdir`), `$PWD` is the directory that the guard follows, and `$OLDPWD` is unknown. A command
+may not leave `TMPDIR` of its shell outside the scratch directory (`check_tmpdir`).
 Best effort, not a sandbox: it cannot see what a test script or `python file.py` does, and it
 treats inline interpreter code (`python -c ...`) heuristically. See docs in the module bottom.
 """
@@ -352,7 +355,7 @@ def tokenize(s):
                 op = "&&" if nx == "&" else "&"
                 i += 2 if nx == "&" else 1
             else:
-                op = "|"
+                op = "||" if nx == "|" else "|"
                 i += 2 if nx in "|&" else 1
             toks.append(op)
             continue
@@ -406,14 +409,16 @@ def tokenize(s):
 
 
 class Segment:
-    __slots__ = ("words", "redirs")
+    __slots__ = ("words", "redirs", "sub")
 
     def __init__(self):
         self.words, self.redirs = [], []
+        self.sub = False   # it runs in a subshell, so its assignments do not stay
 
 
 def segments(toks):
     out, cur, waiting = [], Segment(), None
+    depth, before, ended = 0, None, False
     for t in toks:
         if isinstance(t, Word):
             if waiting is not None:
@@ -427,9 +432,16 @@ def segments(toks):
         else:
             waiting = None
             if cur.words or cur.redirs:
+                cur.sub = depth > 0 or before == "|" or t in ("|", "&")
                 out.append(cur)
+                ended = True
             cur = Segment()
+            depth = max(0, depth + (t == "(") - (t == ")"))
+            # A line break after `|` does not end the pipeline.
+            if t != "\n" or ended:
+                before, ended = t, False
     if cur.words or cur.redirs:
+        cur.sub = depth > 0 or before == "|"
         out.append(cur)
     return out
 
@@ -481,10 +493,22 @@ class State:
         self.cwd = cwd
         self.vars = dict(variables or {})
         self.find_scratch = False
+        self.pinned_pwd = None   # (value,) when `$PWD` is not `cwd`
+        self.tmpdir = None       # (shown, value) of the last TMPDIR assignment in the shell that stays
 
     def copy(self):
         s = State(self.cwd, self.vars)
         s.find_scratch = self.find_scratch
+        s.pinned_pwd, s.tmpdir = self.pinned_pwd, self.tmpdir
+        return s
+
+    def pwd(self):
+        return self.cwd if self.pinned_pwd is None else self.pinned_pwd[0]
+
+    def below(self, directory):
+        """A state whose relative paths start at `directory`. `$PWD` stays the directory of the shell."""
+        s = self.copy()
+        s.cwd, s.pinned_pwd, s.find_scratch = directory, (self.pwd(),), False
         return s
 
 
@@ -502,6 +526,33 @@ def inside(path, root):
 ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\+?=(.*)$", re.S)
 VAR = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})")
 SAFE_DEVICES = {"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/zero"}
+OUTSIDE = "%s: %s is outside the scratch directory (the checker is read-only; write under `mktemp -d`)"
+NOWHERE = "%s: cannot tell where %r points; use a literal path under the scratch directory"
+# Builtins that keep their assignments in the shell that runs them.
+EXPORTERS = ("export", "declare", "local", "readonly", "typeset")
+
+
+def plain_builtin(words):
+    """The words without a leading `command` or `builtin`, which run a builtin in the same shell."""
+    while words and words[0].lit() in ("command", "builtin"):
+        words = words[1:]
+        while words and words[0].lit().startswith("-"):
+            words = words[1:]
+    return words
+
+
+def builtin_assigns(words):
+    """The variables that `read`, `printf -v`, `unset`, `for` or `select` change."""
+    if not words:
+        return set()
+    name, args = words[0].lit(), [w.lit() for w in words[1:]]
+    if name in ("for", "select"):
+        return set(args[:1])
+    if name in ("read", "unset"):
+        return set(args)
+    if name == "printf" and args[:1] == ["-v"]:
+        return set(args[1:2])
+    return set()
 
 INLINE_CODE = re.compile(
     r"(\.write\(|write_text|write_bytes|writeFile|appendFile|createWriteStream|"
@@ -573,7 +624,12 @@ class Guard:
 
         def rep(m):
             name = m.group(1) or m.group(2)
-            if name in st.vars:
+            # The hook is not the shell of the command: its own PWD and OLDPWD say nothing about it.
+            if name == "OLDPWD":
+                v = None
+            elif name == "PWD":
+                v = None if name in st.vars else st.pwd()
+            elif name in st.vars:
                 v = st.vars[name]
             else:
                 v = self.environ.get(name)
@@ -617,9 +673,26 @@ class Guard:
             return
         p = self.resolve(word, st)
         if p is None:
-            raise Block("%s: cannot tell where %r points; use a literal path under the scratch directory" % (what, t))
+            raise Block(NOWHERE % (what, t))
         if not self.in_scratch(p):
-            raise Block("%s: %s is outside the scratch directory (the checker is read-only; write under `mktemp -d`)" % (what, p))
+            raise Block(OUTSIDE % (what, p))
+
+    def check_tmpdir(self, st):
+        """Raise Block when the command leaves `TMPDIR` of its shell outside the scratch directory.
+
+        A later command reads the value from the shell, and this guard cannot see it there."""
+        if st.tmpdir is None:
+            return
+        shown, value = st.tmpdir
+        p = None
+        # A relative value points to another place after each `cd`.
+        if UNKNOWN not in value and value.startswith(("/", "~")):
+            p = self.resolve(value.replace("$", DOLLAR), st)
+        if p is None:
+            raise Block(NOWHERE % ("TMPDIR", shown))
+        in_worktree = self.worktree and (p == self.worktree or inside(p, self.worktree))
+        if not (self.in_scratch(p) or p in self.roots and not in_worktree):
+            raise Block(OUTSIDE % ("TMPDIR", p))
 
     # -- driver
     def analyze_text(self, text, st, depth=0):
@@ -657,24 +730,51 @@ class Guard:
         while words and words[0].text in ("if", "then", "else", "elif", "do", "while", "until",
                                           "!", "{", "}", "fi", "done", "esac", "in", "coproc"):
             words.pop(0)
+        self.note_builtin(seg, plain_builtin(words), st)
         if words and words[0].text in ("for", "case", "select", "function"):
             return
-        persist = not words or words[0].text in ("export", "declare", "local", "readonly", "typeset")
-        if persist:
-            cands = assigns + [w for w in words[1:] if ASSIGN.match(w.text)]
-            for a in cands:
-                m = ASSIGN.match(a.text)
-                name, val = m.group(1), m.group(2)
-                if val == UNKNOWN and len(a.subs) == 1 and self.is_mktemp(a.subs[0]) and self.roots:
-                    st.vars[name] = self.roots[0] + "/__mktemp__"
-                else:
-                    ex = self.expand(val, st)
-                    st.vars[name] = ex if ex is not None else UNKNOWN
+        self.note_assigns(seg, assigns, words, st)
         if not words:
             if seg.redirs and any(r.heredoc for r in seg.redirs):
                 pass
             return
         self.run_argv(words, st, depth, seg)
+
+    def note_builtin(self, seg, words, st):
+        names = builtin_assigns(words)
+        if "PWD" in names:
+            st.vars["PWD"] = UNKNOWN
+        if "TMPDIR" in names and words[0].lit() != "unset" and not seg.sub:
+            st.tmpdir = ("$TMPDIR", UNKNOWN)
+
+    def note_assigns(self, seg, assigns, words, st):
+        """Keep what the assignments of one command leave in the shell."""
+        persist = not words or words[0].text in EXPORTERS
+        # `then TMPDIR=x` and `{ TMPDIR=x; }` assign in the shell too.
+        rest, later = list(words), []
+        while rest and ASSIGN.match(rest[0].text):
+            later.append(rest.pop(0))
+        rest = plain_builtin(rest)
+        if rest and rest[0].text not in EXPORTERS:
+            return
+        for a in assigns + later + [w for w in rest[1:] if ASSIGN.match(w.text)]:
+            m = ASSIGN.match(a.text)
+            name, val = m.group(1), m.group(2)
+            if val == UNKNOWN and len(a.subs) == 1 and self.is_mktemp(a.subs[0]) and self.roots:
+                value = self.roots[0] + "/__mktemp__"
+            else:
+                ex = self.expand(val, st)
+                value = ex if ex is not None else UNKNOWN
+            if name == "TMPDIR" and not seg.sub:
+                end = value
+                if a.text.startswith("TMPDIR+="):
+                    old = self.expand("$TMPDIR", st)
+                    end = UNKNOWN if old is None or value == UNKNOWN else old + value
+                st.tmpdir = (val.replace(UNKNOWN, "$(...)").replace(DOLLAR, "$"), end)
+            if persist:
+                st.vars[name] = value
+            elif name == "PWD":
+                st.vars[name] = UNKNOWN
 
     def is_mktemp(self, inner):
         try:
@@ -759,13 +859,17 @@ class Guard:
         self.check_write_scripts(cmd, args)
 
         if cmd == "eval":
-            self.analyze_text(" ".join(argt), st.copy(), depth + 1)
+            inner = st.copy()
+            self.analyze_text(" ".join(argt), inner, depth + 1)
+            if seg is not None and not seg.sub:
+                st.tmpdir = inner.tmpdir
             return
         if cmd in SHELLS:
             self.run_shell(args, st, depth, seg)
             return
         if cmd == "cd":
             st.cwd = self.resolve(args[0], st) if args and argt[0] not in ("-",) else None
+            st.vars.pop("PWD", None)   # `cd` sets PWD again
             return
         if cmd in ("pushd", "popd"):
             st.cwd = None
@@ -1319,6 +1423,27 @@ def find_worktree(cwd):
         p = parent
 
 
+def card_id(payload):
+    """The card id that the hook input names, or None."""
+    extra = payload.get("extra")
+    tid = extra.get("kanban_task_id") if isinstance(extra, dict) else None
+    if not isinstance(tid, str) or not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$", tid) or tid in (".", ".."):
+        return None
+    return tid
+
+
+def card_tmpdir(payload, environ):
+    """The directory that the startup command of the card sets as `TMPDIR`, or None (contract 12.43).
+
+    The value stays in the shell of the card. The environment of the hook still has the root of the profile."""
+    tid = card_id(payload)
+    board, root = environ.get("HERMES_KANBAN_BOARD"), environ.get("TMPDIR")
+    if not (tid and board and root):
+        return None
+    path = posixpath.join(root, "card-%s-%s" % (board, tid))
+    return path if os.path.isdir(path) else None
+
+
 def task_workspace(cwd, payload, environ):
     """The card's own Kanban scratch workspace, or None.
 
@@ -1329,11 +1454,8 @@ def task_workspace(cwd, payload, environ):
     the dispatcher-owned worker). Both must agree: cwd's last component is that id, its parent is
     `workspaces`, and that sits in the board layout (or HERMES_KANBAN_WORKSPACES_ROOT).
     """
-    extra = payload.get("extra")
-    tid = extra.get("kanban_task_id") if isinstance(extra, dict) else None
-    if not isinstance(tid, str) or not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$", tid) or tid in (".", ".."):
-        return None
-    if posixpath.basename(cwd) != tid:
+    tid = card_id(payload)
+    if tid is None or posixpath.basename(cwd) != tid:
         return None
     parent = posixpath.dirname(cwd)
     if posixpath.basename(parent) != "workspaces":
@@ -1418,7 +1540,10 @@ def evaluate(payload, environ=None, roots=None):
         cmd = args.get("command")
         if not isinstance(cmd, str):
             return "terminal call without a command string"
-        g.analyze_text(cmd, State(start))
+        card = card_tmpdir(payload, environ)
+        st = State(start, {"TMPDIR": card} if card else None)
+        g.analyze_text(cmd, st)
+        g.check_tmpdir(st)
         return None
     except Block as exc:
         return str(exc)
