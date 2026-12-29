@@ -4899,6 +4899,8 @@ export TMPDIR="$HERMES_HOME/cache/scratch/card-$HERMES_KANBAN_BOARD-<card id>" &
 - A second run of the same card makes the same path. The same command twice in one shell does,
   too, because the path does not start from `TMPDIR`.
 - The agent deletes nothing. `cards.py` removes the directory.
+- The read-only guard does not share the shell. Section 12.149 says how it knows this directory,
+  and when it refuses another value of `TMPDIR`.
 
 The path is longer than the older one. A program that puts a Unix socket below `TMPDIR` can pass
 the limit of 108 bytes of Linux.
@@ -18344,7 +18346,82 @@ Verified against: https://git-scm.com/docs/git-merge-base (the best common ances
 
 ### 12.149 The read-only guard knows the TMPDIR of the card and the PWD of the command
 
-Reserved for issue #348. Not built yet.
+**Cause.** `hooks/readonly-guard.py` takes the value of a variable from its own environment when
+the command does not set it. The hook is another process than the shell. For two variables, its
+value is not the value of the shell.
+
+1. `$TMPDIR`. The startup command of 12.43 sets it to the directory of the card. The value stays in
+   the shell. In the hook, `TMPDIR` is still the scratch root of the profile, which all cards share.
+   One card left a link below that root. The guard then refused a copy command of 12.43 in each
+   later check, and the message named the worktree of the other card. The other direction was open,
+   too: after `export TMPDIR=<worktree>` in one call, the guard permitted `echo x > "$TMPDIR/a"` in
+   the next one.
+2. `$PWD`. The guard did not take it from the directory that it follows through `cd`. With a value
+   below a scratch root, the guard permitted `echo x > "$PWD/a.txt"` in the worktree.
+
+**Behaviour.**
+
+1. **`$TMPDIR` is the directory of the card.** The input of the hook has the card id in
+   `extra.kanban_task_id`. When the command does not set `TMPDIR`, its value is
+   `<TMPDIR of the environment>/card-<HERMES_KANBAN_BOARD>-<card id>`, if this directory exists.
+   This holds for a `terminal` call. In each of these cases it is the `TMPDIR` of the environment:
+   - there is no card id;
+   - the card id has another form than `task_workspace` accepts;
+   - there is no board;
+   - there is no such directory.
+   The scratch roots do not change.
+2. **`$PWD` is the directory that the guard follows.** It is the start directory of the command.
+   After `cd <path>` it is that path, also with the options `-L`, `-P`, `-e`, `-@` and `--`. The
+   guard does not know the directory after `cd -`, `pushd`, `popd` or a `cd` to an unknown path.
+   Then the value is unknown, and a write there is refused. The environment is never read for it.
+3. **A `PWD` that the command assigns is unknown**, until the next `cd`. `read PWD`,
+   `printf -v PWD`, `unset PWD`, `for PWD` and `select PWD` assign it, too. After an `eval` that
+   changes the directory or `PWD`, it is unknown as well.
+4. **`$OLDPWD` is always unknown.**
+5. **`TMPDIR` never leaves the scratch directory.** The rule holds when a command assigns `TMPDIR`
+   in the shell that stays. The guard judges the value at the end of the command. It refuses the
+   command when that value is not a scratch root and not below one. It refuses an unknown value,
+   too. A relative value is unknown, because it points to another place after each `cd`.
+   - These assign in the shell that stays: `TMPDIR=<value>`, also after `export`, `declare`,
+     `local`, `readonly`, `typeset`, `command`, `builtin`, `then`, `do` or `{`, and in `eval`.
+   - `read TMPDIR`, `printf -v TMPDIR`, `for TMPDIR` and `select TMPDIR` give an unknown value.
+   - These do not stay: a prefix of one command (`TMPDIR=<path> <command>`), a subshell, a command
+     substitution, a shell that the command starts, a part of a pipeline and a background command.
+   - `TMPDIR+=<value>` adds to the value before it.
+6. `hooks/planning-guard.py` uses the same class. Points 2, 3 and 4 hold there, too. A `git`
+   command with `-C <dir>` keeps the `$PWD` of the shell. Its other results do not change.
+
+**Messages.** The texts of a refused `TMPDIR`. They stand in the message of the guard as each other
+reason does.
+
+```
+TMPDIR: <path> is outside the scratch directory (the checker is read-only; write under `mktemp -d`)
+TMPDIR: cannot tell where '<value>' points; use a literal path under the scratch directory
+```
+
+- `<path>` is the real path of the value.
+- `<value>` is the value part of the assignment without its quotes. For `+=` it is the added part.
+  A command substitution in it is shown as `$(...)`. For `read`, `printf -v`, `for` and `select` it
+  is `$TMPDIR`.
+- A write to `$PWD` or `$OLDPWD` with an unknown value has the present text, for example
+  `redirection >: cannot tell where '$OLDPWD/a.txt' points; use a literal path under the scratch
+  directory`.
+
+**Limits.**
+
+- The guard is a net against mistakes, and no sandbox.
+- A variable of another name that an earlier call set stays unknown, and a write to it is refused.
+- The guard does not evaluate conditions. It takes the last assignment in the order of the text.
+- Of a group in braces that is piped or runs in the background, the guard sees only the part next
+  to the `|` or `&` as a subshell. It can refuse more than it must there. The same holds after the
+  `)` of a `case` pattern inside a subshell.
+- `unset TMPDIR` is no assignment. After it, the guard still reads the earlier value of `$TMPDIR`.
+- As with a relative path, the guard does not see that a `cd` in a subshell ends with it. The same
+  holds for the directory of `find -execdir` and of `env -C`.
+- The commands in the skills do not change.
+
+**Tests.** `ShellValues` and `TmpdirStays` in `tests/test_readonly_guard.py`, and `ShellDirectory`
+in `tests/test_planning_guard.py`. They use a temporary directory as the scratch root.
 
 ### 12.150 A refused form, a criterion with a list, and a card that ends while Hermes updates
 

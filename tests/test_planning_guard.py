@@ -1165,6 +1165,28 @@ class InterviewWire(Base):
         self.assertEqual(r.returncode, 2)
 
 
+class ShellDirectory(Base):
+    """Contract 12.149: `$PWD` is the directory of the command, and `$OLDPWD` is unknown."""
+
+    def test_refuses_pwd_outside_the_folder_when_the_environment_names_a_scratch_directory(self):
+        self.env["PWD"] = str(self.scratch)
+        self.assertEqual(self.term('echo x > "$PWD/idea.md"', cwd=self.O),
+                         "redirection >: %s is outside the planning folder" % (self.O / "idea.md"))
+
+    def test_permits_pwd_after_cd_into_the_folder(self):
+        self.env["PWD"] = str(self.O)
+        self.assertIsNone(self.term('cd F && echo x > "$PWD/idea.md"'))
+
+    def test_does_not_know_oldpwd(self):
+        self.env["OLDPWD"] = str(self.F)
+        self.assertEqual(self.term('echo x > "$OLDPWD/idea.md"', cwd=self.F),
+                         "redirection >: cannot tell where '$OLDPWD/idea.md' points; use a literal absolute path")
+
+    def test_keeps_pwd_of_the_shell_for_a_git_command_with_another_directory(self):
+        self.env["PWD"] = str(self.O)
+        self.assertIsNone(self.term('cd F && git -C docs mv "$PWD/idea.md" "$PWD/open-questions.md"'))
+
+
 class EngineExtensionPoints(unittest.TestCase):
     """The read-only guard's extension points do nothing on their own."""
 
