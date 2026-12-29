@@ -73,6 +73,7 @@ def build_repo(dest):
     dest.mkdir(parents=True)
     shutil.copy2(ROOT / "install.sh", dest / "install.sh")
     shutil.copy2(ROOT / "models.json", dest / "models.json")
+    shutil.copy2(ROOT / "plugin.yaml", dest / "plugin.yaml")                      # the version of the source (12.155)
     for d in ("hooks", "references"):
         shutil.copytree(ROOT / d, dest / d, ignore=ignore)
     shutil.copytree(ROOT / "skills", dest / "skills", ignore=shutil.ignore_patterns(
@@ -102,6 +103,14 @@ def build_repo(dest):
             (dest / "profiles" / role).mkdir(parents=True, exist_ok=True)
             (dest / "profiles" / role / "SOUL.md").write_text("placeholder %s soul\n" % role)
     return dest
+
+
+def projects_version(text):
+    """What `plugin_version` of scripts/projects.py reads from the text of a top `plugin.yaml`."""
+    spec = importlib.util.spec_from_file_location("projects_of_install_tests", ROOT / "scripts" / "projects.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.plugin_version(text)
 
 
 def snapshot(root):
@@ -2705,6 +2714,11 @@ class OneRunBase(InstallBase):
     def last_line(self, *args):
         return self.ok(*args).splitlines()[-1]
 
+    def done_line(self, sha, restart):
+        """The last line of a run that succeeded, with the version of the plugin.yaml of the source (contract 12.155)."""
+        version = projects_version((self.repo / "plugin.yaml").read_text(encoding="utf-8"))
+        return "issue-flow v%s (%s) is installed. %s" % (version, sha[:7], restart)
+
     def executable(self, name, text):
         path = self.tmp / name
         path.write_text(text)
@@ -2888,7 +2902,7 @@ class AllInOneRun(OneRunBase):
                 self.assertEqual((r.returncode, r.stderr.splitlines()[-1]), (1, self.FAILED + self.RESTART[:-1]))
                 got = json.loads(self.applied.read_text())
                 self.assertEqual((got["commit"], got["unfinished"]["restart"]), (None, True))
-        self.assertEqual(self.last_line("--all"), "issue-flow %s is installed. %s" % (self.sha[:7], self.RESTART))
+        self.assertEqual(self.last_line("--all"), self.done_line(self.sha, self.RESTART))
         self.assert_applied(self.sha, self.source_souls())
 
     def stand_in(self, name, text):
@@ -2960,6 +2974,48 @@ class AllInOneRun(OneRunBase):
         out = self.ok("--help")
         for text in ("  --all  ", "  --update  ", "  --before-write FILE  ", "<target>/issue-flow/applied.json"):
             self.assertIn(text, out)
+
+
+class VersionInTheLastLine(OneRunBase):
+    """The last line of --all and --update names the version of the plugin.yaml of the source (contract 12.155)."""
+
+    def source_with(self, line):
+        """A new commit whose top plugin.yaml has `line` as its version line. None: no such line."""
+        lines = ["name: issue-flow", line, 'description: "x"']
+        (self.repo / "plugin.yaml").write_text("".join(l + "\n" for l in lines if l is not None))
+        return self.commit()
+
+    def test_all_and_update_name_the_version_of_the_source(self):
+        self.make_profiles()
+        sha = self.source_with('version: "7.8.9"')
+        self.assertEqual(self.last_line("--all"), "issue-flow v7.8.9 (%s) is installed. %s" % (sha[:7], self.RESTART))
+        sha = self.source_with('version: "7.8.10"')
+        self.assertEqual(self.last_line("--update"),
+                         "issue-flow v7.8.10 (%s) is installed. %s" % (sha[:7], self.NO_RESTART))
+
+    def test_install_sh_and_projects_py_read_the_same_version_lines(self):
+        self.make_profiles()
+        self.ok("--all")
+        for line, version in (('version: "0.1.0"', "0.1.0"), ("version: 0.1.0", None), ("version: '0.1.0'", None),
+                              ('version: "0.1"', None), ('version: "0.1.0" # x', None),
+                              ('  version: "0.1.0"', None), (None, None)):
+            with self.subTest(line=line):
+                sha = self.source_with(line)
+                self.assertEqual(projects_version((self.repo / "plugin.yaml").read_text()), version)
+                name = "v%s (%s)" % (version, sha[:7]) if version else sha[:7]
+                self.assertEqual(self.last_line("--all"), "issue-flow %s is installed. %s" % (name, self.NO_RESTART))
+
+    def test_a_source_whose_plugin_yaml_cannot_be_read_names_the_commit_alone(self):
+        self.make_profiles()
+        (self.repo / "plugin.yaml").unlink()
+        sha = self.commit()
+        self.assertEqual(self.last_line("--all"), "issue-flow %s is installed. %s" % (sha[:7], self.RESTART))
+
+    def test_a_line_without_a_commit_has_no_version(self):
+        self.make_profiles()
+        self.source_with('version: "7.8.9"')
+        self.edit("skills/issue-flow-pm/SKILL.md")          # a change without a commit
+        self.assertEqual(self.last_line("--all"), "issue-flow without a commit is installed. " + self.RESTART)
 
 
 class Update(OneRunBase):
@@ -3210,14 +3266,14 @@ class Update(OneRunBase):
 
     def test_the_next_run_after_a_failed_one_asks_for_the_restart(self):
         self.halfway()
-        self.assertEqual(self.last_line("--update"), "issue-flow %s is installed. %s" % (self.sha[:7], self.RESTART))
+        self.assertEqual(self.last_line("--update"), self.done_line(self.sha, self.RESTART))
         self.assert_in_use(self.sha)
-        self.assertEqual(self.last_line("--update"), "issue-flow %s is installed. %s" % (self.sha[:7], self.NO_RESTART))
+        self.assertEqual(self.last_line("--update"), self.done_line(self.sha, self.NO_RESTART))
 
     def test_a_way_back_after_a_failed_run_brings_the_older_files(self):
         old, souls = self.halfway()
         self.git("checkout", "-q", old)
-        self.assertEqual(self.last_line("--update"), "issue-flow %s is installed. %s" % (old[:7], self.RESTART))
+        self.assertEqual(self.last_line("--update"), self.done_line(old, self.RESTART))
         self.assertEqual(self.source_souls(), souls)
         self.assert_in_use(old)
 
@@ -3229,7 +3285,7 @@ class Update(OneRunBase):
             "restart": True, "souls": {}, "guards": {}, "skills": ROLE_SKILLS, "skillSums": {}}))
         self.edit("profiles/if-pm/SOUL.md", "\nthe third text\n")
         self.sha = self.commit()
-        self.assertEqual(self.last_line("--update"), "issue-flow %s is installed. %s" % (self.sha[:7], self.RESTART))
+        self.assertEqual(self.last_line("--update"), self.done_line(self.sha, self.RESTART))
         self.assert_in_use(self.sha)
 
     def test_a_failed_run_without_a_new_page_needs_no_restart_and_an_edited_soul_stays(self):
@@ -3240,7 +3296,7 @@ class Update(OneRunBase):
         soul.write_text("mine\n")
         self.edit("profiles/if-pm/SOUL.md")
         self.sha = self.commit()
-        self.assertEqual(self.last_line("--update"), "issue-flow %s is installed. %s" % (self.sha[:7], self.NO_RESTART))
+        self.assertEqual(self.last_line("--update"), self.done_line(self.sha, self.NO_RESTART))
         self.assertEqual(soul.read_text(), "mine\n")
 
     def test_a_failed_first_run_records_a_soul_that_was_equal_already(self):
@@ -3259,12 +3315,11 @@ class Update(OneRunBase):
     # ---- the last line
     def test_the_last_line_in_its_forms(self):
         self.new_version()
-        self.assertEqual(self.last_line("--update"), "issue-flow %s is installed. No restart is needed." % self.sha[:7])
+        self.assertEqual(self.last_line("--update"), self.done_line(self.sha, self.NO_RESTART))
         self.edit("plugins/issue-flow-projects/dashboard/plugin_api.py", "\n# changed\n")
         sha = self.commit()
-        self.assertEqual(self.last_line("--update"), "issue-flow %s is installed. Restart the gateway: the Python files "
-                                                     "of a plugin changed." % sha[:7])
-        self.assertEqual(self.last_line("--all"), "issue-flow %s is installed. No restart is needed." % sha[:7])
+        self.assertEqual(self.last_line("--update"), self.done_line(sha, self.RESTART))
+        self.assertEqual(self.last_line("--all"), self.done_line(sha, self.NO_RESTART))
         self.edit("skills/issue-flow-pm/SKILL.md")
         self.assertEqual(self.last_line("--all"), "issue-flow without a commit is installed. No restart is needed.")
 
@@ -3553,7 +3608,7 @@ class RecordBase(OneRunBase):
         return [l for l in out.splitlines() if l.startswith("OPEN: ")]
 
     def installed_line(self, restart=None):
-        return "issue-flow %s is installed. %s" % (self.sha[:7], restart or self.NO_RESTART)
+        return self.done_line(self.sha, restart or self.NO_RESTART)
 
     def stopped_halfway(self):
         """A run whose last calls of hermes fail, after all files are in place."""
