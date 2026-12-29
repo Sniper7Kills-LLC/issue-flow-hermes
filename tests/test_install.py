@@ -3121,7 +3121,7 @@ class Update(OneRunBase):
 
     def test_a_plugin_that_is_not_installed_is_no_stop(self):
         shutil.rmtree(self.plugin)
-        self.assertEqual(self.last_line("--update"), "issue-flow %s is installed. %s" % (self.sha[:7], self.RESTART))
+        self.assertEqual(self.last_line("--update"), self.done_line(self.sha, self.RESTART))
         self.assertTrue((self.plugin / "plugin.yaml").is_file())
 
     def test_stops_when_the_source_moves_during_the_run(self):
