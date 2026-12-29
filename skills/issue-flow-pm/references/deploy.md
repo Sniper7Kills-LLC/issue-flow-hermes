@@ -307,9 +307,10 @@ above on it, and leave out step 3, because dev has the fix. In each case, the is
 above, and its pull request is merged with a merge commit, as above. It is done when the reverted work
 has landed.
 
-**No hotfix belongs to the revert** → promote nothing, and ask the operator if the work comes back. After
-a yes, do the steps of the case above. After a no, merge live into dev with a pull request and a merge
-commit. Then dev does not have the work either.
+**No hotfix belongs to the revert** → promote nothing. When the last revert of a chain on live brought the
+work back, live has the work: do the steps of the case above, and ask nothing. Otherwise, ask the operator
+if the work comes back. After a yes, do the steps of the case above. After a no, merge live into dev with a
+pull request and a merge commit. Then dev does not have the work either.
 
 ## Starting a deploy that never started
 

@@ -5249,9 +5249,11 @@ class MergedHotfixTest(TextCase):
             "above on it, and leave out step 3, because dev has the fix. In each case, the issue has the criterion above, "
             "and its pull request is merged with a merge commit, as above. It is done when the reverted work has landed."))
         self.assertEqual(flat(none), (
-            "**No hotfix belongs to the revert** → promote nothing, and ask the operator if the work comes back. "
-            "After a yes, do the steps of the case above. After a no, merge live into dev with a pull "
-            "request and a merge commit. Then dev does not have the work either."))
+            "**No hotfix belongs to the revert** → promote nothing. When the last revert of a chain on live "
+            "brought the work back, live has the work: do the steps of the case above, and ask nothing. "
+            "Otherwise, ask the operator if the work comes back. After a yes, do the steps of the case above. "
+            "After a no, merge live into dev with a pull request and a merge commit. Then dev does not have the "
+            "work either."))
 
     def test_after_a_no_the_check_prints_nothing_and_the_promotion_does_not_have_the_work(self):
         repo, names = self.failed_promotion()
@@ -5912,9 +5914,10 @@ class RefusedCheckComesBackTest(TextCase):
             "allowed the command (a comment, or the `OPS:` card is `done`), archive that card and run "
             "`cards.py verify` again. When he did not yet, name it in the digest, and ask nothing again. When "
             "he does not allow it, ask him once to look at the page himself. His words are the verdict of this "
-            "deploy. When it works, do the step of `verified` in Stage D, and write into the comment that a "
-            "person checked it. When it does not work, do *Deploy failed*. Without his words, the deploy stays "
-            "as it is. The other steps of the issue go on."))
+            "deploy, `verified` or `broken`, as from a verifier. For the deploy of a revert, "
+            "[After the choice](references/deploy.md#after-the-choice) has the next step. For each other "
+            "deploy, Stage D has it. Write into the comment that a person checked the page. Without his words, "
+            "the deploy stays as it is. The other steps of the issue go on."))
         self.assertTrue(lines[found[0] + 1].startswith(
             "   - Recently merged batch PRs whose deployment hasn't been confirmed "))
 

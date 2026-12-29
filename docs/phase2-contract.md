@@ -17563,6 +17563,7 @@ That does not show that dev has the work. A squash can keep the message that res
   It is done when the reverted work has landed.`
 - The second: `**No hotfix belongs to the revert** → promote nothing, and ask the operator if the work comes back. After a yes,
   do the steps of the case above. After a no, merge live into dev with a pull request and a merge commit. Then dev does not have the work either.`
+  Section 12.142 gives this case a new text, for a chain on live that brought the work back.
 - The same file, "A release that another role runs", point 1 of the merge card: `The check of *Promotion to live* point 1b is one
   of these gates. Its expected result is no line, or only the empty commits that you name.`
 - SKILL.md, *Deploy failed* step 4 starts with `**Clear it when the fix deploys.** When the hotfix's own Stage D returns
@@ -17937,7 +17938,7 @@ The new text has none of them.
 
 ### 12.142 A chain of reverts, a refused merge of a fix worker, and a refused check without a permission
 
-Issue #333, from the findings 1, 2, 4 and 5 of the review of #330. This section extends 12.131, 12.137, 12.138, 12.139 and 12.141. It
+Issue #333, from the findings 1, 2, 4 and 5 of the review of #330, and from #340 and #341. This section extends 12.131, 12.137, 12.138, 12.139 and 12.141. It
 changes SKILL.md of the PM, `deploy.md`, `headless-card.md` and `tests/test_skill_texts.py`. No script, no hook and no plugin changes,
 and the plugin version does not change.
 
@@ -17957,6 +17958,9 @@ The new text has none of them.
 4. Live can have a revert and a later revert of that revert. The work is in live then. "Land the reverted work again" stopped there,
    because `git revert` has nothing to do and exits 1. When the PM took the second revert in place of the first one, its steps took the
    work out.
+5. The case `**No hotfix belongs to the revert**` asked the operator if the work comes back, also when the last revert of a chain had
+   brought it back. After a no, the merge of live into dev kept the work (#340).
+6. For the deploy of a revert, the line on a refused check must not give another next step than "After the choice" gives (#341).
 
 **Behaviour.**
 
@@ -17964,8 +17968,10 @@ The new text has none of them.
 2. When the branch has the work back already, step 2 records that with an empty commit. The commit has the line that the rule "the
    reverted work has landed" looks for.
 3. A refused merge of a fix worker sets no label. The mark `fix worker parked: <card id>` of 12.138 parks the card.
-4. When the operator does not allow the command of a deploy check, the PM asks him once to look at the page. His words are the verdict.
+4. When the operator does not allow the command of a deploy check, the PM asks him once to look at the page. His words are the verdict,
+   `verified` or `broken`. For the deploy of a revert, "After the choice" has the next step. For each other deploy, Stage D has it.
 5. A session of a card gives the operator both commands for a new check.
+6. With no hotfix, a chain on live that brought the work back needs no question. The PM lands the work in dev.
 
 **Exact new texts:**
 
@@ -17981,9 +17987,13 @@ The new text has none of them.
   Then the card holds no slot.`
 - `skills/issue-flow-pm/SKILL.md`, Phase 0 step 12, the line on `deploy check refused: <card id>`, after `When he did not yet, name it in
   the digest, and ask nothing again.`: `When he does not allow it, ask him once to look at the page himself. His words are the verdict of
-  this deploy. When it works, do the step of `verified` in Stage D, and write into the comment that a person checked it. When it does not
-  work, do *Deploy failed*. Without his words, the deploy stays as it is.` The sentence `The other steps of the issue go on.` stays at
-  the end of the line.
+  this deploy, `verified` or `broken`, as from a verifier. For the deploy of a revert, [After the choice](references/deploy.md#after-the-choice)
+  has the next step. For each other deploy, Stage D has it. Write into the comment that a person checked the page. Without his words, the
+  deploy stays as it is.` The sentence `The other steps of the issue go on.` stays at the end of the line.
+- `skills/issue-flow-pm/references/deploy.md`, "Land the reverted work again", the last case, in place of its text of 12.137:
+  `**No hotfix belongs to the revert** → promote nothing. When the last revert of a chain on live brought the work back, live has the
+  work: do the steps of the case above, and ask nothing. Otherwise, ask the operator if the work comes back. After a yes, do the steps
+  of the case above. After a no, merge live into dev with a pull request and a merge commit. Then dev does not have the work either.`
 - `skills/issue-flow-pm/references/headless-card.md`, "What Hermes permits in a card", point 7, at its end: `For a check that a refused
   command stopped, give the operator two commands in this order: `hermes kanban --board <slug> archive <card id>` for the old card, and
   then the `cards.py verify` command.`
@@ -17995,7 +18005,8 @@ The new text has none of them.
 - A person who says that the page works is no check by an agent. The comment says so.
 - The rule "the reverted work has landed" does not look at the content. With a chain of three reverts, the second one has the line
   `This reverts commit <commit of the revert>.` in its message. So a merge of live into dev alone satisfies both commands, and dev does
-  not have the work. Point 1b takes the case of the revert first, and that case has step 2.
+  not have the work. This happens only when a person merges live into dev without the steps. Point 1b takes the case of the revert
+  first, and that case has the steps. So the rule stays as it is.
 - No test runs a real merge that Hermes refuses, or a real deploy check with a refused command. The rules are texts of the skills.
 - An installed PM has the new rules only after the next update.
 
