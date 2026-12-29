@@ -3625,12 +3625,15 @@ class SecurityScanWordsTest(TextCase):
         self.assert_rules(after, ["A tag is never moved and never deleted."])
 
     def test_the_hand_off_document_covers_a_promotion_that_got_no_tag(self):
-        """Contract 12.148."""
+        """Contracts 12.148 and 12.158."""
         text = (ROOT / "docs" / "HANDOFF.md").read_text(encoding="utf-8")
-        self.assert_rules(between(text, "## Before each promotion into `main`", "\n## "), [
-            "Exit 1 also comes when the version has no tag and another commit on `main` has it already (contract "
-            "section 12.148). Then tag that commit as described below, or raise `version` in the same way.",
-        ])
+        before = between(text, "## Before each promotion into `main`", "\n## ")
+        self.assertEqual(flat(before.strip().split("\n\n")[-1]).strip(), (
+            "It must exit with 0. With exit 1, the version is the tag of another commit. A member of the next batch "
+            "then raises `version` in the top `plugin.yaml` first. Exit 1 also comes when the version has no tag and "
+            "another commit on `main` has it already (contract section 12.148). Then tag that commit as described "
+            "below, and make its release. Then raise `version` in the same way (contract section 12.158). With exit "
+            "2, the command has no answer, and the promotion waits until it has one."))
         after = between(text, "## After each promotion into `main`", "\n## ")
         # The paragraph stands directly after the block of commands.
         following = re.split(r"^```bash\n.*?^```\n", after, flags=re.M | re.S)[1].strip().split("\n\n")[0]
@@ -5204,6 +5207,24 @@ class MergedHotfixTest(TextCase):
         self.assertCountEqual(commits, [squash, repair])
         self.assertEqual(self.files(repo, self.promote(repo)), self.ALL)
 
+    def test_a_revert_can_have_a_title_that_begins_with_reapply(self):
+        """Contract 12.159: the title or the message tells that a commit is a revert.
+
+        Git writes a title with `Reapply` from version 2.43 on.
+        """
+        look = "git show -s --format=%B <commit>"
+        self.assertIn(f"`{look}`", flat(self.promotion))
+        with tempfile.TemporaryDirectory(prefix="reapply-") as tmp:
+            self.run_text(tmp, "git init -q -b dev . && git commit -q --allow-empty -m base "
+                               "&& echo work > work.txt && git add . && git commit -q -m work", {})
+            for title in ('Revert "work"', 'Reapply "work"', 'Revert "Reapply "work""', 'Reapply "Reapply "work""'):
+                with self.subTest(title):
+                    reverted = self.run_text(tmp, "git rev-parse HEAD", {})
+                    self.run_text(tmp, "git revert --no-edit HEAD", {})
+                    self.assertEqual(self.run_text(tmp, "git show -s --format=%s HEAD", {}), title)
+                    self.assertIn(f"This reverts commit {reverted}.",
+                                  self.run_text(tmp, look, {"commit": "HEAD"}).split("\n"))
+
     def test_the_check_prints_the_revert_until_the_steps_for_the_merged_hotfix_are_done(self):
         repo, names = self.merged_hotfix("echo fix > fix.txt")
         revert = names["commit of the revert"]
@@ -5290,7 +5311,9 @@ class MergedHotfixTest(TextCase):
             "request, and again directly before the merge (point 6). No line: go on. When a case changes dev while dev "
             "is on hold, end the hold first, with the comment of point 4. The next head gets a new review. "
             f"{self.REVERT_FIRST} For each line, take the case that fits:",
-            "- **The commit is a revert** → promote nothing. The merge would remove the reverted work from live, with "
+            "- **The commit is a revert** (its title begins with `Revert` or `Reapply`, or "
+            "`git show -s --format=%B <commit>` has a line that begins with `This reverts commit`) → promote "
+            "nothing. The merge would remove the reverted work from live, with "
             "no message. First do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again) "
             "for all printed reverts together, and then run the check again. The printed commit can be one of the "
             "head branch of the revert pull request. That section says which commit you use.",
@@ -6489,7 +6512,9 @@ class ToolchainPinTest(TextCase):
             "test does not prove the one of CI. Run the tests with the pinned version when this "
             "machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. "
             "A pin of two numbers gets `.0` at its end: `go1.26.0` for `1.26`. "
-            "Otherwise, name the version that ran in each check brief and on the batch pull request. "
+            "When a tool has more than one pin, use the one of the module whose tests run. "
+            "When this machine cannot, name the version that ran in each check brief and on the batch "
+            "pull request. "
             "When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, "
             "`.node-version` and `.python-version` against the ones of this machine."))
 
@@ -6550,8 +6575,9 @@ class RefusedFormTest(TextCase):
             "itself, and no card runs until the update is done. Start no card, and queue none again. "
             "The update also waits for this session. So write the next commands into your "
             "`flow:status` block, and end the session. The next session queues the card again, as "
-            "after a restart of the machine (Phase 0 step 12). With an operator at the keyboard, "
-            "tell him so, and end your turn."))
+            "after a restart of the machine (Phase 0 step 12). For a verify card and for a card of "
+            "`cards.py review-card`, the next session archives the card and runs the same command "
+            "again. With an operator at the keyboard, tell him so, and end your turn."))
 
 
 class BackgroundTmpdirTest(TextCase):

@@ -86,7 +86,7 @@ def main(argv=None):
         return 2
     if untagged:
         print(f'release_check.py: main ({untagged[:7]}) has v{version} and no tag; tag that commit, '
-              'or raise "version" in plugin.yaml', file=sys.stderr)
+              'then raise "version" in plugin.yaml', file=sys.stderr)
         return 1
     if tagged and tagged != commit:
         print(f'release_check.py: v{version} is the tag of {tagged[:7]} already; raise "version" in plugin.yaml',

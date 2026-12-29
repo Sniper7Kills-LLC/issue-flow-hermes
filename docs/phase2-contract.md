@@ -18422,7 +18422,7 @@ nothing.
 
 | Case, without a tag `v<version>` | Output | Exit |
 |---|---|---|
-| `main` is another commit and has the same version | stderr: `release_check.py: main (<first 7 characters>) has v<version> and no tag; tag that commit, or raise "version" in plugin.yaml` | 1 |
+| `main` is another commit and has the same version | stderr: `release_check.py: main (<first 7 characters>) has v<version> and no tag; tag that commit, then raise "version" in plugin.yaml` | 1 |
 | The repository does not have the commit of `main` | stderr: `release_check.py: the commit <first 7 characters> of main is not here; run git fetch <remote> main` | 2 |
 | `main` is the checked commit, or has another version | stdout: `v<version> has no tag yet.` | 0 |
 | The remote has no branch `main`, or `plugin.yaml` of `main` has no version | stdout: `v<version> has no tag yet.` | 0 |
@@ -18442,7 +18442,9 @@ nothing.
 "Before each promotion into `main`" has these sentences on exit 1, after the case of the tag:
 
 > Exit 1 also comes when the version has no tag and another commit on `main` has it already (contract section 12.148).
-> Then tag that commit as described below, or raise `version` in the same way.
+> Then tag that commit as described below, and make its release. Then raise `version` in the same way (contract section 12.158).
+
+Section 12.158 changes these sentences and the line of the table: the tag, the release and the raised version are all needed.
 
 #### The version
 
@@ -18530,6 +18532,9 @@ TMPDIR: cannot tell where '<value>' points; use a literal path under the scratch
   to the `|` or `&` as a subshell. It can refuse more than it must there. The same holds after the
   `)` of a `case` pattern inside a subshell.
 - `unset TMPDIR` is no assignment. After it, the guard still reads the earlier value of `$TMPDIR`.
+- The guard takes the directory of the card for `$TMPDIR` also when the shell has another value (12.159). One case: the
+  directory is there from an earlier run, and this shell has not run the startup command yet. The other case: an earlier call
+  set `TMPDIR` to the scratch root.
 - As with a relative path, the guard does not see that a `cd` in a subshell ends with it. The same
   holds for the directory of `find -execdir` and of `env -C`.
 - The commands in the skills do not change.
@@ -18607,7 +18612,8 @@ Issue #350.
 worker and two checks had green tests. In CI, the same test needed 516 seconds, because the standard library of 1.26.0 had the
 fault. Nothing told the PM that the local tests ran with another version.
 
-**The pins.** `preflight.py` reads the tracked files (`git ls-files`) of the names below, in each directory.
+**The pins.** `preflight.py` reads the tracked files (`git ls-files`) of the names below, in each directory. Since section
+12.159, it leaves out a file when `testdata` or `vendor` is a folder of its path.
 
 | File | Pin | Command |
 |---|---|---|
@@ -18636,9 +18642,10 @@ fault. Nothing told the PM that the local tests ran with another version.
 
 **Phase 0 step 7** of `skills/issue-flow-pm/SKILL.md` has four questions now. The last one is new:
 
-> - **Does the preflight name a toolchain that differs from its pin?** Then a green local test does not prove the one of CI. Run the tests with the pinned version when this machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. A pin of two numbers gets `.0` at its end: `go1.26.0` for `1.26`. Otherwise, name the version that ran in each check brief and on the batch pull request. When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, `.node-version` and `.python-version` against the ones of this machine.
+> - **Does the preflight name a toolchain that differs from its pin?** Then a green local test does not prove the one of CI. Run the tests with the pinned version when this machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. A pin of two numbers gets `.0` at its end: `go1.26.0` for `1.26`. When this machine cannot, name the version that ran in each check brief and on the batch pull request. When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, `.node-version` and `.python-version` against the ones of this machine.
 
-Section 12.157 adds the sentence on a pin of two numbers and the last sentence.
+Section 12.157 adds the sentence on a pin of two numbers and the last sentence. Section 12.158 puts "When this machine cannot"
+in place of "Otherwise". Section 12.159 adds the sentence on more than one pin of a tool.
 
 **Limits.**
 
@@ -18799,6 +18806,9 @@ The new text has none of them.
 
   > This comes before each other rule for a card without a verdict, also for a checker card, a verify card and a card of a project review.
 
+  Section 12.158 adds one more sentence to the paragraph, on the next step for a verify card and for a card of
+  `cards.py review-card`.
+
 - C. `skills/project-review/SKILL.md`, directly after the sentence "A card that ends with no verdict: archive it
   (`hermes kanban --board <slug> archive <card>`) and launch the same card once more.":
 
@@ -18908,6 +18918,7 @@ The new text has none of them.
 **Behaviour.**
 
 1. With a chain of reverts, the PM takes the oldest one that point 1b prints. A revert that dev has already does not count.
+   A title can begin with `Reapply`. Section 12.159 says in point 1b how the PM knows a revert.
 2. With one branch for dev and live, it is the oldest revert after the newest commit that brought the work back.
 3. The look before the merge takes all merge bases of live and the head of the branch.
 4. A reverted work goes to an open pull request that has live only with dev and live as two branches.
@@ -18978,7 +18989,8 @@ Issue #369.
    - the command, without the space at its end, ends with `&` and not with `&&`.
 
    For such a call, the value of `$TMPDIR` is the one of the environment, as before 12.149. A value that the command itself
-   sets counts as in 12.149. Each other call keeps the rule of 12.149.
+   sets counts as in 12.149. Each other call keeps the rule of 12.149. Since section 12.159, the guard also reads a text value
+   of `background` and of `timeout`, as Hermes does.
 
 **Texts and places.** No message of the guard changes.
 
@@ -18994,6 +19006,8 @@ Issue #369.
 - C. The same point, at its end:
 
   > When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, `.node-version` and `.python-version` against the ones of this machine.
+
+  Section 12.158 changes the sentence between B and C: it starts with "When this machine cannot".
 
 **Limits.**
 
@@ -19023,5 +19037,144 @@ commit `d8778557d3`.
     is 600.
 - `tests/test_skill_texts.py`: `BackgroundTmpdirTest` has the new sentence, together with the sentence before it, for each
   of the four runbooks. `ToolchainPinTest` has the whole point on the toolchain.
+
+`python3 -m unittest tests.test_upstream_sync tests.test_planning_guard` passes.
+
+### 12.158 Three next steps: a drained review card, a promotion without a tag, and a toolchain that cannot run
+
+Issue #376, from the two low findings of the audit of batch #367 and a note of the first check of #369. This section extends
+12.148, 12.154 and 12.157. It changes SKILL.md of the PM, `scripts/release_check.py`, `docs/HANDOFF.md` and the tests that
+assert them. No hook and no plugin changes, and the plugin version does not change.
+
+**Readers:** each user of these skills and of this repository; must not see: a name of a machine, a person, a customer, a channel
+or a project of the owner. The new text has none of them.
+
+**Causes.**
+
+1. **Two kinds of cards had no step after an update of Hermes.** A card that ended with `Gateway draining` runs again in the next
+   session, "as after a restart of the machine (Phase 0 step 12)". That step names worker cards and checker cards. `cards.py
+   answer` needs an issue. A verify card and a card of `cards.py review-card` have no such command, and a second run of their
+   command gives the old card back.
+2. **A promotion could stay without its tag.** When a promotion stopped between the merge and the tag, `release_check.py` said:
+   tag that commit, or raise the version. When only the version was raised, the check exited 0, and no step made the missing tag
+   and release any more. When only the tag was made, the next check still exited 1. Both are needed, in this order.
+3. **"Otherwise" had lost its condition.** In Phase 0 step 7 of the PM skill, "Otherwise, name the version that ran" meant "when
+   this machine cannot run the pinned version". Since 12.157, it stood behind the sentence on a pin of two numbers.
+
+**Exact new texts and places:**
+
+- A. `skills/issue-flow-pm/SKILL.md`, *Reading a worker notification*, the paragraph on `Gateway draining`, directly after the
+  sentence that ends with "(Phase 0 step 12).":
+
+  > For a verify card and for a card of `cards.py review-card`, the next session archives the card and runs the same command again.
+
+- B. `scripts/release_check.py`, the line for a `main` with the same version and no tag. It goes to stderr, with exit 1:
+
+  > `release_check.py: main (<first 7 characters>) has v<version> and no tag; tag that commit, then raise "version" in plugin.yaml`
+
+  `docs/HANDOFF.md`, "Before each promotion into `main`", says in place of the choice of one:
+
+  > Then tag that commit as described below, and make its release. Then raise `version` in the same way (contract section 12.158).
+
+- C. `skills/issue-flow-pm/SKILL.md`, Phase 0 step 7, the point on the toolchain. "Otherwise, name the version that ran in each
+  check brief and on the batch pull request." becomes:
+
+  > When this machine cannot, name the version that ran in each check brief and on the batch pull request.
+
+**Limits.**
+
+- No script makes the tag or the release. `release_check.py` names the tag and the raised version, and `docs/HANDOFF.md` names
+  the release.
+- When the tag exists and only the release is missing, `release_check.py` does not see it. 12.148 has the step for that case.
+- No test runs a card while Hermes updates.
+- An installed profile has the new texts only after the next update.
+
+**Tests.**
+
+- `tests/test_release_check.py`: a `main` with the same version and no tag gets the whole line B and exit 1. This test fails on
+  the code before this section.
+- `tests/test_skill_texts.py`:
+  - A: class `RefusedFormTest`, the whole paragraph.
+  - B: class `SecurityScanWordsTest`, the whole paragraph on the exit codes in "Before each promotion into `main`".
+  - C: class `ToolchainPinTest`, the whole point on the toolchain.
+
+`python3 -m unittest tests.test_upstream_sync` passes.
+
+### 12.159 The findings of the review of v0.2.0: text values in the guard, a revert with another title, several pins
+
+Issue #381, from the findings 1, 2, 3 and 5 of the review of #378. This section extends 12.149, 12.151, 12.156 and 12.157. It
+changes `hooks/readonly-guard.py`, `preflight.py`, SKILL.md of the PM, the top `plugin.yaml` and the tests that assert them.
+
+**Readers:** each user of these skills and of this repository; must not see: a name of a machine, a person, a customer, a channel
+or a project of the owner. The new text has none of them.
+
+**Causes.**
+
+1. **A background call with a text value counts as a foreground call.** Hermes runs the hook with the arguments as the model
+   wrote them. After the hook, Hermes changes a text to the type of the schema (`coerce_tool_args`). So `"background": "true"`
+   and `"timeout": "900"` start a command in the background, and `in_background` of `hooks/readonly-guard.py` did not see it.
+   The guard then permitted a write through an old link in the shared scratch root.
+2. **Two limits of the guard had no text.** The guard takes the directory of the card for `$TMPDIR` also when the shell has
+   another value:
+   - the directory is there from an earlier run, and this shell has not run the startup command yet;
+   - an earlier call set `TMPDIR` to the scratch root.
+
+   Section 12.149 named only `unset`.
+3. **A revert can have a title that does not say so.** Git 2.43 and later gives the revert of a commit `Revert "..."` the title
+   `Reapply "..."`. The check of *Promotion to live* point 1b prints titles. A PM that reads only titles can take the case "Each
+   other commit", and then the merge takes the work out of dev. The message does not always say so either. The revert button of
+   GitHub writes `Reverts <owner>/<repo>#<number>` into the message, and not the line `This reverts commit`.
+4. **Several `go.mod` files had no clear next step.** The digest has one entry for each pin. Phase 0 step 7 spoke of one version
+   and one test command. A `go.mod` below `testdata/` or `vendor/` gave an entry, too, and it belongs to no module of the
+   project.
+
+**Behaviour.**
+
+1. `in_background` of `hooks/readonly-guard.py` reads a text as Hermes does. For `background`, the text `true` counts as true,
+   without regard to case and to space around it. For `timeout`, a text that is a finite number counts as this number. Examples
+   are `900`, ` 900 `, `900.0` and `9e2`. Each other text counts as before: it makes no background call.
+2. Section 12.149 names the two cases of cause 2 in its limits. The guard does not change for them. A refusal there brings back
+   the refusals that 12.149 removes.
+3. `preflight.py` leaves out a file with a pin when `testdata` or `vendor` is a folder of its path.
+4. `version` in the top `plugin.yaml` is `0.2.1`, because `0.2.0` belongs to the promotion #378. No other version changes.
+
+**Exact new texts** in `skills/issue-flow-pm/SKILL.md`. No message of the guard or of the preflight changes.
+
+- A. *Promotion to live* point 1b, in the case "The commit is a revert", directly after the bold words and before the arrow, in
+  brackets:
+
+  > (its title begins with `Revert` or `Reapply`, or `git show -s --format=%B <commit>` has a line that begins with `This reverts commit`)
+
+  Each one of the two is enough.
+
+- B. Phase 0 step 7, the point on the toolchain, directly after the sentence that ends with "`go1.26.0` for `1.26`.":
+
+  > When a tool has more than one pin, use the one of the module whose tests run.
+
+**Limits.**
+
+- Git writes `Reapply` only for the revert of a commit whose title begins with `Revert "` and not with `Revert "Revert "`. A
+  chain of reverts in git 2.98.0 has the titles `Revert "work"`, `Reapply "work"`, `Revert "Reapply "work""` and
+  `Reapply "Reapply "work""`. Each message has the line `This reverts commit`.
+- A person can change the title and the message of a revert. The text A does not find such a commit.
+- For `timeout`, the schema has a whole number. Hermes keeps a text such as `600.5` as it is. The guard counts it as a number
+  all the same.
+- The rule of the folders holds for each file with a pin, not only for `go.mod`.
+- An installed profile has the new code and texts only after the next update.
+- No test starts a background command, and no test runs a PM.
+
+**Tests.**
+
+- `tests/test_readonly_guard.py`, class `BackgroundCall`. With the old link, the write is refused with `background` as each of
+  the texts `true`, `True` and ` true `. It is refused with `timeout` as each of the texts `900`, ` 900 `, `900.0` and `9e2`.
+  These tests fail on the code before this section. With a real directory of the card, the write is permitted with `background`
+  as `false` and `yes`, and with `timeout` as `600`, `nan`, `inf` and `soon`.
+- `tests/test_preflight.py` `PreflightTest`: `testdata/go.mod`, `a/testdata/b/go.mod` and `vendor/x/go.mod` give no entry, and
+  `testdata2/go.mod` gives one.
+- `tests/test_skill_texts.py`:
+  - `MergedHotfixTest` has the whole case "The commit is a revert".
+  - `MergedHotfixTest` makes a chain of four reverts with git. It asserts each title, and the line `This reverts commit` in the
+    output of the command of text A. The titles of the second and the fourth revert begin with `Reapply`.
+  - `ToolchainPinTest` has the whole point on the toolchain.
 
 `python3 -m unittest tests.test_upstream_sync tests.test_planning_guard` passes.

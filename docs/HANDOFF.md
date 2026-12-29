@@ -38,8 +38,8 @@ python3 scripts/release_check.py --commit <commit>
 It must exit with 0. With exit 1, the version is the tag of another commit. A member of the next
 batch then raises `version` in the top `plugin.yaml` first. Exit 1 also comes when the version has
 no tag and another commit on `main` has it already (contract section 12.148). Then tag that commit
-as described below, or raise `version` in the same way. With exit 2, the command has no answer,
-and the promotion waits until it has one.
+as described below, and make its release. Then raise `version` in the same way (contract section
+12.158). With exit 2, the command has no answer, and the promotion waits until it has one.
 
 ## After each promotion into `main`
 
@@ -253,7 +253,7 @@ this version on both machines and before the first transfer (README, section "Tw
 
 ## The unattended run on thebeast (2026-12-25)
 
-One PM session worked the backlog of this repository. The contract sections 12.20 to 12.157 are built.
+One PM session worked the backlog of this repository. The contract sections 12.20 to 12.159 are built.
 
 | Batch | Contract |
 |---|---|
@@ -285,8 +285,9 @@ One PM session worked the backlog of this repository. The contract sections 12.2
 | #331 the rests of the audit of batch #323, the six findings of the review of #330, the README, and a version with a GitHub tag, and a second revert on live | 12.141 to 12.147 |
 | #351 the findings of the PM runs: the read-only guard and the shell of a card, a refused form, a background command, `Gateway draining`, and a toolchain that differs from its pin | 12.149 to 12.153, and 12.157 |
 | #367 the findings of the review of `v0.1.0`: reverts on live, a release that got no tag, the version in the messages of `install.sh`, and `version` 0.2.0 | 12.148, 12.154 to 12.156 |
+| #379 three next steps: a drained review card, a promotion without a tag, and a toolchain that cannot run; the findings of the review of `v0.2.0`, and `version` 0.2.1 | 12.158, 12.159 |
 
-The Projects plugin is version 0.7.0, and the plugin `issue-flow` at the top is 0.1.0. The oversight plugin is 0.1.0 and is not enabled.
+On 2026-12-25, the Projects plugin was version 0.7.0, the plugin `issue-flow` at the top was 0.1.0, and the oversight plugin was 0.1.0 and not enabled. The `plugin.yaml` of each plugin has its present version.
 
 Seen live in this run: two checks on two vendors for each member, rework rounds, the escalation, a
 worker question that the PM answered, fix workers, and the design worker. These cards ran with the
