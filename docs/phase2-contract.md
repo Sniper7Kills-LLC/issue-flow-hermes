@@ -17927,3 +17927,15 @@ The new text has none of them.
 - No test runs a real deploy check with a refused command. The rules are texts of the skills.
 - `cards.py verify` does not change. `plugin.js` does not change.
 - The rows of Stage D for `timed-out` and for a second run with no verdict keep `status:deploying`. They are other cases.
+
+### 12.142 A chain of reverts, a refused merge of a fix worker, and a refused check without a permission
+
+Reserved for issue #333. Not built yet.
+
+### 12.143 Each fix worker has one escalation of its own
+
+Reserved for issue #334. Not built yet.
+
+### 12.144 The result of an add stays when the window comes back to its host
+
+Reserved for issue #335. Not built yet.
