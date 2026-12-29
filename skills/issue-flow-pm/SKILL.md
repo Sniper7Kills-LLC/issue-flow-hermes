@@ -572,12 +572,12 @@ is an accelerator, never a dependency.
      - The newest comment on the check of this deploy is `deploy check refused: <card id>` → do not read the verdict of that card again. When the operator allowed the command (a comment, or the `OPS:` card is `done`), archive that card and run `cards.py verify` again. When he did not yet, name it in the digest, and ask nothing again.
    - Tracking issues labeled **`status:deploy-failed`** → a deployment failed and its fix never landed. Check for the hotfix issue:
      - An open hotfix issue that nobody works on → schedule it.
-     - The hotfix is merged and its deploy is green (`verified`) → when a pull request of a comment `revert offer: #<pr>` is merged and the reverted work is not back, take the line on that merged pull request below. Otherwise, do *Deploy failed* step 4. It closes a revert pull request that is still open, and then this is the one next step.
+     - The hotfix is merged and its deploy is green (`verified`) → when a pull request of a comment `revert offer: #<pr>` is merged, take the line on that merged pull request below. Otherwise, do *Deploy failed* step 4. It closes a revert pull request that is still open, and then this is the one next step.
      - No hotfix issue, and a comment `needs human input:` → open no hotfix issue. Name the deploy in the digest.
      - No hotfix issue and no such comment → do *Deploy failed* steps 2 and 3 now.
      - A comment `revert offer: #<pr>`, that pull request is open, the issue has no choice of the operator, and the deploy of the hotfix is not `verified` → it waits for the operator. Name it in the digest.
      - A comment `revert offer: #<pr>`, that pull request is open, the issue has the choice of the operator, and the deploy of the hotfix is not `verified` → do not ask again. Go on with [After the choice](references/deploy.md#after-the-choice).
-     - A comment `revert offer: #<pr>`, and that pull request is merged, also by a person → do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and watch the deploy of that merge as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, the tracking issue has the verdict of that deploy, or the reverted work is back. With dev and live as two branches, it is back when the revert is in dev (the check of *Promotion to live* point 1b prints no revert). With one branch, it is back when an issue with the criterion of the reverted work is closed. Do *Deploy failed* step 4 only after the work is back and its deploy is `verified`.
+     - A comment `revert offer: #<pr>`, and that pull request is merged, also by a person → do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and watch the deploy of that merge as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, the tracking issue has the verdict of that deploy, or the reverted work has landed (the rule stands at the start of that section). When it has landed, look at the newest deploy that has it. After `verified`, do *Deploy failed* step 4. While it runs, or before it starts, keep the label and wait. With dev and live as two branches and a deploy of live, it starts with the next promotion. When it failed, its own issue has the next steps: keep the label until a later deploy that has the work is `verified`.
      - An open hotfix issue, and no comment `revert offer: ` → do the revert offer of *Deploy failed* step 3 now.
      - Search the closed issues, too: a standalone issue closes at its merge.
    - Issues `status:in-progress` with no open card, no worktree and no PR → resume or reset to `status:ready`.
@@ -1641,9 +1641,9 @@ Run these steps in order.
      **not** in the `status:needs-feedback` gather at Stage A step 4, so it reaches the user
      only through the feedback-policy surfacing above. Do that surfacing; nothing else will.
 4. **Clear it when the fix deploys.** When the hotfix's own Stage D returns `verified`,
-   first look whether a pull request of a comment `revert offer: #<pr>` is merged and the reverted work is not back.
-   If so, keep the label, and take the line on that merged pull request in Phase 0 step 12.
-   In each other case, remove `status:deploy-failed` from the tracking issue and comment the resolution. Then do Stage C2 step 6 for that tracking issue. A green deploy of the revert does not clear it. After the hotfix is `verified`, close a revert pull request that is still open ([deploy.md](references/deploy.md#after-the-choice)).
+   first look whether a pull request of a comment `revert offer: #<pr>` is merged. If so, take the line on that merged
+   pull request in Phase 0 step 12: it says when the label goes away. In each other case, or when that line sends you here,
+   remove `status:deploy-failed` from the tracking issue and comment the resolution. Then do Stage C2 step 6 for that tracking issue. A green deploy of the revert does not clear it. After the hotfix is `verified`, close a revert pull request that is still open ([deploy.md](references/deploy.md#after-the-choice)).
 
 A deploy is **done only when verified** (or parked for the user) — not when the build
 merely succeeds. Report a deploy that another role ran as "live, checks open" until its checks

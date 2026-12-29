@@ -249,12 +249,23 @@ Each one removes `status:deploy-failed`.
 ### Land the reverted work again
 
 Git counts the reverted commits as merged, so a second merge of their branch does not bring the changes
-back ([git-revert, `-m`](https://git-scm.com/docs/git-revert)). So the hotfix also reverts the revert. On
-the branch of the hotfix, in this order:
+back ([git-revert, `-m`](https://git-scm.com/docs/git-revert)).
 
-1. Merge the deploy branch into it, after a fetch: `git merge <remote>/<deploy-branch>`.
-2. Then run `git revert <commit of the revert on the deploy branch>`. Add `-m 1` when that commit is a
-   merge commit.
+**The reverted work has landed** when, after `git fetch <remote>`, both commands say so:
+`git merge-base --is-ancestor <commit of the revert> <remote>/<dev>` exits 0, and
+`git log --format=%H --grep='This reverts commit <commit of the revert>' <remote>/<dev>` prints a commit.
+One of them is not enough. The revert can be in dev without the work, and a squash can bring the work
+without the revert. `git revert` writes this line into its message, so keep the line. `<commit of the revert>`
+is the full SHA of the commit that the pull request of the revert put on its branch. Without a pull request,
+it is the commit of the revert. With one branch for dev and live, `<dev>` is that branch. A closed issue
+does not show that the work has landed.
+
+So the hotfix also reverts the revert. On the branch of the hotfix, in this order:
+
+1. Merge the branch that has the revert into it, after a fetch: `git merge <remote>/<branch of the revert>`.
+   For a revert of the offer, that is the deploy branch. For a revert that *Promotion to live* point 1b
+   prints, that is live.
+2. Then run `git revert <commit of the revert>`. Add `-m 1` when that commit is a merge commit.
 3. Add the fix.
 
 Write this into the hotfix issue. A worker that runs already does not know it, so do the steps of
@@ -276,7 +287,7 @@ loses nothing.
    body and `--merge`. Keep the branch, as for each standalone PR. When a person merges, tell them to
    use a merge commit.
 3. After the merge, first run `git fetch <remote> <dev>`. It must exit 0. Until it does, promote nothing.
-   Then run `git merge-base --is-ancestor <commit of the revert> <remote>/<dev>`. It must exit 0. For
+   Then the reverted work must have landed (both commands above). When it has not, for example after
    exit 1, promote nothing. Then take the case **The hotfix is merged into dev already** below.
 
 **For each other exit code of `git merge-base`, git gave no answer.** An unknown commit gives 128. Then run
@@ -284,17 +295,17 @@ loses nothing.
 or 1, merge nothing (point 1) and promote nothing (point 3).
 
 **The hotfix is merged into dev already** → its issue is closed, and its card has ended. Promote nothing.
-Look for an open issue with this title first, and go on with it when there is one. Open a new issue
-`Land the reverted work of <sha> again` with `type:hotfix`, `priority:high` and `status:ready`. Link the
-hotfix and the revert in it. Its branch starts from dev. Do steps 1 and 2 above on it, and leave out
-step 3, because dev has the fix. The issue has the criterion above, and its pull request is merged with a
-merge commit, as above. It is done when
-`git merge-base --is-ancestor <commit of the revert> <remote>/<dev>` exits 0. With one branch for dev and
-live, it is done when its pull request is merged.
+Take the first of these that fits: a second hotfix issue is open, because the deploy of the first hotfix
+failed → do steps 1 to 3 above on that issue. An issue with the title `Land the reverted work of <sha> again`
+is open → go on with it. Neither → open an issue with that title and with `type:hotfix`, `priority:high`
+and `status:ready`. Link the hotfix and the revert in it. Its branch starts from dev. Do steps 1 and 2
+above on it, and leave out step 3, because dev has the fix. In each case, the issue has the criterion
+above, and its pull request is merged with a merge commit, as above. It is done when the reverted work
+has landed.
 
 **No hotfix belongs to the revert** → promote nothing, and ask the operator if the work comes back. After
-a yes, do the steps of the case above. After a no, merge the deploy branch into dev with a pull request
-and a merge commit (step 1 above, without step 2). Then dev does not have the work either.
+a yes, do the steps of the case above. After a no, merge live into dev with a pull request and a merge
+commit. Then dev does not have the work either.
 
 ## Starting a deploy that never started
 

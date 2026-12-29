@@ -16716,8 +16716,8 @@ No text of the port on the merges of an unattended run, on `prAuthority` or on `
   choice](references/deploy.md#after-the-choice).` (since 12.135, only while the deploy of the hotfix is not `verified`) and `A comment
   `revert offer: #<pr>`, and that pull request is merged, also by a
   person → do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and watch the deploy of that merge
-  as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, or the tracking issue has the verdict of
-  that deploy.` (since 12.137, the text also says when the reverted work is back) and `An open hotfix issue, and no comment `revert offer: ` → do the revert offer of *Deploy failed* step 3
+  as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, the tracking issue has the verdict of
+  that deploy, or the reverted work has landed (the rule stands at the start of that section).` (12.137) and `An open hotfix issue, and no comment `revert offer: ` → do the revert offer of *Deploy failed* step 3
   now.`
 - `skills/issue-flow-pm/references/deploy.md`, "Revert offer": the commands, the two forms of the comment, the steps after the
   choice and "Land the reverted work again". It says: `**Never merge the revert on your own authority, with any value of
@@ -17031,7 +17031,7 @@ the owner. The new text has none of them.
      same git command shows both, with exit code 0.
    - Exit 1 before the merge: the PM does not merge, and sends the branch back.
    - Exit 1 after the merge: the PM promotes nothing. Steps 1 and 2 of the hotfix on a new branch from dev repair it. That pull
-     request gets a merge commit, too. Since 12.137, that branch belongs to a new hotfix issue.
+     request gets a merge commit, too. Section 12.137 says which hotfix issue to use.
    - The merge has the flags of a batch PR: the subject, an empty body and the tested head. The branch stays.
    - The rule also holds with dev and live as one branch. A squash loses nothing there, and one rule for both is simpler.
    - Each other standalone PR keeps its `--squash`.
@@ -17042,13 +17042,12 @@ the owner. The new text has none of them.
 **Exact texts:**
 
 - `skills/issue-flow-pm/references/deploy.md`, "Land the reverted work again":
-  - Step 1 of the hotfix has its command: `git merge <remote>/<deploy-branch>`.
+  - Since 12.137, step 1 uses `git merge <remote>/<branch of the revert>`.
   - `**Merge the pull request of such a hotfix with a merge commit, and never with a squash.** With dev and live as two branches, a
     squash leaves the revert out of the history of dev. The next promotion then removes the reverted work again, with no message.
     The rule also holds with one branch, where a squash loses nothing.`
   - Before the merge: `git merge-base --is-ancestor <commit of the revert> <head of the hotfix>`.
-  - After the merge, since 12.133 as two commands: `git fetch <remote> <dev>`, which must exit 0 first, and then
-    `git merge-base --is-ancestor <commit of the revert> <remote>/<dev>`.
+  - After the merge, `git fetch <remote> <dev>` must exit 0 first. Then do both checks of 12.137.
   - `git merge-base` answers with exit 0 or exit 1. Each other exit code is no answer, and an unknown commit gives 128. Section
     12.133 has the next step.
   - `**Write the reverted work into the hotfix issue as an acceptance criterion, before the check:**` with the criterion `The branch
@@ -17216,10 +17215,10 @@ the owner. The new text has none of them.
   it, also after `cards.py checkpoint`.`
 - SKILL.md, Phase 0 step 12: `The hotfix is merged and its deploy is green (`verified`) → do *Deploy failed* step 4. It closes a
   revert pull request that is still open, and then this is the one next step.` Since 12.137, this holds only when no offered
-  revert is merged, or when the reverted work is back. The line `it waits for the operator` holds only
+  revert is merged. The line `it waits for the operator` holds only
   when `the deploy of the hotfix is not `verified``.
 - `deploy.md`, "Land the reverted work again", point 3: `After the merge, first run `git fetch <remote> <dev>`. It must exit 0.
-  Until it does, promote nothing.` Then comes the command `git merge-base --is-ancestor <commit of the revert> <remote>/<dev>`.
+  Until it does, promote nothing.` Then do both checks of 12.137.
 - The same section, for point 1 and point 3: `**For each other exit code of `git merge-base`, git gave no answer.** An unknown
   commit gives 128. Then run `git fetch <remote>`, take the full commit from the forge, and run the same command again. Until it
   exits 0 or 1, merge nothing (point 1) and promote nothing (point 3).`
@@ -17348,7 +17347,7 @@ on its end in Stage C1. For a fix worker, Stage B step 2 and Phase 0 step 12 no 
   `--base <remote>/fix/<n>-<slug>`.`
 - SKILL.md, Phase 0 step 12, the line of an open revert pull request with the choice of the operator: it holds only while `the
   deploy of the hotfix is not `verified``. So a `verified` hotfix fits only the line of *Deploy failed* step 4. Since 12.137, that
-  line leads to the line of the merged revert while the reverted work is not back.
+  line leads to the line of the merged revert for each merged offer.
 - SKILL.md of the worker, "Escalation": `For a fix worker, the PM sets no label.`
 - The table of 12.110 in this file, row of a card on `strong` or on another provider: `A fix worker: no label (12.133)`.
 
@@ -17485,27 +17484,24 @@ the merge steps) is a step after the merge of the hotfix, and that merge is over
 next promotion removed the reverted work from live, with no conflict and no message.
 
 A person can merge the offered revert while the hotfix deploys. A green hotfix then removed the label before the work was back.
-Without the label, Phase 0 could not find the issue.
+Without the label, Phase 0 could not find the issue. With one branch or a deploy of dev, dev has the revert at once.
+That does not show that dev has the work. A squash can keep the message that restores the work but lose the ancestry.
 
 **Behaviour.**
 
 1. Before each promotion, the PM looks for the commits of live that dev does not know. It looks before it opens or updates the
    pull request, and again directly before the merge. A revert stops the promotion until the reverted work is in dev. An empty
    commit does not stop it. Each other commit goes into dev first, with a merge commit.
-2. For a hotfix that is merged into dev already, the PM opens a new hotfix issue. Its branch starts from dev and takes the
-   revert in.
+2. After a merged hotfix, use the open second hotfix first. Otherwise reuse the issue for the reverted work or open it.
 3. Exit 1 of point 3 of the merge steps leads to the same case, so one case has one next step.
-4. The state recovery and the gates of the merge card name the check.
+4. The merge card checks point 1b. State recovery checks both the ancestry and the message in dev.
 5. A case that changes dev ends a running hold on dev first, so the next head gets a new review.
 6. For a revert with no hotfix, the operator says if the work comes back. After a no, dev takes the revert in.
 7. When live has a revert and another commit, the case of the revert comes first. The case of the other commit merges live into
    dev. That merge brings the revert along, without the work, and the next check then prints nothing.
-8. In the state recovery, a merged revert and a green hotfix give one next step. While the reverted work is not back, the line of
-   the merged revert counts. *Deploy failed* step 4 comes after the work is back and its deploy is `verified`.
-9. *Deploy failed* step 4 keeps the label in the same case. Both references point to that step.
-
-With one branch for dev and live, *Promotion to live* does not apply. The check never prints a revert there, so it does not show
-that the work is back. A closed issue with the criterion of the reverted work shows it.
+8. A merged offer always leads to the line of the merged revert. Keep the label before and during the repair.
+   Keep it until a deploy with the landed work returns `verified`. A failed deploy has its own issue.
+9. With one branch, omit *Promotion to live*. The same two commands still test whether the work has landed.
 
 **Exact texts:**
 
@@ -17525,34 +17521,44 @@ that the work is back. A closed issue with the criterion of the reverted work sh
     `<remote>/<live>` into dev with a merge commit. Then run the check again.`
 - The same section, point 6: `Directly before the merge, run the check of point 1b again.`
 - The same file, Phase 0 step 12, the line of the green hotfix: `The hotfix is merged and its deploy is green (`verified`) → when
-  a pull request of a comment `revert offer: #<pr>` is merged and the reverted work is not back, take the line on that merged
+  a pull request of a comment `revert offer: #<pr>` is merged, take the line on that merged
   pull request below. Otherwise, do *Deploy failed* step 4. It closes a revert pull request that is still open, and then this is
   the one next step.`
 - The same step, the end of the line of the merged revert: `Leave out a step that is done: the hotfix issue has the text, the
-  tracking issue has the verdict of that deploy, or the reverted work is back. With dev and live as two branches, it is back when
-  the revert is in dev (the check of *Promotion to live* point 1b prints no revert). With one branch, it is back when an issue
-  with the criterion of the reverted work is closed. Do *Deploy failed* step 4 only after the work is back and its deploy is
-  `verified`.`
+  tracking issue has the verdict of that deploy, or the reverted work has landed (the rule stands at the start of that section).
+  When it has landed, look at the newest deploy that has it. After `verified`, do *Deploy failed* step 4. While it runs, or
+  before it starts, keep the label and wait. With dev and live as two branches and a deploy of live, it starts with the next
+  promotion. When it failed, its own issue has the next steps: keep the label until a later deploy that has the work is `verified`.`
 - `skills/issue-flow-pm/references/deploy.md`, "After the choice", the point of the revert: `Do the steps of [Land the reverted
   work again](#land-the-reverted-work-again). Do them also when the hotfix is merged into dev already: the case with that name
   there has the steps.` The sentence of the issue said "its last case", which is no longer true with the case for no hotfix.
-- The same file, "Land the reverted work again", point 3 of the merge steps, after the check: `For exit 1, promote nothing. Then
-  take the case **The hotfix is merged into dev already** below.`
+- The same file, "Land the reverted work again", after the first paragraph: `**The reverted work has landed** when, after
+  `git fetch <remote>`, both commands say so: `git merge-base --is-ancestor <commit of the revert> <remote>/<dev>` exits 0,
+  and `git log --format=%H --grep='This reverts commit <commit of the revert>' <remote>/<dev>` prints a commit. One of them is
+  not enough. The revert can be in dev without the work, and a squash can bring the work without the revert. `git revert`
+  writes this line into its message, so keep the line. `<commit of the revert>` is the full SHA of the commit that the pull
+  request of the revert put on its branch. Without a pull request, it is the commit of the revert. With one branch for dev and
+  live, `<dev>` is that branch. A closed issue does not show that the work has landed.`
+- Step 1: `Merge the branch that has the revert into it, after a fetch: `git merge <remote>/<branch of the revert>`. For a
+  revert of the offer, that is the deploy branch. For a revert that *Promotion to live* point 1b prints, that is live.`
+- Step 2: `Then run `git revert <commit of the revert>`. Add `-m 1` when that commit is a merge commit.`
+- Point 3 of the merge steps: `After the merge, first run `git fetch <remote> <dev>`. It must exit 0. Until it does, promote
+  nothing. Then the reverted work must have landed (both commands above). When it has not, for example after exit 1, promote
+  nothing. Then take the case **The hotfix is merged into dev already** below.`
 - The same section, two new cases at its end. The first: `**The hotfix is merged into dev already** → its issue is closed, and
-  its card has ended. Promote nothing. Look for an open issue with this title first, and go on with it when there is one. Open a
-  new issue `Land the reverted work of <sha> again` with `type:hotfix`, `priority:high` and `status:ready`. Link the hotfix and
-  the revert in it. Its branch starts from dev. Do steps 1 and 2 above on it, and leave out step 3, because dev has the fix. The
-  issue has the criterion above, and its pull request is merged with a merge commit, as above. It is done when
-  `git merge-base --is-ancestor <commit of the revert> <remote>/<dev>` exits 0. With one branch for dev and live, it is done when
-  its pull request is merged.`
+  its card has ended. Promote nothing. Take the first of these that fits: a second hotfix issue is open, because the deploy of
+  the first hotfix failed → do steps 1 to 3 above on that issue. An issue with the title `Land the reverted work of <sha> again`
+  is open → go on with it. Neither → open an issue with that title and with `type:hotfix`, `priority:high` and `status:ready`.
+  Link the hotfix and the revert in it. Its branch starts from dev. Do steps 1 and 2 above on it, and leave out step 3, because
+  dev has the fix. In each case, the issue has the criterion above, and its pull request is merged with a merge commit, as above.
+  It is done when the reverted work has landed.`
 - The second: `**No hotfix belongs to the revert** → promote nothing, and ask the operator if the work comes back. After a yes,
-  do the steps of the case above. After a no, merge the deploy branch into dev with a pull request and a merge commit (step 1
-  above, without step 2). Then dev does not have the work either.`
+  do the steps of the case above. After a no, merge live into dev with a pull request and a merge commit. Then dev does not have the work either.`
 - The same file, "A release that another role runs", point 1 of the merge card: `The check of *Promotion to live* point 1b is one
   of these gates. Its expected result is no line, or only the empty commits that you name.`
 - SKILL.md, *Deploy failed* step 4 starts with `**Clear it when the fix deploys.** When the hotfix's own Stage D returns
-  `verified`, first look whether a pull request of a comment `revert offer: #<pr>` is merged and the reverted work is not back.
-  If so, keep the label, and take the line on that merged pull request in Phase 0 step 12. In each other case, remove
+  `verified`, first look whether a pull request of a comment `revert offer: #<pr>` is merged. If so, take the line on that merged
+  pull request in Phase 0 step 12: it says when the label goes away. In each other case, or when that line sends you here, remove
   `status:deploy-failed` from the tracking issue and comment the resolution.`
 - `deploy.md`, "PM reaction (Stage D)": `SKILL.md *Deploy failed* step 4 says when the PM removes it.`
 - `labels.md`, row `status:deploy-failed`: `Cleared as SKILL.md *Deploy failed* step 4 says.` Below the table:
@@ -17578,7 +17584,11 @@ that the work is back. A closed issue with the criterion of the reverted work sh
 - The story of the cause in a temporary repository, in its order: batch, promotion, hotfix squashed into dev, then the revert
   squashed into live. The check prints the revert, and a promotion at that time loses the work. After the steps for the merged
   hotfix, the check prints nothing, and the next promotion has the work and the fix.
-- A revert with no hotfix, and the answer no: the deploy branch goes into dev with a merge commit. Then the check prints
+- One branch, a deploy of dev and a deploy of live: each uses a squash and a merge commit for the revert after the hotfix.
+  The two commands reject the revert alone. They accept the repair. Live has the work and the fix.
+- A squash of the repair on dev keeps the message but fails the ancestry check. Repeat the steps with a merge commit.
+  Both checks pass and the next promotion keeps the work and the fix.
+- A revert with no hotfix, and the answer no: live goes into dev with a merge commit. Then the check prints
   nothing, and the next promotion does not have the work.
 - A revert and one other commit on live: after the case of the revert, the check prints nothing, and the next promotion has the
   work, the fix and the other commit. With the last case first, the check prints nothing, too, but the work is lost.
