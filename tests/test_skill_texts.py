@@ -6362,12 +6362,8 @@ class ReadmeLastVersionsTest(TextCase):
             f"2026-12-02; {self.CONTRACT}, section 12.128, \"Limits\".",
             "- **Contract sections 12.20 to 12.106:** the handoff records no live run for what they add, with the "
             "exceptions above ([handoff](docs/HANDOFF.md), \"Not run live\").",
-            "- **Gitea:** the command forms come from the upstream reference ([handoff](docs/HANDOFF.md), "
-            "\"Done\"). One command, which lists the closed batches, follows the source of Gitea 1.25.3 "
-            f"({self.CONTRACT}, section 12.128, \"Limits\"; "
-            "[batching.md](skills/issue-flow-pm/references/batching.md), \"Compare the lines after the merge\"). "
-            "No live run on a Gitea server is shown ([handoff](docs/HANDOFF.md), the \"Open\" list of "
-            "2026-12-02).",
+            "- **Gitea:** no live run on a Gitea server is shown ([handoff](docs/HANDOFF.md), "
+            "the \"Open\" list of 2026-12-02).",
             "- **Events:** a card created through the CLI does not wake the PM session "
             "([spike](docs/spike-2026-12-01.md), question 3). The PM waits for its cards with `cards.py wait` "
             "([PM skill](skills/issue-flow-pm/SKILL.md), Stage C, \"Reading a worker notification\").",
@@ -6390,6 +6386,12 @@ class ReadmeLastVersionsTest(TextCase):
             "- **`repo-mirror`** needs `git-filter-repo` ([skill](skills/repo-mirror/SKILL.md)). "
             "Its test skips the filter checks when that tool is missing ([its test](tests/test_mirror_filter.py)).",
         ])
+
+    def test_limits_makes_no_claim_about_the_source_of_gitea_commands(self):
+        limits = flat(between(self.readme, "## Limits\n", "## "))
+        for claim in ("upstream reference", "follows the source of Gitea"):
+            with self.subTest(claim=claim):
+                self.assertNotIn(claim, limits)
 
     def test_no_place_says_that_a_part_of_the_project_review_ran(self):
         self.assert_rules(between(self.readme, "**Status: early.**", "## How it works"), [
@@ -6423,8 +6425,8 @@ class ReadmeLastVersionsTest(TextCase):
             "| `README.md`, \"When a deploy fails\" (new) |",
             "| `README.md`, \"What has run\" |",
             "| `README.md`, \"Limits\" | A source for each limit. The project review with its three roles stays. A real "
-            "revert, and sections 12.20 to 12.106. The answers of the operator in the project channel (#250). The two "
-            "sources of the commands for Gitea |",
+            "revert, and sections 12.20 to 12.106. The answers of the operator in the project channel (#250). "
+            "The point on Gitea says only that no live run is shown |",
             "| `README.md`, \"Status: early\" | No live run of the project review is shown |",
             "| `README.md`, \"Development\" |",
             "| `docs/HANDOFF.md`, title and first paragraph |",

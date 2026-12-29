@@ -18185,7 +18185,7 @@ tests of 2026-12-01. "Limits" named no source. The title of `docs/HANDOFF.md` sa
 | `README.md`, "One issue, from ready to merged" | Weakened tests, documented behaviour, a defect that comes back |
 | `README.md`, "When a deploy fails" (new) | The hotfix, the revert offer and reverted work |
 | `README.md`, "What has run" | The work on this repository, with its sources. One single-issue batch, a verifier card and a headless PM run of the tests of 2026-12. The cost table is gone |
-| `README.md`, "Limits" | A source for each limit. The project review with its three roles stays. A real revert, and sections 12.20 to 12.106. The answers of the operator in the project channel (#250). The two sources of the commands for Gitea |
+| `README.md`, "Limits" | A source for each limit. The project review with its three roles stays. A real revert, and sections 12.20 to 12.106. The answers of the operator in the project channel (#250). The point on Gitea says only that no live run is shown |
 | `README.md`, "Status: early" | No live run of the project review is shown |
 | `README.md`, "Development" | The text of the link to `docs/HANDOFF.md` |
 | `docs/HANDOFF.md`, title and first paragraph | The title is `Handoff`. The first paragraph says what is a record |
