@@ -270,6 +270,14 @@ the operator in one question. Then do all of them on one branch: step 1 below on
 that comes back, the newest revert first. The issue has the criterion below for each of these works, and each
 of them must have landed.
 
+**Look again directly before the merge.** Someone can revert more work on live while the branch is built.
+This holds for each pull request into dev whose branch has live, with dev and live as two branches. Run
+`git fetch <remote>`. Then `git merge-base <remote>/<live> <head of the branch>` prints the newest commit of
+live that the branch has. Then `git log --no-merges --format='%H %s' <remote>/<dev>..<that commit>` prints
+what the merge brings from live. Each command must exit 0. Until it does, do not merge. When a printed revert
+is of a work without a decision, do not merge either. Decide it as above. When the work comes back, the branch
+gets step 2 below for it, and the issue gets the criterion.
+
 So the hotfix also reverts the revert. On the branch of the hotfix, in this order:
 
 1. Merge the branch that has the revert into it, after a fetch: `git merge <remote>/<branch of the revert>`.
@@ -294,7 +302,8 @@ removes the reverted work again, with no message. The rule also holds with one b
 loses nothing.
 
 1. Before the merge, run `git merge-base --is-ancestor <commit of the revert> <head of the hotfix>`. It
-   must exit 0. For exit 1, do not merge: the branch does not have step 1 above, so send it back.
+   must exit 0. For exit 1, do not merge: the branch does not have step 1 above, so send it back. For exit 0,
+   look again for new reverts, as above.
 2. Merge the tested head with the flags of a batch PR (SKILL.md Stage C2 step 5): the subject, an empty
    body and `--merge`. Keep the branch, as for each standalone PR. When a person merges, tell them to
    use a merge commit.
@@ -320,7 +329,7 @@ work back, live has the work: do the steps of the case above, and ask nothing. O
 if the work comes back. After a yes, do the steps of the case above. After a no, look at the other reverts
 that the check prints. When the work of one of them comes back, its branch merges live, and there you leave
 out step 2 for this work. When none comes back, merge live into dev with a pull request and a merge commit.
-Then dev does not have the work either.
+Look again directly before that merge, as above. Then dev does not have the work either.
 
 ## Starting a deploy that never started
 
