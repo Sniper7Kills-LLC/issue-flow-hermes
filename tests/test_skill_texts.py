@@ -5053,6 +5053,12 @@ class MergedHotfixTest(TextCase):
 
     MESSAGE = "git log --format=%H --grep='This reverts commit <commit of the revert>' <remote>/<dev>"
 
+    # Contract 12.156: a work can land and be reverted again, so the oldest revert is not always the first one.
+    CHAIN = ("When live has a chain of reverts, it is the oldest one that the check of *Promotion to live* point 1b "
+             "prints. A revert that dev has already does not count. So it can be the revert of a commit that brought "
+             "the work back. With one branch for dev and live, that check prints nothing. There, it is the oldest "
+             "revert after the newest commit that brought the work back.")
+
     def test_the_rule_before_the_steps_requires_both_commands(self):
         self.assertEqual(flat(self.again.split("\n\n")[2]), (
             f"**The reverted work has landed** when, after `{self.CHECK_FETCH}`, both commands say so: `{self.AFTER}` "
@@ -5060,8 +5066,7 @@ class MergedHotfixTest(TextCase):
             "without the work, and a squash can bring the work without the revert. `git revert` writes this line into "
             "its message, so keep the line. `<commit of the revert>` is the full SHA of the commit that the merge "
             "of the revert pull request put on the base branch, and not a commit of its head branch. Without a "
-            "pull request, it is the commit of the revert. When live has a chain of reverts, it is the oldest one: the "
-            "one that reverts the work, and never the revert of a revert. With "
+            f"pull request, it is the commit of the revert. {self.CHAIN} With "
             "one branch for dev and live, `<dev>` is that branch. A closed issue does not show that the work has landed."))
         self.assert_rules(self.again, [
             "So the hotfix also reverts the revert. On the branch of the hotfix, in this order: "
@@ -5282,8 +5287,8 @@ class MergedHotfixTest(TextCase):
         merged, none = self.again.strip().split("\n\n")[-2:]
         self.assertEqual(flat(merged), (
             "**The hotfix is merged into dev already** → its issue is closed, and its card has ended. Promote "
-            "nothing. Take the first of these that fits: a pull request into dev is open, and its branch has live → "
-            "that branch gets step 1 again, and step 2 for this work. Its issue gets the criterion, and you open no "
+            "nothing. Take the first of these that fits: dev and live are two branches, a pull request into dev is "
+            "open, and its branch has live → that branch gets step 1 again, and step 2 for this work. Its issue gets the criterion, and you open no "
             "new issue. A second hotfix issue is open, because the deploy of the first hotfix failed → do steps 1 to 3 "
             "above on that issue. An issue with the title `Land the reverted "
             "work of <sha> again` is open → go on with it. Neither → open an issue with that title and with `type:hotfix`, `priority:high` "
@@ -5394,12 +5399,12 @@ class MergedHotfixTest(TextCase):
 
     # Contract 12.147: more work can be reverted on live while the branch is built.
     LOOK_FETCH = "git fetch <remote>"
-    LOOK_BASE = "git merge-base <remote>/<live> <head of the branch>"
-    LOOK_LOG = "git log --no-merges --format='%H %s' <remote>/<dev>..<that commit>"
+    LOOK_BASE = "git merge-base --all <remote>/<live> <head of the branch>"
+    LOOK_LOG = "git log --no-merges --format='%H %s' <all these commits> --not <remote>/<dev>"
     LOOK = ("**Look again directly before the merge.** Someone can revert more work on live while the branch is built. "
             "This holds for each pull request into dev whose branch has live, with dev and live as two branches. Run "
-            f"`{LOOK_FETCH}`. Then `{LOOK_BASE}` prints the newest commit of live that the branch has. Then "
-            f"`{LOOK_LOG}` prints what the merge brings from live. Each command must exit 0. Until it does, do not "
+            f"`{LOOK_FETCH}`. Then `{LOOK_BASE}` prints the newest commits of live that the branch has: one, and "
+            f"sometimes more. Then `{LOOK_LOG}` prints what the merge brings from live. Each command must exit 0. Until it does, do not "
             "merge. **For each work that a printed revert takes out, this branch has step 2 below, or the operator said "
             "that the work does not come back.** Until this is true, do not merge. Decide each open work as above. When "
             "it comes back, this branch gets step 2 for it, and the issue of this branch gets the criterion. This holds "
@@ -5424,8 +5429,9 @@ class MergedHotfixTest(TextCase):
         """Run the look before the merge for the remote branch `branch`, and return the commits that it prints."""
         self.run_text(repo, self.command(self.LOOK_FETCH), self.NAMES)
         head = self.run_text(repo, f"git rev-parse origin/{branch}", {})
-        base = self.run_text(repo, self.command(self.LOOK_BASE), {**self.NAMES, "head of the branch": head})
-        log = self.run_text(repo, self.command(self.LOOK_LOG), {**self.NAMES, "that commit": base})
+        bases = self.run_text(repo, self.command(self.LOOK_BASE), {**self.NAMES, "head of the branch": head})
+        log = self.run_text(repo, self.command(self.LOOK_LOG),
+                            {**self.NAMES, "all these commits": " ".join(bases.split())})
         return [line.split()[0] for line in log.splitlines()]
 
     def two_works(self):
@@ -5552,6 +5558,124 @@ class MergedHotfixTest(TextCase):
                 self.assertEqual(self.look(repo, "again"), [printed_a])
                 self.land(repo, "dev", "again", "--no-ff")
                 self.assertEqual([line.split()[0] for line in self.check(repo).splitlines()], [printed_b])
+
+    def returned_work(self):
+        """Return a clone in which a hotfix brought the work back and is promoted.
+
+        Also return the names for the first revert, and the commit of the hotfix that brought the work back.
+        """
+        repo, names = self.failed_promotion()
+        self.bring_back(repo, names, "hotfix")
+        landing = self.run_text(repo, "git rev-parse HEAD", {})
+        self.run_text(repo, "echo fix > fix.txt && git add . && git commit -q -m fix && git push -q origin hotfix", {})
+        self.land(repo, "dev", "hotfix", "--no-ff")
+        self.promote(repo)
+        return repo, names, landing
+
+    def revert_chain(self, repo, commit, length):
+        """Revert `commit` on live, then each new revert, `length` times. Return the reverts, the oldest first."""
+        reverts = []
+        for _ in range(length):
+            self.commit_on(repo, "live", f"git revert --no-edit {commit}")
+            commit = self.run_text(repo, "git rev-parse origin/live", {})
+            reverts.append(commit)
+        return reverts
+
+    def test_a_work_that_landed_and_is_reverted_again_lands_with_the_oldest_printed_revert(self):
+        self.assertIn(self.CHAIN, flat(self.again))
+        for length in (1, 2, 3):
+            with self.subTest(length=length):
+                repo, first, landing = self.returned_work()
+                reverts = self.revert_chain(repo, landing, length)
+                again = {**first, "commit of the revert": reverts[0]}
+                self.assertEqual([line.split()[0] for line in self.check(repo).splitlines()], reverts[::-1])
+                # The first revert looks landed, although live can be without the work.
+                self.assertEqual(self.landing_evidence(repo, first), (0, [landing]))
+                self.assertEqual(self.landing_evidence(repo, again), (1, []))
+                self.assertEqual(self.bring_back(repo, again, "again"), int(length % 2 == 0))
+                self.run_text(repo, "git push -q origin again", {})
+                self.land(repo, "dev", "again", "--no-ff")
+                code, commits = self.landing_evidence(repo, again)
+                self.assertEqual(code, 0)
+                self.assertTrue(commits)
+                self.assertEqual(self.check(repo), "")
+                self.assertEqual(self.files(repo, self.promote(repo)), self.ALL)
+
+    def test_a_merge_of_live_without_step_2_loses_a_work_that_is_reverted_again(self):
+        # The first cause of 12.156.
+        repo, first, landing = self.returned_work()
+        self.revert_chain(repo, landing, 1)
+        self.land(repo, "dev", "live", "--no-ff")
+        self.assertEqual(self.landing_evidence(repo, first), (0, [landing]))
+        self.assertEqual(self.check(repo), "")
+        self.assertEqual(self.files(repo, self.promote(repo)), ["base.txt", "fix.txt"])
+
+    def test_with_one_branch_the_revert_after_the_return_of_the_work_brings_it_back(self):
+        self.assertIn(self.CHAIN, flat(self.again))
+        tmp = tempfile.TemporaryDirectory(prefix="one-branch-")
+        self.addCleanup(tmp.cleanup)
+        self.run_text(tmp.name, "git init -q --bare -b dev origin.git && git clone -q origin.git repo", {})
+        repo = Path(tmp.name) / "repo"
+        self.run_text(repo, "git switch -q -c dev && echo base > base.txt && git add . && git commit -q -m base "
+                            "&& git push -q origin dev", {})
+        work = self.commit_on(repo, "dev", "echo work > work.txt && git add . && git commit -q -m work")
+        commits = [work]
+        # The revert R, the commit L that brings the work back, and the revert X.
+        for _ in range(3):
+            self.commit_on(repo, "dev", f"git revert --no-edit {commits[-1]}")
+            commits.append(self.run_text(repo, "git rev-parse origin/dev", {}))
+        _, r, l, x = commits
+        names = {**self.NAMES, "live": "dev", "branch of the revert": "dev"}
+        self.assertEqual(self.run_text(repo, self.CHECK, names), "")
+        self.assertEqual(self.landing_evidence(repo, {**names, "commit of the revert": r}), (0, [l]))
+        later = self.run_text(repo, f"git log --reverse --format=%H --grep='This reverts commit' {l}..origin/dev", {})
+        self.assertEqual(later.split(), [x])
+        names = {**names, "commit of the revert": x}
+        self.assertEqual(self.bring_back(repo, names, "again"), 0)
+        self.assertEqual(self.files(repo, "HEAD"), ["base.txt", "work.txt"])
+
+    def two_merge_bases(self, style):
+        """Return a clone in which the branch `again` and live have two merge bases, and the two printed reverts.
+
+        The branch has the reverts of the works A and B, and step 2 for A only. A person promotes in spite of them.
+        """
+        repo, works = self.two_works()
+        a, printed_a = self.revert_on_live(repo, style, "A", works["A"])
+        _, printed_b = self.revert_on_live(repo, style, "B", works["B"])
+        self.run_text(repo, "git fetch -q origin && git switch -q --no-track -c again origin/dev", {})
+        self.run_text(repo, self.command("git merge <remote>/<branch of the revert>"), a)
+        self.step_2(repo, style, a)
+        # The date is later than each other one, so `git merge-base` prints the commit of dev.
+        self.commit_on(repo, "dev", "echo new > new.txt && git add . "
+                                    "&& GIT_COMMITTER_DATE=2035-01-01T00:00:00Z git commit -q -m new")
+        self.promote(repo)
+        self.run_text(repo, "git fetch -q origin && git switch -q again && git merge -q --no-edit origin/dev "
+                            "&& git push -q origin again", {})
+        return repo, printed_a, printed_b
+
+    def test_the_look_prints_the_second_revert_when_there_are_two_merge_bases(self):
+        self.assertIn(self.LOOK, flat(self.again))
+        for style in ("direct commit", "merge commit"):
+            with self.subTest(style=style):
+                repo, printed_a, printed_b = self.two_merge_bases(style)
+                head = self.run_text(repo, "git rev-parse origin/again", {})
+                bases = self.run_text(repo, f"git merge-base --all origin/live {head}", {}).split()
+                self.assertEqual(len(bases), 2)
+                # The commands of 12.147 miss both reverts: the second cause of 12.156.
+                old = self.run_text(repo, f"git merge-base origin/live {head}", {})
+                self.assertEqual(old, self.run_text(repo, "git rev-parse origin/dev", {}))
+                self.assertEqual(self.run_text(repo, f"git log --no-merges --format=%H origin/dev..{old}", {}), "")
+                self.assertEqual(self.look(repo, "again"), [printed_b, printed_a])
+
+    def test_the_look_prints_no_line_when_the_branch_has_nothing_of_live_that_dev_does_not_have(self):
+        repo = self.promoted()
+        self.commit_on(repo, "dev", "echo more > more.txt && git add . && git commit -q -m more")
+        for branch, step in (("without-live", "true"), ("with-live", "git merge -q --no-edit origin/live")):
+            with self.subTest(branch=branch):
+                self.run_text(repo, f"git fetch -q origin && git switch -q --no-track -c {branch} origin/dev && {step} "
+                                    f"&& echo x > {branch}.txt && git add . && git commit -q -m {branch} "
+                                    f"&& git push -q origin {branch}", {})
+                self.assertEqual(self.look(repo, branch), [])
 
     def test_exit_1_after_the_merge_leads_to_the_same_case(self):
         self.assert_rules(self.again, [
