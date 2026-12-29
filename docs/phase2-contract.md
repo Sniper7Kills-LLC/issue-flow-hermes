@@ -19178,3 +19178,7 @@ or a project of the owner. The new text has none of them.
   - `ToolchainPinTest` has the whole point on the toolchain.
 
 `python3 -m unittest tests.test_upstream_sync tests.test_planning_guard` passes.
+
+### 12.160 A worker may merge its base into its own branch
+
+Reserved for issue #384. Not built yet.
