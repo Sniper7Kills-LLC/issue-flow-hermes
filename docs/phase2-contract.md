@@ -18466,3 +18466,11 @@ Verified against: https://go.dev/doc/toolchain (`GOTOOLCHAIN=local`, the lines `
   - A command that needs more than 5 seconds gives no line.
 - `tests/test_skill_texts.py` `ToolchainPinTest`: step 7 has four questions, its first sentence says so, and the last question
   is the whole new text. `PmRunRulesTest` has the new first sentence, too.
+
+### 12.152 The guard judges a command behind a keyword and an assignment
+
+Reserved for issue #356. Not built yet.
+
+### 12.153 A background command has no TMPDIR of the card, and one next step for a draining gateway
+
+Reserved for issue #357. Not built yet.
