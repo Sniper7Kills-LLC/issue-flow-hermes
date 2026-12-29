@@ -6338,5 +6338,50 @@ class RefusedFormTest(TextCase):
             "tell him so, and end your turn."))
 
 
+class BackgroundTmpdirTest(TextCase):
+    """A background command has no TMPDIR of the card, and one next step for a draining gateway (12.153)."""
+
+    SENTENCE = ("A command with `background=true` does not get this value: write "
+                "`export TMPDIR=<the full path> && ` in front of it.")
+
+    def assert_sentence_after(self, text, before):
+        self.assertIn(f"{before} {self.SENTENCE}", flat(text))
+
+    def test_the_worker_has_the_sentence_after_the_one_on_its_test_runs(self):
+        self.assert_sentence_after(
+            read("issue-flow-worker/SKILL.md"),
+            "so `mktemp -d` and your test runs use the directory, too.")
+
+    def test_the_checker_has_the_sentence_after_the_one_on_the_test_runs(self):
+        self.assert_sentence_after(
+            read("issue-flow-checker/SKILL.md"),
+            "so `mktemp -d` and the test runs use the directory, too.")
+
+    def test_the_auditor_has_the_sentence_in_its_section_on_the_scratch_directory(self):
+        self.assert_sentence_after(
+            between(read("issue-flow-auditor/SKILL.md"), "## Scratch directory", "## "),
+            "Put every scratch file there, also the verdict file.")
+
+    def test_the_verifier_has_the_sentence_in_its_section_on_the_scratch_directory(self):
+        self.assert_sentence_after(
+            between(read("issue-flow-verifier/SKILL.md"), "## Scratch directory", "## "),
+            "Put every scratch file there, except the screenshot.")
+
+    def test_point_4_sends_a_draining_gateway_to_the_paragraph_below_the_list(self):
+        section = between(read("issue-flow-pm/SKILL.md"), "### Reading a worker notification",
+                          "### C1 ")
+        point = between(section, "4. **No verdict JSON**", "**A card that ended with")
+        self.assertEqual(flat(point).strip(), (
+            "4. **No verdict JSON** (a card that Hermes blocked after failed runs, or metadata "
+            "that does not parse) → when the error of the card has `Gateway draining`, do only "
+            "what the paragraph below this list says. Otherwise, run the card once more with a "
+            "card comment that asks for the verdict JSON: `cards.py checkpoint` with that request "
+            "as `--remaining` when the card is in `review`. This is no repair round; for a "
+            "`blocked` card (`cards.py block-reason` prints `\"verdict\": null`), "
+            "`cards.py answer --issue <n> --card <id> --text-file <file>` with that request as "
+            "the text. If the next run still returns none, treat it as `blocked` with what it did "
+            "say. Never hold the slot waiting for a notification that nothing will send."))
+
+
 if __name__ == "__main__":
     unittest.main()
