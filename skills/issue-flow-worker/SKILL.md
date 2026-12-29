@@ -630,6 +630,8 @@ This section runs on every run of the card, continuation runs included. The brie
      has one; then navigate, snapshot, screenshot, check the console. You cannot launch the
      `if-verifier` agent: it runs as its own card, and only the PM creates cards. Fold a
      `broken`/`unreachable` result into your own fixes; attach the screenshot to the PR.
+     When a refused command or tool call prevents the check, it is no fault of the code: change
+     nothing for it, and name the exact command or tool call in `notesForPM`.
      (Batch-member draft PRs usually get no preview — skip silently if none exists.)
      **Caution:** the browser is one shared resource across all agents — another
      worker or the PM may be driving it concurrently. Default to the HTTP + content check

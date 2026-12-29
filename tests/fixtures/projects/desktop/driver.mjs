@@ -6471,8 +6471,90 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       }
     }
 
+    // ---- contract 12.140: the result of an owner belongs to one entry. The contract names each case ----
+    const owned = {}
+    const widgets = (more = {}) => ({ ...local(1), addedAt: ADDED_AT, ...more })
+    const registryOf = (...rows) => ({ ...BOTH, ...alone(rows) })
+    const HERE = registryOf(widgets()), THERE = registryOf(widgets({ owner: 'lab' })), WITHOUT = registryOf(remote)
+    const TEXTS = [OWNER_WARNING, GATEWAY], HINT = 'Check move details.'
+    // The choice of the owner until its `POST` is on the way.
+    const chosen = async (before = HERE) => {
+      const h = await open([], before); await openProject('widgets'); await click('It runs on lab'); await click('Confirm')
+      const [ask] = reads(h, OWNS).filter(c => !c.done); await end(ask, before[OWNS])
+      return { h, post: posts(h, OWNER).at(-1) }
+    }
+    // The end of the write. `page`: it stays open, it was closed, or the operator went to the list and then closed it.
+    const written = async (page, after = THERE, before = HERE) => {
+      const { h, post } = await chosen(before)
+      if (page === 'list') await click('Back to projects')
+      if (page !== 'open') leave()
+      await end(post, OWNER_RESULT)
+      if (page === 'open') await serve(h, 1, [], after); else await back(h, [], after)
+      return h
+    }
+    const listed = async (h, world) => { await click('Refresh'); await serve(h, 1, [], world) }
+    // What the open project and the list say about the choice.
+    const resultSays = async () => {
+      if (isOpen()) await click('Back to projects')
+      const hint = pageText().includes(HINT)
+      let says; await visitProject('widgets', () => { says = ownerSays() }); return [hint, says]
+    }
+    const NOTHING_SAID = [false, []]
+    const NEW_ENTRIES = { 'the same clone': widgets({ addedAt: ADDED_LATER }), 'another clone': widgets({ key: 'another', addedAt: ADDED_LATER }),
+      'no clone': widgets({ key: null, addedAt: ADDED_LATER }) }
+    owned['another entry gets the slug of the one with the new owner'] = async () => {
+      for (const [name, other] of Object.entries(NEW_ENTRIES)) {
+        for (const page of ['open', 'closed', 'list']) {
+          for (const goneFirst of [false, true]) {
+            const note = [name, page, goneFirst].join(', ')
+            const h = await written(page)
+            if (goneFirst) await listed(h, WITHOUT)
+            await listed(h, registryOf(other)); assert.deepEqual(await resultSays(), NOTHING_SAID, note)
+            leave(); time += 31000; await back(h, [], registryOf(other)); assert.deepEqual(await resultSays(), NOTHING_SAID, note + ', next page')
+            await listed(h, THERE); assert.deepEqual(await resultSays(), NOTHING_SAID, note + ', the old entry')
+          }
+        }
+      }
+    }
+    owned['a list without the project takes the result of the owner away for good'] = async () => {
+      for (const page of ['open', 'closed', 'list']) {
+        const h = await written(page); await listed(h, WITHOUT)
+        await listed(h, THERE); assert.deepEqual(await resultSays(), NOTHING_SAID, page)
+        leave(); await back(h, [], THERE); assert.deepEqual(await resultSays(), NOTHING_SAID, page + ', next page')
+      }
+    }
+    owned['a normal choice of an owner shows its result, also with a list from before the end of the write'] = async () => {
+      for (const older of [HERE, WITHOUT]) {
+        for (const closed of [false, true]) {
+          const note = [older === HERE, closed].join(', ')
+          const { h, post } = await chosen()
+          await click('Refresh'); await serve(h, 1, [LIST], older); const late = reads(h, LIST).at(-1); assert.ok(!late.done, note)
+          if (closed) leave()
+          await end(post, OWNER_RESULT); await end(late, older[LIST])
+          // The list that the page has at the end of the write is older than the choice, too.
+          if (closed) await back(h, [LIST], THERE); else await serve(h, 1, [LIST], THERE)
+          if (!closed) assert.deepEqual(ownerSays(), TEXTS, note + ', the old list')
+          const [next] = reads(h, LIST).filter(c => !c.done); await end(next, LOST)
+          for (const quick of reads(h, QUICK).filter(c => !c.done)) await end(quick, LOST)
+          if (!closed) assert.deepEqual(ownerSays(), TEXTS, note + ', a failed read')
+          await listed(h, THERE)
+          if (!isOpen()) await openProject('widgets')
+          assert.deepEqual(ownerSays(), TEXTS, note)
+          // It goes away with the page that has shown it.
+          leave(); await back(h, [], THERE); assert.deepEqual(await resultSays(), NOTHING_SAID, note + ', next page')
+        }
+      }
+    }
+    owned['the result of an owner stays when the `key` goes away and comes back'] = async () => {
+      const h = await written('list')
+      for (const key of [null, 'key-widgets', null]) {
+        await listed(h, registryOf(widgets({ key, owner: 'lab' }))); assert.ok(pageText().includes(HINT), String(key))
+      }
+      assert.deepEqual(await resultSays(), [true, TEXTS])
+    }
+
     for (const [section, scenario, all] of [['12.116', 'pageState', cases], ['12.119', 'otherHost', others], ['12.124', 'moveShows', starts], ['12.130', 'keptResult', results],
-      ['12.132', 'addIdentity', belongs]]) {
+      ['12.132', 'addIdentity', belongs], ['12.140', 'ownerEntry', owned]]) {
       const failures = []
       for (const [name, run] of Object.entries(all)) {
         try { await run() } catch (error) { failures.push(name + ': ' + String(error.message).slice(0, 300) + (/driver\.mjs:[56]\d+:\d+/.exec(error.stack) || [''])[0]) }
