@@ -289,7 +289,8 @@ Look for an open issue with this title first, and go on with it when there is on
 hotfix and the revert in it. Its branch starts from dev. Do steps 1 and 2 above on it, and leave out
 step 3, because dev has the fix. The issue has the criterion above, and its pull request is merged with a
 merge commit, as above. It is done when
-`git merge-base --is-ancestor <commit of the revert> <remote>/<dev>` exits 0.
+`git merge-base --is-ancestor <commit of the revert> <remote>/<dev>` exits 0. With one branch for dev and
+live, it is done when its pull request is merged.
 
 **No hotfix belongs to the revert** → promote nothing, and ask the operator if the work comes back. After
 a yes, do the steps of the case above. After a no, merge the deploy branch into dev with a pull request

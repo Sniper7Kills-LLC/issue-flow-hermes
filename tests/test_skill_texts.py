@@ -1797,8 +1797,10 @@ class PmRunRules2Test(TextCase):
         self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
             "a deployment failed and its fix never landed. Check for the hotfix issue: "
             "- An open hotfix issue that nobody works on → schedule it. "
-            "- The hotfix is merged and its deploy is green (`verified`) → do *Deploy failed* step 4. It closes a revert "
-            "pull request that is still open, and then this is the one next step. "
+            "- The hotfix is merged and its deploy is green (`verified`) → when a pull request of a comment `revert "
+            "offer: #<pr>` is merged and the reverted work is not back, take the line on that merged pull request "
+            "below. Otherwise, do *Deploy failed* step 4. It closes a revert pull request that is still open, and then "
+            "this is the one next step. "
             "- No hotfix issue, and a comment `needs human input:`"])
         self.assert_gone(self.skill, ["open and unworked → schedule it",
                                       "merged and deployed green → clear the label and comment"])
@@ -4592,8 +4594,7 @@ class RevertOfferTest(TextCase):
             "- A comment `revert offer: #<pr>`, and that pull request is merged, also by a person → do "
             "[Land the reverted work again](references/deploy.md#land-the-reverted-work-again), and watch the deploy of "
             "that merge as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, the "
-            "tracking issue has the verdict of that deploy, or the revert is in dev (the check of *Promotion to live* "
-            "point 1b prints no revert).",
+            "tracking issue has the verdict of that deploy, or the reverted work is back.",
             "- An open hotfix issue, and no comment `revert offer: ` → do the revert offer of *Deploy failed* step 3 "
             "now.",
         ])
@@ -4712,8 +4713,8 @@ class NextStepPerCaseTest(TextCase):
         step = between(self.skill, "   - Tracking issues labeled **`status:deploy-failed`**",
                        "   - Issues `status:in-progress`")
         self.assert_rules(step, [
-            "- The hotfix is merged and its deploy is green (`verified`) → do *Deploy failed* step 4. It closes a "
-            "revert pull request that is still open, and then this is the one next step.",
+            "Otherwise, do *Deploy failed* step 4. It closes a revert pull request that is still open, and then this "
+            "is the one next step.",
             "- A comment `revert offer: #<pr>`, that pull request is open, the issue has no choice of the operator, "
             "and the deploy of the hotfix is not `verified` → it waits for the operator.",
         ])
@@ -4961,6 +4962,8 @@ class MergedHotfixTest(TextCase):
     CHECK = "git log --no-merges --format='%H %s' <remote>/<dev>..<remote>/<live>"
     EMPTY = "git show --stat --format= <commit>"
     NAMES = {"remote": "origin", "dev": "dev", "live": "live"}
+    REVERT_FIRST = ("When one of the lines is a revert, do its case first, and then run the check again: the last case "
+                    "would bring the revert into dev, without the work.")
 
     @classmethod
     def setUpClass(cls):
@@ -5007,6 +5010,31 @@ class MergedHotfixTest(TextCase):
         self.assertEqual(self.check(repo), "")
         self.assertEqual(self.files(repo, self.promote(repo)), self.ALL)
 
+    def revert_and_other_commit(self):
+        """Return the clone of the cause with one more commit on live, and the names for the commands."""
+        repo, names = self.merged_hotfix("echo fix > fix.txt")
+        other = self.commit_on(repo, "live", "echo other > other.txt && git add . && git commit -q -m other")
+        self.assertEqual(self.check(repo), f"{other} other\n{names['commit of the revert']} revert/7-work (squash)")
+        return repo, names
+
+    def test_the_case_of_the_revert_comes_first_and_keeps_the_other_commit_too(self):
+        self.assert_rules(self.promotion, [self.REVERT_FIRST])
+        repo, names = self.revert_and_other_commit()
+        self.bring_back(repo, names, "again")
+        self.run_text(repo, "git push -q origin again", {})
+        self.land(repo, "dev", "again", "--no-ff")
+        self.assertEqual(self.check_after(repo, names), 0)
+        self.assertEqual(self.check(repo), "")
+        self.assertEqual(self.files(repo, self.promote(repo)),
+                         ["base.txt", "fix.txt", "other.txt", "test_work.txt", "work.txt"])
+
+    def test_the_last_case_first_hides_the_revert_and_loses_the_work(self):
+        self.assert_rules(self.promotion, [self.REVERT_FIRST])
+        repo, _ = self.revert_and_other_commit()
+        self.land(repo, "dev", "live", "--no-ff")
+        self.assertEqual(self.check(repo), "")
+        self.assertEqual(self.files(repo, self.promote(repo)), ["base.txt", "fix.txt", "other.txt"])
+
     def promoted(self):
         """Return the clone with one promotion on live and no revert."""
         repo, _ = self.failed_promotion()
@@ -5050,9 +5078,9 @@ class MergedHotfixTest(TextCase):
         self.assertEqual([line.strip() for line in point.strip().split("\n")], [
             f"1b. **Live has no commit that dev does not know.** Run `{self.CHECK_FETCH}`, and then `{self.CHECK}`. "
             "Both must exit 0. Until they do, promote nothing. Do this check before you open or update the pull "
-            "request, and again directly before the merge (point 6). No line: go on. For each line, take the case "
-            "that fits: When a case changes dev while dev is on hold, end the hold first, with the comment of point "
-            "4. The next head gets a new review.",
+            "request, and again directly before the merge (point 6). No line: go on. When a case changes dev while dev "
+            "is on hold, end the hold first, with the comment of point 4. The next head gets a new review. "
+            f"{self.REVERT_FIRST} For each line, take the case that fits:",
             "- **The commit is a revert** → promote nothing. The merge would remove the reverted work from live, with "
             "no message. First do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again), "
             "and then run the check again.",
@@ -5081,7 +5109,8 @@ class MergedHotfixTest(TextCase):
             "issue `Land the reverted work of <sha> again` with `type:hotfix`, `priority:high` "
             "and `status:ready`. Link the hotfix and the revert in it. Its branch starts from dev. Do steps 1 and 2 "
             "above on it, and leave out step 3, because dev has the fix. The issue has the criterion above, and its "
-            f"pull request is merged with a merge commit, as above. It is done when `{self.AFTER}` exits 0."))
+            f"pull request is merged with a merge commit, as above. It is done when `{self.AFTER}` exits 0. With one "
+            "branch for dev and live, it is done when its pull request is merged."))
         self.assertEqual(flat(none), (
             "**No hotfix belongs to the revert** → promote nothing, and ask the operator if the work comes back. "
             "After a yes, do the steps of the case above. After a no, merge the deploy branch into dev with a pull "
@@ -5107,12 +5136,28 @@ class MergedHotfixTest(TextCase):
         ])
         self.assertNotIn("Do steps 1 and 2 of the hotfix again", flat(self.again))
 
-    def test_the_state_recovery_leaves_out_a_revert_that_is_in_dev(self):
-        line = next(line for line in self.skill.split("\n")
-                    if "`revert offer: #<pr>`, and that pull request is merged" in line)
-        self.assertTrue(line.endswith(
-            "Leave out a step that is done: the hotfix issue has the text, the tracking issue has the verdict of that "
-            "deploy, or the revert is in dev (the check of *Promotion to live* point 1b prints no revert)."), line)
+    def recovery_line(self, start):
+        """Return the one line of the state recovery that starts with `start`."""
+        lines = [line.strip() for line in between(self.skill, "12. **State recovery.**", "13. ").split("\n")]
+        [found] = [line for line in lines if line.startswith(start)]
+        return found
+
+    def test_a_green_hotfix_leads_to_the_line_of_the_merged_revert_until_the_work_is_back(self):
+        self.assertEqual(self.recovery_line("- The hotfix is merged and its deploy is green"), (
+            "- The hotfix is merged and its deploy is green (`verified`) → when a pull request of a comment `revert "
+            "offer: #<pr>` is merged and the reverted work is not back, take the line on that merged pull request below. "
+            "Otherwise, do *Deploy failed* step 4. It closes a revert pull request that is still open, and then this is "
+            "the one next step."))
+
+    def test_the_line_of_the_merged_revert_says_when_the_work_is_back(self):
+        self.assertEqual(self.recovery_line("- A comment `revert offer: #<pr>`, and that pull request is merged"), (
+            "- A comment `revert offer: #<pr>`, and that pull request is merged, also by a person → do [Land the "
+            "reverted work again](references/deploy.md#land-the-reverted-work-again), and watch the deploy of that merge "
+            "as *After the choice* says. Leave out a step that is done: the hotfix issue has the text, the tracking "
+            "issue has the verdict of that deploy, or the reverted work is back. With dev and live as two branches, it "
+            "is back when the revert is in dev (the check of *Promotion to live* point 1b prints no revert). With one "
+            "branch, it is back when an issue with the criterion of the reverted work is closed. Do *Deploy failed* step "
+            "4 only after the work is back and its deploy is `verified`."))
 
     def test_the_gates_of_the_merge_card_name_the_check(self):
         release = between(self.deploy, "## A release that another role runs", "### Deletes in a preview")
