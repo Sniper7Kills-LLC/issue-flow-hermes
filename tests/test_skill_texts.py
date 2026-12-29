@@ -6107,13 +6107,10 @@ class ReadmeLastVersionsTest(TextCase):
     @classmethod
     def setUpClass(cls):
         cls.readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        cls.issue = between(cls.readme, "### One issue, from ready to merged", "### ")
-        cls.deploy = between(cls.readme, "### When a deploy fails", "### ")
-        cls.ran = between(cls.readme, "## What has run\n", "## ")
-        cls.limits = between(cls.readme, "## Limits\n", "## ")
 
     def test_the_section_of_one_issue_has_the_three_rules_of_the_checks(self):
-        self.assert_rules(self.issue, [
+        issue = between(self.readme, "### One issue, from ready to merged", "### ")
+        self.assert_rules(issue, [
             "**Weakened tests.** The checker names each existing test that the branch deletes, skips or weakens. When no "
             f"acceptance criterion requires such an edit, the check fails ({self.CONTRACT}, section 12.128, point 1).",
             "**Documented behaviour.** When an issue reports as a defect what the documentation of the project "
@@ -6124,10 +6121,10 @@ class ReadmeLastVersionsTest(TextCase):
             "this batch, too, the PM proposes one check. It adds no check without a yes "
             f"({self.CONTRACT}, section 12.128, point 4).",
         ])
-        self.assertLess(self.issue.index("opens one pull\nrequest"), self.issue.index("**A defect that comes back.**"))
+        self.assertLess(issue.index("opens one pull\nrequest"), issue.index("**A defect that comes back.**"))
 
     def test_a_section_says_what_happens_when_a_deploy_fails(self):
-        self.assert_rules(self.deploy, [
+        self.assert_rules(between(self.readme, "### When a deploy fails", "### "), [
             "In a repository with a deploy target, when the fault is in the code, the PM opens a hotfix issue, and a "
             "worker starts on it at once. When a merge into the deploy branch brought the fault in, the PM also "
             "prepares a revert pull request beside the hotfix, and the operator chooses. The PM never merges the revert "
@@ -6143,7 +6140,7 @@ class ReadmeLastVersionsTest(TextCase):
     def test_what_has_run_names_the_work_on_this_repository_with_its_sources(self):
         pulls = ", ".join(f"[#{n}]({self.GITHUB}/pull/{n})" for n in (64, 94, 119, 158, 199, 234, 263, 295, 330))
         comments = [f"[#{n}]({self.GITHUB}/issues/{n})" for n in (214, 250, 256, 319)]
-        self.assert_rules(self.ran, [
+        self.assert_rules(between(self.readme, "## What has run\n", "## "), [
             "Since 2026-12-25, this repository is built with issue-flow itself. The sources are merged pull "
             f"requests into `main` ({pulls}) and the [closed batches]({self.GITHUB}/issues?q=is%3Aissue+is%3Aclosed+"
             "label%3Atype%3Abatch).",
@@ -6165,7 +6162,7 @@ class ReadmeLastVersionsTest(TextCase):
         ])
 
     def test_limits_keeps_what_has_no_proof_with_its_sources(self):
-        self.assert_rules(self.limits, [
+        self.assert_rules(between(self.readme, "## Limits\n", "## "), [
             "- **Not shown in a live run yet:** the light-to-standard step; the explorer and the scribe of the project "
             "review; the hand-off of a plan; a transfer between two machines; the oversight agent; a real failed "
             "deploy with a revert. Sources: [handoff](docs/HANDOFF.md), \"Not run live\" and the \"Open\" list of "
