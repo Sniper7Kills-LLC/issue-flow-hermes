@@ -976,6 +976,64 @@ class TmpdirStays(ShellCase):
                 self.assertIsNone(self.reason(command))
 
 
+class KeywordAndAssignment(ShellCase):
+    """Contract 12.152: keywords and assignments in front of a command do not hide it."""
+
+    AFTER_KEYWORD = {
+        "if": "if X=1 git push; then true; fi",
+        "then": "if true; then X=1 git push; fi",
+        "else": "if false; then true; else X=1 git push; fi",
+        "elif": "if false; then true; elif X=1 git push; then true; fi",
+        "do": "for a in b; do X=1 git push; done",
+        "while": "while X=1 git push; do break; done",
+        "until": "until X=1 git push; do break; done",
+        "!": "! X=1 git push",
+        "{": "{ X=1 git push; }",
+    }
+
+    def same_refusal(self, command, alone):
+        expected = self.term(alone)
+        self.assertIsNotNone(expected)
+        self.assertEqual(self.term(command), expected)
+
+    def test_refuses_a_push_behind_each_keyword_and_an_assignment(self):
+        for keyword, command in self.AFTER_KEYWORD.items():
+            with self.subTest(keyword):
+                subprocess.run(["bash", "-n", "-c", command], check=True)
+                self.same_refusal(command, "git push")
+
+    def test_refuses_a_command_behind_two_assignments_or_a_keyword_and_a_write(self):
+        self.same_refusal("{ X=1 Y=2 git push; }", "git push")
+        self.same_refusal("if true; then X=1 touch a.txt; fi", "touch a.txt")
+
+    def test_reads_time_as_a_keyword(self):
+        for command, alone in (("time export TMPDIR=W", "export TMPDIR=W"),
+                               ("time -p export TMPDIR=W", "export TMPDIR=W"),
+                               ("time X=1 git push", "git push"),
+                               ("time -- X=1 git push", "git push"),
+                               ("time -p -- X=1 git push", "git push"),
+                               ("X=1 ! time -p Y=2 git push", "git push")):
+            with self.subTest(command):
+                self.same_refusal(command, alone)
+        for command in ("time ls", "time -p git status"):
+            with self.subTest(command):
+                self.assertIsNone(self.term(command))
+
+    def test_permits_a_read_behind_a_keyword_and_an_assignment(self):
+        for command in ("{ X=1 git status; }", "if true; then X=1 ls; fi"):
+            with self.subTest(command):
+                self.assertIsNone(self.term(command))
+
+    def test_counts_an_assignment_of_tmpdir_behind_a_keyword_as_before(self):
+        self.same_refusal("if true; then X=1 TMPDIR=W ; fi", "TMPDIR=W")
+        self.same_refusal("{ X=1 export TMPDIR=W ; }", "export TMPDIR=W")
+
+    def test_does_not_take_a_value_from_an_assignment_behind_a_keyword(self):
+        # The group runs in a pipeline, so bash keeps the first value of D.
+        command = 'D=W ; { X=1 D=S ; } | cat; touch "$D/a"'
+        self.assertEqual(self.term(command), "touch: " + OUTSIDE % (self.work / "a"))
+
+
 class FailClosed(GuardCase):
     def test_bad_payloads_block(self):
         for bad in (None, [], "x", 3, {}, {"tool_name": ""}, {"tool_name": "terminal"},
