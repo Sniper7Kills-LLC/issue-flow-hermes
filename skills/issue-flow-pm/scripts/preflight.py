@@ -198,6 +198,7 @@ def machine_version(tool, root):
 
 
 def differs(tool, version, pin):
+    """Tell whether a test with `version` of `tool` can differ from one with `pin`."""
     have = [int(part) for part in version.split(".")]
     want = [int(part) for part in pin.split(".")]
     if have[:len(want)] == want:
