@@ -17985,3 +17985,11 @@ these cases. `check_page_state` compares their names with this table. The cases 
 | `` the page stops to listen when the `wait` ends, with each result `` | 4 |
 
 The plugin version is `0.15.2` in `plugin.yaml` and `dashboard/manifest.json`.
+
+### 12.145 The README describes what the last versions brought
+
+Reserved for issue #336. Not built yet.
+
+### 12.146 Releases have a version and a GitHub tag, and the texts name it
+
+Reserved for issue #337. Not built yet.
