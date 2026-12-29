@@ -3182,7 +3182,9 @@ the file that it names. A tracker comment or a card is never one. The five point
 **Worker.**
 
 - A refused command stays refused, also for its own temporary file. The worker leaves the file
-  and names it in `notesForPM`. It returns `blocked` only when the issue needs the command.
+  and names it in `notesForPM`. It returns `blocked` only when the issue needs the command. Since
+  section 12.150, a refused form is no refused effect: after `command parser limit or malformed
+  executable payload`, the worker does the same work with shorter plain commands or a script file.
 - A proof deletes nothing. It uses a new directory from `mktemp -d` and leaves it. The one
   exception is the `git rm` of the pre-patch check, which the same call restores from `HEAD`.
 - `execute_code` and inline interpreter code are refused. The worker edits with `patch` and
@@ -3252,6 +3254,7 @@ script. The changed files:
 8. Two issues that cannot pass without each other are one member.
 
 Section 12.97 adds point 10: a criterion on many texts names the cases of a table, or a rule that a script can count.
+Section 12.150 adds point 11: a criterion is one line.
 
 The PM reads each criterion of a member against this list before the first launch. When a
 criterion breaks a point, the PM rewrites it in the issue body and posts a decision comment. The
@@ -6515,7 +6518,7 @@ the plugin version does not change.
    function at the base branch and quotes what is there.
 
 **Criteria** (`references/criteria.md`). Point 9: one criterion says who can read a published result,
-and what is not in it. It has one bad and one good example. No text of a skill names eight points. 12.97 adds point 10.
+and what is not in it. It has one bad and one good example. No text of a skill names eight points. 12.97 adds point 10, and 12.150 adds point 11.
 
 **The merge of a batch** (Stage C2 step 5). The merge names the head that was tested. On GitHub the
 merge gets `--match-head-commit <sha>`. GitHub refuses it when the head is another commit. Then the PM
@@ -12927,7 +12930,7 @@ file.
   link to a new part has a target. The rules with a scan, a browser or an auditor have the case without it. For each
   leftover, the text that holds now, and the old text is gone. This section has one row for each rule and each leftover.
   The steps of rule 6 stand in the order of the walk, and each place that the walk found has its new sentence.
-- `CriteriaListTest`: the ten points. No text of a skill names eight or nine points.
+- `CriteriaListTest`: the ten points, and since section 12.150 the eleven points. No text of a skill names eight or nine points.
 - `RunRulesTest`: the rule on `docs/specs/program/` stands in the new part of Stage C2.
 - `PmRunRulesTest`: the trigger of a complete batch comes after the quick tests.
 
@@ -18345,7 +18348,61 @@ Reserved for issue #348. Not built yet.
 
 ### 12.150 A refused form, a criterion with a list, and a card that ends while Hermes updates
 
-Reserved for issue #349. Not built yet.
+Issue #349. Only texts and the tests that assert them change.
+
+**Causes.**
+
+1. **A refused form reads like a refused effect.** Hermes refuses a very long or deeply nested command with `command parser
+   limit or malformed executable payload`. It refuses the form and not what the command does. The runbooks said only that a
+   refused command stays refused. Two workers stopped for the PM because of it: one for a read-only search, one for a chain of
+   test commands.
+2. **A criterion with a list below it loses the list.** A check brief that takes one line for each criterion leaves the lines
+   below it out. The checker then says `unclear`.
+3. **An update of Hermes looks like a fault of a card.** While Hermes updates itself, its dispatcher still claims cards, and
+   each one ends at once with `Gateway draining` in its error. After two of these ends, Hermes blocks the card with `gave_up`.
+   The update waits for the PM session, too. The skill said nothing about it, so the PM could start the card again and again.
+
+**Behaviour, texts and places.**
+
+- A. `skills/issue-flow-worker/SKILL.md`, a new point directly after the point "You cannot answer a permission prompt":
+
+  > - **A refused form is no refused effect.** When the message has `command parser limit or malformed executable payload`, the command is too long or too nested. Do the same work with shorter plain commands, or with a script file in your scratch directory. Each other refusal stays refused.
+
+- B. `skills/issue-flow-checker/SKILL.md`, at the end of the point "A refused command stays refused.":
+
+  > There are two exceptions, because they refuse the form and not the effect. After `command parser limit or malformed executable payload`, do the same work with shorter plain commands. After `cannot tell where '<path>' points`, write that path out in full.
+
+- C. `skills/issue-flow-pm/references/criteria.md`, a new point 11 at the end of the numbered list:
+
+  > 11. **A criterion is one line.** A list below it can get lost on the way into the check brief. When it needs a list, write the items into the line, or make a criterion of each item.
+  >    - Bad: The export has these columns: (and three lines below it)
+  >    - Good: The export has the columns `id`, `name` and `total`, in this order.
+
+- D. `skills/issue-flow-pm/SKILL.md`, Stage C1 step 1c, directly after the sentence "Quote them as the script prints them.":
+
+  > When a criterion has lines below it, quote these lines, too.
+
+- E. `skills/issue-flow-pm/SKILL.md`, *Reading a worker notification*, a new paragraph after the numbered list that says how to
+  read an event:
+
+  > **A card that ended with `Gateway draining` in its error did not fail.** Hermes updates itself, and no card runs until the update is done. Start no card, and queue none again. The update also waits for this session. So write the next commands into your `flow:status` block, and end the session. The next session queues the card again, as after a restart of the machine (Phase 0 step 12). With an operator at the keyboard, tell him so, and end your turn.
+
+**Limits.**
+
+- No script and no hook changes. The message `cannot tell where '<path>' points` of the read-only guard stays as it is.
+- An installed profile has the new texts only after the next update.
+- No test runs a card while Hermes updates, and no test sends a command that the parser refuses.
+
+**Tests.** `tests/test_skill_texts.py`, class `RefusedFormTest`. Each test ignores line breaks.
+
+- A: the whole point, as the next one after the point on the permission prompt.
+- B: the whole point of the checker, with the new sentences at its end.
+- C: the whole point 11, as the last one of the list. `CriteriaListTest` counts eleven points, each with a bad and a good
+  example.
+- D: the new sentence between the sentence before it and the one after it, in step 1c. `TrustedTextTest` has the same text.
+- E: the whole paragraph, as the last one of *Reading a worker notification*, directly after the numbered list.
+
+`python3 -m unittest tests.test_upstream_sync` passes.
 
 ### 12.151 The preflight names a toolchain that differs from its pin
 
