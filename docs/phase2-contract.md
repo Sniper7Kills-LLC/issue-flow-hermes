@@ -4894,8 +4894,11 @@ export TMPDIR="$HERMES_HOME/cache/scratch/card-$HERMES_KANBAN_BOARD-<card id>" &
   the environment of each child process (`scrub_kanban_env` in `agent/delegation_context.py`,
   Hermes commit `064c0c9df2`). It keeps `HERMES_KANBAN_BOARD` and `HERMES_HOME`.
 - `HERMES_HOME` of a card is `<Hermes root>/profiles/<profile>`.
-- The shell of a run keeps an exported variable between two `terminal` calls (checked in a live
-  worker run on 2026-12-25). So each later `mktemp -d` and each test run lands in the directory.
+- The shell of a run keeps an exported variable between two `terminal` calls in the foreground
+  (checked in a live worker run on 2026-12-25). So each later `mktemp -d` and each test run there
+  lands in the directory.
+- A command with `background=true` does not get the value. Section 12.153 has the sentence of the
+  runbooks that says what to write in front of it.
 - A second run of the same card makes the same path. The same command twice in one shell does,
   too, because the path does not start from `TMPDIR`.
 - The agent deletes nothing. `cards.py` removes the directory.
@@ -18465,6 +18468,9 @@ Issue #349. Only texts and the tests that assert them change.
 
   > **A card that ended with `Gateway draining` in its error did not fail.** Hermes updates itself, and no card runs until the update is done. Start no card, and queue none again. The update also waits for this session. So write the next commands into your `flow:status` block, and end the session. The next session queues the card again, as after a restart of the machine (Phase 0 step 12). With an operator at the keyboard, tell him so, and end your turn.
 
+  Point 4 of the same list asks a card without a verdict JSON to run once more. Section 12.153 changes the start of that
+  point, so that it sends such a card to this paragraph.
+
 **Limits.**
 
 - No script and no hook changes. The message `cannot tell where '<path>' points` of the read-only guard stays as it is.
@@ -18593,4 +18599,48 @@ another one. So `time export TMPDIR=<worktree>` passed, although the value stays
 
 ### 12.153 A background command has no TMPDIR of the card, and one next step for a draining gateway
 
-Reserved for issue #357. Not built yet.
+Issue #357. Only texts and the tests that assert them change.
+
+**Causes.**
+
+1. **A background command does not have the `TMPDIR` of the card.** `export` keeps a value for each later `terminal` call in
+   the foreground. A command with `background=true` gets the directory of the shell, but no exported value. There, `TMPDIR`
+   is the scratch root that all cards share. The runbooks said that `TMPDIR` stays set in the shell. So `mktemp -d` and a test
+   run in the background wrote into the shared root, and no sweep removes these files.
+2. **Two next steps for one card.** *Reading a worker notification* of the PM skill said in point 4 that a card without a
+   verdict JSON runs once more. The paragraph on `Gateway draining` below the list (12.150) says that such a card must not run
+   now. A card that ended with `Gateway draining` has no verdict JSON, so both held.
+
+**Behaviour, texts and places.**
+
+- A. One sentence in four runbooks:
+
+  > A command with `background=true` does not get this value: write `export TMPDIR=<the full path> && ` in front of it.
+
+  Its places:
+
+  - `skills/issue-flow-worker/SKILL.md`, directly after "so `mktemp -d` and your test runs use the directory, too."
+  - `skills/issue-flow-checker/SKILL.md`, directly after "so `mktemp -d` and the test runs use the directory, too."
+  - `skills/issue-flow-auditor/SKILL.md`, section "Scratch directory", directly after "Put every scratch file there, also the
+    verdict file."
+  - `skills/issue-flow-verifier/SKILL.md`, section "Scratch directory", directly after "Put every scratch file there, except
+    the screenshot."
+
+- B. `skills/issue-flow-pm/SKILL.md`, *Reading a worker notification*, the start of point 4. The point begins like this, and
+  the rest of it stays:
+
+  > 4. **No verdict JSON** (a card that Hermes blocked after failed runs, or metadata that does not parse) → when the error of the card has `Gateway draining`, do only what the paragraph below this list says. Otherwise, run the card once more with a card comment that asks for the verdict JSON:
+
+**Limits.**
+
+- No script and no hook changes.
+- An installed profile has the new texts only after the next update.
+- No test starts a background command, and no test runs a card while Hermes updates.
+
+**Tests.** `tests/test_skill_texts.py`, class `BackgroundTmpdirTest`. Each test ignores line breaks.
+
+- A: for each of the four runbooks, the sentence together with the sentence before it. For the auditor and the verifier, the
+  test reads only the section "Scratch directory".
+- B: the whole point 4.
+
+`python3 -m unittest tests.test_upstream_sync tests.test_readonly_guard` passes.
