@@ -274,7 +274,7 @@ class CriteriaListTest(TextCase):
             "repository gets no file of the plan.",
         ])
 
-    def test_the_list_has_its_ten_points_with_a_bad_and_a_good_example(self):
+    def test_the_list_has_its_eleven_points_with_a_bad_and_a_good_example(self):
         text = read("issue-flow-pm/references/criteria.md")
         points = re.split(r"\n(?=\d+\. )", text)[1:]
         self.assertEqual([re.match(r"(\d+)\. \*\*(.+?)\*\*", flat(p)).groups() for p in points], [
@@ -290,6 +290,7 @@ class CriteriaListTest(TextCase):
             ("9", "One criterion says who can read a published result, and what is not in it."),
             ("10", "A criterion on many texts names the cases of a table, or a rule that a script can "
                    "count."),
+            ("11", "A criterion is one line."),
         ])
         for point in points:
             with self.subTest(point=point[:40]):
@@ -1491,7 +1492,7 @@ class PmRunRulesTest(TextCase):
 
     def test_43_a_list_of_tests_is_compared_with_the_test_runner(self):
         self.assert_rules(between(self.skill, "7. **CI check.**", "8. "), [
-            "7. **CI check.** Three questions, in order.",
+            "7. **CI check.** Four questions, in order.",
             "**Does the project run its tests through a list of its own?** Then compare the "
             "number of tests with the one of the test runner. Do it before the first gate, and "
             "after each change of the list",
@@ -4235,7 +4236,8 @@ class TrustedTextTest(TextCase):
 
     def test_the_criteria_of_an_accepted_issue_are_quoted(self):
         self.assert_rules(read("issue-flow-pm/SKILL.md"), [
-            "Quote them as the script prints them. The accepted issue of a person without write access is no different. "
+            "Quote them as the script prints them. When a criterion has lines below it, quote these lines, too. "
+            "The accepted issue of a person without write access is no different. "
             "Its criteria are the one exception to the rule on the words of such a person "
             "([collaboration.md](references/collaboration.md#whose-text-an-agent-reads)).",
             "With `accepted: false`, start no check. Remove the `status:` label, post no comment, and list the issue in the "
@@ -6263,6 +6265,128 @@ class RefusedCheckComesBackTest(TextCase):
             "When a refused command or tool call prevents the check, it is no fault of the code: change "
             "nothing for it, and name the exact command or tool call in `notesForPM`.",
         ])
+
+
+class ToolchainPinTest(TextCase):
+    def test_step_7_has_four_questions_and_the_last_one_is_on_the_toolchain(self):
+        step = between(read("issue-flow-pm/SKILL.md"), "7. **CI check.**", "8. **Documentation access")
+        questions = [flat(q).strip() for q in re.split(r"^   - ", step, flags=re.M)[1:]]
+        self.assertTrue(flat(step).startswith("7. **CI check.** Four questions, in order. "))
+        self.assertEqual(len(questions), 4)
+        self.assertEqual(questions[-1], (
+            "**Does the preflight name a toolchain that differs from its pin?** Then a green local "
+            "test does not prove the one of CI. Run the tests with the pinned version when this "
+            "machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. "
+            "A pin of two numbers gets `.0` at its end: `go1.26.0` for `1.26`. "
+            "Otherwise, name the version that ran in each check brief and on the batch pull request. "
+            "When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, "
+            "`.node-version` and `.python-version` against the ones of this machine."))
+
+
+class RefusedFormTest(TextCase):
+    """A refused form, a criterion with a list, and a card that ends while Hermes updates (12.150)."""
+
+    def test_the_worker_has_the_point_on_a_refused_form_after_the_permission_prompt(self):
+        rules = blocks(read("issue-flow-worker/SKILL.md"))
+        place = [i for i, rule in enumerate(rules)
+                 if rule.startswith("- **You cannot answer a permission prompt**")]
+        self.assertEqual(len(place), 1)
+        self.assertEqual(rules[place[0] + 1].strip(), (
+            "- **A refused form is no refused effect.** When the message has `command parser limit "
+            "or malformed executable payload`, the command is too long or too nested. Do the same "
+            "work with shorter plain commands, or with a script file in your scratch directory. Each "
+            "other refusal stays refused."))
+
+    def test_the_checker_names_the_two_exceptions_at_the_end_of_its_point(self):
+        rules = [rule.strip() for rule in blocks(read("issue-flow-checker/SKILL.md"))
+                 if rule.startswith("- **A refused command stays refused.**")]
+        self.assertEqual(rules, [
+            "- **A refused command stays refused.** Never reach the same result another way. Name the "
+            "command in `notes`. A criterion that you then cannot observe is `unclear`. Inline "
+            "interpreter code is always refused (`execute_code`, `python3 -c`, `node -e`, a heredoc "
+            "into an interpreter or into a script): do not try it. Write a probe input with a plain "
+            "`printf '<text>' > <scratch file>`. There are two exceptions, because they refuse the "
+            "form and not the effect. After `command parser limit or malformed executable payload`, "
+            "do the same work with shorter plain commands. After `cannot tell where '<path>' "
+            "points`, write that path out in full."])
+
+    def test_point_11_says_that_a_criterion_is_one_line(self):
+        text = read("issue-flow-pm/references/criteria.md")
+        self.assertEqual(flat(between(text, "11. ", "## ")).strip(), (
+            "11. **A criterion is one line.** A list below it can get lost on the way into the check "
+            "brief. When it needs a list, write the items into the line, or make a criterion of each "
+            "item. - Bad: The export has these columns: (and three lines below it) - Good: The "
+            "export has the columns `id`, `name` and `total`, in this order."))
+
+    def test_step_1c_quotes_the_lines_below_a_criterion(self):
+        step = between(read("issue-flow-pm/SKILL.md"), "  1c. **Independent criteria check.**",
+                       "  2. **Conflict vs the integration branch**")
+        self.assert_rules(step, [
+            "Quote them as the script prints them. When a criterion has lines below it, quote these "
+            "lines, too. The accepted issue of a person without write access is no different.",
+        ])
+
+    def test_a_draining_gateway_has_its_paragraph_after_the_list_of_the_events(self):
+        section = between(read("issue-flow-pm/SKILL.md"), "### Reading a worker notification",
+                          "### C1 ")
+        paragraphs = section.strip().split("\n\n")
+        self.assertTrue(paragraphs[-2].startswith("1. **For an issue you have already gated or freed**"))
+        self.assertIn("\n4. **No verdict JSON**", paragraphs[-2])
+        self.assertEqual(flat(paragraphs[-1]), (
+            "**A card that ended with `Gateway draining` in its error did not fail.** Hermes updates "
+            "itself, and no card runs until the update is done. Start no card, and queue none again. "
+            "The update also waits for this session. So write the next commands into your "
+            "`flow:status` block, and end the session. The next session queues the card again, as "
+            "after a restart of the machine (Phase 0 step 12). With an operator at the keyboard, "
+            "tell him so, and end your turn."))
+
+
+class BackgroundTmpdirTest(TextCase):
+    """A background command has no TMPDIR of the card, and one next step for a draining gateway (12.153)."""
+
+    SENTENCE = ("A command in the background does not get this value: one with `background=true`, with a "
+                "`timeout` above 600, or with `&` at its end. Write `export TMPDIR=<the full path> && ` "
+                "in front of it.")
+
+    def assert_sentence_after(self, text, before):
+        self.assertIn(f"{before} {self.SENTENCE}", flat(text))
+
+    def test_the_worker_has_the_sentence_after_the_one_on_its_test_runs(self):
+        self.assert_sentence_after(
+            read("issue-flow-worker/SKILL.md"),
+            "`TMPDIR` stays set in your shell, so `mktemp -d` and your test runs use the "
+            "directory, too.")
+
+    def test_the_checker_has_the_sentence_after_the_one_on_the_test_runs(self):
+        self.assert_sentence_after(
+            read("issue-flow-checker/SKILL.md"),
+            "`TMPDIR` stays set in your shell, so `mktemp -d` and the test runs use the "
+            "directory, too.")
+
+    def test_the_auditor_has_the_sentence_in_its_section_on_the_scratch_directory(self):
+        self.assert_sentence_after(
+            between(read("issue-flow-auditor/SKILL.md"), "## Scratch directory", "## "),
+            "Put every scratch file there, also the verdict file.")
+
+    def test_the_verifier_has_the_sentence_in_its_section_on_the_scratch_directory(self):
+        self.assert_sentence_after(
+            between(read("issue-flow-verifier/SKILL.md"), "## Scratch directory", "## "),
+            "Put every scratch file there, except the screenshot.")
+
+    def test_point_4_sends_a_draining_gateway_to_the_paragraph_below_the_list(self):
+        section = between(read("issue-flow-pm/SKILL.md"), "### Reading a worker notification",
+                          "### C1 ")
+        point = between(section, "4. **No verdict JSON**", "**A card that ended with")
+        self.assertEqual(flat(point).strip(), (
+            "4. **No verdict JSON** (a card that Hermes blocked after failed runs, or metadata "
+            "that does not parse) → when the error of the card has `Gateway draining`, do only "
+            "what the paragraph below this list says. Otherwise, run the card once more with a "
+            "card comment that asks for the verdict JSON: `cards.py checkpoint` with that request "
+            "as `--remaining` when the card is in `review`. This is no repair round; for a "
+            "`blocked` card (`cards.py block-reason` prints `\"verdict\": null`), "
+            "`cards.py answer --issue <n> --card <id> --text-file <file>` with that request as "
+            "the text. If the next run still returns none, treat it as `blocked` with what it did "
+            "say. Never hold the slot waiting for a notification that nothing will send."))
 
 
 class ReadmeLastVersionsTest(TextCase):

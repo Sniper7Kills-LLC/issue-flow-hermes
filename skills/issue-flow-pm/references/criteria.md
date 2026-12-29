@@ -53,6 +53,10 @@ again before the first launch (SKILL.md, Stage B step 3).
    - Bad: No two sentences of the manual contradict each other.
    - Good: The manual gives one next step for each of these cases: a refused card, an expired card,
      a lost card.
+11. **A criterion is one line.** A list below it can get lost on the way into the check brief. When
+    it needs a list, write the items into the line, or make a criterion of each item.
+   - Bad: The export has these columns: (and three lines below it)
+   - Good: The export has the columns `id`, `name` and `total`, in this order.
 
 ## An issue about a thing with states
 

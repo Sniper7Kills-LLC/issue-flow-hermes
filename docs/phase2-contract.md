@@ -3182,7 +3182,9 @@ the file that it names. A tracker comment or a card is never one. The five point
 **Worker.**
 
 - A refused command stays refused, also for its own temporary file. The worker leaves the file
-  and names it in `notesForPM`. It returns `blocked` only when the issue needs the command.
+  and names it in `notesForPM`. It returns `blocked` only when the issue needs the command. Since
+  section 12.150, a refused form is no refused effect: after `command parser limit or malformed
+  executable payload`, the worker does the same work with shorter plain commands or a script file.
 - A proof deletes nothing. It uses a new directory from `mktemp -d` and leaves it. The one
   exception is the `git rm` of the pre-patch check, which the same call restores from `HEAD`.
 - `execute_code` and inline interpreter code are refused. The worker edits with `patch` and
@@ -3252,6 +3254,7 @@ script. The changed files:
 8. Two issues that cannot pass without each other are one member.
 
 Section 12.97 adds point 10: a criterion on many texts names the cases of a table, or a rule that a script can count.
+Section 12.150 adds point 11: a criterion is one line.
 
 The PM reads each criterion of a member against this list before the first launch. When a
 criterion breaks a point, the PM rewrites it in the issue body and posts a decision comment. The
@@ -4891,11 +4894,16 @@ export TMPDIR="$HERMES_HOME/cache/scratch/card-$HERMES_KANBAN_BOARD-<card id>" &
   the environment of each child process (`scrub_kanban_env` in `agent/delegation_context.py`,
   Hermes commit `064c0c9df2`). It keeps `HERMES_KANBAN_BOARD` and `HERMES_HOME`.
 - `HERMES_HOME` of a card is `<Hermes root>/profiles/<profile>`.
-- The shell of a run keeps an exported variable between two `terminal` calls (checked in a live
-  worker run on 2026-12-25). So each later `mktemp -d` and each test run lands in the directory.
+- The shell of a run keeps an exported variable between two `terminal` calls in the foreground
+  (checked in a live worker run on 2026-12-25). So each later `mktemp -d` and each test run there
+  lands in the directory.
+- A command with `background=true` does not get the value. Section 12.153 has the sentence of the
+  runbooks that says what to write in front of it.
 - A second run of the same card makes the same path. The same command twice in one shell does,
   too, because the path does not start from `TMPDIR`.
 - The agent deletes nothing. `cards.py` removes the directory.
+- The read-only guard does not share the shell. Section 12.149 says how it knows this directory,
+  and when it refuses another value of `TMPDIR`.
 
 The path is longer than the older one. A program that puts a Unix socket below `TMPDIR` can pass
 the limit of 108 bytes of Linux.
@@ -6515,7 +6523,7 @@ the plugin version does not change.
    function at the base branch and quotes what is there.
 
 **Criteria** (`references/criteria.md`). Point 9: one criterion says who can read a published result,
-and what is not in it. It has one bad and one good example. No text of a skill names eight points. 12.97 adds point 10.
+and what is not in it. It has one bad and one good example. No text of a skill names eight points. 12.97 adds point 10, and 12.150 adds point 11.
 
 **The merge of a batch** (Stage C2 step 5). The merge names the head that was tested. On GitHub the
 merge gets `--match-head-commit <sha>`. GitHub refuses it when the head is another commit. Then the PM
@@ -11426,7 +11434,7 @@ Stage A0 step 3b and Stage E, "Stop", needed no change for the five subjects.
 | `session-config.md`, "prGranularity — batch vs per-issue" | "Epics still exist as trackers and still close when their children do." | "Epics still exist as trackers, and an epic still closes when its last child does." The exception of row 40 follows, with the place of the step in Stage C1 |
 | S, Stage A0 step 1, and `collaboration.md`, section 3 | "Skip only the comments that you or your scripts wrote." | "On the status issue, skip none. Everywhere else, skip only the comments that you or your scripts wrote." |
 | `collaboration.md`, "Same-login sessions" | "The rules above still hold." | The one exception is a comment that passes an order of the operator on |
-| S, Phase 0 step 7 | "Two questions, in order." | "Three questions, in order." |
+| S, Phase 0 step 7 | "Two questions, in order." | "Three questions, in order." Since section 12.151, the step has four questions |
 | S, "Hard rules", the rule on direct pushes (the sentence is a rule of its own now), and `batching.md`, "Keeping sub-issue PRs CI-free" | "A member merges only through `cards.py merge`." and "Members still merge only through `cards.py merge`" | "You merge a member only through `cards.py merge`." Under `propose-only`, a person merges it, and the command does the rest |
 | `references/forge.md`, the merge rows and "Never let a merge write its own commit message" | "A member merges only through" and "A batch member merges only through `cards.py merge`" | The PM merges a member only through the command. The case `propose-only` follows |
 | S, "The batch model", the point on the sub-merge | "The PM **sub-merges** each finished member into the integration branch with `cards.py merge` (Stage C1)." | The same, and the case `propose-only` |
@@ -12927,7 +12935,7 @@ file.
   link to a new part has a target. The rules with a scan, a browser or an auditor have the case without it. For each
   leftover, the text that holds now, and the old text is gone. This section has one row for each rule and each leftover.
   The steps of rule 6 stand in the order of the walk, and each place that the walk found has its new sentence.
-- `CriteriaListTest`: the ten points. No text of a skill names eight or nine points.
+- `CriteriaListTest`: the ten points, and since section 12.150 the eleven points. No text of a skill names eight or nine points.
 - `RunRulesTest`: the rule on `docs/specs/program/` stands in the new part of Stage C2.
 - `PmRunRulesTest`: the trigger of a complete batch comes after the quick tests.
 
@@ -18380,3 +18388,379 @@ Verified against: https://git-scm.com/docs/git-merge-base (the best common ances
   orders. The check of point 1b prints nothing before it.
 
 `python3 scripts/upstream_sync.py --check` exits 0.
+
+### 12.149 The read-only guard knows the TMPDIR of the card and the PWD of the command
+
+**Cause.** `hooks/readonly-guard.py` takes the value of a variable from its own environment when
+the command does not set it. The hook is another process than the shell. For two variables, its
+value is not the value of the shell.
+
+1. `$TMPDIR`. The startup command of 12.43 sets it to the directory of the card. The value stays in
+   the shell. In the hook, `TMPDIR` is still the scratch root of the profile, which all cards share.
+   One card left a link below that root. The guard then refused a copy command of 12.43 in each
+   later check, and the message named the worktree of the other card. The other direction was open,
+   too: after `export TMPDIR=<worktree>` in one call, the guard permitted `echo x > "$TMPDIR/a"` in
+   the next one.
+2. `$PWD`. The guard did not take it from the directory that it follows through `cd`. With a value
+   below a scratch root, the guard permitted `echo x > "$PWD/a.txt"` in the worktree.
+
+**Behaviour.**
+
+1. **`$TMPDIR` is the directory of the card.** The input of the hook has the card id in
+   `extra.kanban_task_id`. When the command does not set `TMPDIR`, its value is
+   `<TMPDIR of the environment>/card-<HERMES_KANBAN_BOARD>-<card id>`, if this directory exists.
+   This holds for a `terminal` call. In each of these cases it is the `TMPDIR` of the environment:
+   - the call goes into the background (12.157);
+   - there is no card id;
+   - the card id has another form than `task_workspace` accepts;
+   - there is no board;
+   - there is no such directory.
+   The scratch roots do not change.
+2. **`$PWD` is the directory that the guard follows.** It is the start directory of the command.
+   After `cd <path>` it is that path, also with the options `-L`, `-P`, `-e`, `-@` and `--`. The
+   guard does not know the directory after `cd -`, `pushd`, `popd` or a `cd` to an unknown path.
+   Then the value is unknown, and a write there is refused. The environment is never read for it.
+3. **A `PWD` that the command assigns is unknown**, until the next `cd`. `read PWD`,
+   `printf -v PWD`, `unset PWD`, `for PWD` and `select PWD` assign it, too. After an `eval` that
+   changes the directory or `PWD`, it is unknown as well.
+4. **`$OLDPWD` is always unknown.**
+5. **`TMPDIR` never leaves the scratch directory.** The rule holds when a command assigns `TMPDIR`
+   in the shell that stays. The guard judges the value at the end of the command. It refuses the
+   command when that value is not a scratch root and not below one. It refuses an unknown value,
+   too. A relative value is unknown, because it points to another place after each `cd`.
+   - These assign in the shell that stays: `TMPDIR=<value>`, also after `export`, `declare`,
+     `local`, `readonly`, `typeset`, `command`, `builtin`, `then`, `do`, `{` or another keyword of
+     12.152, and in `eval`.
+   - `read TMPDIR`, `printf -v TMPDIR`, `for TMPDIR` and `select TMPDIR` give an unknown value.
+   - These do not stay: a prefix of one command (`TMPDIR=<path> <command>`), a subshell, a command
+     substitution, a shell that the command starts, a part of a pipeline and a background command.
+   - `TMPDIR+=<value>` adds to the value before it.
+6. `hooks/planning-guard.py` uses the same class. Points 2, 3 and 4 hold there, too. A `git`
+   command with `-C <dir>` keeps the `$PWD` of the shell. Its other results do not change.
+
+**Messages.** The texts of a refused `TMPDIR`. They stand in the message of the guard as each other
+reason does.
+
+```
+TMPDIR: <path> is outside the scratch directory (the checker is read-only; write under `mktemp -d`)
+TMPDIR: cannot tell where '<value>' points; use a literal path under the scratch directory
+```
+
+- `<path>` is the real path of the value.
+- `<value>` is the value part of the assignment without its quotes. For `+=` it is the added part.
+  A command substitution in it is shown as `$(...)`. For `read`, `printf -v`, `for` and `select` it
+  is `$TMPDIR`.
+- A write to `$PWD` or `$OLDPWD` with an unknown value has the present text, for example
+  `redirection >: cannot tell where '$OLDPWD/a.txt' points; use a literal path under the scratch
+  directory`.
+
+**Limits.**
+
+- The guard is a net against mistakes, and no sandbox.
+- A variable of another name that an earlier call set stays unknown, and a write to it is refused.
+- The guard does not evaluate conditions. It takes the last assignment in the order of the text.
+- Of a group in braces that is piped or runs in the background, the guard sees only the part next
+  to the `|` or `&` as a subshell. It can refuse more than it must there. The same holds after the
+  `)` of a `case` pattern inside a subshell.
+- `unset TMPDIR` is no assignment. After it, the guard still reads the earlier value of `$TMPDIR`.
+- As with a relative path, the guard does not see that a `cd` in a subshell ends with it. The same
+  holds for the directory of `find -execdir` and of `env -C`.
+- The commands in the skills do not change.
+
+**Tests.** `ShellValues` and `TmpdirStays` in `tests/test_readonly_guard.py`, and `ShellDirectory`
+in `tests/test_planning_guard.py`. They use a temporary directory as the scratch root.
+
+### 12.150 A refused form, a criterion with a list, and a card that ends while Hermes updates
+
+Issue #349. Only texts and the tests that assert them change.
+
+**Causes.**
+
+1. **A refused form reads like a refused effect.** Hermes refuses a very long or deeply nested command with `command parser
+   limit or malformed executable payload`. It refuses the form and not what the command does. The runbooks said only that a
+   refused command stays refused. Two workers stopped for the PM because of it: one for a read-only search, one for a chain of
+   test commands.
+2. **A criterion with a list below it loses the list.** A check brief that takes one line for each criterion leaves the lines
+   below it out. The checker then says `unclear`.
+3. **An update of Hermes looks like a fault of a card.** While Hermes updates itself, its dispatcher still claims cards, and
+   each one ends at once with `Gateway draining` in its error. After two of these ends, Hermes blocks the card with `gave_up`.
+   The update waits for the PM session, too. The skill said nothing about it, so the PM could start the card again and again.
+
+**Behaviour, texts and places.**
+
+- A. `skills/issue-flow-worker/SKILL.md`, a new point directly after the point "You cannot answer a permission prompt":
+
+  > - **A refused form is no refused effect.** When the message has `command parser limit or malformed executable payload`, the command is too long or too nested. Do the same work with shorter plain commands, or with a script file in your scratch directory. Each other refusal stays refused.
+
+- B. `skills/issue-flow-checker/SKILL.md`, at the end of the point "A refused command stays refused.":
+
+  > There are two exceptions, because they refuse the form and not the effect. After `command parser limit or malformed executable payload`, do the same work with shorter plain commands. After `cannot tell where '<path>' points`, write that path out in full.
+
+- C. `skills/issue-flow-pm/references/criteria.md`, a new point 11 at the end of the numbered list:
+
+  > 11. **A criterion is one line.** A list below it can get lost on the way into the check brief. When it needs a list, write the items into the line, or make a criterion of each item.
+  >    - Bad: The export has these columns: (and three lines below it)
+  >    - Good: The export has the columns `id`, `name` and `total`, in this order.
+
+- D. `skills/issue-flow-pm/SKILL.md`, Stage C1 step 1c, directly after the sentence "Quote them as the script prints them.":
+
+  > When a criterion has lines below it, quote these lines, too.
+
+- E. `skills/issue-flow-pm/SKILL.md`, *Reading a worker notification*, a new paragraph after the numbered list that says how to
+  read an event:
+
+  > **A card that ended with `Gateway draining` in its error did not fail.** Hermes updates itself, and no card runs until the update is done. Start no card, and queue none again. The update also waits for this session. So write the next commands into your `flow:status` block, and end the session. The next session queues the card again, as after a restart of the machine (Phase 0 step 12). With an operator at the keyboard, tell him so, and end your turn.
+
+  Point 4 of the same list asks a card without a verdict JSON to run once more. Section 12.153 changes the start of that
+  point, so that it sends such a card to this paragraph.
+
+**Limits.**
+
+- No script and no hook changes. The message `cannot tell where '<path>' points` of the read-only guard stays as it is.
+- An installed profile has the new texts only after the next update.
+- No test runs a card while Hermes updates, and no test sends a command that the parser refuses.
+
+**Tests.** `tests/test_skill_texts.py`, class `RefusedFormTest`. Each test ignores line breaks.
+
+- A: the whole point, as the next one after the point on the permission prompt.
+- B: the whole point of the checker, with the new sentences at its end.
+- C: the whole point 11, as the last one of the list. `CriteriaListTest` counts eleven points, each with a bad and a good
+  example.
+- D: the new sentence between the sentence before it and the one after it, in step 1c. `TrustedTextTest` has the same text.
+- E: the whole paragraph, as the last one of *Reading a worker notification*, directly after the numbered list.
+
+`python3 -m unittest tests.test_upstream_sync` passes.
+
+### 12.151 The preflight names a toolchain that differs from its pin
+
+Issue #350.
+
+**Cause.** `go.mod` named Go 1.26.0, and CI and the production build used it. The machine of the workers had Go 1.27.5. A
+worker and two checks had green tests. In CI, the same test needed 516 seconds, because the standard library of 1.26.0 had the
+fault. Nothing told the PM that the local tests ran with another version.
+
+**The pins.** `preflight.py` reads the tracked files (`git ls-files`) of the names below, in each directory.
+
+| File | Pin | Command |
+|---|---|---|
+| `go.mod` | the version of the line `toolchain go<version>`, else the one of the line `go <version>` | `go version`, with `GOTOOLCHAIN=local` |
+| `.nvmrc`, `.node-version` | the first line, without a leading `v` | `node --version` |
+| `.python-version` | the first line | `python3 --version` |
+
+**The comparison.**
+
+1. A pin has only numbers and dots. Another value (`lts/*`, `node`, an empty file) gives nothing.
+2. The version is equal when it begins with the numbers of the pin: the pin `24` fits `24.24.0`, and the pin `2` does not.
+3. For Go, only a newer version on the machine differs. With an older one, Go gets the pinned version by itself.
+4. When a version differs or the command is missing, the digest has one line, directly after the line of the worktrees:
+
+   ```text
+   - toolchains that differ from the pins: go 1.27.5 (listener/go.mod: 1.26.0); node is not installed (.nvmrc: 24)
+   ```
+
+   The form of an entry is `<tool> <version> (<path>: <pin>)` or `<tool> is not installed (<path>: <pin>)`. The line has one
+   entry for each pair of tool and pin, with the path of the first file in the order of `git ls-files`. The entries stand in
+   the order go, node, python3. There are at most 10 entries (`LIST_CAP`).
+5. When nothing differs, the digest has no such line. A command that fails in another way or needs more than 5 seconds gives
+   nothing. The script still exits 0.
+
+**The commands.** Each one runs in the root of the repository, at most once. A file that the script cannot read gives nothing.
+
+**Phase 0 step 7** of `skills/issue-flow-pm/SKILL.md` has four questions now. The last one is new:
+
+> - **Does the preflight name a toolchain that differs from its pin?** Then a green local test does not prove the one of CI. Run the tests with the pinned version when this machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. A pin of two numbers gets `.0` at its end: `go1.26.0` for `1.26`. Otherwise, name the version that ran in each check brief and on the batch pull request. When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, `.node-version` and `.python-version` against the ones of this machine.
+
+Section 12.157 adds the sentence on a pin of two numbers and the last sentence.
+
+**Limits.**
+
+- The script installs no toolchain.
+- It does not read `packageManager`, because the package managers change to that version by themselves.
+- It reads the files of the checkout where it runs, and not the ones of another branch.
+
+Verified against: https://go.dev/doc/toolchain (`GOTOOLCHAIN=local`, the lines `go` and `toolchain`), retrieved 2026-12-29.
+
+**Tests.** No test needs a real `go`, `node` or `python3`. Each one has fakes on a `PATH` of its own.
+
+- `tests/test_preflight.py` `PreflightTest`:
+  - The whole line of point 4, directly after the line of the worktrees.
+  - No line in each of these cases: the versions are equal; the pin `24` and node 24.24.0; the pins `lts/*`, `node` and an
+    empty file; an older Go than the pin; an untracked `go.mod`; no file with a pin; a fake command that exits 1; an output
+    with no version.
+  - The line `toolchain go1.26.3` wins over the line `go 1.26.0`. The pin `2` does not fit node 24.24.0. Two files with the
+    same pin give one entry with the path of the first one.
+  - The order of the tools, and the limit of 10 entries.
+  - The entry of `python3`.
+  - `go` gets `GOTOOLCHAIN=local`.
+  - A command that needs more than 5 seconds gives no line.
+- `tests/test_skill_texts.py` `ToolchainPinTest`: step 7 has four questions, its first sentence says so, and the last question
+  is the whole new text. `PmRunRulesTest` has the new first sentence, too.
+
+### 12.152 The guard judges a command behind a keyword and an assignment
+
+Issue #356.
+
+**Cause.** `hooks/readonly-guard.py` removed the assignments at the start of a command first, and then
+the shell keywords. In `{ X=1 git push; }`, the assignment stands behind the brace. So the guard took
+`X=1` as the name of the command. No rule matches that name, and the command passed.
+`hooks/planning-guard.py` uses the same class. The guard also read `time` only as a program that runs
+another one. So `time export TMPDIR=<worktree>` passed, although the value stays in the shell.
+
+**Behaviour.**
+
+1. The guard removes keywords and assignments at the start of a command in each order, until the first
+   word is neither of the two. Then it judges the rest. So a command behind a keyword and an assignment
+   gets the same result, with the same reason, as the command alone.
+2. The keywords are `if`, `then`, `else`, `elif`, `do`, `while`, `until`, `!`, `{`, `}`, `fi`, `done`,
+   `esac`, `in`, `coproc`, `time` and `time -p`. A `--` behind `time` or `time -p` goes with it. A
+   `time` with another option is the program. The guard reads it as before.
+3. The rules of 12.149 on `TMPDIR` and `PWD` stay: an assignment behind a keyword counts as it does
+   there. For another variable, the guard takes no value from an assignment behind a keyword, as
+   before.
+
+**Messages.** No message changes.
+
+**Limits.**
+
+- The guard is a net against mistakes, and no sandbox.
+- The guard can keep an old value of a variable after an assignment behind a keyword, as before. In
+  `D=<scratch>; { D=<worktree>; }; touch "$D/a"`, it permits the write.
+
+**Tests.** The tests of a refused command fail on the code before this section.
+
+- `tests/test_readonly_guard.py`, class `KeywordAndAssignment`:
+  - `X=1 git push` behind each of `if`, `then`, `else`, `elif`, `do`, `while`, `until`, `!` and `{` gets
+    the reason of `git push`. `bash -n` accepts each of these command lines.
+  - Two assignments behind `{` get the reason of `git push`. A write behind `then` and an assignment
+    gets the reason of `touch a.txt`.
+  - `time export TMPDIR=<worktree>` and `time -p export TMPDIR=<worktree>` get the reason of
+    `export TMPDIR=<worktree>`. `time X=1 git push`, also with `--`, gets the reason of `git push`.
+    `time ls` and `time -p git status` are permitted.
+  - `{ X=1 git status; }` and `if true; then X=1 ls; fi` are permitted.
+  - An assignment of `TMPDIR` behind a keyword gets the reason of the assignment alone. The guard takes
+    no value of another variable from an assignment behind a keyword.
+- `tests/test_planning_guard.py`, class `KeywordAndAssignment`: in a planning room,
+  `{ X=1 git push; }` gets the reason of `git push`.
+
+### 12.153 A background command has no TMPDIR of the card, and one next step for a draining gateway
+
+Issue #357. Only texts and the tests that assert them change.
+
+**Causes.**
+
+1. **A background command does not have the `TMPDIR` of the card.** `export` keeps a value for each later `terminal` call in
+   the foreground. A command with `background=true` gets the directory of the shell, but no exported value. There, `TMPDIR`
+   is the scratch root that all cards share. The runbooks said that `TMPDIR` stays set in the shell. So `mktemp -d` and a test
+   run in the background wrote into the shared root, and no sweep removes these files.
+2. **Two next steps for one card.** *Reading a worker notification* of the PM skill said in point 4 that a card without a
+   verdict JSON runs once more. The paragraph on `Gateway draining` below the list (12.150) says that such a card must not run
+   now. A card that ended with `Gateway draining` has no verdict JSON, so both held.
+
+**Behaviour, texts and places.**
+
+- A. One text in four runbooks. Section 12.157 has widened it to each way into the background:
+
+  > A command in the background does not get this value: one with `background=true`, with a `timeout` above 600, or with `&` at its end. Write `export TMPDIR=<the full path> && ` in front of it.
+
+  Its places:
+
+  - `skills/issue-flow-worker/SKILL.md`, directly after "so `mktemp -d` and your test runs use the directory, too."
+  - `skills/issue-flow-checker/SKILL.md`, directly after "so `mktemp -d` and the test runs use the directory, too."
+  - `skills/issue-flow-auditor/SKILL.md`, section "Scratch directory", directly after "Put every scratch file there, also the
+    verdict file."
+  - `skills/issue-flow-verifier/SKILL.md`, section "Scratch directory", directly after "Put every scratch file there, except
+    the screenshot."
+
+- B. `skills/issue-flow-pm/SKILL.md`, *Reading a worker notification*, the start of point 4. The point begins like this, and
+  the rest of it stays:
+
+  > 4. **No verdict JSON** (a card that Hermes blocked after failed runs, or metadata that does not parse) → when the error of the card has `Gateway draining`, do only what the paragraph below this list says. Otherwise, run the card once more with a card comment that asks for the verdict JSON:
+
+**Limits.**
+
+- No script and no hook changes.
+- An installed profile has the new texts only after the next update.
+- No test starts a background command, and no test runs a card while Hermes updates.
+
+**Tests.** `tests/test_skill_texts.py`, class `BackgroundTmpdirTest`. Each test ignores line breaks.
+
+- A: for each of the four runbooks, the sentence together with the sentence before it. For the auditor and the verifier, the
+  test reads only the section "Scratch directory".
+- B: the whole point 4.
+
+`python3 -m unittest tests.test_upstream_sync tests.test_readonly_guard` passes.
+
+### 12.157 A command in the background has another TMPDIR for the guard, and two rests of the toolchain check
+
+Issue #369.
+
+**Causes.**
+
+1. **The guard permits a write into the worktree that it refused before 12.149.** Since 12.149, `hooks/readonly-guard.py`
+   reads `$TMPDIR` as the directory of the card in each `terminal` call. A command in the background does not have that value:
+   there, `TMPDIR` is the scratch root of the profile (12.153). With an old link `<scratch root>/copy/node_modules` into a
+   worktree, `echo x > "$TMPDIR/copy/node_modules/a"` with `background=true` writes into that worktree, and the guard
+   permitted it.
+2. **`background=true` is not the only way into the background.** Hermes also starts a command there when its `timeout` is
+   above 600 seconds, and when the command ends with a single `&`. The runbooks named only `background=true`.
+3. **A Go pin of two numbers gives a toolchain that does not exist.** For `go 1.26` in `go.mod`, Phase 0 step 7 of the PM
+   skill led to `GOTOOLCHAIN=go1.26`. From Go 1.21 on, the first release has three numbers: `go1.26.0`.
+4. **Without a digest, nobody compares the toolchains.** The preflight prints nothing without `.issue-flow.json` or with
+   `ISSUE_FLOW_PREFLIGHT=off`. Step 7 asked only what the preflight names.
+
+**Behaviour.**
+
+1. `hooks/readonly-guard.py`: a `terminal` call goes into the background when one of these is true:
+   - `background` in its input is true;
+   - `timeout` in its input is a number above the limit. The limit is `TERMINAL_MAX_FOREGROUND_TIMEOUT` of the environment
+     when that is a whole number, else 600;
+   - the command, without the space at its end, ends with `&` and not with `&&`.
+
+   For such a call, the value of `$TMPDIR` is the one of the environment, as before 12.149. A value that the command itself
+   sets counts as in 12.149. Each other call keeps the rule of 12.149.
+
+**Texts and places.** No message of the guard changes.
+
+- A. The sentence on background commands in the four runbooks, in the places of 12.153:
+
+  > A command in the background does not get this value: one with `background=true`, with a `timeout` above 600, or with `&` at its end. Write `export TMPDIR=<the full path> && ` in front of it.
+
+- B. `skills/issue-flow-pm/SKILL.md`, Phase 0 step 7, the point on the toolchain: directly after "for Go, write
+  `GOTOOLCHAIN=go<version>` in front of the test command.":
+
+  > A pin of two numbers gets `.0` at its end: `go1.26.0` for `1.26`.
+
+- C. The same point, at its end:
+
+  > When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, `.node-version` and `.python-version` against the ones of this machine.
+
+**Limits.**
+
+- The guard is a net against mistakes, and no sandbox. It reads only these three ways into the background. It does not read
+  a `&` in the middle of a command, or one with a comment behind it.
+- The rule on `&` reads only the last character. A foreground command that ends with `&` in a comment or as `\&` counts as
+  a background call, too.
+- Before Go 1.21, a name with two numbers such as `go1.20` is a toolchain. The sentence on `.0` does not say that.
+- The runbooks name the limit 600. A machine with another `TERMINAL_MAX_FOREGROUND_TIMEOUT` has another limit.
+- An installed profile has the new texts only after the next update.
+- No test starts a background command.
+
+Verified against: https://go.dev/doc/toolchain (the names of the toolchains: `go1.21` and `go1.22` are none), retrieved
+2026-12-29. The three ways into the background: `tools/terminal_tool.py` and `tools/terminal_tool_guards.py` of Hermes,
+commit `d8778557d3`.
+
+**Tests.**
+
+- `tests/test_readonly_guard.py`, class `BackgroundCall`. A card has its directory, and an old link
+  `<scratch root>/copy/node_modules` leads out of the scratch directory.
+  - `echo x > "$TMPDIR/copy/node_modules/a"` is refused with `background` true, with `timeout` 601, and with ` &` at its end.
+    These tests fail on the code before this section.
+  - With a real directory `copy/node_modules` in the directory of the card, the same command is permitted without
+    `background`, with `timeout` 600, and with `&& true` at its end.
+  - `export TMPDIR=<directory of the card> && echo x > "$TMPDIR/a"` is permitted with `background` true.
+  - With `TERMINAL_MAX_FOREGROUND_TIMEOUT=900`, a `timeout` of 601 is no background call. With the value `x`, the limit
+    is 600.
+- `tests/test_skill_texts.py`: `BackgroundTmpdirTest` has the new sentence, together with the sentence before it, for each
+  of the four runbooks. `ToolchainPinTest` has the whole point on the toolchain.
+
+`python3 -m unittest tests.test_upstream_sync tests.test_planning_guard` passes.
