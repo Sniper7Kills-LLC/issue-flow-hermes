@@ -5603,6 +5603,7 @@ class MergedHotfixTest(TextCase):
 
     def test_a_merge_of_live_without_step_2_loses_a_work_that_is_reverted_again(self):
         # The first cause of 12.156.
+        self.assertIn(self.CHAIN, flat(self.again))
         repo, first, landing = self.returned_work()
         self.revert_chain(repo, landing, 1)
         self.land(repo, "dev", "live", "--no-ff")
@@ -5624,13 +5625,13 @@ class MergedHotfixTest(TextCase):
         for _ in range(3):
             self.commit_on(repo, "dev", f"git revert --no-edit {commits[-1]}")
             commits.append(self.run_text(repo, "git rev-parse origin/dev", {}))
-        _, r, l, x = commits
+        _, first, landing, again = commits
         names = {**self.NAMES, "live": "dev", "branch of the revert": "dev"}
         self.assertEqual(self.run_text(repo, self.CHECK, names), "")
-        self.assertEqual(self.landing_evidence(repo, {**names, "commit of the revert": r}), (0, [l]))
-        later = self.run_text(repo, f"git log --reverse --format=%H --grep='This reverts commit' {l}..origin/dev", {})
-        self.assertEqual(later.split(), [x])
-        names = {**names, "commit of the revert": x}
+        self.assertEqual(self.landing_evidence(repo, {**names, "commit of the revert": first}), (0, [landing]))
+        later = self.run_text(repo, f"git log --reverse --format=%H --grep='This reverts commit' {landing}..origin/dev", {})
+        self.assertEqual(later.split(), [again])
+        names = {**names, "commit of the revert": again}
         self.assertEqual(self.bring_back(repo, names, "again"), 0)
         self.assertEqual(self.files(repo, "HEAD"), ["base.txt", "work.txt"])
 

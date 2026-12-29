@@ -18344,12 +18344,13 @@ looks only at the first revert. After the merge, point 1b prints nothing, and th
   live while the branch is built. This holds for each pull request into dev whose branch has live, with dev and live as two
   branches. Run `git fetch <remote>`. Then `git merge-base --all <remote>/<live> <head of the branch>` prints the newest commits of
   live that the branch has: one, and sometimes more. Then `git log --no-merges --format='%H %s' <all these commits> --not
-  <remote>/<dev>` prints what the merge brings from live (section 12.156 gives these two sentences their text). Each command must exit 0. Until it does, do not merge. **For each work that a printed revert takes out, this branch has
+  <remote>/<dev>` prints what the merge brings from live. Each command must exit 0. Until it does, do not merge. **For each work that a printed revert takes out, this branch has
   step 2 below, or the operator said that the work does not come back.** Until this is true, do not merge. Decide each open work as
   above. When it comes back, this branch gets step 2 for it, and the issue of this branch gets the criterion. This holds also when
   the work has a hotfix of its own, open or merged: without step 2 here, this merge takes the work out of dev. The result holds for
   this head, and a new head needs a new look. When a person merges, look before you ask them, and name the head. The head of such a
   pull request is a branch of its own, and never live itself.`
+  Section 12.156 gives the two sentences on `git merge-base` and `git log` their text.
 - B. The same section, point 1 of the merge steps, at its end: `For exit 0, look again for new reverts, as above.`
 - C. The same section, the case `**No hotfix belongs to the revert**`, after `merge live into dev with a pull request and a merge
   commit.`: `Look again directly before that merge, as above.`
