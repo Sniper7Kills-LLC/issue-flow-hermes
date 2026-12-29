@@ -530,6 +530,35 @@ OUTSIDE = "%s: %s is outside the scratch directory (the checker is read-only; wr
 NOWHERE = "%s: cannot tell where %r points; use a literal path under the scratch directory"
 # Builtins that keep their assignments in the shell that runs them.
 EXPORTERS = ("export", "declare", "local", "readonly", "typeset")
+# Words of the shell grammar that can stand in front of a command. `time` has options, so it is not here.
+KEYWORDS = ("if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "fi", "done", "esac", "in",
+            "coproc")
+
+
+def split_start(words):
+    """The assignments at the start of a command, and the words from its name on.
+
+    bash takes keywords and assignments in front of a name, so one pass for each kind leaves an
+    assignment as the name, and no rule matches it."""
+    words, assigns = list(words), []
+    while words:
+        text = words[0].text
+        if ASSIGN.match(text):
+            assigns.append(words.pop(0))
+        elif text in KEYWORDS:
+            words.pop(0)
+        elif text == "time":
+            i = 1
+            for option in ("-p", "--"):
+                if i < len(words) and words[i].text == option:
+                    i += 1
+            # With another option it is the program `time`: `run_argv` removes it with its options.
+            if i < len(words) and words[i].text.startswith("-"):
+                break
+            words = words[i:]
+        else:
+            break
+    return assigns, words
 
 
 def plain_builtin(words):
@@ -722,14 +751,7 @@ class Guard:
         for w in seg.words:
             for inner in w.subs:
                 self.analyze_text(inner, st.copy(), depth + 1)
-        words = list(seg.words)
-        # leading assignments
-        assigns = []
-        while words and ASSIGN.match(words[0].text):
-            assigns.append(words.pop(0))
-        while words and words[0].text in ("if", "then", "else", "elif", "do", "while", "until",
-                                          "!", "{", "}", "fi", "done", "esac", "in", "coproc"):
-            words.pop(0)
+        assigns, words = split_start(seg.words)
         self.note_builtin(seg, plain_builtin(words), st)
         if words and words[0].text in ("for", "case", "select", "function"):
             return
@@ -750,14 +772,10 @@ class Guard:
     def note_assigns(self, seg, assigns, words, st):
         """Keep what the assignments of one command leave in the shell."""
         persist = not words or words[0].text in EXPORTERS
-        # `then TMPDIR=x` and `{ TMPDIR=x; }` assign in the shell too.
-        rest, later = list(words), []
-        while rest and ASSIGN.match(rest[0].text):
-            later.append(rest.pop(0))
-        rest = plain_builtin(rest)
+        rest = plain_builtin(words)
         if rest and rest[0].text not in EXPORTERS:
             return
-        for a in assigns + later + [w for w in rest[1:] if ASSIGN.match(w.text)]:
+        for a in assigns + [w for w in rest[1:] if ASSIGN.match(w.text)]:
             m = ASSIGN.match(a.text)
             name, val = m.group(1), m.group(2)
             if val == UNKNOWN and len(a.subs) == 1 and self.is_mktemp(a.subs[0]) and self.roots:
