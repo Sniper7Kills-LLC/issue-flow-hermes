@@ -17540,8 +17540,9 @@ would read its old verdict again.
 - `batching.md`, batch gate checklist, point 5: `A later fix for another conflict gets its own slug (SKILL.md Stage C2 step 4).`
 - `cards.py checkpoint`: for a card whose branch starts with `fix/`, only the comments `checkpoint <k>: ` with the line
   `branch: <its branch>` count for `<k>`. A comment without that line does not count. A comment without a number and a colon, for
-  example `checkpoint discussion: <text>`, does not count either, also when it has that line. The branch of a card without `branch_name` is
-  the one in the line `branch: ` of its brief (12.118). For a member, nothing changes: each checkpoint of its issue counts.
+  example `checkpoint discussion: <text>`, does not count either, also when it has that line. The branch
+  of a card without `branch_name` is the one in the line `branch: ` of its brief (12.118). For a member, nothing changes: each
+  checkpoint of its issue counts.
 - SKILL.md Stage C1, `checkpoint`, at the limit of three: `For a fix worker, count only the comments with the line
   `branch: <its branch>`.`
 - `headless-card.md`, below the table of point 2: `**For a fix worker, the comment of the rows `Checkpoint` and `Round that the
@@ -17572,8 +17573,9 @@ a tracking issue, take the way out that stands there: first `forge.py status-cle
   that has its branch only in the brief. With the same kinds of comments, a member gets `checkpoint 5: `.
   Two comments of the branch without a number and a colon do not count for a fix worker. They count for a member, as before.
 - `tests/test_skill_texts.py` `EndOfTheMarkTest`: the whole rule of point 1, one whole sentence for each text of the points 3
-  and 4, and the start of the row `ready-to-merge`. `ParkedFixWorkerTest` asserts the sentences of the three readers. `FixWorkerLabelTest` asserts the paragraph on a
-  fix worker and the place of the rule. `PmInACardTest` and `SixFaultsTest` assert the changed rows of `headless-card.md`.
+  and 4, and the start of the row `ready-to-merge`. `ParkedFixWorkerTest` asserts the sentences of the three readers.
+  `FixWorkerLabelTest` asserts the paragraph on a fix worker and the place of the rule. `PmInACardTest` and `SixFaultsTest` assert
+  the changed rows of `headless-card.md`.
 
 `python3 scripts/upstream_sync.py --check` exits 0.
 
