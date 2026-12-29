@@ -3624,6 +3624,21 @@ class SecurityScanWordsTest(TextCase):
             'gh release create v<version> --verify-tag --title "issue-flow v<version>" --notes-file <file>\n'])
         self.assert_rules(after, ["A tag is never moved and never deleted."])
 
+    def test_the_hand_off_document_covers_a_promotion_that_got_no_tag(self):
+        """Contract 12.148."""
+        text = (ROOT / "docs" / "HANDOFF.md").read_text(encoding="utf-8")
+        self.assert_rules(between(text, "## Before each promotion into `main`", "\n## "), [
+            "Exit 1 also comes when the version has no tag and another commit on `main` has it already (contract "
+            "section 12.148). Then tag that commit as described below, or raise `version` in the same way.",
+        ])
+        after = between(text, "## After each promotion into `main`", "\n## ")
+        # The paragraph stands directly after the block of commands.
+        following = re.split(r"^```bash\n.*?^```\n", after, flags=re.M | re.S)[1].strip().split("\n\n")[0]
+        self.assertEqual(" ".join(following.split()),
+                         "Run all four commands in one session that a person started. Hermes refuses a release in a "
+                         "session that no person started, and it permits the push of a tag. When the tag is on the "
+                         "remote and only the release is missing, run only the last command.")
+
     def test_the_readme_names_the_version_the_tags_and_the_notice_of_hermes(self):
         """Contract 12.146."""
         readme = (ROOT / "README.md").read_text(encoding="utf-8")

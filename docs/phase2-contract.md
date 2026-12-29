@@ -18260,7 +18260,7 @@ It writes nothing.
 
 | Case | Output | Exit |
 |---|---|---|
-| No tag `v<version>` | stdout: `v<version> has no tag yet.` | 0 |
+| No tag `v<version>`, and `main` of the remote does not stop it (section 12.148) | stdout: `v<version> has no tag yet.` | 0 |
 | The tag is on this commit | stdout: `v<version> is the tag of this commit.` | 0 |
 | The tag is on another commit | stderr: `release_check.py: v<version> is the tag of <first 7 characters> already; raise "version" in plugin.yaml` | 1 |
 | No version can be read, or the remote gives no answer | stderr: `release_check.py: <reason>` | 2 |
@@ -18284,6 +18284,7 @@ address are taken out of the line. The text of `git` on the remote is not printe
 
 - Before each promotion into `main`: `release_check.py --commit <commit>` must exit with 0. So a version that is tagged
   on another commit is refused. A member of the next batch then raises `version` in the top `plugin.yaml` first.
+  Section 12.148 also refuses a version that another commit on `main` has without a tag.
 - After each promotion: the merge commit on `main` gets the annotated tag `v<version>` and a GitHub release with a short
   list of what changed. A tag is never moved and never deleted.
 
@@ -18689,7 +18690,60 @@ Issue #357. Only texts and the tests that assert them change.
 
 ### 12.148 The release check sees a promotion that got no tag
 
-Reserved for issue #346. Not built yet.
+Issue #346, from finding 2 of the audit of batch #331 and finding 4 of the review of #362. This section extends
+12.146. It changes `scripts/release_check.py`, `docs/HANDOFF.md` and the top `plugin.yaml`.
+
+#### Causes
+
+1. `release_check.py` looked only at the tags. A promotion can stop between the merge into `main` and the tag. Then no
+   tag exists. The next commit kept the version, and the check said `v<version> has no tag yet.` with exit 0. So two
+   merges into `main` got one version, and the first one never got its tag and its release.
+2. The steps after a promotion did not say who runs them. In a session that no person started, Hermes refuses a release
+   and permits the push of a tag. Such a session can push the tag and then stop before the release.
+3. After the tag `v0.1.0`, the next promotion needs another version. The top `plugin.yaml` still had `0.1.0`.
+
+#### The check of `main`
+
+The check reads `main` only when the remote has no tag `v<version>`. It takes the commit of `refs/heads/main` from
+`git ls-remote -- <remote> refs/heads/main`. It takes this exact name only, because the pattern also lists a longer name
+with the same end. It reads `plugin.yaml` of that commit from the repository. It fetches nothing itself and writes
+nothing.
+
+| Case, without a tag `v<version>` | Output | Exit |
+|---|---|---|
+| `main` is another commit and has the same version | stderr: `release_check.py: main (<first 7 characters>) has v<version> and no tag; tag that commit, or raise "version" in plugin.yaml` | 1 |
+| The repository does not have the commit of `main` | stderr: `release_check.py: the commit <first 7 characters> of main is not here; run git fetch <remote> main` | 2 |
+| `main` is the checked commit, or has another version | stdout: `v<version> has no tag yet.` | 0 |
+| The remote has no branch `main`, or `plugin.yaml` of `main` has no version | stdout: `v<version> has no tag yet.` | 0 |
+
+`<remote>` is the word of the option, without the user part and the query of an address. A commit of `main` without a
+`plugin.yaml` has no version. A second `git ls-remote` that gives no answer ends with 2 and the reason
+`the remote <remote> gives no answer`, as in 12.146. The other cases of the table in 12.146 stay.
+
+#### The hand-off document
+
+`docs/HANDOFF.md`, "After each promotion into `main`", has this paragraph directly after the block of commands:
+
+> Run all four commands in one session that a person started. Hermes refuses a release in a session that no person
+> started, and it permits the push of a tag. When the tag is on the remote and only the release is missing, run only the
+> last command.
+
+"Before each promotion into `main`" has these sentences on exit 1, after the case of the tag:
+
+> Exit 1 also comes when the version has no tag and another commit on `main` has it already (contract section 12.148).
+> Then tag that commit as described below, or raise `version` in the same way.
+
+#### The version
+
+`version` in the top `plugin.yaml` is `0.2.0`. No other version changes. Section 12.146 names the other versions.
+
+#### Tests
+
+- `tests/test_release_check.py`: a `main` with the same version and no tag; the commit of `main` itself and a raised
+  version, before and after the tag on `main`; a commit of `main` that the repository does not have, also with a
+  password in the address; a remote without a branch `main`, with a branch whose name ends in `refs/heads/main`; a
+  `main` without a version line and without a `plugin.yaml`. Each test asserts both whole outputs.
+- `tests/test_skill_texts.py`: the paragraph at its place and the sentences on exit 1.
 
 ### 12.154 No reverted work goes live again without its fix, and one rule for a draining gateway
 
