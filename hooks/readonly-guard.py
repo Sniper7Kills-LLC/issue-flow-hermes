@@ -1499,13 +1499,14 @@ def in_background(args, environ):
         limit = int(environ.get("TERMINAL_MAX_FOREGROUND_TIMEOUT", ""))
     except ValueError:
         limit = 600
-    # Hermes changes a text to the type of the schema only after the hook ran (contract 12.159).
+    # Hermes changes only the texts `true` and `false` to a boolean, after the hook ran. It keeps each other value and asks
+    # `if not background`, so a text such as `no` starts the command in the background (contract 12.161).
     background = args.get("background")
-    if isinstance(background, str):
-        background = background.strip().lower() == "true"
+    if isinstance(background, str) and background.strip().lower() == "false":
+        background = False
     timeout = seconds(args.get("timeout"))
     command = args["command"].rstrip()
-    return bool(background is True
+    return bool(background
                 or timeout is not None and timeout > limit
                 or command.endswith("&") and not command.endswith("&&"))
 
