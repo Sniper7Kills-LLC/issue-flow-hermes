@@ -7929,13 +7929,14 @@ write one, and `install.sh` does not read one.
 "toTell": {"message": "<text>", "channels": ["<id>", ...]}
 ```
 
-- `told` has the text that was posted last, and the channels that got it. The same text is not posted there again, also when
+- `told` has the text that was posted last, and the channels that got it. Since 12.170, it also has a channel that another
+  project has taken. The same text is not posted there again, also when
   the next runs give the same result. A text with the version and the same text without it count as the same text, here and
   in `toTell` (section 12.146). A `stopped` or a `failed` with another reason and the same commit has the same text
   (12.80). Another text is posted, and it replaces the one in `told`. An `applied` with `restart` true starts
   with an empty `told`, so each restart is posted, also a second one for the same commit (section 12.75).
 - `toTell` has the last text and the channels that did not get it. The command writes it before the first post and after each
-  post that Discord took. So a run that is killed between two posts does not lose a channel.
+  post that Discord took. Since 12.170, it also writes it after each taken channel. So a run that is killed between two posts does not lose a channel.
 - A text can come twice in two rare cases: Discord took the post but its answer did not arrive, or two runs post at the same
   time.
 - Two projects with the same channel give one post. Since 12.170, a topic that names one of them does not stop it.
@@ -7950,7 +7951,7 @@ section 12.165, which has its own mark `told` in `waitingSince`. A project that 
 added later does not get an old restart text. Any other result without a text removes `toTell`, because its text is no longer true.
 
 **The output.** A failed post never changes `state` or the exit code. The output gets one more key, only when a channel
-did not get its text:
+did not get its text. Since 12.170, a taken channel is not in it, and a failed read of a channel is in it:
 
 ```
 "notTold": [{"slug": "<slug>", "error": "<reason>"}]
@@ -19619,7 +19620,7 @@ Measured on one machine over 13 hours, from `task_runs` of its boards: 5 moments
   project whose card the look found. When two projects have this board, the first one with a channel gets it. Since 12.170, a
   channel that another project has taken gets no post, and that counts as told.
 - No other channel gets it, because a channel must not see the board of another project (12.80), and nobody there can act.
-- `told` is true after the post. A post that fails is in `notTold` (12.68), `told` stays false, and the next run tries again.
+- `told` is true after the post. Since 12.170, it is also true for a taken channel. A post that fails is in `notTold` (12.68), `told` stays false, and the next run tries again.
   Since 12.170, the same holds for a read of the channel that fails.
 - Without a channel, only the page shows the wait, as before.
 
