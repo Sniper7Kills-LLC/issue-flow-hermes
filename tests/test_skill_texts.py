@@ -6939,5 +6939,39 @@ class ConflictBriefTest(TextCase):
                          "Merge origin/dev into fix/7-conflict-dev [skip ci]")
 
 
+class WorkerStopsTooEarlyTest(TextCase):
+    """The worker does not read `forge.md` whole, and a young run goes on (12.164)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-worker/SKILL.md")
+
+    def test_the_paragraph_on_forge_md_says_to_search_it(self):
+        paragraph = between(self.skill, "All tracker calls resolve through", "\n")
+        self.assertIn(
+            "`references/forge.md` as `${HERMES_SKILL_DIR}/references/forge.md`. Do not read `forge.md` "
+            "whole, because it is long. Search it with `search_files` for the name of the operation, for "
+            "example `forge.pr.create`. Then read only the section that has it with `read_file`, and follow "
+            "its links. On Gitea, also read its sections *Capability gaps* and *Safety*.",
+            flat(paragraph))
+        self.assertTrue(flat(paragraph).strip().endswith("*Capability gaps* and *Safety*."))
+
+    def test_the_turn_budget_has_its_triggers_and_the_rule_for_a_young_run(self):
+        section = between(self.skill, "## Turn budget", "## ")
+        self.assertEqual(flat(between(section, "- ", "As a rough scale")).strip(), (
+            "- You have pushed three fix rounds against the same failing check. "
+            "- You are re-reading files you already read to remember what you did. "
+            "- Two tool results came back larger than a few hundred lines each, and the next step needs "
+            "another one. Your card, your runbook and its references do not count. "
+            "- You received the budget notice. When a cap is set on `agent.max_turns`, Hermes gives you "
+            "one notice near 90% of it. With no cap there is no notice, and the other triggers apply. "
+            "- Every slice of your plan is pushed, your local test suite is green, and what is left is a "
+            "long phase of its own, such as a browser suite. One slice of several is no phase: go on with "
+            "the next one. "
+            "**A young run goes on.** In the first 20 minutes of a run, only the first trigger and the "
+            "budget notice count. Run `date` in one of your first commands, and again before you "
+            "checkpoint."))
+
+
 if __name__ == "__main__":
     unittest.main()
