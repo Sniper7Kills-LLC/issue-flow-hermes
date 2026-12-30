@@ -31,6 +31,8 @@
     projects.py [--hermes-home DIR] discord channels | create-channel --name N
                     [--category ID | --client C] [--topic T] | file-chats --slug S
                     | describe (--slug S | --all) [--force]
+                    | status --slug S --file F | ask --slug S --file F [--mention USER]
+                    | answered --slug S --message ID --file F
     projects.py [--hermes-home DIR] github owners
     projects.py [--hermes-home DIR] spec show --slug S | page --slug S --path P
                     | comment --slug S --page P [--section ID] --text T [--author A]
@@ -116,6 +118,10 @@ the channel works. `add` and `set --discord-channel` do the same. `set` to anoth
 unpin the message and empty the topic that this script wrote. The entry keeps both in `discordGuide`. What Discord
 refused then is in the list `discordLeft` of the registry, and the next `describe` tries it again (contract 12.88).
 A channel whose topic names another project is left alone, unless `describe` has `--force` (contract 12.93).
+
+`discord status` (contract 12.167) keeps one message with the state of a project in its channel, and edits it. `discord
+ask` posts a question as a new message with a thread, and `discord answered` marks it. The entry keeps their ids in
+`discordStatus` and `discordQuestions`. Nothing is deleted or pinned by these three.
 
 `add` and `idea hand-off` make a channel for each new project (contract 12.168). `--no-discord` leaves it out. Without
 `--discord-create`, a failure there is a warning. One message in the new channel asks for the first message to the PM, and
@@ -2730,6 +2736,144 @@ def describe_bound(home, out):
         return add_warnings(out, [str(error)])
 
 
+# ---- the status message and the questions of a project channel (contract 12.167) -------------
+
+STATUS_WAITS = "**Waits for you**"
+CUT_LINE = "(cut)"
+ANSWER_MAX = 1800       # so that a part of the question always stays below the answer
+THREAD_NAME_MAX = 100
+
+
+def cut_at_line(text, limit):
+    """The text in at most `limit` UTF-16 code units. A cut one ends at the end of a line, then the line `(cut)`."""
+    if discord_length(text) <= limit:
+        return text
+    room = limit - discord_length("\n" + CUT_LINE)
+    head = discord_cut(text, room + 1)      # one more, so that a last line that fits as a whole stays
+    head = head.rsplit("\n", 1)[0] if "\n" in head else discord_cut(head, room)
+    return f"{head.rstrip()}\n{CUT_LINE}"
+
+
+def status_message(text):
+    """The status message: the part that waits for the operator first, so that a cut takes it last."""
+    lines = text.split("\n")
+    start = next((i for i, line in enumerate(lines) if line.rstrip() == STATUS_WAITS), None)
+    if start is not None:
+        end = next((i for i in range(start, len(lines)) if not lines[i].strip()), len(lines))
+        parts = (lines[start:end], lines[:start], lines[end:])
+        text = "\n\n".join(filter(None, ("\n".join(part).strip("\n") for part in parts)))
+    return cut_at_line(text.strip(), GUIDE_MESSAGE_MAX)
+
+
+def channel_project(home, slug):
+    """The entry of a project of this machine that has a channel. The caller holds the guide lock."""
+    entry = find(load_registry(home), slug)
+    need_owner(entry)
+    if not entry.get("discordChannel"):
+        raise ProjectsError(f"{slug} has no Discord channel")
+    return entry
+
+
+def store_in_entry(home, slug, key, value):
+    with registry_lock(home):
+        data = load_registry(home)
+        find(data, slug)[key] = value
+        write_json_atomic(registry_path(home), data)
+
+
+def file_text(args, what):
+    # Each caller has a limit of its own in UTF-16 units. This one only stops a file that is no message.
+    return read_text(args.file, what, 100000).strip()
+
+
+def refused_right(error, right):
+    return f"the bot needs the right {right}" if error.status == 403 else str(error.status)
+
+
+def cmd_discord_status(home, args):
+    message = status_message(file_text(args, "state"))
+    body = {"content": message, "allowed_mentions": {"parse": []}}
+    with guide_lock(home):
+        entry = channel_project(home, args.slug)
+        where = f"/channels/{entry['discordChannel']}/messages"
+        message_id, found, state = entry.get("discordStatus"), None, "unchanged"
+        discord_token()                         # before any call
+        try:
+            if message_id:
+                try:
+                    found = discord_request("GET", f"{where}/{message_id}", step=True)
+                except DiscordRefused as error:
+                    if error.status != 404:     # it can be there, so no second one is posted
+                        raise
+            if found is None:
+                message_id = str(discord_request("POST", where, body, step=True)["id"])
+                store_in_entry(home, args.slug, "discordStatus", message_id)
+                state = "posted"
+            elif found.get("content") != message:
+                discord_request("PATCH", f"{where}/{message_id}", body, step=True)
+                state = "edited"
+        except DiscordRefused as error:
+            raise ProjectsError(f"the status message of {args.slug} was not written: "
+                                f"{refused_right(error, 'View Channel and Send Messages')}")
+    return {"slug": args.slug, "message": message_id, "status": state}
+
+
+def cmd_discord_ask(home, args):
+    question = file_text(args, "question")
+    content, mentions = question, {"parse": []}
+    if args.mention is not None:
+        if not CHANNEL.fullmatch(args.mention):
+            raise ProjectsError(f"discord user id {args.mention!r} is not valid: a Discord user id is 17 to 20 digits")
+        content, mentions["users"] = f"<@{args.mention}> {question}", [args.mention]
+    if discord_length(content) > GUIDE_MESSAGE_MAX:
+        raise ProjectsError(f"the question has {discord_length(content)} UTF-16 units; the limit is {GUIDE_MESSAGE_MAX}")
+    name = discord_cut("Question: " + question.split("\n")[0].strip(), THREAD_NAME_MAX)
+    with guide_lock(home):
+        entry = channel_project(home, args.slug)
+        where = f"/channels/{entry['discordChannel']}/messages"
+        discord_token()
+        try:
+            made = str(discord_request("POST", where, {"content": content, "allowed_mentions": mentions},
+                                       step=True)["id"])
+        except DiscordRefused as error:
+            raise ProjectsError(f"the question of {args.slug} was not posted: "
+                                f"{refused_right(error, 'View Channel and Send Messages')}")
+        # Before the thread, so that a run that ends in the next step loses no id.
+        store_in_entry(home, args.slug, "discordQuestions", [*(entry.get("discordQuestions") or []), made])
+        out = {"slug": args.slug, "message": made, "thread": None}
+        try:
+            out["thread"] = str(discord_request("POST", f"{where}/{made}/threads", {"name": name}, step=True)["id"])
+        except DiscordRefused as error:
+            out["warnings"] = [f"the thread of the question of {args.slug} was not made: "
+                               f"{refused_right(error, 'Create Public Threads')}"]
+    return out
+
+
+def cmd_discord_answered(home, args):
+    answer = file_text(args, "answer")
+    if discord_length(answer) > ANSWER_MAX:
+        raise ProjectsError(f"the answer has {discord_length(answer)} UTF-16 units; the limit is {ANSWER_MAX}")
+    head = f"**Answered:** {answer}\n\n"
+    with guide_lock(home):
+        entry = channel_project(home, args.slug)
+        questions = entry.get("discordQuestions") or []
+        if args.message not in questions:
+            raise ProjectsError(f"{args.slug} has no open question with the id {args.message}")
+        where = f"/channels/{entry['discordChannel']}/messages/{args.message}"
+        discord_token()
+        try:
+            question = discord_request("GET", where, step=True)["content"]
+            # A run that ended after the edit left the id in the entry. The answer is not put there twice.
+            if not question.startswith(head):
+                content = head + cut_at_line(question, GUIDE_MESSAGE_MAX - discord_length(head))
+                discord_request("PATCH", where, {"content": content, "allowed_mentions": {"parse": []}}, step=True)
+        except DiscordRefused as error:
+            raise ProjectsError(f"the question of {args.slug} was not marked as answered: "
+                                f"{refused_right(error, 'View Channel and Read Message History')}")
+        store_in_entry(home, args.slug, "discordQuestions", [q for q in questions if q != args.message])
+    return {"slug": args.slug, "message": args.message}
+
+
 # ---- the first message of a new project, and who has the project (contract 12.168) -----------
 
 FIRST_MESSAGE = ("**This project starts here.** I am the PM of {project}. Its questions and its build updates come into "
@@ -4284,6 +4428,8 @@ def change_project(home, args):
             old_guide, was_ignored = None, None
             if channel != old_channel:      # these keys are about the old channel
                 new.pop("discordFirst", None)
+                new.pop("discordStatus", None)
+                new.pop("discordQuestions", None)
                 old_guide, was_ignored = new.pop("discordGuide", None), new.pop("discordIgnored", None)
             if args.notify_target is not None:
                 new["notifyTarget"] = None if args.notify_target == "none" else check_notify(args.notify_target)
@@ -4556,7 +4702,7 @@ def refuse_startable(home, cards):
 
 HAND_OFF_KEYS = ("idea", "component")     # what a hand-off adds to an entry; a transfer keeps them
 # A transfer keeps these too. They name the messages that are in the channel already, so no second one is posted.
-TRANSFER_KEYS = (*HAND_OFF_KEYS, "discordGuide", "discordFirst")
+TRANSFER_KEYS = (*HAND_OFF_KEYS, "discordGuide", "discordFirst", "discordStatus", "discordQuestions")
 TAKEN_FIELDS = ("client", "discordChannel", "notifyTarget")     # `take` writes these over an entry of the target
 
 
@@ -4690,7 +4836,8 @@ def step_take(home, request):
             git_text(out["project"]["path"], "fetch", "--quiet", "origin")
         if channel and not notify:          # `add` takes the channel as the notify target when none is given
             change_project(home, build_parser().parse_args(["set", f"--slug={slug}", "--notify-target=none"]))
-        kept = {key: project[key] for key in (*HAND_OFF_KEYS, "discordFirst") if key in project}
+        # `add` stores `discordGuide`. The other keys of the transfer are written here.
+        kept = {key: project[key] for key in TRANSFER_KEYS if key != "discordGuide" and key in project}
         if kept:
             with registry_lock(home):
                 data = load_registry(home)
@@ -4721,6 +4868,8 @@ def step_take(home, request):
         if old_channel != channel:              # these keys are about the other channel
             entry.pop("discordFirst", None)
             entry.pop("discordGuide", None)
+            entry.pop("discordStatus", None)
+            entry.pop("discordQuestions", None)
             entry.pop("discordIgnored", None)
         ensure_client(data, check_name(project["client"], "client"))
         entry.update(client=project["client"], discordChannel=check_channel(channel) if channel else None,
@@ -8864,6 +9013,14 @@ def build_parser():
     which.add_argument("--slug")
     which.add_argument("--all", action="store_true")
     p.add_argument("--force", action="store_true")
+    for name in ("status", "ask", "answered"):
+        p = command(name, g)
+        p.add_argument("--slug", required=True)
+        p.add_argument("--file", required=True)
+        if name == "ask":
+            p.add_argument("--mention")
+        if name == "answered":
+            p.add_argument("--message", required=True)
 
     g = group("github")
     command("owners", g)
@@ -8979,6 +9136,8 @@ COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("sh
             ("discord", "channels"): cmd_discord_channels, ("discord", "create-channel"): cmd_discord_create_channel,
             ("discord", "file-chats"): cmd_discord_file_chats,
             ("discord", "describe"): cmd_discord_describe,
+            ("discord", "status"): cmd_discord_status, ("discord", "ask"): cmd_discord_ask,
+            ("discord", "answered"): cmd_discord_answered,
             ("github", "owners"): cmd_github_owners, ("spec", "show"): cmd_spec_show,
             ("spec", "page"): cmd_spec_page, ("spec", "comment"): cmd_spec_comment,
             ("spec", "comment-remove"): cmd_spec_comment_remove,
