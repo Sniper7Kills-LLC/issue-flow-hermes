@@ -2740,7 +2740,7 @@ def describe_bound(home, out):
 
 STATUS_WAITS = "**Waits for you**"
 CUT_LINE = "(cut)"
-ANSWER_MAX = 1800       # so that a part of the question always stays below the answer
+QUESTION_ANSWER_MAX = 1800      # so that a part of the question always stays below the answer
 THREAD_NAME_MAX = 100
 
 
@@ -2851,8 +2851,8 @@ def cmd_discord_ask(home, args):
 
 def cmd_discord_answered(home, args):
     answer = file_text(args, "answer")
-    if discord_length(answer) > ANSWER_MAX:
-        raise ProjectsError(f"the answer has {discord_length(answer)} UTF-16 units; the limit is {ANSWER_MAX}")
+    if discord_length(answer) > QUESTION_ANSWER_MAX:
+        raise ProjectsError(f"the answer has {discord_length(answer)} UTF-16 units; the limit is {QUESTION_ANSWER_MAX}")
     head = f"**Answered:** {answer}\n\n"
     with guide_lock(home):
         entry = channel_project(home, args.slug)
