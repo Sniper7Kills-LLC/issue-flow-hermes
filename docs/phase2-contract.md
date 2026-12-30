@@ -19201,7 +19201,9 @@ comment of the PM asks for it. No operator has to allow it. No message of a scri
 - A. `profiles/if-worker/SOUL.md`, the list "What you never do". This line takes the place of "You never merge, and you never
   close an issue.":
 
-  > - You never merge a pull request, and you never close an issue. A `git merge` of your base into your own branch is allowed: your runbook says when.
+  > - You never merge a pull request, and you never close an issue. A `git merge` of your base, or of a branch that your brief or a comment of the PM names, into your own branch is allowed: your runbook says when.
+
+  Section 12.163 adds the words on a branch that the brief or a comment of the PM names.
 
 - B. `skills/issue-flow-worker/SKILL.md`, the introduction. "triage, schedule, merge, or touch any other issue" becomes
   "triage, schedule, merge a pull request, or touch any other issue".
@@ -19391,7 +19393,41 @@ Verified against: `tools/arg_coercion.py` (`_coerce_number`) of Hermes, commit `
 
 ### 12.163 The SOUL of the worker permits the same merges as its runbook
 
-Reserved for issue #394. Not built yet.
+Issue #394, from finding 3 of the review of #392. This section extends 12.160. It changes `profiles/if-worker/SOUL.md` and the
+test that asserts it. It is text only. No script, no plugin and no skill changes, and no version changes.
+
+**Readers:** each user of these skills and of this repository; must not see: a name of a machine, a person, a customer, a channel
+or a project of the owner. The new text has none of them.
+
+**Cause.** Section 12.160 permits a worker to merge into its own branch, but the two texts of the worker did not permit the
+same. `SOUL.md` permitted a merge of the base only. SKILL.md of the worker, *Hard limits*, also permits another branch that the
+brief or the comment names. Two flows of the PM need this:
+
+- The conflict fix of a batch merges dev, and its base is the integration branch (Stage C2 step 4).
+- A hotfix after a revert merges the branch that has the revert (`references/deploy.md`, "Land the reverted work again").
+
+A worker that reads `SOUL.md` strictly can return `blocked` in these flows.
+
+**Exact behaviour.** `SOUL.md` permits the same merges as the runbook: a `git merge` of the base, or of a branch that the brief
+or a comment of the PM names, into the branch of the worker. A worker still never merges a pull request. No message of a script
+changes.
+
+**Exact new text.** `profiles/if-worker/SOUL.md`, the list "What you never do". This line takes the place of line A of 12.160:
+
+> - You never merge a pull request, and you never close an issue. A `git merge` of your base, or of a branch that your brief or a comment of the PM names, into your own branch is allowed: your runbook says when.
+
+**Limits.**
+
+- Hermes protects `SOUL.md`. The operator approves a change of this file, and the session of a person makes it. A worker does
+  not write to it.
+- An installed profile has the new line only after the next update.
+- No test runs a worker.
+
+**Tests.** `tests/test_skill_texts.py`, class `WorkerMergesBaseTest`. The whole new line is a line of `SOUL.md`. The line A of
+12.160 before this section is not, and the older line "You never merge, and you never close an issue." is not. The test fails on
+the file before this section.
+
+`python3 -m unittest tests.test_upstream_sync` passes.
 
 ### 12.164 A worker stops too early, and two rules for criteria
 
