@@ -19503,3 +19503,19 @@ or a project of the owner. The new text has none of them.
 
 The tests of `WorkerStopsTooEarlyTest`, the test of the 13 points and the test of the points 12 and 13 fail on the texts
 before this section.
+
+### 12.165 A new version comes into use on a busy machine, too
+
+Reserved for issue #399. Not built yet.
+
+### 12.166 The pinned message says who answers
+
+Reserved for issue #400. Not built yet.
+
+### 12.167 One status message that is edited, and a new post only for a question
+
+Reserved for issue #401. Not built yet.
+
+### 12.168 A new project gets its channel, and its PM starts after the hand-off
+
+Reserved for issue #402. Not built yet.
