@@ -359,7 +359,7 @@ machine and is never committed.
 `discordChannel` and `notifyTarget` may be `null`. `owner` is `local` or the id of another
 machine; an entry without it is owned by `local` (section 12.20). `hermesProject` is the id of the Hermes
 project in the PM profile; an entry can lack it (section 12.83). An entry can have `discordGuide` (section
-12.84) and `discordIgnored`, and the file can have the list `discordLeft` (section 12.88). Writes are atomic (temporary file in the
+12.84), `discordFirst` (section 12.168) and `discordIgnored`, and the file can have the list `discordLeft` (section 12.88). Writes are atomic (temporary file in the
 same directory, then rename) and keep unknown keys.
 
 ### 10.2 `scripts/projects.py` (repository tool, installed to `$HERMES_HOME/issue-flow/projects.py`)
@@ -380,7 +380,7 @@ lists, no shell). Options for every command: `--hermes-home DIR`. Executables fr
 | `request --slug S --title T --text-file F [--from NAME]` | Make one issue on the repository of the project, for every owner (section 12.42). | `{"slug", "issue", "url", "created": bool}` |
 | `update` | Bring the commit of the checkout `plugins/issue-flow` into use when no card runs on a board of this machine (section 12.67). After an uninstall it does nothing (section 12.72). | the object of section 12.67, with `open` (section 12.72) |
 | `version` | Print the commit in use, the one of the checkout, and whether `main` is ahead (section 12.67). After an uninstall it says so (section 12.72). | the object of section 12.67 |
-| `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID] [--notify-target T]` | 1. Validate names; refuse a slug that exists (the message names another owner, section 12.20). 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry, with `"owner": "local"` (section 12.20). A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
+| `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID \| --discord-create \| --no-discord] [--notify-target T]` | Makes a channel by default (section 12.168). 1. Validate names; refuse a slug that exists (the message names another owner, section 12.20). 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry, with `"owner": "local"` (section 12.20). A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
 | `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Refuse a project of another owner (section 12.20). Update the entry, the local file and the channel prompt. With `--discord-channel`, the topic and the message of the channel follow (section 12.84). With `--client`, they do so too (section 12.88). | `{"project": {...}}` |
 | `set --slug S --owner local\|M` | Change the owner, for every owner; no other option (section 12.20). | `{"project": {...}}`, with `gateway` and `warnings` when they apply |
 | `transfer --slug S (--to M \| --from M) [--dest DIR] [--as NAME] [--dry-run]` | Move the project to or from a saved SSH machine: inspect both sides, push the branches, take the project on the target, release it on the source (section 12.23). Without `--dry-run`, write the state of the move before each step (section 12.91). | the object of section 12.23 |
@@ -577,7 +577,8 @@ the output. A `github owners` command prints `{"login", "orgs": [...], "default"
 
 `add --dest`, when absent, is now `<client dataDir or settings dataDir>/<client>/<slug>`.
 `add --discord-create [--discord-name N]` creates the channel (11.3, `--client` form, name
-default `<slug>`) and binds it; exclusive with `--discord-channel`.
+default `<slug>`) and binds it; exclusive with `--discord-channel`. Since section 12.168, `add` makes a channel without this
+option too, and `--no-discord` leaves it out.
 
 `show` and `list` add to each project `"state": {"exists": bool, "configured": bool
 (.issue-flow.json is in the clone), "spec": bool (docs/specs/ holds a file), "specStatus":
@@ -591,7 +592,7 @@ whose status is not `approved` makes the row's next step "review the spec", not 
 and `GET /clients/full`, `POST /clients`, `PATCH /clients/{slug}`, `DELETE /clients/{slug}`,
 `GET /discord/channels`, `POST /discord/channels`, `GET /github/owners`, and `POST /projects`
 accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreate`,
-`discordName`). Each maps to one `projects.py` call. `GET /projects/{slug}/remote` maps to
+`discordName`, and `noDiscord` of section 12.168). Each maps to one `projects.py` call. `GET /projects/{slug}/remote` maps to
 `remote-status` (section 12.21) and `GET /projects/{slug}/digest` to `digest` (section 12.99).
 `GET /projects/{slug}/parked/{card}` maps to `parked show` and
 `POST /projects/{slug}/parked/{card}/answer` to `parked answer` (section 12.22).
@@ -611,7 +612,7 @@ accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreat
   "existing folder"; the folder, filled in from the data directory, client and slug, and
   editable; Discord, one of "none", "existing channel" (a choice from `GET /discord/channels`,
   channels bound to another project shown as taken), "new channel" (name default = slug,
-  under the client's category). A failing Discord or GitHub lookup shows its error beside
+  under the client's category), which is chosen at first (section 12.168). A failing Discord or GitHub lookup shows its error beside
   that part and leaves the rest of the form usable. Section 12.119: the fields are a draft, so
   they stay when the operator leaves the page.
 - For a project on another machine, see section 12.24.
@@ -2557,7 +2558,7 @@ the state of the move on the calling machine before each step (section 12.91).
 
    The answer of the target has `"keepsIdea": true`. The answer of the source holds `idea` and
    `component` of the entry when it has them, and `take` stores them on the target (section 12.35). `discordGuide` goes
-   the same way (section 12.84). Both answers have `values`, for the list `replaces` (section 12.95). The answer of the
+   the same way (section 12.84), and so does the id in `discordFirst` (section 12.168). Both answers have `values`, for the list `replaces` (section 12.95). The answer of the
    source has `key`, for the state file (section 12.106).
 2. **`push`**, on the source. It pushes each local branch with commits that no branch of `origin`
    has, to the same name. It never uses force. It never pushes the default branch, `main`, `master`, `dev`,
@@ -3580,7 +3581,7 @@ from the plan. The operator made each of them by hand.
 
 #### `projects.py idea hand-off --slug S [--only NAME,...] [--discord-create]`
 
-`--machine M` makes the new projects on another machine (12.35).
+`--machine M` makes the new projects on another machine (12.35). `--no-discord` leaves the channels out (12.168).
 
 The command makes a project of each entry of the layout that is not retired (12.33), in the order of the file. It makes no
 scaffold and no code. The checks are those of 12.31, for all entries before the first write. These
@@ -3617,7 +3618,7 @@ Each step sees by itself that it is done, so each is safe to run again.
    push. It has a commit on that branch that `origin` does not have, or a changed or untracked file
    below `docs/specs/`: `the clone at <path> has work on <branch> that is not on origin; move it away first`.
 5. **The project**: the board, the local file, the registry entry and the Hermes project, as `add`
-   makes them. A channel is made only with `--discord-create`; its name is the slug. The entry has
+   makes them. A channel is made by default, and `--no-discord` leaves it out (12.168); its name is the slug. The entry has
    two more keys, `idea` and `component` (the `name` of the entry). The same write adds the slug to
    `projects` of the idea.
 
@@ -3704,7 +3705,7 @@ that must not have the copy gets no new one, and the run removes the one that is
 
 `status` and `projects` are those of the idea after the run. `done` are the new projects, and
 `updated` those with a new copy, or whose copy was removed (12.54). A warning starts with `<name>: `, but for the one about review comments
-(12.52). With `--discord-create` the
+(12.52). `handedOver` says who has each new project (12.168). With a new channel, the
 note about the gateway restart is a warning.
 
 A failure stops the run at that entry and keeps what is done. The command prints the output on stdout and
@@ -3748,9 +3749,9 @@ revision. The PM reads `docs/specs/program/` first, finishes the spec of this re
 does not ask what the main plan decided. 12.54 says what the PM does without `docs/specs/program/`.
 
 Route: `POST /ideas/{slug}/hand-off` with the body `{"dryRun": bool, "only": [names],
-"discordCreate": bool}`, and `"machine"` of 12.35. Each key is optional; a missing flag is `false`. A key that is there must have
+"discordCreate": bool}`, `"machine"` of 12.35 and `"noDiscord"` of 12.168. Each key is optional; a missing flag is `false`. A key that is there must have
 its type: `null` is a bad value, so that `{"dryRun": null}` never starts a real run. It runs `idea hand-off`
-with `--only=<names>`, `--dry-run` and `--discord-create`. A dry run has the time limit of `add`. A real run
+with `--only=<names>`, `--dry-run`, `--discord-create` and `--no-discord`. A dry run has the time limit of `add`. A real run
 has that limit for each entry. Without `only`, the route runs the dry run first to count the entries.
 
 | Status | When |
@@ -3911,7 +3912,7 @@ warnings of the dry run are above it (12.52):
 
 The text of a repository without the main plan ends with `, without the main plan` (12.54).
 
-"Also make a Discord channel for each project" starts off. N counts only `create` and `empty` rows.
+"Also make a Discord channel for each project" is checked at first (12.168). N counts only `create` and `empty` rows.
 If the idea has `handedOffCommit` or N is zero, the plan is an update.
 A plan whose repositories are all retired is an update too, and its run is offered (12.35).
 A first hand-off can fail after it makes one project. That project alone does not mean the plan is an update.
@@ -3922,7 +3923,7 @@ A first hand-off can fail after it makes one project. That project alone does no
 - When public repositories are to be made, the question also names them (12.54).
 
 Before a run, "Cancel" returns to the table.
-"Confirm" sends `{"discordCreate":bool}` to the same route once. The page says "This can take minutes."
+"Confirm" sends `{}`, or `{"noDiscord":true}` for an empty box (12.168), to the same route once. The page says "This can take minutes."
 
 A run that fails can make some projects first. The count of the table is then old.
 
@@ -3969,7 +3970,7 @@ The registry here keeps the entry with `owner` `M`, so the idea still lists its 
 on `M` is owned by `local`. Both entries have `idea` and `component`. An entry whose project is
 already on another machine stays there. A project that a run without `--machine` made stays here.
 
-A dry run does not look at the machine.
+A dry run does not look at the machine. 12.168 says when a new project gets its channel and its first message.
 
 **The check before any write.** `M` must be a saved SSH machine. That is checked before the plan is
 read. The refusals of 12.31 and 12.32 come next. Then the command asks `M` with the step `inspect`
@@ -10846,8 +10847,8 @@ No sentence of issue #175 was changed there. Section 12.88 says why the question
 `discordGuide` is `{"message": "<id>", "topic": "<the topic that was written>"}`. A value that was never written is `null`.
 The page and the registry show it. No text for Discord has it. A transfer (12.23) takes it to the target, so the target
 edits the message and posts no second one. It does so in the transfer (12.88). A target that puts the project on another
-channel drops it. A hand-off
-(12.32) does not describe a channel: run `discord describe` once after it.
+channel drops it. Since section 12.168, a hand-off
+(12.32) describes the channel of each new project too.
 
 #### A second run
 
@@ -17025,7 +17026,7 @@ methods and count each `wait`.
 
 Not run live at the time of writing: a change of the host, or a closed page, in the real app during one of these requests.
 
-The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`, 12.140 to `0.15.1`, and 12.144 to `0.15.2`).
+The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`, 12.140 to `0.15.1`, 12.144 to `0.15.2`, and 12.168 to `0.16.0`).
 
 ### 12.131 Reverted work is not lost at the next promotion
 
@@ -17190,7 +17191,7 @@ list as newer than the add, the run of the driver fails, too. The last two cases
 
 Not run live at the time of writing: a project that is removed and added again from another window.
 
-The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json` (12.140 raises it to `0.15.1`, and 12.144 to `0.15.2`).
+The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json` (12.140 raises it to `0.15.1`, 12.144 to `0.15.2`, and 12.168 to `0.16.0`).
 
 ### 12.133 One next step for each case, and three rules for the PM
 
@@ -17893,7 +17894,7 @@ row.
 
 Not run live at the time of writing: a project that is removed and added again from another window.
 
-The plugin version is `0.15.1` in `plugin.yaml` and `dashboard/manifest.json` (12.144 raises it to `0.15.2`).
+The plugin version is `0.15.1` in `plugin.yaml` and `dashboard/manifest.json` (12.144 raises it to `0.15.2`, and 12.168 to `0.16.0`).
 
 ### 12.141 A refused deploy check is read by one line for each deploy
 
@@ -18163,7 +18164,7 @@ these cases. `check_page_state` compares their names with this table. The cases 
 | `` a `wait` without a change of the host or profile shows its error, also after an earlier change `` | 3 |
 | `` the page stops to listen when the `wait` ends, with each result `` | 4 |
 
-The plugin version is `0.15.2` in `plugin.yaml` and `dashboard/manifest.json`.
+The plugin version is `0.15.2` in `plugin.yaml` and `dashboard/manifest.json` (12.168 raises it to `0.16.0`).
 
 ### 12.145 The README describes what the last versions brought
 
@@ -19518,4 +19519,172 @@ Reserved for issue #401. Not built yet.
 
 ### 12.168 A new project gets its channel, and its PM starts after the hand-off
 
-Reserved for issue #402. Not built yet.
+Issue #402. This section changes 10.2, 11.2, 11.5, 11.6, 12.23, 12.32, 12.35 and 12.84. It changes `scripts/projects.py`, the plugin
+`issue-flow-projects`, `skills/project-planner/SKILL.md` and `README.md`.
+
+**Readers:** the members of the channel of a new project, and each user of this repository; must not see: in the channel, a path, a
+secret, or anything of another project or another client; in the repository, a name of a machine, a person, a customer, a channel or a
+project of the owner. The new message has only the name of the project and the next step.
+
+**Causes.**
+
+1. A channel came only with `--discord-create` or `--discord-channel`. A project without one has no place where its PM answers, so
+   the one who made the project went on to manage it.
+2. Nothing told the operator who has the project after a hand-off, and what to write to its PM.
+3. The build updates of a project came into another chat. The notice of a card goes to the chat that created it (below).
+
+**The ways into the registry.**
+
+| Way | Channel |
+|---|---|
+| `projects.py add`, also with `--clone` and `--create-repo` | by default |
+| The add form of the page (`POST /projects`) | by default. "A new channel" is chosen at first |
+| `idea hand-off`, from the command line and from the page, also with `--machine` | by default |
+| The target side of `transfer` | none is made. The project keeps the channel of the source, and one without a channel stays without one |
+
+#### The channel by default
+
+- `add` without `--discord-channel`, `--discord-create` and `--no-discord` makes the channel as `--discord-create` does. So does
+  `idea hand-off` without `--discord-create` and `--no-discord`. The name is the slug, below the category of the client. A channel of
+  this name that is there already is taken. `--discord-name` still needs `--discord-create`.
+- `--no-discord` leaves the channel out. Two of the options together are refused before anything is made:
+
+  ```
+  projects.py: give --discord-create or --no-discord, not both
+  projects.py: give --discord-channel or --no-discord, not both
+  ```
+- In the default case, no failure of the channel stops the project. The project is added without a channel, the exit code is 0, and
+  one warning has the reason that the command has with `--discord-create`:
+
+  ```
+  <slug> has no Discord channel: <reason>. Add one later: projects.py set --slug <slug> --discord-channel <channel id>
+  ```
+
+  The reasons include a missing bot token, a missing PM profile, a missing right of the bot, a channel that another project has, and
+  a `config.yaml` that cannot be changed. The entry and the local file then have no channel, and `config.yaml` is as it was. A
+  category or a channel that was made before the failure stays. A category stays in the client, too.
+- With `--discord-create`, a failure stops the command as before.
+- With `--machine M`, the command asks `M` with the step `inspect` whether it can bind a channel. The request has `"channel": true`,
+  and the answer has `noChannel`: the reason, or `null`. When there is a reason, no channel is made, and the reason of the warning
+  starts with `on machine '<M>': `. With a channel, the transfer to that machine would fail. An older version gives no `noChannel`,
+  and then the channel is made.
+
+#### The first message
+
+After the topic and the pinned message (12.84), one message goes into the channel that was made or taken for a new project:
+
+```
+**This project starts here.** I am the PM of <project>. Its questions and its build updates come into this channel, and into no other one.
+To start, write here: `<step>`
+I answer after the next restart of the gateway of this machine.
+```
+
+The last line is there only when the gateway needs a restart. `<step>` follows the state of the clone, with the rule `nextStepKind`
+of the page:
+
+| State of the clone | Step |
+|---|---|
+| A plan that is not finished | `Go on with the plan.` |
+| No spec and no `.issue-flow.json` | `Plan this project.` |
+| A spec that waits for the approval, and no `.issue-flow.json` | `The spec is approved.` or `Revise the spec: <what>` |
+| Each other case | `Work the issues.` |
+
+In the third case, the line is ``To start, write here: `The spec is approved.` or `Revise the spec: <what>` ``.
+
+- The entry keeps the id of the message as `discordFirst`. It is `null` from the write of the entry until the message is posted. The
+  next hand-off posts the message for an entry with `null`, and none for an entry with an id. So a run that stopped in between makes
+  no second channel and no second message. That run cannot know whether the gateway was restarted, so its message has the last line.
+- With `--machine`, this machine posts the message after the transfer of the project is complete. A transfer takes an id to the
+  target, and never a `null`.
+- The key leaves the entry with the channel, as `discordGuide` does.
+- A refused post is a warning: `the first message of <slug> was not posted: <HTTP status>`. A channel whose topic names another
+  project gets no message, with the warning of 12.93.
+- `--discord-channel` with a given id posts no first message, because people can use that channel already.
+
+#### Who has the project
+
+The output of `add` has the key `handedOver`. The output of a hand-off has the list `handedOver`, with one object for each project
+that was made in this run or that this run finished:
+
+```
+{"slug": "<slug>", "machine": "local" or "<id>", "board": "<board>", "channel": "<id>" or null,
+ "pm": {"state": "waits for the first message" or "waits for a restart of the gateway" or "has no channel", "step": "<step>"}}
+```
+
+`step` has no backticks. The two steps of a spec that waits are joined with ` or `.
+
+#### The page
+
+- In the add form, "A new channel" is chosen at first. "None" sends `noDiscord: true`. The form sends `discordCreate` and
+  `discordName` only when the operator typed a name for the channel. Then a failure of the channel stops the add.
+- In the hand-off panel, "Also make a Discord channel for each project" is checked at first. An empty box sends `noDiscord: true`. A
+  checked box sends no key, so a failure of a channel is a warning.
+- `POST /projects` and `POST /ideas/{slug}/hand-off` take `noDiscord`, and it is `--no-discord`. These are 400, before any process:
+  `noDiscord is not valid: true or false`, `give discordCreate or noDiscord, not both` and, for an add,
+  `give discordChannel or noDiscord, not both`.
+- After an add, the box "Project <slug> was added." has one line on `handedOver`. After a hand-off, the box
+  "The run is done. Read this:" has one line for each project, until "Close". The two forms of the line are:
+
+  ```
+  <slug> runs on <machine>. Its channel is #<name>. To start, write there: <step>
+  <slug> runs on <machine>. It has no Discord channel. Tell its PM: <step>
+  ```
+
+  `<machine>` is `this machine`, or the label of the other one. While the page does not know the name of the channel, the line has
+  `the one with the id <id>` in place of `#<name>`. When the gateway needs a restart, the line ends with
+  ` The PM answers after a restart of the gateway there.`
+
+The plugin version is `0.16.0` in `plugin.yaml` and `dashboard/manifest.json`.
+
+#### Who does what after the hand-off
+
+`skills/project-planner/SKILL.md` has these rules after its point on phase 5, and the README says the same:
+
+> **After the hand-off, the PM of each project has the project.** Its build updates go only into its own channel. Whoever made the hand-off gives the operator the result `handedOver` once, and then follows no build. Give new work to a project as an issue on its tracker. Never create a card of a project from another chat: the notices of a card go to the chat that created it. The PM of the project creates its cards.
+
+Decided by the PM: the PM asks for its first message in the new channel, and no card and no run starts by itself. The plan needs the
+answers of the operator at its first step, so a run would stop at once. A run that starts by itself would also spend money that nobody
+asked for.
+
+#### Where the notice of a card goes
+
+Read in Hermes at commit `d8778557d325ba4ad5c7da02ec9717c7e7b72e66`:
+
+- The tool `kanban_create` subscribes the chat that calls it (`_maybe_auto_subscribe` and `_resolve_notify_target` in
+  `tools/kanban_tools.py`). The chat comes from the session (`HERMES_SESSION_PLATFORM` and `HERMES_SESSION_CHAT_ID`). In a chat of
+  Discord, the mode is `notify+wake`, so each notice also wakes the agent of that chat.
+- **The tool has no parameter that names another chat.** So Hermes gives no way to create a card from one chat with its notices in
+  another one, and the skill forbids to create a card of a project from another chat.
+- `kanban.auto_subscribe_on_create: false` switches the subscription off for all cards of a profile. It names no other chat.
+- A card that exists can be moved by hand, with two commands on its board:
+
+  ```
+  hermes kanban notify-subscribe <card> --platform discord --chat-id <channel of the project> --chat-type channel --notifier-profile <PM profile>
+  hermes kanban notify-unsubscribe <card> --platform discord --chat-id <the other chat>
+  ```
+- A card of `cards.py` comes from the command line and subscribes no chat. The PM waits for it with `cards.py wait` (12.25).
+
+**Limits.**
+
+- The PM answers in a new channel only after a restart of the gateway, because Hermes reads the routes at its start.
+- A hand-off that stops at a project gives no `handedOver` of the projects before it to the page, because the route then gives only
+  the reason. The channels have their first messages.
+- A person can create a card from another chat against the rule. Nothing in this repository stops it.
+- A repeated `add` of the same slug is refused as before. When the first message of an `add` was refused, no command posts it again.
+- Not run live at the time of writing: a new channel on a real Discord server, and a hand-off to a real second machine.
+
+**Tests.**
+
+- `tests/test_projects.py`, `NewChannel`: the calls to Discord and the whole output of `add` for a bot that may make channels, no bot
+  token, a bot without the right, a channel that is there already, and `--no-discord`; the other failures; `--discord-create` with a
+  missing right; the refused options; the whole first message for each step, with and without the last line; a refused message; the
+  key that leaves with the channel. The other tests of `add` give `--no-discord`.
+- `tests/test_projects.py`, `CardNotice`: the real Hermes creates a card on the board of a new home. Its notices go to the chat that
+  created it, the tool has no parameter for another chat, and the two commands move them. Without `hermes`, the class is skipped.
+- `tests/test_handoff.py`, `NewChannels`: the same five cases for a hand-off; a second run; a run that stopped after the channel was
+  made. `OtherMachine`: the first message goes out once and after the transfer, also after a failed one; a machine that cannot bind a
+  channel; `handedOver` with the other machine.
+- `tests/test_transfer.py`: the target makes no channel for a project without one, and takes `discordFirst`.
+- `tests/test_projects_plugin.py` and `tests/test_idea_routes.py`: the first choices, `noDiscord`, the lines on `handedOver` and the
+  refusals of the backend.
+- `tests/test_skill_texts.py`, `AfterTheHandOffTest`: the sentences of the skill and of the README.

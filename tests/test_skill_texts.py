@@ -4002,6 +4002,27 @@ class PlannerLayoutTest(TextCase):
         ])
 
 
+class AfterTheHandOffTest(TextCase):
+    """After the hand-off, the PM of each project has the project (12.168)."""
+
+    def test_the_skill_says_who_has_the_project(self):
+        text = read("project-planner/SKILL.md")
+        start = text.index("- Phase 5: the hand-off creates")
+        self.assert_rules(text[start:text.index("**An amendment", start)], [
+            "**After the hand-off, the PM of each project has the project.** Its build updates go only into its own channel. "
+            "Whoever made the hand-off gives the operator the result `handedOver` once, and then follows no build. "
+            "Give new work to a project as an issue on its tracker. Never create a card of a project from another chat: "
+            "the notices of a card go to the chat that created it. The PM of the project creates its cards.",
+        ])
+
+    def test_the_readme_says_who_has_the_project(self):
+        text = (Path(__file__).resolve().parents[1] / "README.md").read_text()
+        self.assert_rules(between(text, "#### From an approved plan to its projects", "#### Settings"), [
+            "After the hand-off, the PM of each project has the project. Its build updates go only into its own channel.",
+            "Whoever made the hand-off gives it to the operator once, and then follows no build.",
+        ])
+
+
 def snippets(text):
     """Return each piece of code of a Markdown text: the fenced blocks, and then the rest between backticks."""
     fence = re.compile(r"^ *```.*?\n(.*?)^ *```", re.M | re.S)
