@@ -551,17 +551,32 @@ async function openForm(h) { await click('Add project', 0) }
   await type('ifp-repo-name', 'custom-name'); await type('ifp-slug', 'newest'); s.repoNameKept = val('ifp-repo-name'); s.folderStillFollows = val('ifp-folder')
   await type('ifp-folder', '/mine/newest'); await type('ifp-slug', 'x1'); s.folderKept = val('ifp-folder')
   await type('ifp-slug', 'newone'); await type('ifp-folder', '/src/acme/newone')
-  await choose('ifp-discord-new')
+  s.discordFirst = byId('ifp-discord-new').props.checked
   s.channelName = val('ifp-channel-name')
   await type('ifp-visibility', 'public')
   const m = h.calls.length
   await click('Add project', 0); s.post = summary(h, m)
   s.busy = pageText().includes('Sending… Creating the repository, cloning and creating the board can take a minute.') && buttonDisabled('Add project', 0) && buttonDisabled('Cancel')
   s.noSecondRequest = await click('Add project', 0).then(() => 'clicked', e => String(e.message).slice(0, 40))
-  await reply(h, '/projects', { project: w('newone', 'acme'), created: { repo: true }, gateway: { restartNeeded: true, command: 'hermes gateway restart' }, warnings: ['a warning'] })
+  await reply(h, '/projects', { project: w('newone', 'acme'), created: { repo: true }, gateway: { restartNeeded: true, command: 'hermes gateway restart' }, warnings: ['a warning'],
+    handedOver: { slug: 'newone', machine: 'local', board: 'if-newone', channel: '600000000000000003', pm: { state: 'waits for a restart of the gateway', step: 'Plan this project.' } } })
   s.afterAdd = pageText()
+  s.handedOver = findAll('div', x => x.props['data-ifp-handed-over']).map(textOf)
   s.reload = summary(h, m + 1).map(c => c[1]).filter(p => p.startsWith('/projects'))
   out.scenarios.addRepo = s
+}
+{
+  // Contract 12.168: "None", and a name of its own for the new channel.
+  const s = out.scenarios.addChannel = {}
+  for (const [name, choice] of [['none', () => choose('ifp-discord-none')], ['named', () => type('ifp-channel-name', 'widget-talk')]]) {
+    const h = await loaded()
+    await openForm(h)
+    await type('ifp-client', 'acme'); await type('ifp-slug', 'newone')
+    await choose('ifp-source-path'); await type('ifp-folder', '/home/me/newone')
+    await choice()
+    const m = h.calls.length
+    await click('Add project', 0); s[name] = summary(h, m)
+  }
 }
 {
   // a new client with a name, clone source, existing channel (a bound one is taken)
@@ -1983,6 +1998,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     const { h } = await withMachines(approved, MACHINES, both)
     await click('Create the projects (2)')
     hand.machine.local = pageText()
+    await check('ifp-hand-discord', false)
     const n = h.calls.length
     await click('Confirm')
     hand.machine.localCall = summary(h, n)
@@ -2131,6 +2147,25 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await click('All ideas')
     await openIdeaView(h, 'stock', entry(made, finished))
     t.left = shown()
+  }
+
+  // Contract 12.168: who has each new project, with the name of the channel and the label of the machine, until "Close".
+  {
+    const h = await viewLoaded(approved, entry(approved, ready))
+    await reply(h, '/machines', { machines: MACHINES })
+    await click('Show what will be made')
+    await reply(h, path, preview(['create', 'create']))
+    await click('Create the projects (2)')
+    await click('Confirm')
+    await reply(h, path, { status: 'handed-off', warnings: ['tool-1: no channel'], handedOver: [
+      { slug: 'widgets', machine: 'thebeast', board: 'if-widgets', channel: '600000000000000003', pm: { state: 'waits for the first message', step: 'Go on with the plan.' } },
+      { slug: 'gadgets', machine: 'local', board: 'if-gadgets', channel: null, pm: { state: 'has no channel', step: 'Go on with the plan.' } }] })
+    await reply(h, '/discord/channels', CHANNELS)
+    await reply(h, '/ideas/stock', entry(made, finished))
+    const box = () => findAll('div', x => x.props['data-ifp-run-warnings']).map(n => flat(textOf(n)))
+    hand.handedOver = [box()]
+    await click('Close')
+    hand.handedOver.push(box())
   }
 
   const partial = { ...approved, projects: ['widgets'] }
