@@ -26,9 +26,11 @@ from types import SimpleNamespace
 from unittest import mock
 
 try:
-    from tests.test_projects import CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, key_of, load_module
+    from tests.test_projects import (CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, guide_message,
+                                     key_of, load_module, timeless)
 except ImportError:
-    from test_projects import CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, key_of, load_module
+    from test_projects import (CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, guide_message,
+                               key_of, load_module, timeless)
 
 LOCAL = ".issue-flow.hermes.local.json"
 GUILD = "3" * 18
@@ -294,6 +296,29 @@ class TransferTo(TransferBase):
         self.set_entry(self.source, discordFirst="500000000000000004")
         self.transfer()
         self.assertEqual("500000000000000004", self.entry(self.target)["discordFirst"])
+
+    def test_the_target_edits_the_message_of_the_source_and_names_its_machine(self):
+        """Contract 12.166."""
+        for way in ("to", "from"):
+            with self.subTest(way=way):
+                self.setUp()
+                self.discord = FakeDiscord()
+                self.addCleanup(self.discord.stop)
+                self.env.update(DISCORD_BOT_TOKEN=TOKEN, ISSUE_FLOW_DISCORD_API=self.discord.url)
+                for side, machine in ((self.here, "here-box"), (self.box, "other-box")):
+                    self.on(side, "settings", "set", "--key", "machineName", "--value", machine)
+                self.begin(way)
+                (message_id,) = self.discord.messages
+                source, target = ("here-box", "other-box") if way == "to" else ("other-box", "here-box")
+                first = timeless(self.discord.messages[message_id]["content"])
+                self.assertEqual(guide_message("thread", address=None, machine=source, folder=str(self.repo)), first)
+                self.discord.requests.clear()
+                self.transfer()
+                self.assertEqual([message_id], list(self.discord.messages))
+                self.assertEqual(guide_message("thread", address=None, machine=target, folder=str(self.copy)),
+                                 timeless(self.discord.messages[message_id]["content"]))
+                self.assertIn(("PATCH", f"/channels/{CHANNEL}/messages/{message_id}"),
+                              [(method, path) for method, path, _ in self.discord.calls()])
 
     def test_a_second_run_changes_nothing(self):
         self.begin("to")

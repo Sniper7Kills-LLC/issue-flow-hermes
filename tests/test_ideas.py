@@ -2529,7 +2529,8 @@ class NotifyTests(Base):
         self.room = self.room_id()
         self.name = "acme / Inventory system planning"
         self.ok("settings", "set", "--key", "ideas.notifyChannel", "--value", NOTIFY_CHANNEL,
-                "--key", "ideas.notifyUser", "--value", NOTIFY_USER)
+                "--key", "ideas.notifyUser", "--value", NOTIFY_USER, "--key", "machineName", "--value", "box")
+        self.source = f"From the planning team of {self.name}, on box\n"
 
     def posts(self):
         return [r for r in self.discord.requests if r["method"] == "POST"]
@@ -2555,7 +2556,7 @@ class NotifyTests(Base):
         self.assertEqual(post["path"], f"/channels/{NOTIFY_CHANNEL}/messages")
         self.assertEqual(post["auth"], "Bot " + TOKEN)
         self.assertEqual(post["body"]["content"], (
-            f"<@{NOTIFY_USER}> **{self.name}**: the planning team is waiting for your answer\n"
+            f"{self.source}<@{NOTIFY_USER}> **{self.name}**: the planning team is waiting for your answer\n"
             f"> Which stock system?\n> And which sites? @user\nOpen Webapp > Bots > {self.name}"))
         self.assertEqual(post["body"]["allowed_mentions"], {"parse": [], "users": [NOTIFY_USER]})
         self.assertEqual(self.seq_of(), 4)
@@ -2572,7 +2573,7 @@ class NotifyTests(Base):
         self.rooms.activity(self.room, "bounded", "max_rounds")
         self.assertEqual(self.notify()["notified"], ["inventory"])
         self.assertEqual(self.posts()[0]["body"]["content"], (
-            f"<@{NOTIFY_USER}> **{self.name}**: the discussion is paused at its limit: say Continue\n"
+            f"{self.source}<@{NOTIFY_USER}> **{self.name}**: the discussion is paused at its limit: say Continue\n"
             f"Open Webapp > Bots > {self.name}"))
 
     def test_waiting_comes_before_pending_and_bounded(self):
@@ -2630,7 +2631,9 @@ class NotifyTests(Base):
         self.rooms.member_says(self.room, "if-pm", "Question? <@999> @everyone @user")
         self.notify()
         body = self.posts()[0]["body"]
-        self.assertTrue(body["content"].startswith(f"**{self.name}**: "), body["content"])
+        self.assertEqual(body["content"], (
+            f"{self.source}**{self.name}**: the planning team is waiting for your answer\n"
+            f"> Question? <@999> @everyone @user\nOpen Webapp > Bots > {self.name}"))
         self.assertEqual(body["allowed_mentions"], {"parse": [], "users": []})
 
     def test_excerpt_is_cut_at_600_characters(self):
@@ -2638,26 +2641,51 @@ class NotifyTests(Base):
         self.rooms.member_says(self.room, "if-pm", text)
         self.notify()
         lines = self.posts()[0]["body"]["content"].splitlines()
-        self.assertEqual(lines[1], "> " + text[:599] + "…")
-        self.assertEqual(len(lines[1]), 602)
+        self.assertEqual(lines[2], "> " + text[:599] + "…")
+        self.assertEqual(len(lines[2]), 602)
         self.rooms.user_says(self.room, "ok")
         self.rooms.member_says(self.room, "if-pm", "@user " + "z" * 594)                 # exactly 600: kept whole
         self.notify()
-        self.assertEqual(self.posts()[1]["body"]["content"].splitlines()[1], "> @user " + "z" * 594)
+        self.assertEqual(self.posts()[1]["body"]["content"].splitlines()[2], "> @user " + "z" * 594)
 
     def test_message_is_at_most_1900_characters(self):
         registry = self.read_registry()
-        registry["ideas"][0]["roomName"] = "R" * 700
+        registry["ideas"][0]["roomName"] = name = "R" * 500
         self.registry.write_text(json.dumps(registry))
-        self.rooms.member_says(self.room, "if-pm", "@user " + "line\n".join(["w" * 90] * 8))
+        text = "@user " + "y" * 594
+        self.rooms.member_says(self.room, "if-pm", text)
         self.notify()
         content = self.posts()[0]["body"]["content"]
-        self.assertLessEqual(len(content), 1900)
-        self.assertGreater(len(content), 1800)
-        quote = [l for l in content.splitlines() if l.startswith("> ")]
-        self.assertTrue(quote and quote[-1].endswith("…"), content)
-        self.assertTrue(content.endswith("R" * 700))
-        self.assertTrue(content.splitlines()[-1].startswith("Open Webapp > Bots > "))
+        start = (f"From the planning team of {name}, on box\n"
+                 f"<@{NOTIFY_USER}> **{name}**: the planning team is waiting for your answer\n> ")
+        end = f"\nOpen Webapp > Bots > {name}"
+        self.assertEqual(start + text[:1900 - len(start) - len(end) - 1] + "…" + end, content)
+        self.assertEqual(1900, len(content))
+
+    def test_at_the_limit_the_first_line_stays_whole(self):
+        registry = self.read_registry()
+        registry["ideas"][0]["roomName"] = name = "R" * 700         # three names are over the limit alone
+        self.registry.write_text(json.dumps(registry))
+        self.rooms.member_says(self.room, "if-pm", "Question? @user")
+        self.notify()
+        whole = (f"From the planning team of {name}, on box\n"
+                 f"<@{NOTIFY_USER}> **{name}**: the planning team is waiting for your answer\n"
+                 f"Open Webapp > Bots > {name}")
+        self.assertEqual(whole[:1900], self.posts()[0]["body"]["content"])
+
+    def test_without_show_place_the_first_line_names_no_machine(self):
+        self.ok("settings", "set", "--key", "discord.showPlace", "--value", "false")
+        for user, mention in ((NOTIFY_USER, f"<@{NOTIFY_USER}> "), ("null", "")):
+            with self.subTest(user=user):
+                self.ok("settings", "set", "--key", "ideas.notifyUser", "--value", user)
+                self.discord.requests.clear()
+                self.rooms.user_says(self.room, "Go on.")
+                self.rooms.member_says(self.room, "if-pm", "Question? @user")
+                self.notify()
+                self.assertEqual(f"From the planning team of {self.name}\n"
+                                 f"{mention}**{self.name}**: the planning team is waiting for your answer\n"
+                                 f"> Question? @user\nOpen Webapp > Bots > {self.name}",
+                                 self.posts()[0]["body"]["content"])
 
     def test_a_discord_failure_for_one_of_two_ideas_does_not_stop_the_other(self):
         other = self.second_idea()
@@ -3189,7 +3217,8 @@ class UnwokenNotifyTests(Base):
         self.env.update(DISCORD_BOT_TOKEN=TOKEN, ISSUE_FLOW_DISCORD_API=self.discord.url)
         self.add("inventory", "acme", "--name", "Inventory system", "--kickoff", "Go.")
         self.room = self.room_id()
-        self.ok("settings", "set", "--key", "ideas.notifyChannel", "--value", NOTIFY_CHANNEL)
+        self.ok("settings", "set", "--key", "ideas.notifyChannel", "--value", NOTIFY_CHANNEL, "--key", "machineName", "--value",
+                "box")
 
     def test_notify_names_the_unwoken_reason(self):
         self.rooms.member_says(self.room, "if-pm", "@product: please look")
@@ -3198,6 +3227,7 @@ class UnwokenNotifyTests(Base):
         self.assertEqual(out["notified"], ["inventory"])
         (post,) = [r for r in self.discord.requests if r["method"] == "POST"]
         self.assertEqual(post["body"]["content"], (
+            "From the planning team of acme / Inventory system planning, on box\n"
             "**acme / Inventory system planning**: the lead named members that the room did not wake: use "
             "\"Wake the team\" on the Projects page\n> @product: please look\n"
             "Open Webapp > Bots > acme / Inventory system planning"))
