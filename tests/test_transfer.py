@@ -27,10 +27,10 @@ from unittest import mock
 
 try:
     from tests.test_projects import (CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, guide_message,
-                                     key_of, load_module, timeless)
+                                     guide_mark, key_of, load_module, timeless)
 except ImportError:
     from test_projects import (CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, guide_message,
-                               key_of, load_module, timeless)
+                               guide_mark, key_of, load_module, timeless)
 
 LOCAL = ".issue-flow.hermes.local.json"
 GUILD = "3" * 18
@@ -478,7 +478,8 @@ class ComesBack(TransferBase):
                 out = self.transfer()
                 self.assertEqual([] if way == "to" else [UNSAVED], out["warnings"])
                 topic = "widgets (acme): the PM of this project answers here. Name the bot and write your question to start a thread."
-                guide = {"message": "500000000000000001", "topic": topic}
+                guide = {"message": "500000000000000001", "topic": topic,
+                         "hash": guide_mark(self.discord.messages["500000000000000001"]["content"])}
                 entry = self.entry(self.target)
                 self.assertEqual(("local", "p_fake", guide),
                                  (entry["owner"], entry["hermesProject"], entry["discordGuide"]))

@@ -8740,7 +8740,8 @@ def described_at_the_end(home, last):
     if is_uninstalled(home) or not (tracked_folder(home) / "scripts" / "projects.py").is_file():
         return last
     out = {key: value for key, value in last.items() if key != "notDescribed"}
-    return dict(out, **missed_channels([], describe_changed(home)))
+    out.update(missed_channels([], describe_changed(home)))
+    return last if out == last else out
 
 
 def board_is_gone(home, board):

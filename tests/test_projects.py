@@ -4290,8 +4290,15 @@ class NewChannel(DiscordBase):
     def setUp(self):
         super().setUp()
         self.maxDiff = None
+        self.ok("settings", "set", "--key", "machineName", "--value", "box")
         self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
         self.args = ("add", "--slug", "widgets", "--client", "acme", "--path", str(self.repo))
+
+    def guide_text(self):
+        return guide_message("thread", folder=str(self.repo))
+
+    def stored(self, message_id):
+        return {"message": message_id, "topic": self.TOPIC, "hash": guide_mark(self.guide_text())}
 
     def entry(self, out, channel, **more):
         return {"slug": "widgets", "client": "acme", "path": str(self.repo), "board": "if-widgets",
@@ -4303,7 +4310,7 @@ class NewChannel(DiscordBase):
         """The calls for the topic, the pinned message `first - 1` and the first message `first`."""
         at = f"/channels/{channel}"
         return [("GET", at, None), ("PATCH", at, {"topic": self.TOPIC}),
-                ("POST", f"{at}/messages", {"content": guide_message("thread"), "allowed_mentions": {"parse": []}}),
+                ("POST", f"{at}/messages", {"content": self.guide_text(), "allowed_mentions": {"parse": []}}),
                 ("PUT", f"{at}/messages/pins/{int(first) - 1}", None), ("GET", at, None),
                 ("POST", f"{at}/messages", {"content": self.HEAD + step + last, "allowed_mentions": {"parse": []}})]
 
@@ -4326,7 +4333,7 @@ class NewChannel(DiscordBase):
         out = self.ok(*self.args)
         first = "500000000000000004"
         entry = self.entry(out, self.MADE, discordFirst=first,
-                           discordGuide={"message": "500000000000000003", "topic": self.TOPIC})
+                           discordGuide=self.stored("500000000000000003"))
         made = self.created(board=True, channelPrompt=True, route=True, freeResponse=True, channel=True, category=True)
         self.assertEqual({"project": entry, "created": made, "gateway": self.gateway,
                           "handedOver": self.handed_over(self.RESTART, channel=self.MADE)}, out)
@@ -4334,7 +4341,7 @@ class NewChannel(DiscordBase):
         self.assertEqual([
             *self.FIND, ("POST", f"/guilds/{GUILD}/channels", {"name": "acme", "type": 4}),
             ("POST", f"/guilds/{GUILD}/channels", {"name": "widgets", "type": 0, "parent_id": self.CATEGORY}),
-            *self.message_calls(self.MADE, first)], self.discord.calls())
+            *self.message_calls(self.MADE, first)], timeless(self.discord.calls()))
 
     def test_no_bot_token(self):
         self.env.pop("DISCORD_BOT_TOKEN")
@@ -4351,12 +4358,12 @@ class NewChannel(DiscordBase):
         self.seed_channels()
         out = self.ok(*self.args)
         first = "500000000000000002"
-        entry = self.entry(out, CH_2, discordFirst=first, discordGuide={"message": self.CATEGORY, "topic": self.TOPIC})
+        entry = self.entry(out, CH_2, discordFirst=first, discordGuide=self.stored(self.CATEGORY))
         made = self.created(board=True, channelPrompt=True, route=True, freeResponse=True, channel=False, category=False)
         self.assertEqual({"project": entry, "created": made, "gateway": self.gateway,
                           "handedOver": self.handed_over(self.RESTART, channel=CH_2)}, out)
         self.assertEqual([entry], self.entries())
-        self.assertEqual([*self.FIND, *self.message_calls(CH_2, first)], self.discord.calls())
+        self.assertEqual([*self.FIND, *self.message_calls(CH_2, first)], timeless(self.discord.calls()))
 
     def test_no_discord(self):
         out = self.ok(*self.args, "--no-discord")
@@ -4477,7 +4484,7 @@ class NewChannel(DiscordBase):
 
     def test_a_given_channel_gets_no_first_message(self):
         out = self.ok(*self.args, "--discord-channel", CHANNEL)
-        self.assertEqual([guide_message("thread")], [m["content"] for m in self.discord.messages.values()])
+        self.assertEqual([self.guide_text()], [timeless(m["content"]) for m in self.discord.messages.values()])
         self.assertEqual(self.handed_over(self.RESTART, channel=CHANNEL), out["handedOver"])
 
     def test_the_id_leaves_the_entry_with_the_channel(self):

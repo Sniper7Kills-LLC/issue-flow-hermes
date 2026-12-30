@@ -705,13 +705,8 @@ shows:
 
 `projects.py update --tell` edits the message when one of these changes. The machine is the host name up to its first dot.
 The setting `machineName` gives it another name. When the members of a channel must not see the machine and the folder, set
-`discord.showPlace` to `false`. Then run `describe --all`:
-
-```bash
-python3 ~/.hermes/issue-flow/projects.py settings set --key machineName --value <name>
-python3 ~/.hermes/issue-flow/projects.py settings set --key discord.showPlace --value false
-python3 ~/.hermes/issue-flow/projects.py discord describe --all
-```
+`discord.showPlace` to `false`. Set each one with `projects.py settings set --key <key> --value <value>`. Then run
+`discord describe --all`.
 
 #### What to do after a project is added
 
