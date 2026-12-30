@@ -497,7 +497,9 @@ Count the stock.
 class WriteBase(HandOffBase):
     """GitHub is <tmp>/github/<owner>/<name>.git, and `git` finds a github.com URL there."""
 
-    RUN = ("idea", "hand-off", "--slug", "inventory")
+    CHANNELS = ("idea", "hand-off", "--slug", "inventory")
+    # The default makes a channel for each project (contract 12.168). NewChannels tests it.
+    RUN = (*CHANNELS, "--no-discord")
 
     def setUp(self):
         super().setUp()
@@ -542,8 +544,19 @@ class WriteBase(HandOffBase):
         return json.loads(self.registry.read_text())["ideas"][0]
 
     def output(self, **more):
+        # `handedOver` names each project that was made or sent in the run, in the order of the layout.
+        done, machine = [*more.get("done", ()), *more.get("moved", ())], more.get("machine", "local")
+        over = [name for name in NAMES if name in done] + [name for name in more.get("done", ()) if name not in NAMES]
         return {"slug": "inventory", "commit": self.head(), "status": "handed-off", "done": [], "updated": [],
-                "skipped": [], "failed": None, "projects": SLUGS, "warnings": [], **more}
+                "skipped": [], "failed": None, "projects": SLUGS, "warnings": [],
+                "handedOver": [self.handed(name, machine) for name in over], **more}
+
+    @staticmethod
+    def handed(name, machine="local", channel=None, state="has no channel"):
+        """One item of `handedOver` (contract 12.168). The plan of a seeded project is not finished."""
+        slug = name.lower().replace(" ", "-")
+        return {"slug": slug, "machine": machine, "board": f"if-{slug}", "channel": channel,
+                "pm": {"state": state, "step": "Go on with the plan."}}
 
     def fails_after(self, name, reason, count, *args, total=3, **more):
         """A run that stops at `name`: exit 1, the output on stdout and the exact line on stderr."""
@@ -793,7 +806,7 @@ Python 3.14
 
     def test_discord_create_needs_the_token_before_any_write(self):
         before = self.snapshot()
-        self.assertEqual(self.refused(*self.RUN, "--discord-create"),
+        self.assertEqual(self.refused(*self.CHANNELS, "--discord-create"),
                          "projects.py: no Discord bot token: DISCORD_BOT_TOKEN is not in the environment of this "
                          "process and not in the .env file of the Hermes home\n")
         self.assertEqual(self.snapshot(), before)
@@ -802,7 +815,7 @@ Python 3.14
         discord = projects_tests.FakeDiscord()
         self.addCleanup(discord.stop)
         self.env.update(DISCORD_BOT_TOKEN=projects_tests.TOKEN, ISSUE_FLOW_DISCORD_API=discord.url)
-        out = self.ok(*self.RUN, "--discord-create")
+        out = self.ok(*self.CHANNELS, "--discord-create")
         self.assertEqual(out["done"], NAMES)
         self.assertEqual(out["warnings"], [
             f"{name}: gateway.profile_routes is read once when the gateway starts (gateway/config.py "

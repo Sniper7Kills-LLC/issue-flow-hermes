@@ -169,7 +169,15 @@ class Base(unittest.TestCase):
     def add(self, slug="widgets", client="acme", path=None, *extra):
         if path is None:
             path = self.make_repo(slug, remote=f"https://github.com/{client}/{slug}.git")
+        # The default makes a channel (contract 12.168). NewChannel tests it, and the other tests do not need one.
+        if not any(option.startswith("--discord-") for option in extra):
+            extra = (*extra, "--no-discord")
         return self.ok("add", "--slug", slug, "--client", client, "--path", str(path), *extra)
+
+    def handed_over(self, state="has no channel", slug="widgets", channel=None, **more):
+        """`handedOver` of a project of this machine without a spec (contract 12.168)."""
+        return {"slug": slug, "machine": "local", "board": f"if-{slug}", "channel": channel,
+                "pm": {"state": state, "step": "Plan this project."}, **more}
 
 
 class Validation(Base):
@@ -4060,7 +4068,8 @@ class Guide(DiscordBase):
                  "hermesProject": "p_fake"}
         self.assertEqual({"project": entry, "created": self.created(board=True, channelPrompt=True, route=True,
                                                                     freeResponse=True),
-                          "gateway": self.gateway_note(), "warnings": [self.ANOTHER]}, out)
+                          "gateway": self.gateway_note(), "warnings": [self.ANOTHER],
+                          "handedOver": self.handed_over("waits for a restart of the gateway", channel=CHANNEL)}, out)
         self.assertEqual([entry], self.entries())
 
     def test_set_discord_channel_writes_nothing_into_the_channel_of_another_project(self):
@@ -5196,7 +5205,8 @@ class FileChats(OwnerBase):
                             hermesProject="hermesProject" in change)
         # This class has no token, so each binding also says that the channel was not described (12.84).
         self.assertEqual({"project": entry, "created": made, "gateway": self.GATEWAY,
-                          "warnings": [*warnings, NO_TOKEN]}, out)
+                          "warnings": [*warnings, NO_TOKEN],
+                          "handedOver": self.handed_over("waits for a restart of the gateway", channel=CHANNEL)}, out)
         self.assertEqual([entry], self.entries())
 
     EARLIER = ("{} chats were in the channel of widgets before. They are not filed. When they belong to widgets, run: "
