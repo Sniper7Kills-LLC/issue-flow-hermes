@@ -6828,7 +6828,7 @@ class ReadmeLastVersionsTest(TextCase):
 
 
 class WorkerMergesBaseTest(TextCase):
-    """A worker merges its base into its own branch, and never a pull request (12.160)."""
+    """A worker merges its base or a named branch into its own branch, and never a pull request (12.160, 12.163)."""
 
     @classmethod
     def setUpClass(cls):
@@ -6838,6 +6838,10 @@ class WorkerMergesBaseTest(TextCase):
     def test_the_soul_forbids_a_merge_of_a_pull_request_only(self):
         lines = self.soul.splitlines()
         self.assertIn(
+            "- You never merge a pull request, and you never close an issue. A `git merge` of your base, or of "
+            "a branch that your brief or a comment of the PM names, into your own branch is allowed: your "
+            "runbook says when.", lines)
+        self.assertNotIn(
             "- You never merge a pull request, and you never close an issue. A `git merge` of your base into "
             "your own branch is allowed: your runbook says when.", lines)
         self.assertNotIn("- You never merge, and you never close an issue.", lines)
