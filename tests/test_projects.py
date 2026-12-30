@@ -4512,17 +4512,71 @@ class StatusAndQuestions(DiscordBase):
         line = ("projects.py: the status message of widgets was not written: "
                 "the bot needs the right View Channel and Send Messages\n")
         self.assertEqual(line, self.refused("POST", self.POSTS, "status"))
-        self.status("Batch 1 runs.")
-        self.assertEqual(line, self.refused("PATCH", f"{self.POSTS}/{self.ID}", "status"))
+        self.assertNotIn("discordStatus", self.entry())
 
     def test_a_refused_call_of_answered_names_the_right_of_this_call(self):
         self.ask("Which region?")
-        for method, right in (("GET", "Read Message History"), ("PATCH", "View Channel and Send Messages")):
-            with self.subTest(method=method):
-                self.assertEqual(
-                    f"projects.py: the question of widgets was not marked as answered: the bot needs the right {right}\n",
-                    self.refused(method, f"{self.POSTS}/{self.ID}", "answered", "--message", self.ID))
+        self.assertEqual("projects.py: the question of widgets was not marked as answered: "
+                         "the bot needs the right Read Message History\n",
+                         self.refused("GET", f"{self.POSTS}/{self.ID}", "answered", "--message", self.ID))
         self.assertEqual([self.ID], self.entry()["discordQuestions"])
+
+    # -- a message of another bot (contract 12.171) --
+    def refuse_edit(self, message):
+        self.discord.script[("PATCH", f"{self.POSTS}/{message}")] = [
+            (403, {"message": "Cannot edit a message authored by another user", "code": 50005}, {})]
+
+    def test_a_status_message_of_another_bot_gets_a_new_one(self):
+        self.status("Batch 1 runs.")
+        self.discord.requests.clear()
+        self.refuse_edit(self.ID)
+        self.assertEqual({**self.out("posted", self.ID2), "warnings": [
+            f"the status message {self.ID} is of another bot and stays in the channel; delete it by hand"]},
+            self.status("Batch 2 runs."))
+        self.assertEqual([self.TOPIC_READ, ("GET", f"{self.POSTS}/{self.ID}", None),
+                          ("PATCH", f"{self.POSTS}/{self.ID}",
+                           {"content": "Batch 2 runs.", "allowed_mentions": self.QUIET}),
+                          self.post("Batch 2 runs.")], self.discord.calls())
+        self.assertEqual(self.ID2, self.entry()["discordStatus"])
+        self.assertEqual(["Batch 1 runs.", "Batch 2 runs."], [m["content"] for m in self.discord.messages.values()])
+
+    def test_a_new_status_message_that_is_refused_keeps_the_stored_id(self):
+        self.status("Batch 1 runs.")
+        self.refuse_edit(self.ID)
+        self.assertEqual("projects.py: the status message of widgets was not written: "
+                         "the bot needs the right View Channel and Send Messages\n",
+                         self.refused("POST", self.POSTS, "status"))
+        self.assertEqual(self.ID, self.entry()["discordStatus"])
+
+    def test_a_question_of_another_bot_leaves_the_list_and_is_not_marked(self):
+        self.ask("Which region?")
+        self.ask("Which name?")
+        self.discord.requests.clear()
+        self.refuse_edit(self.ID)
+        self.assertEqual({"slug": "widgets", "message": self.ID, "warnings": [
+            f"the question {self.ID} is of another bot and was not marked; the answer is on the issue"]},
+            self.answered(self.ID, "Region A."))
+        self.assertEqual([self.TOPIC_READ, ("GET", f"{self.POSTS}/{self.ID}", None),
+                          ("PATCH", f"{self.POSTS}/{self.ID}", {
+                              "content": "**Answered:** Region A.\n\nWhich region?",
+                              "allowed_mentions": self.QUIET})], self.discord.calls())
+        self.assertEqual([self.ID2], self.entry()["discordQuestions"])
+        self.assertEqual("Which region?", self.discord.messages[self.ID]["content"])
+
+    def test_a_403_at_the_read_of_a_message_stays_an_error(self):
+        self.status("Batch 1 runs.")
+        self.ask("Which region?")
+        for command, message, line in (
+                (("status",), self.ID, "the status message of widgets was not written"),
+                (("answered", "--message", self.ID2), self.ID2,
+                 "the question of widgets was not marked as answered")):
+            with self.subTest(command=command[0]):
+                self.discord.requests.clear()
+                before = self.entry()
+                self.assertEqual(f"projects.py: {line}: the bot needs the right Read Message History\n",
+                                 self.refused("GET", f"{self.POSTS}/{message}", *command))
+                self.assertEqual([self.TOPIC_READ, ("GET", f"{self.POSTS}/{message}", None)], self.discord.calls())
+                self.assertEqual(before, self.entry())
 
     def test_set_to_no_channel_takes_both_keys_out(self):
         self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD)

@@ -3679,6 +3679,21 @@ class SecurityScanWordsTest(TextCase):
         ])
 
 
+class BeforeARestartTest(TextCase):
+    """A restart can end a run of `install.sh`, so both places say what to look at first (12.171)."""
+
+    RULE = ("Before a restart of the gateway, look that projects.py version names no version that waits. When one "
+            "waits, run projects.py update first and wait for its end.")
+
+    def test_the_readme_has_the_rule_in_the_part_on_updates_and_the_restart(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        section = between(readme, "## Install and stay current\n", "## ")
+        self.assert_rules(between(section, "### 3. What happens then\n", "### "), [self.RULE])
+
+    def test_the_reference_of_the_machines_has_the_rule(self):
+        self.assert_rules(read("issue-flow-pm/references/operator-machines.md"), [self.RULE])
+
+
 class ReadmeInstallTest(TextCase):
     """The README says how to install, stay current, stop and go back, with whole commands (12.70)."""
 

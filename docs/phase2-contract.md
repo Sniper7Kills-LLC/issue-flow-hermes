@@ -7884,7 +7884,8 @@ version of issue-flow is in use.
 
 It does what `update` does (12.67). Then it posts one message in the Discord channel of each project that belongs to this
 machine and has a channel. It does so for three results only. Section 12.165 adds one message for a long wait, which goes to one
-channel only. Since 12.170, a channel that another project has taken gets no post. `<new>` is the commit with 7 characters. Since section
+channel only, and since 12.170 not when another project has taken it. Since 12.170, a channel that another project has taken
+gets no post. `<new>` is the commit with 7 characters. Since section
 12.146 it is `v<version> (<commit>)` when the version can be read.
 
 `applied` with `restart` true (the text of 12.72):
@@ -7903,7 +7904,7 @@ issue-flow <new> is on this machine and not in use. Some files can be new alread
 - No text has a reason (12.80). Without a checkout there is no commit, and `<new>` is `(unknown commit)`.
 - `waiting`, `current`, `off` (12.72) and `applied` without a restart have no text. Their `message` is never posted, and
   neither are the open points of 12.72. One exception is a `waiting` of more than 12 hours: the channel of the project with
-  the busy board gets the text of section 12.165.
+  the busy board gets the text of section 12.165. Since 12.170, it does not get it when another project has taken it.
 - A registry that cannot be read at the first look gives no result (12.67), so nothing is posted.
 
 **The request** is `POST /channels/<id>/messages` with this body. The empty list `parse` makes Discord ignore each mention
@@ -10867,7 +10868,7 @@ No sentence of issue #175 was changed there. Section 12.88 says why the question
 #### The entry
 
 `discordGuide` is `{"message": "<id>", "topic": "<the topic that was written>"}`. A value that was never written is `null`.
-Since 12.166, it also has the key `hash` of the message.
+Since 12.166, it also has the key `hash` of the message. Since 12.171, a failed read of the topic leaves the value as it is.
 The page and the registry show it. No text for Discord has it. A transfer (12.23) takes it to the target, so the target
 edits the message and posts no second one. It does so in the transfer (12.88). A target that puts the project on another
 channel drops it. Since section 12.168, a hand-off
@@ -10875,7 +10876,8 @@ channel drops it. Since section 12.168, a hand-off
 
 #### A second run
 
-It reads the topic and the message first, and writes only what differs.
+It reads the topic and the message first, and writes only what differs. Since 12.171, a failed read of the topic stops the
+three steps: the topic, the message and the pin stay as they are.
 
 | What it finds | What it does |
 |---|---|
@@ -10905,7 +10907,7 @@ For one project, and for `--all` a list of it under `projects`:
 {"slug": "...", "topic": "written|unchanged|kept|failed", "message": "posted|edited|unchanged|kept|failed", "pinned": true, "warnings": []}
 ```
 
-`"message": "kept"` is only for a channel of another project (12.93).
+`"message": "kept"` is for a channel of another project (12.93) and, since 12.171, for a failed read of the topic.
 
 A step that did not work has `failed`, or `pinned: false`. A project of `--all` that stops before the first step has
 `failed` two times, `pinned: false` and the reason as its one warning. `--all` can also have `warnings` beside `projects`,
@@ -10922,13 +10924,14 @@ warning `the message of <slug> was not posted: 403`.
 
 #### When Discord refuses
 
-Each step is tried, and the binding stays. A limit of Discord (429) is not waited for, and no call is made again.
+Each step is tried, and the binding stays. Since 12.171, a failed read of the topic is an exception: then no other step is
+tried. A limit of Discord (429) is not waited for, and no call is made again.
 
 | Warning | When | `describe` exit code |
 |---|---|---|
 | `the topic of the channel of <slug> was not set: the bot needs the right Manage Channels` | 403 for the write of the topic | 0 |
 | `the message of <slug> was not pinned: the bot needs the right Pin Messages` | 403 for the pin | 1 |
-| `the topic of the channel of <slug> was not set: <status or class>` | Another failure of the read or the write | 1 |
+| `the topic of the channel of <slug> was not set: <status or class>` | Another failure of the write. Since 12.171, each failure of the read, also 403, and then no other step is tried | 1 |
 | `the message of <slug> was not posted: <status or class>` | A failure of the read, the post or the edit | 1 |
 | `the message of <slug> was not pinned: <status or class>` | Another failure of the pin | 1 |
 
@@ -19766,7 +19769,8 @@ so does the next `update --tell` that writes pinned messages (below, changed by 
   `{"message": "<id>", "topic": "<topic>", "hash": "<64 hex>"}`. `update --tell` compares the new text with it. When both are
   equal, it makes no call to Discord.
 - A message that failed gets no `hash`, so the next run tries it again. When the message is gone, the new post fails and no
-  topic is stored, the entry keeps `{"message": null, "topic": null}` for that run. An entry from before this section has none, so the
+  topic is stored, the entry keeps `{"message": null, "topic": null}` for that run. Since 12.171, a failed read of the topic
+  stops the three steps, and `discordGuide` stays as it is. An entry from before this section has none, so the
   first run writes its message. When the channel belongs to another project (12.93), the entry gets the `hash` anyway. So
   Discord is asked again only after a change of the text.
 
@@ -19880,8 +19884,8 @@ empty, and no control character other than newline and tab. Nothing is deleted o
 1. **`discord status --slug <slug> --file <file>`** brings the text into the one status message of the channel. The first
    run posts it and stores its id in the entry as `discordStatus`. Each later run reads the message. It edits it, or makes
    no write when the text is the same. When the message is gone (404), it posts a new one, once. Another failure of the read
-   posts nothing, because the message can be there. The output is the next object. `status` is `posted`, `edited` or
-   `unchanged`.
+   posts nothing, because the message can be there. Since 12.171, it also posts a new one when the edit gets 403, and the
+   output then has a warning. The output is the next object. `status` is `posted`, `edited` or `unchanged`.
 
    ```
    {"slug": "<slug>", "message": "<id>", "status": "posted"}
@@ -19914,7 +19918,8 @@ empty, and no control character other than newline and tab. Nothing is deleted o
    that is not in the list is refused before any call. An answer over 1800 units is refused before any call. When answer and
    question are together over 2000 units, the question below is cut as a status message is, and the answer stays whole.
    When the message starts with this answer already, a run ended after the edit, and there is no second edit. The output is
-   `{"slug": "<slug>", "message": "<id>"}`.
+   `{"slug": "<slug>", "message": "<id>"}`. Since 12.171, an edit that gets 403 is no error: the id leaves the list, and the
+   output has a warning.
 
 The lines of a refusal or a failure, each with exit code 1:
 
@@ -19931,7 +19936,8 @@ projects.py: the question of <slug> was not marked as answered: <status, class o
 A missing right is the next one. It is the right that the refused call needs.
 
 - A read of a message, in `status` and in `answered`: `the bot needs the right Read Message History`.
-- A post or an edit: `the bot needs the right View Channel and Send Messages`.
+- A post or an edit: `the bot needs the right View Channel and Send Messages`. Since 12.171, a 403 for an edit in `status` or
+  `answered` gives no such line.
 - The read of the topic, since 12.169: `the bot needs the right View Channel`.
 
 Since 12.169, each of the three commands reads the topic of the channel first, and stops for the channel of another project.
@@ -20034,7 +20040,8 @@ project of the owner. The new message has only the name of the project and the n
 
 - `add` without `--discord-channel`, `--discord-create` and `--no-discord` makes the channel as `--discord-create` does. So does
   `idea hand-off` without `--discord-create` and `--no-discord`. The name is the slug, below the category of the client. A channel of
-  this name that is there already is taken. `--discord-name` still needs `--discord-create`.
+  this name that is there already is taken. Since 12.171, it is not taken when its topic names another project, or when it
+  cannot be read. `--discord-name` still needs `--discord-create`.
 - `--no-discord` leaves the channel out. Two of the options together are refused before anything is made:
 
   ```
@@ -20049,7 +20056,8 @@ project of the owner. The new message has only the name of the project and the n
   ```
 
   The reasons include a missing bot token, a missing PM profile, a missing right of the bot, a channel that another project has, and
-  a `config.yaml` that cannot be changed. The entry and the local file then have no channel, and `config.yaml` is as it was. A
+  a `config.yaml` that cannot be changed. Since 12.171, they also include a found channel that another project has taken or
+  that cannot be read. The entry and the local file then have no channel, and `config.yaml` is as it was. A
   category or a channel that was made before the failure stays. A category stays in the client, too. With `--machine M`, a
   channel that fails on this machine gives the warning that names `M` (below), because the project then goes to `M`
   (section 12.167).
@@ -20073,7 +20081,8 @@ project of the owner. The new message has only the name of the project and the n
 
 #### The first message
 
-After the topic and the pinned message (12.84), one message goes into the channel that was made or taken for a new project:
+After the topic and the pinned message (12.84), one message goes into the channel that was made or taken for a new project.
+Since 12.171, a found channel of another project is not taken.
 
 ```
 **This project starts here.** I am the PM of <project>. Its questions and its build updates come into this channel, and into no other one.
@@ -20408,6 +20417,7 @@ runs, and no longer "from the hourly look". It also says that a channel whose to
 
 - A channel that counts as told gets no post of this message, also when its topic changes later. The next message is tried.
 - The topic can change between the read and the post.
+- Added by 12.171: a post that Discord answers with 429 is sent again after the wait without a second look at the topic.
 
 #### Tests
 
@@ -20422,3 +20432,108 @@ No test talks to the real Discord.
   point 3.
 
 The tests of this section fail on the code and the texts before it.
+
+### 12.171 Look before the binding, and a message of another bot
+
+Issue #418. This section changes 12.68, 12.84, 12.166, 12.167, 12.168 and 12.170. Each place names it, or has the new text. It
+changes `scripts/projects.py`, `README.md`, the reference `operator-machines.md` of the PM and `plugin.yaml`.
+
+**Readers:** the members of one project channel, and each user of this repository; must not see: in a channel, a text, the
+machine or the folder of a project that does not have this channel; in the repository, a name of a machine, a person, a
+customer, a channel or a project of the owner in a line that this section adds.
+
+**Cause** (the review of `v0.3.0`).
+
+1. A channel with the name of a new project was bound although its topic named another project. The check looked only at the
+   registry of this machine. The warning then said that nothing was written there.
+2. After a failed read of the topic, the pinned message could go into a channel that another project had taken.
+3. After a transfer to a machine with another bot, Discord refused each edit of the status message and of a question. The
+   command named a missing right, and the state never arrived.
+4. A restart of the gateway could end a run of `install.sh` that the watch of 12.165 had started.
+
+#### The look before a binding
+
+`add` and `idea hand-off` can find a channel and not make it. Then they use the rule of 12.93 (`GET /channels/<channel>`)
+before the first write of the binding. A channel that this run made needs no look. A channel that a person names with
+`--discord-channel` is bound as before. The reason is one of these:
+
+```
+the channel <name> says that it belongs to another project
+the channel <name> was not read: the bot needs the right View Channel
+the channel <name> was not read: <status or class>
+```
+
+The second one is for HTTP 403. The reason is a failure of the channel, as in 12.168:
+
+- In the default case, the project is added without a channel, with the warning of 12.168 and this reason. No route, no
+  prompt, no free response and nothing in the channel is written.
+- With `--discord-create`, the command stops with exit code 1 and `projects.py: <reason>`. It leaves no entry.
+
+#### A failed read of the topic
+
+When the read of the topic fails before the pinned message (`write_guide`), the topic, the message and the pin stay as they
+are. This holds for each status, also 403, and for no answer. The output of the project has `"topic": "failed"`,
+`"message": "kept"` and `"pinned": false`, and one warning:
+
+```
+the topic of the channel of <slug> was not set: <status or class>
+```
+
+`describe` ends with exit code 1, and `update --tell` names the project in `notDescribed`. `discordGuide` stays as it is, so
+the next `update --tell` with a new text tries again. A refused write of the topic (403, no Manage Channels) does not stop
+the message, as before.
+
+#### A message of another bot
+
+Only the author of a message may edit its content. The documentation of Discord says so in "Edit Message" of the Message
+resource: https://docs.discord.com/developers/resources/message#edit-message (read 2026-12-30). It answers another bot with
+HTTP 403, code 50005 ("JSON Error Codes" in https://docs.discord.com/developers/topics/opcodes-and-status-codes). The command reads the
+message, and its edit gets 403:
+
+- `discord status` posts a new status message, stores its id in `discordStatus` and prints `"status": "posted"`, with this
+  warning:
+
+  ```
+  the status message <id> is of another bot and stays in the channel; delete it by hand
+  ```
+
+  `<id>` is the old message. When the post fails too, the command fails with the text of 12.167, and the old id stays.
+- `discord answered` takes the id out of `discordQuestions` and ends with exit code 0, with this warning:
+
+  ```
+  the question <id> is of another bot and was not marked; the answer is on the issue
+  ```
+
+The output of each command has the warning in the list `warnings`. A 403 at the read of the message is an error as before.
+
+#### Before a restart
+
+`README.md` ("What happens then") and `references/operator-machines.md` have this text:
+
+> Before a restart of the gateway, look that projects.py version names no version that waits. When one waits, run projects.py update first and wait for its end.
+
+#### Version
+
+The top `plugin.yaml` has `0.3.1`.
+
+#### Named limits
+
+- The topic can change between the look and the binding.
+- The command does not read the author of a message. So each 403 for an edit counts as a message of another bot.
+- After a failed read at `add` or `set`, the channel has no pinned message, and `update --tell` does not try again for an
+  entry without `discordGuide`. `discord describe` writes it.
+- Not run live: an edit of a message of another bot on a real Discord server.
+
+#### Tests
+
+No test talks to the real Discord.
+
+- `tests/test_projects.py`, `NewChannel`: a found channel of another project and a failed read, in the default case and with
+  `--discord-create`; a found channel with a topic of this project, of a person and without a topic; a named channel.
+- `tests/test_handoff.py`, `NewChannels`: a found channel of another project, of this project, of a person and without a
+  topic.
+- `tests/test_projects.py`, `Guide`: a read of the topic with 500, 403 and no answer; a refused write of the topic.
+- `tests/test_update_command.py`, `PinnedMessage`: `update --tell` with a read that gets 500, 403 and no answer.
+- `tests/test_projects.py`, `StatusAndQuestions`: an edit that gets 403, with all requests, the whole output and the stored
+  keys; a refused new post; a 403 at the read.
+- `tests/test_skill_texts.py`, `BeforeARestartTest`: the text before a restart at both places.

@@ -3006,6 +3006,7 @@ def cmd_discord_status(home, args):
         entry = channel_project(home, args.slug)
         where = f"/channels/{entry['discordChannel']}/messages"
         message_id, found, state = entry.get("discordStatus"), None, "unchanged"
+        other = None                            # a stored message that another bot wrote
         discord_token()                         # before any call
         refuse_taken_channel(home, entry, f"the status message of {args.slug} was not written")
         right = "View Channel and Send Messages"
@@ -3017,17 +3018,27 @@ def cmd_discord_status(home, args):
                     if error.status != 404:     # it can be there, so no second one is posted
                         right = "Read Message History"
                         raise
+            if found is not None and found.get("content") != message:
+                try:
+                    discord_request("PATCH", f"{where}/{message_id}", body, step=True)
+                    state = "edited"
+                except DiscordRefused as error:
+                    if error.status != 403:
+                        raise
+                    # Only the author may edit the content of a message (contract 12.171).
+                    other, found = message_id, None
             if found is None:
                 message_id = str(discord_request("POST", where, body, step=True)["id"])
                 store_in_entry(home, args.slug, "discordStatus", message_id)
                 state = "posted"
-            elif found.get("content") != message:
-                discord_request("PATCH", f"{where}/{message_id}", body, step=True)
-                state = "edited"
         except DiscordRefused as error:
             raise ProjectsError(f"the status message of {args.slug} was not written: "
                                 f"{refused_right(error, right)}")
-    return {"slug": args.slug, "message": message_id, "status": state}
+    out = {"slug": args.slug, "message": message_id, "status": state}
+    if other:
+        out["warnings"] = [f"the status message {other} is of another bot and stays in the channel; "
+                           "delete it by hand"]
+    return out
 
 
 def cmd_discord_ask(home, args):
@@ -3076,18 +3087,27 @@ def cmd_discord_answered(home, args):
         discord_token()
         refuse_taken_channel(home, entry, f"the question of {args.slug} was not marked as answered")
         right = "Read Message History"
+        warnings = []
         try:
             question = discord_request("GET", where, step=True)["content"]
             # A run that ended after the edit left the id in the entry. The answer is not put there twice.
             if not question.startswith(head):
                 content = head + cut_at_line(question, GUIDE_MESSAGE_MAX - discord_length(head))
                 right = "View Channel and Send Messages"
-                discord_request("PATCH", where, {"content": content, "allowed_mentions": {"parse": []}}, step=True)
+                try:
+                    discord_request("PATCH", where, {"content": content, "allowed_mentions": {"parse": []}}, step=True)
+                except DiscordRefused as error:
+                    if error.status != 403:
+                        raise
+                    # Only the author may edit the content of a message (contract 12.171).
+                    warnings = [f"the question {args.message} is of another bot and was not marked; "
+                                "the answer is on the issue"]
         except DiscordRefused as error:
             raise ProjectsError(f"the question of {args.slug} was not marked as answered: "
                                 f"{refused_right(error, right)}")
         store_in_entry(home, args.slug, "discordQuestions", [q for q in questions if q != args.message])
-    return {"slug": args.slug, "message": args.message}
+    out = {"slug": args.slug, "message": args.message}
+    return add_warnings(out, warnings)
 
 
 # ---- the first message of a new project, and who has the project (contract 12.168) -----------
