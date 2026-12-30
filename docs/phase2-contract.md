@@ -19212,8 +19212,6 @@ comment of the PM asks for it. No operator has to allow it. No message of a scri
 
 **Limits.**
 
-- The text A is not in `profiles/if-worker/SOUL.md` yet. The write to that protected file was refused. Its test fails until
-  the line is there.
 - An installed profile has the new texts only after the next update.
 - No test runs a worker.
 
