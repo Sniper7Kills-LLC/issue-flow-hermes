@@ -605,11 +605,13 @@ Choose **Add project** beside **Refresh** on the **Projects** tab.
 3. **Where the code comes from.** A new GitHub repository (created with a README, private
    by default), a URL to clone, or a folder that is already on the machine.
 4. **Folder.** Filled in as `<data directory>/<client>/<project>`. You can change it.
-5. **Discord channel.** None, an existing channel from a list, or a new channel. A new
-   channel is created under the client's category; the category is created when the client
-   has none.
+5. **Discord channel.** A new channel is chosen at first. You can also choose an existing one from
+   a list, or none. A new channel is created under the client's category; the category is created
+   when the client has none. When the bot cannot make the channel, the project is added without
+   one, and the page says why. When you type a name of your own for the channel, such a failure stops the add.
 
-Adding a project never creates labels and never starts a PM. Removing one removes only its
+Adding a project never creates labels and never starts a PM. A new channel gets one message that says
+what to write there to start the PM, and the page shows the same step. Removing a project removes only its
 entry and its Discord binding: the repository, the clone and the Discord channel stay.
 
 #### What the page shows while it reads
@@ -744,6 +746,15 @@ page makes the projects:
    its part of the plan into the first commit of each one, and registers the projects. When a run
    stops halfway, **Continue** makes what is left.
 
+Each new project gets its own Discord channel. Clear the box **Also make a Discord channel for each
+project** when you want none. When a channel cannot be made, the project is made without one, and a warning says why.
+
+After the hand-off, the PM of each project has the project. Its build updates go only into its own
+channel. The result `handedOver` names the machine, the channel and the first step of each project. Whoever made the
+hand-off gives it to the operator once, and then follows no build. To start the PM, restart the
+gateway when the result says so, and write the step into the channel. Give new work to a project
+as an issue on its tracker. Do not create its cards from another chat: the notices of a card go to the chat that created it.
+
 Before the first run, let `git` use the login of `gh`. The hand-off pushes over HTTPS, and `gh`
 alone can be set to SSH. Run `gh auth setup-git` on the machine that makes the projects.
 
@@ -803,12 +814,16 @@ Everything the page does goes through one script, which you can also run yoursel
 ```bash
 P=~/.hermes/issue-flow/projects.py
 python3 $P list --cards
-python3 $P add --client acme --slug widgets --create-repo acme-widgets --discord-create
+python3 $P add --client acme --slug widgets --create-repo acme-widgets
 python3 $P add --client acme --slug site --path ~/src/acme/site --discord-channel <channel id>
+python3 $P add --client acme --slug tools --path ~/src/acme/tools --no-discord
 python3 $P set --slug site --discord-channel none
 python3 $P settings get
 python3 $P discord channels
 ```
+
+`add` and `idea hand-off` make a Discord channel for each new project. With `--no-discord` they make none. With
+`--discord-create`, a channel that cannot be made stops the command.
 
 ### Two machines
 

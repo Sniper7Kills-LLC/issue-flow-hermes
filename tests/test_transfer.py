@@ -277,6 +277,24 @@ class TransferTo(TransferBase):
                 self.transfer()
                 self.assertEqual(guide, self.entry(self.target)["discordGuide"])
 
+    def test_the_target_makes_no_channel_for_a_project_without_one(self):
+        """Contract 12.168: a move brings a project into the registry of the target, and makes no channel there."""
+        self.begin("to")
+        self.on(self.source, "set", "--slug", "widgets", "--discord-channel", "none")
+        discord = FakeDiscord([{"id": GUILD, "name": "Acme HQ"}], {GUILD: []})
+        self.addCleanup(discord.stop)
+        self.env.update(DISCORD_BOT_TOKEN=TOKEN, ISSUE_FLOW_DISCORD_API=discord.url)
+        self.assertEqual(self.transfer()["warnings"], [])
+        entry = self.entry(self.target)
+        self.assertEqual((entry["discordChannel"], entry["notifyTarget"], "discordFirst" in entry), (None, None, False))
+        self.assertEqual(discord.calls(), [])
+
+    def test_the_id_of_the_first_message_goes_with_the_project(self):
+        self.begin("to")
+        self.set_entry(self.source, discordFirst="500000000000000004")
+        self.transfer()
+        self.assertEqual("500000000000000004", self.entry(self.target)["discordFirst"])
+
     def test_a_second_run_changes_nothing(self):
         self.begin("to")
         self.transfer()

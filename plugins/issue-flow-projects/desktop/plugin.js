@@ -516,6 +516,15 @@ function nextStepKind(project) {
   return 'configured'
 }
 
+// Who has a new project (contract 12.168): one item of `handedOver`, as text. `label` is the name of another machine, when the page
+// knows it. `names` has the channels by their id.
+function handedOverText({ slug, machine, label, channel, pm }, names) {
+  return slug + ' runs on ' + (machine === 'local' ? 'this machine' : label || machine) + '. '
+    + (channel ? 'Its channel is ' + (names?.[channel] ? '#' + names[channel] : 'the one with the id ' + channel) + '. To start, write there: ' + pm.step
+      : 'It has no Discord channel. Tell its PM: ' + pm.step)
+    + (pm.state === 'waits for a restart of the gateway' ? ' The PM answers after a restart of the gateway there.' : '')
+}
+
 // ---- ideas and planning rooms (contract 12.5): the rules of the form and of a row ------------
 
 // The team of a planning room. `profile` is the profile that joins; the PM's is the pmProfile setting.
@@ -1162,7 +1171,7 @@ function NextStep({ project, pmProfile, channelNames, api, fresh, session }) {
 // Its fields are a draft of the host and profile (contract 12.119).
 const NEW_PROJECT = {
   client: '', newClient: '', newName: '', slug: '', source: 'repo', owner: '', repoName: '', repoTouched: false,
-  visibility: '', clone: '', folder: '', folderTouched: false, discord: 'none', channel: '', channelName: '', channelTouched: false
+  visibility: '', clone: '', folder: '', folderTouched: false, discord: 'new', channel: '', channelName: '', channelTouched: false
 }
 function AddForm({ api, drafts, added, clients, settings, onCancel }) {
   const { call } = api
@@ -1236,7 +1245,10 @@ function AddForm({ api, drafts, added, clients, settings, onCancel }) {
       if (folder.trim()) body.dest = folder.trim()
     } else body.path = folder.trim()
     if (form.discord === 'existing') body.discordChannel = form.channel.trim()
-    if (form.discord === 'new') {
+    if (form.discord === 'none') body.noDiscord = true
+    // The backend makes the channel by default, and a failure of Discord is then a warning. Only a name of its own needs the options,
+    // and with them a failure stops the add (contract 12.168).
+    if (form.discord === 'new' && form.channelTouched) {
       body.discordCreate = true
       body.discordName = channelName.trim()
     }
@@ -1256,9 +1268,9 @@ function AddForm({ api, drafts, added, clients, settings, onCancel }) {
     // The add can take minutes, and this page can be closed now. The result waits in the store for the next page of this host and
     // profile (contract 12.130). The page that shows decides what else to do.
     if (done) {
-      const { project: { slug, key, addedAt }, gateway, warnings } = result
+      const { project: { slug, key, addedAt }, gateway, warnings, handedOver = null } = result
       const list = api.sources.get('list')
-      added.set('last', { slug, key, addedAt, list, stamp: list.stamp, fresh: form.source === 'repo', gateway: gateway?.command || '', warnings: warnings || [] })
+      added.set('last', { slug, key, addedAt, list, stamp: list.stamp, fresh: form.source === 'repo', gateway: gateway?.command || '', warnings: warnings || [], handedOver })
       if (drafts.isHere()) api.projectAdded(slug)
     }
     if (done === false && form.client === NEW_CLIENT) api.sources.changed('clients') // the client can be there already
@@ -1521,12 +1533,12 @@ function IdeaListRow({ idea, api, active, stamp, onOpen }) {
   )
 }
 
-function HandOffPanel({ idea, api, drafts, locked, onDone, onWarnings }) {
+function HandOffPanel({ idea, api, drafts, locked, onDone, onWarnings, onHandedOver }) {
   const change = ideaForm(idea, 'amend')
   const { text = '', sending: amending, error: amendError } = drafts.get(change) || {}
   const length = Array.from(text).length
   const [plan, setPlan] = useState(null)
-  const [discordCreate, setDiscordCreate] = useState(false)
+  const [discordCreate, setDiscordCreate] = useState(true)
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -1561,7 +1573,7 @@ function HandOffPanel({ idea, api, drafts, locked, onDone, onWarnings }) {
   function drop() {
     showPlan(null)
     setPreviewError('')
-    setDiscordCreate(false)
+    setDiscordCreate(true)
     setPicked('')
   }
   // The table belongs to one status. The text of the change stays.
@@ -1627,9 +1639,15 @@ function HandOffPanel({ idea, api, drafts, locked, onDone, onWarnings }) {
   const sends = rows.filter(r => r.sendTo === machine).length
   // The route counts the entries with a dry run before it starts the real run. Another machine takes twice as long.
   const timeout = (rows.length * (machine === 'local' ? 1 : 2) + 1) * SLOW_MS
-  const body = machine === 'local' ? { discordCreate } : { discordCreate, machine }
+  // The backend makes the channels by default, and a failure of Discord is then a warning (contract 12.168).
+  const body = { ...(discordCreate ? {} : { noDiscord: true }), ...(machine === 'local' ? {} : { machine }) }
   const write = () => run('write', () => api.call('POST', '/ideas/' + encodeURIComponent(idea.slug) + '/hand-off', body, timeout),
-    result => { onWarnings((result && result.warnings) || []); drop(); onDone() }, timeout)
+    result => {
+      onWarnings((result && result.warnings) || [])
+      onHandedOver(((result && result.handedOver) || []).map(item => ({ ...item, label: labelOf(item.machine) })))
+      drop()
+      onDone()
+    }, timeout)
   const update = !!idea.handedOffCommit || count === 0
   const updateQuestion = count
     ? 'Update the projects from this plan, and create ' + count + ' repositories on GitHub?'
@@ -1684,7 +1702,7 @@ function HandOffPanel({ idea, api, drafts, locked, onDone, onWarnings }) {
 }
 
 // One idea in full (contract 12.9): heading, stepper, sentence, the stage's controls, then a quiet block.
-function IdeaView({ idea, clients, api, drafts, active, startMode, onBack, onProject }) {
+function IdeaView({ idea, clients, channelNames, api, drafts, active, startMode, onBack, onProject }) {
   const { call } = api
   // A write that began before this view was opened again can end now. After a failed one the view keeps its state and the error.
   const [info, load] = useIdeaState(idea, api, active, api.ideaWrites.get(idea.slug)?.done || 0)
@@ -1703,6 +1721,7 @@ function IdeaView({ idea, clients, api, drafts, active, startMode, onBack, onPro
   const [addError, setAddError] = useState('')
   const [planOpen, setPlanOpen] = useState(false) // the plan (docs/specs of the planning folder) is shown
   useEffect(() => { if (identity) setPlanOpen(!!drafts.get(spec)) }, [identity])
+  const [handedOver, setHandedOver] = useState([]) // who has each new project (contract 12.168), until the same "Close"
   const [warnings, setWarnings] = useState([]) // of the hand-off runs, until "Close"; the panel drops its own state when the status changes
   const [fromPanel, setFromPanel] = useState(false) // the restart was asked in the stage panel, so the focus goes back there
   // The list can open this view with the question on a remove: then the question gets the focus at once.
@@ -1804,11 +1823,13 @@ function IdeaView({ idea, clients, api, drafts, active, startMode, onBack, onPro
     process ? panel(!done) : null,
     entry.status === 'handed-off' ? div(S.row, ...(entry.projects || []).map(slug =>
       h('div', { key: slug }, sbtn('Show project ' + slug, () => onProject(slug), !done)))) : null,
-    warnings.length ? h('div', { 'data-ifp-run-warnings': true, role: 'status', style: S.box },
-      div(S.row, span(S.title, 'The run is done. Read this:'), sbtn('Close', () => setWarnings([]))),
+    warnings.length || handedOver.length ? h('div', { 'data-ifp-run-warnings': true, role: 'status', style: S.box },
+      div(S.row, span(S.title, 'The run is done. Read this:'), sbtn('Close', () => { setWarnings([]); setHandedOver([]) })),
+      ...handedOver.map(item => h('div', { key: 'handed-over:' + item.slug, style: { overflowWrap: 'anywhere' } }, handedOverText(item, channelNames))),
       ...warnings.map(text => h('div', { key: text, style: { overflowWrap: 'anywhere' } }, text))) : null,
     identity && (entry.status === 'approved' || entry.status === 'handed-off')
-      ? h(HandOffPanel, { key: 'hand-off:' + identity, idea: entry, api, drafts, locked: !done, onDone: load, onWarnings: more => setWarnings(old => [...new Set([...old, ...more])]) }) : null,
+      ? h(HandOffPanel, { key: 'hand-off:' + identity, idea: entry, api, drafts, locked: !done, onDone: load, onWarnings: more => setWarnings(old => [...new Set([...old, ...more])]),
+        onHandedOver: more => setHandedOver(old => [...old.filter(item => !more.some(next => next.slug === item.slug)), ...more]) }) : null,
     done && !process ? div(null, room ? span(null, span(S.quiet, 'Team: '), roomWording(room)) : span(S.quiet, 'The room could not be read' + (info.warning ? '' : '.'))) : null,
     info.state === 'failed' ? h(ErrorBox, { text: info.error }) : null,
     note ? span(S.quiet, note) : null,
@@ -4104,7 +4125,7 @@ function ProjectsPage({ api }) {
   const settings = settingsSource.answer ?? null
   const [version, setVersion] = useState(null) // GET /version, or null
   const [adding, setAdding] = useState(false)
-  // { slug, key, addedAt, list, stamp, fresh, gateway, warnings }: the last add, until `Close`, the next add, or a list without its
+  // { slug, key, addedAt, list, stamp, fresh, gateway, warnings, handedOver }: the last add, until `Close`, the next add, or a list without its
   // project (contract 12.132). Its page can be closed when it ends. `list` and `stamp`: the source and its count at the end of the
   // add. The answer of that moment can be older than the add. Each later one is newer, because a write starts a new read.
   const addedBox = useBySlug(kept.added), lastAdd = addedBox.get('last')
@@ -4426,7 +4447,7 @@ function ProjectsPage({ api }) {
       'ideas',
       openEntry
         ? h(IdeaView, {
-            key: openEntry.slug, idea: openEntry, clients: clients || [], api, drafts, active: ideasActive, startMode: openMode,
+            key: openEntry.slug, idea: openEntry, clients: clients || [], channelNames: channelInfo.names, api, drafts, active: ideasActive, startMode: openMode,
             onBack: () => openIdea(''),
             onProject: showProject
           })
@@ -4471,6 +4492,7 @@ function ProjectsPage({ api }) {
         ? div(
             S.box,
             div(S.row, span(S.title, 'Project ' + added.slug + ' was added.'), sbtn('Close', addedBox.clear)),
+            added.handedOver ? h('div', { 'data-ifp-handed-over': true }, handedOverText(added.handedOver, channelInfo.names)) : null,
             added.gateway ? span(S.quiet, 'A new Discord route applies after the gateway is restarted (' + added.gateway + ').') : null,
             added.warnings.map((w, i) => h('div', { key: i, style: S.quiet }, w))
           )
