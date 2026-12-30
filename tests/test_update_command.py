@@ -1303,6 +1303,7 @@ class WatchBase(TellBase):
         self.commit_file("scripts/projects.py", SCRIPT.read_text(encoding="utf-8"))
         self.driver = self.tmp / "watch.py"
         self.driver.write_text(WATCH)
+        self.started = []
 
     def commit_file(self, name, text):
         (self.checkout / name).write_text(text, encoding="utf-8")
@@ -1337,6 +1338,7 @@ class WatchBase(TellBase):
     def start(self, seconds=100, **env):
         process = subprocess.Popen(self.argv(seconds), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                    env=dict(self.env, **env), cwd=str(self.tmp))
+        self.started.append(process)
         self.addCleanup(process.communicate)
         self.addCleanup(process.kill)
         return process
@@ -1348,7 +1350,11 @@ class WatchBase(TellBase):
             time.sleep(0.02)
 
     def until_waiting(self, card):
-        self.until(lambda: (self.flow / "update.json").exists() and f"the card {card} " in self.stored()["message"])
+        def waiting():
+            # A watch that ended says nothing more, so the test does not wait for it.
+            self.assertEqual([process.args for process in self.started if process.poll() is not None], [])
+            return (self.flow / "update.json").exists() and f"the card {card} " in self.stored()["message"]
+        self.until(waiting)
 
     def processes(self):
         """The processes of this test. Each of them has the temporary folder in its arguments."""
