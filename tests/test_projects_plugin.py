@@ -1815,7 +1815,7 @@ RESTART_NOTICE = ("Restart the gateway of this machine, and `hermes serve` or `h
 STOPPED_NOTICE = "issue-flow 0123456 is here and not in use: another run of install.sh is at work."
 FAILED_NOTICE = "issue-flow 0123456 is not completely in place: cp failed; run projects.py update again"
 WAITING_TEXT = ("issue-flow fedcba9 is here and not in use yet: the card t_1 on the board if-one is running. "
-                "The next look is in about one hour.")
+                "It comes into use at the next quiet moment.")
 OPEN_SOUL = "the SOUL.md of if-pm was edited and stays; the new text is in /src/issue-flow/profiles/if-pm/SOUL.md"
 OPEN_BOARD = "the board if-old of the project old is not there"
 OFF_TEXT = ("issue-flow was uninstalled on this machine, and nothing is updated. "

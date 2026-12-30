@@ -378,7 +378,7 @@ lists, no shell). Options for every command: `--hermes-home DIR`. Executables fr
 | `parked show --slug S --card ID` | Read one parked card on the machine that owns the project (section 12.22). | the object of section 12.22 |
 | `parked answer --slug S --card ID --text-file F` | Write the answer of the operator to a parked card on that machine, and complete the card (section 12.22). | `{"slug", "card", "answered": true}` |
 | `request --slug S --title T --text-file F [--from NAME]` | Make one issue on the repository of the project, for every owner (section 12.42). | `{"slug", "issue", "url", "created": bool}` |
-| `update` | Bring the commit of the checkout `plugins/issue-flow` into use when no card runs on a board of this machine (section 12.67). After an uninstall it does nothing (section 12.72). | the object of section 12.67, with `open` (section 12.72) |
+| `update [--tell [--watch SECONDS]]` | Bring the commit of the checkout `plugins/issue-flow` into use when no card runs on a board of this machine (section 12.67). `--tell` posts in the channels (section 12.68), and `--watch` looks for a quiet moment (section 12.165). After an uninstall it does nothing (section 12.72). | the object of section 12.67, with `open` (section 12.72) |
 | `version` | Print the commit in use, the one of the checkout, and whether `main` is ahead (section 12.67). After an uninstall it says so (section 12.72). | the object of section 12.67 |
 | `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID] [--notify-target T]` | 1. Validate names; refuse a slug that exists (the message names another owner, section 12.20). 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry, with `"owner": "local"` (section 12.20). A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
 | `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Refuse a project of another owner (section 12.20). Update the entry, the local file and the channel prompt. With `--discord-channel`, the topic and the message of the channel follow (section 12.84). With `--client`, they do so too (section 12.88). | `{"project": {...}}` |
@@ -7046,18 +7046,18 @@ the checkout. No rule about a file is in Python. `--update` does the work of a r
 **3. Safe moments.** `projects.py update` reads each board of `projects.json` whose project belongs to this machine
 (`has_local_board`), with `hermes kanban --board <board> list --json`.
 
-- A card in `running`: nothing is written. The next look is the next run of the idle task, about one hour later.
+- A card in `running`: nothing is written. The same run goes on looking for a quiet moment (section 12.165, before: one hour later).
   Exit 0 and:
 
   ```
-  issue-flow <new> is here and not in use yet: the card <id> on the board <board> is running. The next look is in about one hour.
+  issue-flow <new> is here and not in use yet: the card <id> on the board <board> is running. It comes into use at the next quiet moment.
   ```
 
 - A board that cannot be read counts as a board with a running card. Exit 0 (section 12.67 replaces the exit 1 that stood
   here, because `update` prints a JSON object in this case) and:
 
   ```
-  issue-flow <new> is here and not in use yet: the board <board> cannot be read. The next look is in about one hour.
+  issue-flow <new> is here and not in use yet: the board <board> cannot be read. It comes into use at the next quiet moment.
   ```
 
 - **A card starts while the files are written.** Hermes has no hold for this. The time is made short: the skills are
@@ -7681,7 +7681,8 @@ The plugin version does not change.
 
 This section builds issue 3 of the split in 12.63. It replaces two texts there: exit 1 for a board that cannot be read,
 and the sentence for the restart. Section 12.72 changes this one: a board that is gone, the key `open`, the state `off`, the
-sentence for the restart, and the random part of a folder name. Each place names it.
+sentence for the restart, and the random part of a folder name. Section 12.165 changes the last sentence of the two messages
+for `waiting`, adds the key `waitingSince`, and lets the command go on looking with `--watch`. Each place names it.
 
 **Cause** (issue #130). Hermes moves the checkout `<home>/plugins/issue-flow/` to a new commit of `main`. The files that
 the profiles use come into place only when `install.sh --update` runs (12.65). Nothing called it, nothing looked for a
@@ -7715,7 +7716,8 @@ It brings the commit of the checkout into use at a safe moment, and prints one o
 | 5 | `install.sh` ended with 3 for another reason, for example the lock of another run. Nothing waits for that lock | `stopped` |
 | 6 | `install.sh` ended in another way, or there is no checkout. On an uninstalled machine, step 0 comes first (12.72) | exit 1 |
 
-Steps 0 to 5 end with exit 0. In step 2, 12.63 had exit 1 for a board that cannot be read. A JSON object needs exit 0.
+Steps 0 to 5 end with exit 0. In step 2, 12.63 had exit 1 for a board that cannot be read. A JSON object needs exit 0. With
+`--watch`, a `waiting` of step 2 or 3 does not end the command: it looks for a quiet moment and tries again (section 12.165).
 
 **A look** reads the board of each project of the registry with a local board (`has_local_board`), and the same board
 once. It names the first board with a running card in the order of the registry. For the first and the second look, a
@@ -7746,12 +7748,13 @@ Each look has the same environment, and `HERMES_KANBAN_HOME` when it is set: it 
 
 ```
 issue-flow <new> is in use.
-issue-flow <new> is here and not in use yet: the card <id> on the board <board> is running. The next look is in about one hour.
-issue-flow <new> is here and not in use yet: the board <board> cannot be read. The next look is in about one hour.
+issue-flow <new> is here and not in use yet: the card <id> on the board <board> is running. It comes into use at the next quiet moment.
+issue-flow <new> is here and not in use yet: the board <board> cannot be read. It comes into use at the next quiet moment.
 issue-flow <new> is here and not in use: <reason>.
 ```
 
-The first one is for `current` and `applied`, the next two are for `waiting`, and the last one is for `stopped`.
+The first one is for `current` and `applied`, the next two are for `waiting`, and the last one is for `stopped`. Section 12.165
+gave the two for `waiting` their last sentence.
 `<reason>` is the line of `install.sh` without `install.sh: stopped, nothing was changed: `. For `applied`, each of these
 sentences that is true follows after a space. The second one has the text of 12.72. The sentence of 12.72 for the open
 points comes last, for `applied` and for `current`. The message of `off` is in 12.72 too.
@@ -7793,7 +7796,8 @@ keys `told` and `toTell` of 12.68 beside these, and a run without `--tell` keeps
 - `restartSince` is the time of the last `applied` with `restart` true. Each later result keeps it, because this command
   cannot know that somebody restarted the gateway.
 - A `waiting` with the `message` and the `open` of the `waiting` before it does not change the file. So a reader can tell a new
-  message from an old one.
+  message from an old one. Since section 12.165, the file is written when it has no whole `waitingSince` of this commit.
+- A `waiting` has one more key, `waitingSince` (section 12.165).
 - `open` has the open points of 12.72 and 12.90. A `waiting`, a `stopped` and a `failed` can also have the key `openBefore`, which is
   explained there.
 
@@ -7875,7 +7879,8 @@ version of issue-flow is in use.
 #### `projects.py update --tell`
 
 It does what `update` does (12.67). Then it posts one message in the Discord channel of each project that belongs to this
-machine and has a channel. It does so for three results only. `<new>` is the commit with 7 characters. Since section
+machine and has a channel. It does so for three results only. Section 12.165 adds one message for a long wait, which goes to one
+channel only. `<new>` is the commit with 7 characters. Since section
 12.146 it is `v<version> (<commit>)` when the version can be read.
 
 `applied` with `restart` true (the text of 12.72):
@@ -7893,7 +7898,8 @@ issue-flow <new> is on this machine and not in use. Some files can be new alread
 
 - No text has a reason (12.80). Without a checkout there is no commit, and `<new>` is `(unknown commit)`.
 - `waiting`, `current`, `off` (12.72) and `applied` without a restart have no text. Their `message` is never posted, and
-  neither are the open points of 12.72.
+  neither are the open points of 12.72. One exception is a `waiting` of more than 12 hours: the channel of the project with
+  the busy board gets the text of section 12.165.
 - A registry that cannot be read at the first look gives no result (12.67), so nothing is posted.
 
 **The request** is `POST /channels/<id>/messages` with this body. The empty list `parse` makes Discord ignore each mention
@@ -7905,7 +7911,8 @@ in the text. The bot needs the permissions View Channel and Send Messages.
 
 **What a channel must not see** (changed by 12.80). Each channel belongs to one project, and the reason of a `stopped` or a
 `failed` comes from the output of another program. So no channel gets it, and only the commit is put into a text, since
-section 12.146 with its version. The output
+section 12.146 with its version. The text of section 12.165 also has the name of a board, and only the channel of the project with
+this board gets it. The output
 of `update`, `update.json` and the page keep the reason. 12.67 already takes the user part and the query of an address out of
 it, and anything that looks like a token or a password. No text for a channel has the title of a card: this command does not
 write one, and `install.sh` does not read one.
@@ -7931,7 +7938,8 @@ write one, and `install.sh` does not read one.
 
 **A channel that fails** does not stop the others. It is not in `told`, and it gets the text at the next run. After `applied`,
 the next run is mostly `current`, which has no text. So `current` and `waiting` post the restart text of the
-version in use again, but only to the channels in `toTell`. With no such channel they post nothing. A project that is
+version in use again, but only to the channels in `toTell`. With no such channel they post nothing, apart from the text of
+section 12.165, which has its own mark `told` in `waitingSince`. A project that is
 added later does not get an old restart text. Any other result without a text removes `toTell`, because its text is no longer true.
 
 **The output.** A failed post never changes `state` or the exit code. The output gets one more key, only when a channel
@@ -8009,7 +8017,7 @@ No test posts to the real Discord. A fake server on this machine records each re
 
 This section builds issue 4 of the split in 12.63.
 
-**Cause** (issue #135). `install.sh --update` (12.65) and `projects.py update --tell` (12.67, 12.68) existed, and nothing
+**Cause** (issue #135). `install.sh --update` (12.65) and `projects.py update --tell` (12.67, 12.68, since 12.165 with `--watch`) existed, and nothing
 called them. The repository had no `plugin.yaml` at the top, so Hermes could not install and update it.
 
 `<home>` is the home of the profile that holds the plugin. `<new>` is a commit with its first 7 characters, since section
@@ -8033,11 +8041,11 @@ called them. The repository had no `plugin.yaml` at the top, so Hermes could not
 
 #### The idle task
 
-It starts this process and waits for it, without a time limit. A run that is stopped halfway would leave files of two
-versions.
+It starts this process and waits for it. The task sets no time limit, because a run that is stopped halfway would leave files of
+two versions. Since section 12.165, the process has `--watch 3300`: it looks for a quiet moment for this time and then ends by itself.
 
 ```
-python3 <checkout>/scripts/projects.py --hermes-home <home> update --tell
+python3 <checkout>/scripts/projects.py --hermes-home <home> update --tell --watch 3300
 ```
 
 - `<checkout>` is the folder of `__init__.py`, with each link resolved.
@@ -8045,7 +8053,8 @@ python3 <checkout>/scripts/projects.py --hermes-home <home> update --tell
   the process, because that can name another profile (12.63, question 4). The new process gets `<home>` as `HERMES_HOME`.
 - When `hermes` is not on PATH and `ISSUE_FLOW_HERMES_BIN` is not set, the process gets the `hermes` beside the Python of the
   gateway in that variable. The other two plugins do the same.
-- The task runs about once an hour. `projects.py update` looks for running cards, so the task does not (12.67).
+- The task runs about once an hour. `projects.py update` looks for running cards, so the task does not (12.67). While a version
+  waits, one run looks each 10 seconds (section 12.165).
 
 **The log.** Each run writes one line to the log of Hermes, below the name `hermes_plugins.issue_flow`. The same line is the
 result of the task, so `hermes plugins idle-tasks issue-flow` shows it.
@@ -8171,7 +8180,7 @@ No test needs a network. Each one has a temporary home.
 - `WholeWay` in the same file: a local Git repository with a copy of this one, a clone at `<home>/plugins/issue-flow`, the real
   `install.sh` and the real `projects.py`. The fake `hermes` is the one of `tests/test_install.py`. After a new commit,
   `git pull --ff-only` and one run of the task, the five files and `applied.json` are the new ones. With a card in `running` they stay
-  the old ones, `update.json` has the whole `waiting` object, and the next run after the card brings the new files. With the clone at a
+  the old ones, `update.json` has the whole `waiting` object with `waitingSince` (12.165), and the next run after the card brings the new files. With the clone at a
   fixed commit and the install record of a pin, a new commit changes nothing, and the test asserts the whole object of `version`.
 - `tests/test_self_update_spike.py`: the last five lines and exit 0. Exit 1 with the whole message when the idle task brings
   nothing. The scanned commit is the one of the checkout.
@@ -8205,7 +8214,7 @@ the machine, and that a version waits as long as a card runs at each look. One s
 |---|---|
 | 1. Install | The one line, what it makes, the page, one restart. This run does not look for running cards |
 | 2. From an install by hand | The same line. What stays, what is replaced, which `SOUL.md` does not count as edited, and `--force-soul` with what it overwrites |
-| 3. What happens then | The daily look at `main`, the hourly look for a new version, which reads the boards only when there is one, a skill that is dropped, no restart, and the three places where it is visible, with 12.72. Only the hourly look posts in a channel (`update --tell`, 12.69) |
+| 3. What happens then | The daily look at `main`, the hourly look for a new version, which reads the boards only when there is one, a skill that is dropped, no restart, and the three places where it is visible, with 12.72. Only the hourly look posts in a channel (`update --tell`, 12.69). A version that waits is tried each 10 seconds, and a wait of more than 12 hours gives one message (12.165) |
 | 4. What is never done by itself | The cases of 12.63, point 4, the four open points of 12.71, one of them with the rules of 12.73 and 12.74, the three of 12.75, a board that is gone (12.72), and the refusal by Hermes itself, each with the step of the operator. Where an open point is visible and when it goes. What `./install.sh` of another clone does |
 | 5. Stop | The pin to the commit in use, `auto-update off` and `on` with the effect, and the uninstall in two lines |
 | 6. Go back | The line, its limit, and what to do for an older commit |
@@ -12960,7 +12969,8 @@ the registry and the counts in one request (section 12.99).
 (`REMOTE_BOARD`, in the same one SSH call). The function is `board_file_rows`. `REMOTE_BOARD` holds its source, so both machines run the same code.
 
 **What keeps the command.** Each check that decides whether something may happen: `transfer` (`open_cards`) and `update` (`running_cards`, which
-calls `local_cards`). `parked show` and `parked answer` read their card with the command too.
+calls `local_cards`). `parked show` and `parked answer` read their card with the command too. The small look of `update --watch` (section
+12.165) reads the file, because it decides only when `update` looks again with the command.
 
 **The file.**
 
@@ -18235,8 +18245,8 @@ one comes from its own commit. The name takes the place of the short commit in e
 
 ```
 issue-flow <name> is in use.
-issue-flow <name> is here and not in use yet: the card <id> on the board <board> is running. The next look is in about one hour.
-issue-flow <name> is here and not in use yet: the board <board> cannot be read. The next look is in about one hour.
+issue-flow <name> is here and not in use yet: the card <id> on the board <board> is running. It comes into use at the next quiet moment.
+issue-flow <name> is here and not in use yet: the board <board> cannot be read. It comes into use at the next quiet moment.
 issue-flow <name> is here and not in use: <reason>.
 issue-flow <name> is not completely in place: <last line>; run projects.py update again
 The checkout has <name>, which is not in use yet.
@@ -19506,7 +19516,141 @@ before this section.
 
 ### 12.165 A new version comes into use on a busy machine, too
 
-Reserved for issue #399. Not built yet.
+Issue #399. This section changes 12.63, 12.67, 12.68, 12.69, 12.70, 12.98 and 12.146. Each place names it, or has the new text.
+
+**Readers:** the members of one project channel (the message for a long wait), and each user of this repository; must not see: in
+a channel, the board, a card or the name of another project; in the repository, a name of a machine, a person, a customer, a
+channel or a project of the owner.
+
+**Cause.** A new version came into use only when `projects.py update` found no running card (12.67), and it looked about once an
+hour. On a machine with a busy project, the hourly look almost never met a quiet moment. So the version could wait without
+an end, and no channel was told.
+
+Measured on one machine over 13 hours, from `task_runs` of its boards: 5 moments without a running card, 222 seconds together
+(0.5 %). The longest one had 84 seconds, the shortest one 9. No hourly look met one of them.
+
+**Facts from the source of Hermes**, commit `d8778557d3`:
+
+- An idle task runs at most once an hour (`hermes_cli/plugins_idle_tasks.py`, `MIN_INTERVAL_HOURS`), and the gateway polls each
+  60 minutes. So a shorter interval of the task is not possible.
+- One run has a thread of its own and no time limit (`_run_one` and `_execute` in the same file). The interval counts from its start.
+- Only one run holds the claim, and the claim of a process that has ended is taken over (`agent/idle_schedule.py`, `claim_run`
+  and `_abandoned`). So one run can go on looking.
+- A gateway that stops waits 4 seconds for its runs and then leaves them (`hermes_cli/plugins_idle_tasks.py`,
+  `SHUTDOWN_JOIN_SECONDS`).
+- Hermes lists a board when its folder has a `board.json` (`hermes_cli/kanban_db_boards.py`, `_dir_holds_board` and `list_boards`).
+  An archived board has `"archived": true` there.
+
+#### `projects.py update --tell --watch <seconds>`
+
+1. `<seconds>` is a whole number from 1 to 3500, and `--watch` needs `--tell`. The time counts from the start of the command. The
+   idle task calls `update --tell --watch 3300`. A wrong call ends with exit 1 before any look, with one of these lines:
+
+   ```
+   projects.py: --watch must be a whole number of seconds from 1 to 3500
+   projects.py: --watch needs --tell
+   ```
+
+2. The command first does what `update --tell` does. When the state is not `waiting`, it ends with that result. When it is
+   `waiting`, it goes on looking.
+3. **A small look** comes each 10 seconds. It reads the boards of the registry that belong to this machine with `board_file_rows`
+   (12.98). It starts no process, writes nothing, and does not change `update.json`.
+   - A board that is gone (12.72) does not count. The small look sees it in the files: there is no `board.json`, or it says
+     `archived`.
+   - A board whose file cannot be read counts as busy. A registry that cannot be read does so, too.
+   - `HERMES_KANBAN_DB` and `HERMES_KANBAN_TASK` do not count, as for each look of 12.67.
+4. When a small look finds no running card, the command runs `projects.py --hermes-home <home> update --tell` of the checkout as a
+   new process.
+   - So the safety of 12.67 stays as it is: the first look, the second look before the renames, the third look and the lock of
+     `install.sh`.
+   - A checkout that has moved meanwhile runs its own code.
+   - When the state is `waiting` again, the small looks go on. Each other result ends the watch, and it is the result of the
+     command: the same object, or the same line on stderr with exit 1.
+   - A new process that ends without a result and without a line gives this line:
+
+     ```
+     projects.py: projects.py of the checkout ended with exit <code> and without a result
+     ```
+
+5. Before each small look, the command ends with the last result and exit 0 in each of these cases. The last result is a `waiting`:
+   - The time is over.
+   - `applied.json` has the commit that waits, because another run brought it into use.
+   - The folder of the plugin is gone, or its `.git` or its `scripts/projects.py`.
+   - `applied.json` has `"uninstalled": true` (12.71).
+   - The process that started the command has ended.
+6. **Two watches at the same time** never write together, because only `install.sh` writes, under its lock. A watch also holds a lock
+   on the folder of the checkout while its new process runs. The other watch waits for it and then asks point 5 again. Without
+   this lock, `install.sh` would stop the second run, and each channel would get a wrong text for `stopped`. The lock makes no file.
+
+#### A long wait
+
+`update.json` gets one more key. It is there only while this commit waits, so only with the state `waiting`:
+
+```
+"waitingSince": {"checkout": "<40 hex>", "at": "<time>", "told": true or false}
+```
+
+- `at` is the time of the first `waiting` of this commit. It stays through each later `waiting` of the same commit, also with
+  another card or another board. Another commit starts again. So does a key that is not whole.
+- When a commit has waited for more than 12 hours, `update --tell` posts one message for this commit. It goes to the channel of the
+  project whose card the look found. When two projects have this board, the first one with a channel gets it.
+- No other channel gets it, because a channel must not see the board of another project (12.80), and nobody there can act.
+- `told` is true after the post. A post that fails is in `notTold` (12.68), `told` stays false, and the next run tries again.
+- Without a channel, only the page shows the wait, as before.
+
+```
+issue-flow <new> has waited on this machine for more than 12 hours, because a card runs on the board <board> each time. The version before stays in use. To bring the new one into use, start no card on this board for two minutes.
+```
+
+The two messages for `waiting` of 12.67 are now:
+
+```
+issue-flow <new> is here and not in use yet: the card <id> on the board <board> is running. It comes into use at the next quiet moment.
+issue-flow <new> is here and not in use yet: the board <board> cannot be read. It comes into use at the next quiet moment.
+```
+
+`version` in the top `plugin.yaml` is `0.3.0`. No other version changes.
+
+**Why these numbers.** 10 seconds, because the shortest measured moment had 9 and the read costs almost nothing. 12 hours, because
+one night without a quiet moment is no rare case. 3300 seconds, because the next run of the task can start 3600 seconds after this one.
+
+**Limits.**
+
+- A quiet moment of less than 10 seconds can pass between two small looks.
+- A gateway or another program that polls the idle tasks must run. Between two runs of the task there are some minutes without a look.
+- A running gateway has the new call only after it loaded the new `__init__.py`.
+- When a `.env` file of Hermes names the boards (12.98), each small look counts as busy. Then only the look at the start of each run counts.
+- After an end of point 5, the output still has the `waiting` of the last try, also when another run brought the version into use.
+  `update.json` has the result of that other run.
+- When the checkout moved during the watch and another run brought the newer commit into use, the watch ends at the next quiet
+  moment with `current`.
+- A long wait gives no message when the look found a board that cannot be read, because the text would not be true.
+- After a `stopped` or a `failed`, a later `waiting` of the same commit is a new wait. After 12 more hours it can give the
+  message again.
+- When Discord took the post and its answer did not arrive, the message can come twice (12.68).
+- SQLite keeps the files `kanban.db-wal` and `kanban.db-shm` beside an open board. When nobody has the board open, a read makes them,
+  as each read of 12.98 does. They then hold no card. The board file itself does not change.
+
+**Tests.** No test waits 10 seconds for a look, and none posts to the real Discord.
+
+- `tests/test_update_command.py`, class `UpdateWatch`: real processes, with a step of a tenth of a second.
+  - A running card at the first look and none at a later small look: the version comes into use in the same call. The same from
+    the shell of a card.
+  - A card that starts between the first and the second look of the new process stops the write. The watch goes on, and the version
+    comes into use at a later quiet moment.
+  - A checkout that moved runs its own code. A failure of the new process is the one of the command.
+  - Each end of point 5, with the whole output, and no process of the watch is left.
+  - Two watches at the same time, with an `install.sh` that has a lock and notes its runs. Both end with exit 0, and no channel gets a text.
+  - The line of the refusal for `--watch 0`, `--watch 3501`, `--watch x` and `--watch 60` without `--tell`, without any look.
+- Class `SmallLook`: no process and no changed file, for one look and for a whole watch. A board that is gone, and each file that
+  cannot be read. A board that nobody has open. The step is 10 seconds.
+- Class `LongWait`: the whole message, only in the channel of the busy board, once for one commit and again for another one. A failed
+  post and a missing token are tried again. The cases without a message. The life of `waitingSince`.
+- The other classes assert both messages for `waiting` as a whole, and `waitingSince` in each whole `update.json`.
+- `tests/test_self_update.py`: the whole call of the idle task, and the whole `waiting` object with the real `install.sh`.
+- `tests/test_skill_texts.py`: the sentences of the README on the 10 seconds and on the 12 hours.
+
+The tests of `UpdateWatch`, `SmallLook` and `LongWait` fail on the code before this section.
 
 ### 12.166 The pinned message says who answers
 
