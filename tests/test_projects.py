@@ -4310,11 +4310,9 @@ class NewChannel(DiscordBase):
         self.assertEqual("[Errno 28] No space left on device; config.yaml was put back as it was", str(caught.exception))
         self.assertEqual("a: 1\n", config.read_text())
 
-    def test_a_wait_that_is_a_date_is_no_crash(self):
-        busy = (429, "busy", {"Retry-After": "Wed, 30 Dec 2026 10:00:00 GMT"})
-        self.discord.script[("GET", "/users/@me/guilds")] = [busy, busy]
-        self.assertEqual([self.MISSING.format("Discord is rate limiting this bot (HTTP 429); try again in a moment")],
-                         self.ok(*self.args)["warnings"])
+    def test_an_answer_that_cannot_be_read_is_a_reason_too(self):
+        self.discord.script[("GET", "/users/@me/guilds")] = [(429, "busy", {"Retry-After": "tomorrow"})]
+        self.assert_without_channel("could not convert string to float: 'tomorrow'")
 
     # -- the options --
     def test_discord_create_with_a_missing_right_still_stops(self):

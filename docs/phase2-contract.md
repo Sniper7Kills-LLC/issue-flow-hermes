@@ -19569,7 +19569,8 @@ project of the owner. The new message has only the name of the project and the n
   starts with `on machine '<M>': `. With a channel, the transfer to that machine would fail. An older version gives no `noChannel`,
   and then the channel is made. `M` looks at its PM profile, at the Discord server and at its `config.yaml`. It makes the edits of a
   binding only in memory.
-- An error of the file system while `config.yaml` is written is a failure of the channel too. The file is put back.
+- An error of the file system while `config.yaml` is written is a failure of the channel too, and the file is put back. An answer
+  of Discord that cannot be read is such a failure, too.
 - The warning is in the output also when a later step of the same project fails, because the next run finds the project and cannot
   say it any more.
 

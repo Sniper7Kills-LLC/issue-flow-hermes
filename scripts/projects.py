@@ -2266,18 +2266,12 @@ def discord_request(method, path, payload=None, step=False):
             status = error.code
             if step:
                 raise DiscordRefused(status)
-            try:
-                body = error.read().decode("utf-8", "replace")
-            except (http.client.HTTPException, OSError):       # the status is enough for a reason
-                body = ""
+            body = error.read().decode("utf-8", "replace")
             if status == 429:
                 try:
                     wait = float(json.loads(body).get("retry_after"))
                 except (ValueError, TypeError, AttributeError):
-                    try:
-                        wait = float(error.headers.get("Retry-After") or 1)
-                    except ValueError:      # a date
-                        wait = 1.0
+                    wait = float(error.headers.get("Retry-After") or 1)
                 if attempt == 1:
                     time.sleep(min(max(wait, 0.0), RATE_LIMIT_WAIT_MAX))
                     continue
@@ -4146,7 +4140,8 @@ def finish_add(home, data, settings, slug, client, path, board, channel, notify,
             for other in data["projects"]:
                 if other.get("discordChannel") == found:
                     raise ProjectsError(f"project {other.get('slug')!r} already uses discord channel {found}")
-        except ProjectsError as error:
+        # An answer that breaks off or that has a `Retry-After` of another form is no ProjectsError (contract 12.168).
+        except (ProjectsError, ValueError, OSError, http.client.HTTPException) as error:
             if not optional:
                 raise
             refused = str(error)
