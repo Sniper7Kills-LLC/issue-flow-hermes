@@ -19366,6 +19366,8 @@ or a project of the owner. The new text has none of them.
 - An installed profile has the new code and texts only after the next update.
 - No test starts a background command, and no test runs a PM.
 
+Verified against: `tools/arg_coercion.py` (`_coerce_number`) of Hermes, commit `d8778557d3`.
+
 **Tests.**
 
 - `tests/test_readonly_guard.py`, class `BackgroundCall`:
