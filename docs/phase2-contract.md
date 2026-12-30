@@ -19665,7 +19665,7 @@ Reserved for issue #400. Not built yet.
 
 ### 12.167 One status message that is edited, and a new post only for a question
 
-Issue #401. This section changes 10.1, 12.23, 12.68, 12.84, 12.160 and 12.168. Each place names it, or has the new text. It
+Issue #401. This section changes 10.1, 12.23, 12.68, 12.84, 12.162, 12.164 and 12.168. Each place names it, or has the new text. It
 changes `scripts/projects.py`, the skill of the PM, its reference `operator-machines.md` and `README.md`.
 
 **Readers:** the members of one project channel, and each user of this repository; must not see: in a channel, a secret or
