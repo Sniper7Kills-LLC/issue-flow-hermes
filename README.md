@@ -708,6 +708,10 @@ The setting `machineName` gives it another name. When the members of a channel m
 `discord.showPlace` to `false`. Set each one with `projects.py settings set --key <key> --value <value>`. Then run
 `discord describe --all`.
 
+The PM keeps the state of a project in one status message of its channel, and edits that message. A question for you is a
+new message with a thread, because an edit notifies nobody. After your answer the PM marks the question as answered. For
+the thread the bot needs **Create Public Threads** in the channel.
+
 #### What to do after a project is added
 
 ![The next step for a project](docs/images/projects-next-step.png)

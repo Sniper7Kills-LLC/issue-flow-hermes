@@ -833,6 +833,8 @@ class NewChannels(WriteBase):
     RESTART = "waits for a restart of the gateway"
     MISSING = ("inventory-api: inventory-api has no Discord channel: {}. Add one later: projects.py set "
                "--slug inventory-api --discord-channel <channel id>")
+    MISSING_THERE = ("inventory-api: inventory-api has no Discord channel: {}. Add one later on machine 'thebeast': "
+                     "projects.py set --slug inventory-api --discord-channel <channel id>")
     FIRST = ("**This project starts here.** I am the PM of inventory-api. Its questions and its build updates come into this "
              "channel, and into no other one.\nTo start, write here: `Go on with the plan.`\n"
              "I answer after the next restart of the gateway of this machine.")
@@ -1469,16 +1471,24 @@ class OtherMachine(WriteBase):
         profile = self.box / "profiles" / "if-pm"
         profile.rmdir()
         self.assertEqual(self.ok(*self.CHANNELS_TO), self.channel_output(
-            NewChannels.MISSING.format(f"on machine 'thebeast': profile if-pm not found at {profile}; "
-                                       "install the profiles first"),
+            NewChannels.MISSING_THERE.format(f"on machine 'thebeast': profile if-pm not found at {profile}; "
+                                             "install the profiles first"),
             handedOver=[self.handed(NAMES[0], "thebeast")]))
         self.assertEqual((discord.posts(), discord.messages), ([], {}))
+
+    def test_a_channel_that_fails_here_names_the_machine_that_takes_the_project(self):
+        discord = self.fake_discord()
+        discord.script[("POST", f"/guilds/{NewChannels.GUILD}/channels")] = [(403, {"message": "no"}, {})]
+        self.assertEqual(self.ok(*self.CHANNELS_TO), self.channel_output(
+            NewChannels.MISSING_THERE.format(NewChannels.NO_RIGHT), handedOver=[self.handed(NAMES[0], "thebeast")]))
+        self.assertEqual(discord.messages, {})
 
     def test_a_config_there_that_cannot_be_edited_is_a_reason_before_anything_is_made(self):
         discord = self.fake_discord()
         (self.box / "config.yaml").write_text("discord: {require_mention: false}\n")
         self.assertEqual(self.ok(*self.CHANNELS_TO), self.channel_output(
-            NewChannels.MISSING.format("on machine 'thebeast': config.yaml: 'discord' is not a block mapping; not edited"),
+            NewChannels.MISSING_THERE.format("on machine 'thebeast': config.yaml: 'discord' is not a block mapping; "
+                                             "not edited"),
             handedOver=[self.handed(NAMES[0], "thebeast")]))
         self.assertEqual((discord.posts(), discord.messages), ([], {}))
         self.assertEqual((self.box / "config.yaml").read_text(), "discord: {require_mention: false}\n")

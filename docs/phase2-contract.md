@@ -359,7 +359,7 @@ machine and is never committed.
 `discordChannel` and `notifyTarget` may be `null`. `owner` is `local` or the id of another
 machine; an entry without it is owned by `local` (section 12.20). `hermesProject` is the id of the Hermes
 project in the PM profile; an entry can lack it (section 12.83). An entry can have `discordGuide` (section
-12.84), `discordFirst` (section 12.168) and `discordIgnored`, and the file can have the list `discordLeft` (section 12.88). Writes are atomic (temporary file in the
+12.84), `discordStatus` and `discordQuestions` (section 12.167), `discordFirst` (section 12.168) and `discordIgnored`, and the file can have the list `discordLeft` (section 12.88). Writes are atomic (temporary file in the
 same directory, then rename) and keep unknown keys.
 
 ### 10.2 `scripts/projects.py` (repository tool, installed to `$HERMES_HOME/issue-flow/projects.py`)
@@ -2560,7 +2560,7 @@ the state of the move on the calling machine before each step (section 12.91).
 
    The answer of the target has `"keepsIdea": true`. The answer of the source holds `idea` and
    `component` of the entry when it has them, and `take` stores them on the target (section 12.35). `discordGuide` goes
-   the same way (section 12.84), and so does the id in `discordFirst` (section 12.168). Both answers have `values`, for the list `replaces` (section 12.95). The answer of the
+   the same way (section 12.84), and so do `discordStatus` and `discordQuestions` (section 12.167) and the id in `discordFirst` (section 12.168). Both answers have `values`, for the list `replaces` (section 12.95). The answer of the
    source has `key`, for the state file (section 12.106).
 2. **`push`**, on the source. It pushes each local branch with commits that no branch of `origin`
    has, to the same name. It never uses force. It never pushes the default branch, `main`, `master`, `dev`,
@@ -7873,7 +7873,8 @@ The tests do not run the real `install.sh`. The tests of section 12.69 run both 
 
 This section builds issue 5 of the split in 12.63. Section 12.72 changes the restart text for the channels and adds two things
 to the page. Section 12.80 changes the texts for `stopped` and `failed`, and a channel no longer gets a reason. Each place names
-it.
+it. Section 12.167 gives each post into a channel its kind. Each text of this section needs an act of a person, so it stays a
+new message.
 
 **Cause** (issue #132). After an update, the Projects page runs its old Python code until the gateway starts again. Nobody
 was told. An update that stops, for example because a profile is missing, stopped in silence. The page did not show which
@@ -10936,7 +10937,8 @@ stderr after `projects.py: `, joined with `; `. A missing token stops the comman
 
 `set --discord-channel none`, a change to another channel and `remove` unpin the message of the old channel and leave it
 there. They empty the topic only when it is still the stored one. They take `discordGuide` out, and what fails stays in
-`discordLeft` and is tried again (section 12.88). A change to another channel
+`discordLeft` and is tried again (section 12.88). Section 12.167 adds `discordStatus` and `discordQuestions`, which leave
+the entry with the channel. A change to another channel
 does this before it describes the new one. A failure is a warning, and `remove` gets the key `warnings` only then. What is
 gone already (404) gives none.
 
@@ -19377,6 +19379,9 @@ or a project of the owner. The new text has none of them.
 
   > `git merge --no-ff -m "Merge <remote>/<dev> into fix/<tracking issue>-conflict-<dev> [skip ci]" <remote>/<dev>`
 
+  Since section 12.167, the brief has `<fix slug>` in place of `conflict-<dev>` in this command and in its line `branch:`,
+  so that the message fits a second conflict.
+
 **Limits.**
 
 - The title test stays wide: it takes `Revert` without a quotation mark. A narrow test can miss a revert that a person wrote,
@@ -19511,7 +19516,8 @@ or a project of the owner. The new text has none of them.
 
 - The floor of behaviour 4 is a time and not a number of calls, because a worker cannot count its calls and can read the
   clock.
-- `references/forge.md`, the limit of three checkpoints in the skill of the PM and the SOUL of the worker do not change.
+- This section does not change `references/forge.md`, the limit of three checkpoints in the skill of the PM, or the SOUL of
+  the worker. Section 12.163 changes the SOUL.
 - An installed profile has the new texts only after the next update.
 - No test runs a worker or a PM.
 
@@ -19782,7 +19788,8 @@ A quiet board is not enough while a card runs on another one, and the watch has 
 #### The posts of `projects.py`
 
 One bot account speaks for several roles. So a post outside the channel of a project says who wrote it. These are all the
-messages that `projects.py` posts:
+messages that `projects.py` posts. Since 12.167, it also posts and edits the status message and the questions in the
+channel of a project, with the text of their file (the table of 12.167).
 
 | Post | Channel | Line that says who wrote it |
 |---|---|---|
@@ -19830,7 +19837,153 @@ No test posts to the real Discord.
 
 ### 12.167 One status message that is edited, and a new post only for a question
 
-Reserved for issue #401. Not built yet.
+Issue #401. This section changes 10.1, 12.23, 12.68, 12.84, 12.162, 12.164, 12.166 and 12.168. Each place names it, or has the new text. It
+changes `scripts/projects.py`, the skill of the PM, its references `operator-machines.md`, `batching.md` and
+`issue-worker.md`, and `README.md`.
+
+**Readers:** the members of one project channel, and each user of this repository; must not see: in a channel, a secret or
+anything of another project; in the repository, a name of a machine, a person, a customer, a channel or a project of the
+owner.
+
+**Cause** (the operator, 2026-12-30). Each session of a PM run posted new digests, and each update posted notices. Old
+states stayed in the channel beside new ones, and a question to the operator was lost between them.
+
+#### The three commands
+
+Each text goes out with `"allowed_mentions": {"parse": []}`. A run holds `discord-guide.lock` (12.84) while it reads,
+writes and stores, so two runs at the same time leave one status message. The commands refuse a project of another machine
+(12.20) and a project without a channel, before any call:
+
+```
+projects.py: project '<slug>' is owned by machine '<machine>'; change it on that machine
+projects.py: <slug> has no Discord channel
+```
+
+The text is the file, without white space at its start and its end. The rules for the file are those of 12.13: UTF-8, not
+empty, and no control character other than newline and tab. Nothing is deleted or pinned.
+
+1. **`discord status --slug <slug> --file <file>`** brings the text into the one status message of the channel. The first
+   run posts it and stores its id in the entry as `discordStatus`. Each later run reads the message. It edits it, or makes
+   no write when the text is the same. When the message is gone (404), it posts a new one, once. Another failure of the read
+   posts nothing, because the message can be there. The output is the next object. `status` is `posted`, `edited` or
+   `unchanged`.
+
+   ```
+   {"slug": "<slug>", "message": "<id>", "status": "posted"}
+   ```
+
+   - The part that starts with the line `**Waits for you**` and ends before the next empty line goes to the top of the
+     message. An empty line separates it from the rest.
+   - A message over 2000 UTF-16 units is cut at the end of a line, and the last line is then `(cut)`. The part that waits is
+     at the top, so the cut takes it last. When the first line alone is too long, it is cut in the middle.
+
+2. **`discord ask --slug <slug> --file <file> [--mention <user id>]`** posts the text as a new message. Its id goes into the
+   list `discordQuestions` of the entry. Then the command opens a thread at the message
+   (`POST /channels/<channel>/messages/<id>/threads` with `{"name": "Question: <first line>"}`, cut at 100 units). With
+   `--mention`, the message starts with `<@<user id>>` and a space, and the request allows exactly this user:
+   `{"parse": [], "users": ["<user id>"]}`. A question over 2000 units is refused, and nothing is posted. The output is:
+
+   ```
+   {"slug": "<slug>", "message": "<id>", "thread": "<id>"}
+   ```
+
+   When the thread cannot be made, the message stays, `thread` is `null`, and the output has a warning:
+
+   ```
+   the thread of the question of <slug> was not made: the bot needs the right Create Public Threads
+   the thread of the question of <slug> was not made: <status or class>
+   ```
+
+3. **`discord answered --slug <slug> --message <id> --file <file>`** edits only this message. It puts
+   `**Answered:** <text of the file>` and an empty line above the question. It takes the id out of `discordQuestions`. An id
+   that is not in the list is refused before any call. An answer over 1800 units is refused before any call. When answer and
+   question are together over 2000 units, the question below is cut as a status message is, and the answer stays whole.
+   When the message starts with this answer already, a run ended after the edit, and there is no second edit. The output is
+   `{"slug": "<slug>", "message": "<id>"}`.
+
+The lines of a refusal or a failure, each with exit code 1:
+
+```
+projects.py: <slug> has no open question with the id <id>
+projects.py: discord user id '<value>' is not valid: a Discord user id is 17 to 20 digits
+projects.py: the question has <count> UTF-16 units; the limit is 2000
+projects.py: the answer has <count> UTF-16 units; the limit is 1800
+projects.py: the status message of <slug> was not written: <status, class or missing right>
+projects.py: the question of <slug> was not posted: <status, class or missing right>
+projects.py: the question of <slug> was not marked as answered: <status, class or missing right>
+```
+
+A missing right is the next one. It is the right that the refused call needs.
+
+- A read of a message, in `status` and in `answered`: `the bot needs the right Read Message History`.
+- A post or an edit: `the bot needs the right View Channel and Send Messages`.
+
+A project that leaves its channel (12.84, "The channel is left") loses `discordStatus` and `discordQuestions`. A transfer
+takes them to the target (12.23).
+
+#### The posts into a channel, with their kind
+
+A **state** is edited, so it notifies nobody. A **question** is a new message. A **notice** that needs an act of a person
+is a new message, too.
+
+Point 3 of *Status reporting* has the rule for each place of the skill of the PM and of its references: a milestone
+without an act of the operator is a state (`discord status`). Where one of them says that the PM notifies the operator, the
+operator must act, so it is a question (`discord ask`), once for each thing that waits.
+
+| Text | Kind | How it is posted |
+|---|---|---|
+| Skill of the PM, *Status reporting* point 3: the state at a milestone, the final digest | state | `discord status` |
+| The same point: a question for the operator | question | `discord ask` |
+| The same point: the mark after the answer | state of one question | `discord answered` |
+| The same point: the line of a project without a channel in the registry | notice | `hermes send`, a new message |
+| Skill of the PM, the heading of *Status reporting* (\"three ways\") and the final digest at *Stop* | state | `discord status` |
+| Skill of the PM, its last rules, and `references/batching.md`, the end of a batch: the digest of a milestone | state | `discord status` |
+| Skill of the PM, *Stage D*: a verified deploy | state | `discord status` |
+| Skill of the PM, the cap of the batches that wait for a review; also in `references/session-config.md` | question | `discord ask` |
+| Skill of the PM, a pull request of a member or of a batch that waits for a review; also in `references/session-config.md` | question | `discord ask` |
+| Skill of the PM, a parked question, and `references/issue-worker.md`, the verdict `needs-feedback` | question | `discord ask` |
+| `references/session-config.md`: `notifyTarget`, the target of this line | notice | `hermes send` |
+| The pinned message (12.84, 12.166) | state | its own message, written by `discord describe` and `update --tell` |
+| The first message of a new project (12.168) | question | its own post, `discordFirst` |
+| A version that waits for more than 12 hours (12.165) | notice | a new message of `update --tell` |
+| Restart, `stopped` and `failed` (12.68, 12.80) | notice | a new message of `update --tell` |
+| `waiting` (12.67) | state | no post; the pinned message has it (12.166) |
+
+The line of a project without a channel starts with `From the PM of <project>, on <machine>`, because one bot account
+speaks for several roles.
+
+The texts of the skill are point 3 of *Status reporting* and the sentences of the places in the table. In the conflict
+brief of Stage C2 step 4, the line `branch:` and the message of the merge have `<fix slug>`, so that both fit a second
+conflict with the slug `conflict-<dev>-2`. The reference `operator-machines.md` says that a version that waits is tried each
+10 seconds while a gateway runs.
+
+**Rests of the sections before.** A comment in `tests/test_readonly_guard.py` no longer says that each command of its
+class runs in the foreground. 12.164 says that it does not change the SOUL of the worker. The warning of a hand-off with
+`--machine` for a machine that cannot bind a channel names that machine (12.168). The warning names it also when the
+channel fails on this machine and the project then goes to that machine. `set` is refused here after the transfer.
+
+**Limits.**
+
+- The status message stays at its place in the channel. A person who wants to see it scrolls up to it.
+- When Discord took a post and its answer did not arrive, the id is not stored, and the next run posts a second message.
+- A refused call is not tried again, also after a rate limit. The next run does it.
+- The list `discordQuestions` keeps the id of a question that nobody marks. A question whose message is gone stays in the
+  list, too.
+- Only the first part `**Waits for you**` goes to the top.
+- A forum channel is no target of these commands.
+
+**Tests.** None talks to the real Discord.
+
+- `tests/test_projects.py`, class `StatusAndQuestions`: whole requests and outputs of the three commands, two runs at the
+  same time, the cut, the mentions, each refusal without a request, the right that each 403 names, and `set` to none or
+  to another channel.
+- `tests/test_transfer.py`: the target takes both keys.
+- `tests/test_handoff.py`: the whole warning for a machine that cannot bind a channel, and for a channel that fails on
+  this machine.
+- `tests/test_skill_texts.py`: the whole point 3, the sentences of the places in the table, the conflict brief with a
+  second conflict, the sentence of `operator-machines.md` and the sentences of the README.
+
+The tests of this section fail on the code and the texts before it.
 
 ### 12.168 A new project gets its channel, and its PM starts after the hand-off
 
@@ -19877,11 +20030,20 @@ project of the owner. The new message has only the name of the project and the n
 
   The reasons include a missing bot token, a missing PM profile, a missing right of the bot, a channel that another project has, and
   a `config.yaml` that cannot be changed. The entry and the local file then have no channel, and `config.yaml` is as it was. A
-  category or a channel that was made before the failure stays. A category stays in the client, too.
+  category or a channel that was made before the failure stays. A category stays in the client, too. With `--machine M`, a
+  channel that fails on this machine gives the warning that names `M` (below), because the project then goes to `M`
+  (section 12.167).
 - With `--discord-create`, a failure stops the command as before.
 - With `--machine M`, the command asks `M` with the step `inspect` whether it can bind a channel. The request has `"channel": true`,
   and the answer has `noChannel`: the reason, or `null`. When there is a reason, no channel is made, and the reason of the warning
-  starts with `on machine '<M>': `. With a channel, the transfer to that machine would fail. An older version gives no `noChannel`,
+  starts with `on machine '<M>': `. This warning ends in another way, because this machine refuses `set` after the transfer
+  (section 12.167):
+
+  ```
+  <slug> has no Discord channel: <reason>. Add one later on machine '<M>': projects.py set --slug <slug> --discord-channel <channel id>
+  ```
+
+  With a channel, the transfer to that machine would fail. An older version gives no `noChannel`,
   and then the channel is made. `M` looks at its PM profile, at the Discord server and at its `config.yaml`. It makes the edits of a
   binding only in memory.
 - An error of the file system while `config.yaml` is written is a failure of the channel too, and the file is put back. An answer
