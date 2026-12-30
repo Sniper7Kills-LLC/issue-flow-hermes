@@ -19294,3 +19294,11 @@ commit `d8778557d3`.
   - `MergedHotfixTest` has the whole paragraph with the text B.
 
 `python3 -m unittest tests.test_upstream_sync` passes.
+
+### 12.162 The findings of the review of v0.2.1: two forms of a revert, the merge of the conflict brief, two rare calls in the guard
+
+Reserved for issue #393. Not built yet.
+
+### 12.163 The SOUL of the worker permits the same merges as its runbook
+
+Reserved for issue #394. Not built yet.
