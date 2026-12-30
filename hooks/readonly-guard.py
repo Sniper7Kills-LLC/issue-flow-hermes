@@ -29,6 +29,7 @@ When the working directory is not inside a git worktree (a Kanban scratch worksp
 hook input identifies it (`task_workspace`).
 The hook is not the shell of the command (contract 12.149). `$TMPDIR` is the directory of the card
 (`card_tmpdir`), except in a call that goes into the background (`in_background`, contract 12.157).
+A call with an `&` at its end can run in both ways, so both must pass (`background_readings`, contract 12.162).
 `$PWD` is the directory that the guard follows, and `$OLDPWD` is unknown. A command may not leave
 `TMPDIR` of its shell outside the scratch directory (`check_tmpdir`).
 Best effort, not a sandbox: it cannot see what a test script or `python file.py` does, and it
@@ -1484,6 +1485,11 @@ def seconds(value):
         return value
     if not isinstance(value, str):
         return None
+    # Hermes reads a whole number with `int`. `float` makes a number of more than 308 digits infinite (contract 12.162).
+    try:
+        return int(value)
+    except ValueError:
+        pass
     try:
         number = float(value)
     except ValueError:
@@ -1492,7 +1498,7 @@ def seconds(value):
 
 
 def in_background(args, environ):
-    """True when Hermes starts the `terminal` call in the background (contract 12.157).
+    """True when `background` or `timeout` starts the `terminal` call in the background (contract 12.157).
 
     Such a command does not get the values that an earlier call exported."""
     try:
@@ -1505,10 +1511,20 @@ def in_background(args, environ):
     if isinstance(background, str) and background.strip().lower() == "false":
         background = False
     timeout = seconds(args.get("timeout"))
+    return bool(background or timeout is not None and timeout > limit)
+
+
+def background_readings(args, environ):
+    """The ways in which Hermes can run the `terminal` call: False in the foreground, True in the background.
+
+    The `&` at the end of a command can be a `\\&` or a part of a comment, and the command then runs in the foreground.
+    So such a command has both readings, the foreground first (contract 12.162)."""
+    if in_background(args, environ):
+        return (True,)
     command = args["command"].rstrip()
-    return bool(background
-                or timeout is not None and timeout > limit
-                or command.endswith("&") and not command.endswith("&&"))
+    if command.endswith("&") and not command.endswith("&&"):
+        return (False, True)
+    return (False,)
 
 
 def task_workspace(cwd, payload, environ):
@@ -1595,11 +1611,11 @@ def evaluate(payload, environ=None, roots=None):
             if ws:
                 rts = rts + [ws]
                 worktree = None
-        g = Guard(start, rts, worktree, environ)
         if tool in ("write_file", "patch"):
             paths = patch_paths(args)
             if not paths:
                 return "%s without a path that can be checked" % tool
+            g = Guard(start, rts, worktree, environ)
             st = State(start)
             for p in paths:
                 g.need_scratch(Word(p, [], True), st, tool)
@@ -1607,10 +1623,13 @@ def evaluate(payload, environ=None, roots=None):
         cmd = args.get("command")
         if not isinstance(cmd, str):
             return "terminal call without a command string"
-        card = None if in_background(args, environ) else card_tmpdir(payload, environ)
-        st = State(start, {"TMPDIR": card} if card else None)
-        g.analyze_text(cmd, st)
-        g.check_tmpdir(st)
+        # The first refusal ends the call. A new Guard and a new State keep nothing of the reading before.
+        for background in background_readings(args, environ):
+            g = Guard(start, rts, worktree, environ)
+            card = None if background else card_tmpdir(payload, environ)
+            st = State(start, {"TMPDIR": card} if card else None)
+            g.analyze_text(cmd, st)
+            g.check_tmpdir(st)
         return None
     except Block as exc:
         return str(exc)

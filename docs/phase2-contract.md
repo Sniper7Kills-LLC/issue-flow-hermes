@@ -18987,12 +18987,12 @@ Issue #369.
 1. `hooks/readonly-guard.py`: a `terminal` call goes into the background when one of these is true:
    - `background` in its input is true (section 12.161 says which values are true);
    - `timeout` in its input is a number above the limit. The limit is `TERMINAL_MAX_FOREGROUND_TIMEOUT` of the environment
-     when that is a whole number, else 600;
-   - the command, without the space at its end, ends with `&` and not with `&&`.
+     when that is a whole number, else 600.
 
    For such a call, the value of `$TMPDIR` is the one of the environment, as before 12.149. A value that the command itself
    sets counts as in 12.149. Each other call keeps the rule of 12.149. Since section 12.159, the guard also reads a text value
-   of `background` and of `timeout`, as Hermes does.
+   of `background` and of `timeout`, as Hermes does. A command that ends with `&` and not with `&&` can run in the background
+   or in the foreground. Section 12.162 says how the guard judges such a call.
 
 **Texts and places.** No message of the guard changes.
 
@@ -19013,10 +19013,10 @@ Issue #369.
 
 **Limits.**
 
-- The guard is a net against mistakes, and no sandbox. It reads only these three ways into the background. It does not read
-  a `&` in the middle of a command, or one with a comment behind it.
-- The rule on `&` reads only the last character. A foreground command that ends with `&` in a comment or as `\&` counts as
-  a background call, too.
+- The guard is a net against mistakes, and no sandbox. It reads only these ways into the background, and the `&` at the end
+  of a command. It does not read a `&` in the middle of a command, or one with a comment behind it.
+- The rule on `&` reads only the last character. A foreground command can end with `&` in a comment or as `\&`. Since
+  section 12.162, the guard judges such a call as a foreground call and as a background call.
 - Before Go 1.21, a name with two numbers such as `go1.20` is a toolchain. The sentence on `.0` does not say that.
 - The runbooks name the limit 600. A machine with another `TERMINAL_MAX_FOREGROUND_TIMEOUT` has another limit.
 - An installed profile has the new texts only after the next update.
@@ -19133,8 +19133,9 @@ or a project of the owner. The new text has none of them.
 **Behaviour.**
 
 1. `in_background` of `hooks/readonly-guard.py` reads a text as Hermes does. For `background`, section 12.161 has the rule: each
-   text except the empty one and `false` counts as true. For `timeout`, a text that is a finite number counts as this number.
-   Examples are `900`, ` 900 `, `900.0` and `9e2`. Each other text of `timeout` makes no background call.
+   text except the empty one and `false` counts as true. For `timeout`, a text that Python reads with `int` counts as this
+   whole number (section 12.162). Each other text that is a finite number counts as this number. Examples are `900`, ` 900 `,
+   `900.0` and `9e2`. Each other text of `timeout` makes no background call.
 2. Section 12.149 names the two cases of cause 2 in its limits. The guard does not change for them. A refusal there brings back
    the refusals that 12.149 removes.
 3. `preflight.py` leaves out a file with a pin when `testdata` or `vendor` is a folder of its path.
@@ -19145,9 +19146,9 @@ or a project of the owner. The new text has none of them.
 - A. *Promotion to live* point 1b, in the case "The commit is a revert", directly after the bold words and before the arrow, in
   brackets:
 
-  > (its title begins with `Revert` or `Reapply`, or `git show -s --format=%B <commit>` has a line that begins with `This reverts commit`)
+  > (its title begins with `Revert` or `Reapply`, or `git show -s --format=%B <commit>` has a line that begins with `This reverts commit`, or a line `Reverts <owner>/<repo>#<number>`)
 
-  Each one of the two is enough.
+  Each of the two lines is enough. A title alone is a reason to read the commit (behaviour 2 of section 12.162).
 
 - B. Phase 0 step 7, the point on the toolchain, directly after the sentence that ends with "`go1.26.0` for `1.26`.":
 
@@ -19158,7 +19159,8 @@ or a project of the owner. The new text has none of them.
 - Git writes `Reapply` only for the revert of a commit whose title begins with `Revert "` and not with `Revert "Revert "`. A
   chain of reverts in git 2.98.0 has the titles `Revert "work"`, `Reapply "work"`, `Revert "Reapply "work""` and
   `Reapply "Reapply "work""`. Each message has the line `This reverts commit`.
-- A person can change the title and the message of a revert. The text A does not find such a commit.
+- A person can change the title and the message of a revert. The text A does not find such a commit when the message loses
+  both lines.
 - For `timeout`, the schema has a whole number. Hermes keeps a text such as `600.5` as it is. The guard counts it as a number
   all the same.
 - The rule of the folders holds for each file with a pin, not only for `go.mod`.
@@ -19297,7 +19299,94 @@ commit `d8778557d3`.
 
 ### 12.162 The findings of the review of v0.2.1: two forms of a revert, the merge of the conflict brief, two rare calls in the guard
 
-Reserved for issue #393. Not built yet.
+Issue #393, from the findings 1, 2, 4 and 5 of the review of #392. This section extends 12.157 and 12.159. It changes
+`hooks/readonly-guard.py`, SKILL.md of the PM, the top `plugin.yaml` and the tests that assert them.
+
+**Readers:** each user of these skills and of this repository; must not see: a name of a machine, a person, a customer, a channel
+or a project of the owner. The new text has none of them.
+
+**Causes.**
+
+1. **One kind of revert counts as other work.** The test of *Promotion to live* point 1b needed a title that begins with
+   `Revert` or `Reapply`, or the line `This reverts commit`. The revert button of GitHub writes
+   `Reverts <owner>/<repo>#<number>` into the text of the pull request. When a person changes only the title, and a squash
+   takes this text, the test did not find the revert. Then the merge takes the work out of dev.
+2. **A title can look like a revert.** `Revert to the blue header` begins with `Revert`, and takes no earlier commit out. The
+   promotion then waits, and the operator gets a question about work that nobody reverted.
+3. **The conflict brief gives a merge without `[skip ci]`.** Stage C2 step 4 of the PM had `git merge --no-ff <remote>/<dev>`
+   in a brief with `ci: skip`. Without a conflict in a file, git makes the commit with its own message.
+4. **The guard reads two rare calls in another way than Hermes.**
+   - A command can end with `&` and still run in the foreground, for example `echo x; echo \&`, or a command with a comment
+     that ends with `&`. The guard took each such command for a background call. It then judged `$TMPDIR` as the scratch root
+     and not as the directory of the card. So it permitted a write through a link in the directory of the card.
+   - A `timeout` as a text of more than 308 digits is infinite for `float`, and the guard counted it as no number. Hermes
+     reads it with `int`, and starts the command in the background.
+
+**Behaviour.**
+
+1. A commit is a revert also when its message has a line `Reverts <owner>/<repo>#<number>`.
+2. When only the title says that a commit is a revert, the PM reads the commit first. A commit that takes no earlier commit
+   out is no revert. The case "Each other commit" holds for it.
+3. The merge in the brief of the conflict fix names its message, and the message has `[skip ci]`.
+4. `hooks/readonly-guard.py`:
+   - A command can end with `&` and not with `&&`, without the space at its end. When neither `background` nor `timeout`
+     starts such a call in the background, the guard judges it twice: once as a foreground call and once as a background
+     call. It refuses the call when one of the two is refused, with the message of that one. When both are refused, it gives
+     the message of the foreground call.
+   - `timeout` as a text that Python reads with `int` counts as this whole number, also when it has more than 308 digits. For
+     each other text, the rule of 12.159 holds.
+   - Each other call and each message stays as it is.
+5. `version` in the top `plugin.yaml` is `0.2.2`, because `0.2.1` belongs to the promotion #392. No other version changes.
+
+**Exact new texts** in `skills/issue-flow-pm/SKILL.md`. No message of the guard changes.
+
+- A. *Promotion to live* point 1b, the case "The commit is a revert". The brackets directly after the bold words are:
+
+  > (its title begins with `Revert` or `Reapply`, or `git show -s --format=%B <commit>` has a line that begins with `This reverts commit`, or a line `Reverts <owner>/<repo>#<number>`)
+
+- B. The same case, directly after the sentence "The merge would remove the reverted work from live, with no message.":
+
+  > When only the title says so, read the commit first: one that takes no earlier commit out is no revert, and the last case holds for it.
+
+- C. Stage C2 step 4, in the `plan:` part of the brief of the conflict fix. This command takes the place of
+  `git merge --no-ff <remote>/<dev>`:
+
+  > `git merge --no-ff -m "Merge <remote>/<dev> into fix/<tracking issue>-conflict-<dev> [skip ci]" <remote>/<dev>`
+
+**Limits.**
+
+- The title test stays wide: it takes `Revert` without a quotation mark. A narrow test can miss a revert that a person wrote,
+  and that loses work. A wide one costs one look at a commit.
+- The line `Reverts <owner>/<repo>#<number>` is found only when the message of the commit has it. A squash that takes another
+  text loses it.
+- A command that ends with a real `&` is now also judged as a foreground call. So the guard refuses a write through a link in
+  the directory of the card, also when the command runs in the background.
+- `int` of Python reads at most 4300 digits by default. A longer text is infinite for `float` and counts as no number.
+- An installed profile has the new code and texts only after the next update.
+- No test starts a background command, and no test runs a PM.
+
+Verified against: `tools/arg_coercion.py` (`_coerce_number`) of Hermes, commit `d8778557d3`.
+
+**Tests.**
+
+- `tests/test_readonly_guard.py`, class `BackgroundCall`:
+  - A link in the directory of the card leads out of the scratch directory. The write through it is refused when the command
+    ends with `; echo \&`, with a comment that ends with `&`, and with ` &`.
+  - When both readings refuse, the message is the one of the foreground call.
+  - With `background` true or `timeout` 601, a command that ends with ` &` is judged only as a background call.
+  - A write to a real directory below the directory of the card is permitted when the command sets `TMPDIR` to that directory
+    and ends with ` &`.
+  - The write through the old link in the scratch root is refused with `timeout` as a text of 309 digits `9` and of 4300
+    digits `9`. The test of section 12.157 shows the same refusal for a command that ends with ` &`.
+
+  The tests for `; echo \&`, for the comment and for the two long numbers fail on the guard before this section.
+- `tests/test_skill_texts.py`:
+  - `MergedHotfixTest` has the whole case "The commit is a revert", with the texts A and B.
+  - `ConflictBriefTest` has the whole `plan:` part of the brief, with the text C.
+  - `ConflictBriefTest` runs the command of text C with git in a temporary directory, without a conflict. The head has two
+    parents, and its message has `[skip ci]`.
+
+`python3 -m unittest tests.test_upstream_sync tests.test_planning_guard tests.test_release_check` passes.
 
 ### 12.163 The SOUL of the worker permits the same merges as its runbook
 

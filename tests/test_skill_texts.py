@@ -5312,9 +5312,12 @@ class MergedHotfixTest(TextCase):
             "is on hold, end the hold first, with the comment of point 4. The next head gets a new review. "
             f"{self.REVERT_FIRST} For each line, take the case that fits:",
             "- **The commit is a revert** (its title begins with `Revert` or `Reapply`, or "
-            "`git show -s --format=%B <commit>` has a line that begins with `This reverts commit`) → promote "
+            "`git show -s --format=%B <commit>` has a line that begins with `This reverts commit`, or a line "
+            "`Reverts <owner>/<repo>#<number>`) → promote "
             "nothing. The merge would remove the reverted work from live, with "
-            "no message. First do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again) "
+            "no message. When only the title says so, read the commit first: one that takes no earlier commit out "
+            "is no revert, and the last case holds for it. "
+            "First do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again) "
             "for all printed reverts together, and then run the check again. The printed commit can be one of the "
             "head branch of the revert pull request. That section says which commit you use.",
             f"- **The commit changes no file** (`{self.EMPTY}` prints nothing) → go on. It is an empty commit that "
@@ -6890,6 +6893,50 @@ class WorkerMergesBaseTest(TextCase):
                 parents, message = self.merge_with_the_command_of_the_skill(conflict)
                 self.assertEqual(len(parents), 2)
                 self.assertEqual(message.splitlines()[0], "Merge base into work [skip ci]")
+
+
+class ConflictBriefTest(TextCase):
+    """The brief of the conflict fix gives a merge that skips CI (12.162)."""
+
+    @classmethod
+    def setUpClass(cls):
+        step = between(read("issue-flow-pm/SKILL.md"), "4. **Conflict vs dev**", "4b. **Authority gate.**")
+        cls.plan = between(step, "   plan:", "   conventions:")
+
+    def test_the_plan_of_the_brief_names_the_message_of_the_merge(self):
+        self.assertEqual(flat(self.plan).strip(), (
+            "plan: Merge <remote>/<dev> into this branch with a merge commit (`git fetch <remote> <dev>`, then "
+            "`git merge --no-ff -m \"Merge <remote>/<dev> into fix/<tracking issue>-conflict-<dev> [skip ci]\" "
+            "<remote>/<dev>`). Resolve only the conflicting hunks. Keep the additions of both sides. Change "
+            "nothing else. Push, and open a draft PR into <integration-branch>. Criteria (report each one in "
+            "`criteria`): 1. `git merge-base --is-ancestor <remote>/<dev> HEAD` exits 0. 2. No conflict markers "
+            "remain in the tree. 3. `git diff --name-only <remote>/<dev> HEAD` lists only the files of this "
+            "batch. 4. The full suite passes."))
+
+    def test_the_command_of_the_brief_makes_a_merge_commit_that_skips_ci(self):
+        command = re.search(r"`(git merge [^`]*)`", flat(self.plan)).group(1)
+        for name, value in (("<remote>", "origin"), ("<dev>", "dev"), ("<tracking issue>", "7")):
+            command = command.replace(name, value)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        # The settings of the machine can change the message or ask for a signature.
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+        def run(text):
+            result = subprocess.run(["bash", "-c", text], cwd=temp.name, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return result.stdout
+
+        # The two branches change different files, so git has no conflict and makes the commit itself.
+        run("git init -q -b dev && git config user.name test && git config user.email test@example.invalid "
+            "&& echo start > a && git add a && git commit -q -m start && git switch -q -c fix/7-conflict-dev "
+            "&& echo work > w && git add w && git commit -q -m work && git switch -q dev "
+            "&& echo dev > d && git add d && git commit -q -m dev && git update-ref refs/remotes/origin/dev dev "
+            "&& git switch -q fix/7-conflict-dev")
+        run(command)
+        self.assertEqual(len(run("git show -s --format=%P HEAD").split()), 2)
+        self.assertEqual(run("git show -s --format=%B HEAD").strip(),
+                         "Merge origin/dev into fix/7-conflict-dev [skip ci]")
 
 
 if __name__ == "__main__":
