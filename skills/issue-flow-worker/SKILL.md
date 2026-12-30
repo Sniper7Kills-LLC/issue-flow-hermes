@@ -742,7 +742,9 @@ This section runs on every run of the card, continuation runs included. The brie
   request is the PM's gate.
 - **A merge into your own branch is your work.** When your brief or a comment of the PM asks
   for it, run `git merge` in your worktree. It brings your base, or another branch that the
-  brief or the comment names, into your own branch. Resolve the conflicts, commit and push.
+  brief or the comment names, into your own branch. With `ci: skip`, name the message yourself:
+  `git merge -m "Merge <branch> into <your branch> [skip ci]" <branch>`. After a conflict,
+  `git commit --no-edit` keeps this message. Resolve the conflicts, commit and push.
   No operator has to allow it. When both sides changed the same logic in two ways, return
   `needs-feedback`.
 - **Never trigger provider CI when `ci: skip`.** Every pushed head commit carries

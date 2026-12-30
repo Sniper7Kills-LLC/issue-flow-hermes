@@ -5457,7 +5457,8 @@ class MergedHotfixTest(TextCase):
     LOOK = ("**Look again directly before the merge.** Someone can revert more work on live while the branch is built. "
             "This holds for each pull request into dev whose branch has live, with dev and live as two branches. Run "
             f"`{LOOK_FETCH}`. Then `{LOOK_BASE}` prints the newest commits of live that the branch has: one, and "
-            f"sometimes more. Then `{LOOK_LOG}` prints what the merge brings from live. Each command must exit 0. Until it does, do not "
+            f"sometimes more. Then `{LOOK_LOG}` prints what the merge brings from live. A printed commit is a revert when the test in "
+            "*Promotion to live* point 1b says so. A title alone does not show it. Each command must exit 0. Until it does, do not "
             "merge. **For each work that a printed revert takes out, this branch has step 2 below, or the operator said "
             "that the work does not come back.** Until this is true, do not merge. Decide each open work as above. When "
             "it comes back, this branch gets step 2 for it, and the issue of this branch gets the criterion. This holds "
@@ -6839,7 +6840,9 @@ class WorkerMergesBaseTest(TextCase):
             "PM's gate.",
             "- **A merge into your own branch is your work.** When your brief or a comment of the PM asks for "
             "it, run `git merge` in your worktree. It brings your base, or another branch that the brief or "
-            "the comment names, into your own branch. Resolve the conflicts, commit and push. No operator has "
+            "the comment names, into your own branch. With `ci: skip`, name the message yourself: "
+            "`git merge -m \"Merge <branch> into <your branch> [skip ci]\" <branch>`. After a conflict, "
+            "`git commit --no-edit` keeps this message. Resolve the conflicts, commit and push. No operator has "
             "to allow it. When both sides changed the same logic in two ways, return `needs-feedback`.",
         ])
         self.assertNotIn("**Never merge.**", self.skill)
@@ -6855,6 +6858,38 @@ class WorkerMergesBaseTest(TextCase):
             "re-point the branch. Push. Run the steps that the fix touches again (3, 4, 5). Return a new "
             "verdict that carries the whole contract, with every criterion in `criteria`. The comment is "
             "authoritative, as a PM message always was.")
+
+    # Contract 12.161: without a message of its own, git makes a merge commit that can start CI.
+    def merge_with_the_command_of_the_skill(self, conflict):
+        """Run the command of the skill in a new repository. Return the parents and the message of the head."""
+        command = re.search(r"`(git merge -m [^`]*)`", flat(self.skill)).group(1)
+        command = command.replace("<your branch>", "work").replace("<branch>", "base")
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        # The settings of the machine can change the message or ask for a signature.
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+        def run(text, code=0):
+            result = subprocess.run(["bash", "-c", text], cwd=temp.name, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+            return result.stdout
+
+        run("git init -q -b base && git config user.name test && git config user.email test@example.invalid "
+            "&& echo start > a && git add a && git commit -q -m start && git switch -q -c work")
+        run(f"echo work > {'a' if conflict else 'w'} && git add . && git commit -q -m work && git switch -q base")
+        run("echo base > a && git commit -q -a -m base && git switch -q work")
+        run(command, code=1 if conflict else 0)
+        if conflict:
+            run("echo both > a && git add a && git commit -q --no-edit")
+        parents = run("git show -s --format=%P HEAD").split()
+        return parents, run("git show -s --format=%B HEAD")
+
+    def test_the_command_makes_a_merge_commit_that_skips_ci(self):
+        for conflict in (False, True):
+            with self.subTest(conflict=conflict):
+                parents, message = self.merge_with_the_command_of_the_skill(conflict)
+                self.assertEqual(len(parents), 2)
+                self.assertEqual(message.splitlines()[0], "Merge base into work [skip ci]")
 
 
 if __name__ == "__main__":
