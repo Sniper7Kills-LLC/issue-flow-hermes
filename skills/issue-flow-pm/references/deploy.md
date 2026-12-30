@@ -280,7 +280,8 @@ This holds for each pull request into dev whose branch has live, with dev and li
 `git fetch <remote>`. Then `git merge-base --all <remote>/<live> <head of the branch>` prints the newest
 commits of live that the branch has: one, and sometimes more. Then
 `git log --no-merges --format='%H %s' <all these commits> --not <remote>/<dev>` prints what the merge brings
-from live. Each command must exit 0. Until it does, do not merge. **For each work that a
+from live. A printed commit is a revert when the test in *Promotion to live* point 1b says so. A title
+alone does not show it. Each command must exit 0. Until it does, do not merge. **For each work that a
 printed revert takes out, this branch has step 2 below, or the operator said that the work does not come
 back.** Until this is true, do not merge. Decide each open work as above. When it comes back, this branch gets
 step 2 for it, and the issue of this branch gets the criterion. This holds also when the work has a hotfix of
