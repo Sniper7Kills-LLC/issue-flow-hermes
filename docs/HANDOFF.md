@@ -253,7 +253,7 @@ this version on both machines and before the first transfer (README, section "Tw
 
 ## The unattended run on thebeast (2026-12-25)
 
-One PM session worked the backlog of this repository. The contract sections 12.20 to 12.164 are built.
+One PM session worked the backlog of this repository. The contract sections 12.20 to 12.168 are built.
 
 | Batch | Contract |
 |---|---|
@@ -289,6 +289,7 @@ One PM session worked the backlog of this repository. The contract sections 12.2
 | #385 a worker may merge its base into its own branch | 12.160 |
 | #389 three rests of the audit before `version` 0.2.1: a background value in the guard, the message of a base merge, a revert with another title | 12.161 |
 | #395 the findings of the review of `v0.2.1`, a worker that stops too early, the merges that the SOUL of the worker permits, and `version` 0.2.2 | 12.162 to 12.164 |
+| #404 a new version comes into use on a busy machine, the pinned message says who answers, one status message for each channel, a channel by default for a new project, and `version` 0.3.0 | 12.165 to 12.168 |
 
 On 2026-12-25, the Projects plugin was version 0.7.0, the plugin `issue-flow` at the top was 0.1.0, and the oversight plugin was 0.1.0 and not enabled. The `plugin.yaml` of each plugin has its present version.
 
