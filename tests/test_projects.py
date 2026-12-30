@@ -4364,6 +4364,22 @@ class StatusAndQuestions(DiscordBase):
                          self.fails("discord", "answered", "--slug", "widgets", "--message", self.ID,
                                     "--file", self.file("A.")))
 
+    def test_set_to_no_channel_takes_both_keys_out(self):
+        self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD)
+        repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
+        for channel in ("none", CHANNEL2):
+            with self.subTest(channel=channel):
+                self.seed_registry([])
+                self.ok("add", "--slug", "widgets", "--client", "acme", "--path", str(repo),
+                        "--discord-channel", CHANNEL)
+                self.status("Batch 1 runs.")
+                self.ask("Which region?")
+                self.assertIn("discordStatus", self.entry())
+                self.assertIn("discordQuestions", self.entry())
+                self.ok("set", "--slug", "widgets", "--discord-channel", channel)
+                self.assertNotIn("discordStatus", self.entry())
+                self.assertNotIn("discordQuestions", self.entry())
+
     def test_another_machine_and_no_channel_are_refused_before_any_call(self):
         commands = (("status",), ("ask",), ("answered", "--message", self.ID))
         for more, line in (({"owner": "thebeast", "discordChannel": CHANNEL},

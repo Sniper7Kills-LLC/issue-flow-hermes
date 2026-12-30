@@ -289,6 +289,22 @@ class TransferTo(TransferBase):
         self.assertEqual((entry["discordChannel"], entry["notifyTarget"], "discordFirst" in entry), (None, None, False))
         self.assertEqual(discord.calls(), [])
 
+    def test_the_status_message_and_the_open_questions_go_with_the_project(self):
+        """Contract 12.167: the target edits the message and marks the questions that are in the channel already."""
+        keys = {"discordStatus": "500000000000000005", "discordQuestions": ["500000000000000006"]}
+        for had_it in (False, True):
+            with self.subTest(had_it=had_it):
+                self.setUp()
+                self.begin("to")
+                if had_it:
+                    self.on(self.source, "set", "--slug", "widgets", "--owner", "thebeast")
+                    self.had_before()
+                    self.on(self.source, "set", "--slug", "widgets", "--owner", "local")
+                self.set_entry(self.source, **keys)
+                self.transfer()
+                entry = self.entry(self.target)
+                self.assertEqual(keys, {key: entry.get(key) for key in keys})
+
     def test_the_id_of_the_first_message_goes_with_the_project(self):
         self.begin("to")
         self.set_entry(self.source, discordFirst="500000000000000004")
