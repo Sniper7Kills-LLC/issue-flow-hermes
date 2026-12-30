@@ -920,6 +920,16 @@ class NewChannels(WriteBase):
         self.assertEqual(self.ok(*self.CHANNELS), self.output(skipped=NAMES))
         self.assertEqual(self.discord.calls(), [])
 
+    def test_a_first_message_whose_id_was_not_stored_is_found_again(self):
+        """The run ended between the post and the write of the entry."""
+        self.ok(*self.ONE)
+        data = json.loads(self.registry.read_text())
+        first, data["projects"][0]["discordFirst"] = data["projects"][0]["discordFirst"], None
+        self.registry.write_text(json.dumps(data))
+        out = self.ok(*self.ONE)
+        self.assertEqual(out["handedOver"], [self.handed(NAMES[0], channel=self.MADE, state=self.RESTART)])
+        self.assertEqual((self.first_messages(), self.entries()[0]["discordFirst"]), ([self.MADE], first))
+
     def test_a_run_that_stopped_after_the_channel_was_made(self):
         """`hermes` ends the run before the route is written, and after the entry is written."""
         for at, found in (("config set gateway.profile_routes", {"done": NAMES[:1]}),
@@ -1460,6 +1470,15 @@ class OtherMachine(WriteBase):
             handedOver=[self.handed(NAMES[0], "thebeast")]))
         self.assertEqual((discord.posts(), discord.messages), ([], {}))
 
+    def test_a_config_there_that_cannot_be_edited_is_a_reason_before_anything_is_made(self):
+        discord = self.fake_discord()
+        (self.box / "config.yaml").write_text("discord: {require_mention: false}\n")
+        self.assertEqual(self.ok(*self.CHANNELS_TO), self.channel_output(
+            NewChannels.MISSING.format("on machine 'thebeast': config.yaml: 'discord' is not a block mapping; not edited"),
+            handedOver=[self.handed(NAMES[0], "thebeast")]))
+        self.assertEqual((discord.posts(), discord.messages), ([], {}))
+        self.assertEqual((self.box / "config.yaml").read_text(), "discord: {require_mention: false}\n")
+
     def test_each_project_is_owned_there_and_stays_listed_here(self):
         self.assertEqual(self.ok(*self.TO), self.moved(done=NAMES))
         self.assert_on_both()
@@ -1728,6 +1747,22 @@ class SeedOfAnOlderPlan(AmendBase):
             f"spec: main plan of inventory at {sha[:7]} [skip ci]", "work",
             f"spec: seed from inventory at {self.old[:7]}", "Initial commit"])
         self.assertEqual(self.ok(*self.RUN), self.output(skipped=NAMES))
+
+    def test_the_warning_on_the_channel_outlives_a_failure_after_the_registration(self):
+        """Contract 12.168: the next run finds the project, so it cannot give this warning any more."""
+        self.edit_repository(lambda tree: (tree / "main.py").write_text("mine\n"), "-m", "work")
+        self.amend()
+        hook = self.bare(self.WEB) / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        r = self.cli(*self.CHANNELS)
+        out = json.loads(r.stdout)
+        self.assertEqual((r.returncode, out["failed"]["name"]), (1, "inventory-web"), r.stderr)
+        self.assertIn("inventory-web", [p["slug"] for p in self.entries()])
+        self.assertEqual(out["warnings"], [
+            "inventory-web: " + projects_tests.load_module().NO_CHANNEL.format(slug="inventory-web",
+                                                                               reason=projects_tests.NO_TOKEN)])
 
     def test_another_commit_and_the_same_plan_give_no_warning(self):
         self.edit_repository(lambda tree: (tree / "main.py").write_text("mine\n"), "-m", "work")

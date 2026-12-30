@@ -3047,6 +3047,9 @@ class FakeDiscord:
                             made = dict(body, id=str(fake.counter), position=len(chans))
                             chans.append(made)
                             return self.answer(201, made)
+                if method == "GET" and parts[0] == "channels" and parts[2:] == ["messages?limit=100"]:
+                    return self.answer(200, [{"id": id_, "content": m["content"]}
+                                             for id_, m in reversed(fake.messages.items()) if m["channel"] == parts[1]])
                 if method == "POST" and len(parts) == 3 and parts[0] == "channels" and parts[2] == "messages":
                     fake.counter += 1
                     made = str(fake.counter)
@@ -4288,6 +4291,30 @@ class NewChannel(DiscordBase):
         self.assertEqual({"board": "if-widgets", "notifyTarget": "telegram:5"},
                          json.loads((self.repo / ".issue-flow.hermes.local.json").read_text()))
         self.assertEqual("discord: {require_mention: false}\n", config.read_text())
+
+    def test_a_config_that_cannot_be_written_is_a_reason_too(self):
+        """An error of the file system is a failure of the channel, and what was written before it is put back."""
+        module = load_module()
+        config = self.home / "config.yaml"
+        config.write_text("a: 1\n")
+
+        def route(*args):
+            config.write_text("a: 2\n")
+            return True
+        entry = {"slug": "widgets", "discordChannel": CHANNEL}
+        with mock.patch.object(module, "route_change", route), mock.patch.object(module, "route_for"), \
+                mock.patch.object(module, "prompt_text"), \
+                mock.patch.object(module, "prompt_set", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(module.ProjectsError) as caught:
+                module.bind_channel(self.home, {}, entry, None)
+        self.assertEqual("[Errno 28] No space left on device; config.yaml was put back as it was", str(caught.exception))
+        self.assertEqual("a: 1\n", config.read_text())
+
+    def test_a_wait_that_is_a_date_is_no_crash(self):
+        busy = (429, "busy", {"Retry-After": "Wed, 30 Dec 2026 10:00:00 GMT"})
+        self.discord.script[("GET", "/users/@me/guilds")] = [busy, busy]
+        self.assertEqual([self.MISSING.format("Discord is rate limiting this bot (HTTP 429); try again in a moment")],
+                         self.ok(*self.args)["warnings"])
 
     # -- the options --
     def test_discord_create_with_a_missing_right_still_stops(self):

@@ -2091,8 +2091,12 @@ def bind_channel(home, settings, entry, guild):
         done["channelPrompt"] = prompt_set(home, channel, prompt_text(entry))
         if settings["discord"]["freeResponse"]:
             done["freeResponse"] = free_change(home, channel, True)
-    except ProjectsError as error:
-        put_back(config, old)
+    except (ProjectsError, OSError) as error:
+        try:
+            if read_config_text(config) != old:
+                put_back(config, old)
+        except (ProjectsError, OSError) as second:
+            raise ProjectsError(f"{error}; config.yaml could not be put back: {second}")
         raise ProjectsError(put_back_text(error))
     entry.pop("discordIgnored", None)
     return done
@@ -2262,12 +2266,18 @@ def discord_request(method, path, payload=None, step=False):
             status = error.code
             if step:
                 raise DiscordRefused(status)
-            body = error.read().decode("utf-8", "replace")
+            try:
+                body = error.read().decode("utf-8", "replace")
+            except (http.client.HTTPException, OSError):       # the status is enough for a reason
+                body = ""
             if status == 429:
                 try:
                     wait = float(json.loads(body).get("retry_after"))
                 except (ValueError, TypeError, AttributeError):
-                    wait = float(error.headers.get("Retry-After") or 1)
+                    try:
+                        wait = float(error.headers.get("Retry-After") or 1)
+                    except ValueError:      # a date
+                        wait = 1.0
                 if attempt == 1:
                     time.sleep(min(max(wait, 0.0), RATE_LIMIT_WAIT_MAX))
                     continue
@@ -2747,10 +2757,11 @@ def waits_for_first(entry):
     return bool(entry.get("discordChannel")) and "discordFirst" in entry and not entry["discordFirst"]
 
 
-def post_first(home, slug, restart):
+def post_first(home, slug, restart, again):
     """Post the first message once, and store its id. Returns (the warnings, the entry).
 
-    This machine posts it for a project of another machine too, because it made the channel.
+    This machine posts it for a project of another machine too, because it made the channel. `again` says that an earlier
+    run stopped. It can have posted the message without storing the id, so the channel is read first.
     """
     with guide_lock(home):
         entry = find(load_registry(home), slug)
@@ -2762,9 +2773,10 @@ def post_first(home, slug, restart):
             script = GUIDE_TOPIC_OF.fullmatch(discord_request("GET", f"/channels/{channel}", step=True).get("topic") or "")
             if script and script.group(1) != guide_name(slug):      # maybe a project of another client
                 return [GUIDE_ANOTHER.format(slug)], entry
-            made = discord_request("POST", f"/channels/{channel}/messages",
-                                   {"content": text + (FIRST_RESTART if restart else ""),
-                                    "allowed_mentions": {"parse": []}}, step=True)
+            there = discord_request("GET", f"/channels/{channel}/messages?limit=100", step=True) if again else []
+            made = next((m for m in there if m["content"].startswith(text.split("\n")[0])), None) or discord_request(
+                "POST", f"/channels/{channel}/messages",
+                {"content": text + (FIRST_RESTART if restart else ""), "allowed_mentions": {"parse": []}}, step=True)
         except DiscordRefused as error:
             return [f"the first message of {slug} was not posted: {error.status}"], entry
         except ProjectsError as error:          # no token
@@ -2778,16 +2790,16 @@ def post_first(home, slug, restart):
         return [], entry
 
 
-def start_project(home, out, restart):
+def start_project(home, out, restart, again=False):
     """Bring the channel of a new project up to date, and put `handedOver` into its output `out`.
 
-    `restart` says that the gateway of the owner has to read the new route first.
+    `restart` says that the gateway of the owner has to read the new route first, and `again` that an earlier run stopped.
     """
     entry = out["project"]
     if entry.get("discordChannel") and owner_of(entry) == "local":      # else the other machine has described it
         describe_bound(home, out)
     if waits_for_first(out["project"]):
-        warnings, out["project"] = post_first(home, entry["slug"], restart)
+        warnings, out["project"] = post_first(home, entry["slug"], restart, again)
         said = out.get("warnings", [])
         add_warnings(out, [text for text in warnings if not any(other.endswith(text) for other in said)])
     entry = out["project"]
@@ -4583,11 +4595,20 @@ def inspect_source(home, request):
 
 
 def no_binding(home):
-    """Why this machine cannot bind a channel, or None. It only reads."""
+    """Why this machine cannot bind a channel, or None. It makes the edits of `bind_channel` only in memory."""
+    probe = "1" * 18        # a channel id that no list has
     try:
         settings = load_settings(home)[1]
         need_pm_profile(home, settings)
         route_guild(settings)
+        routes_get(home)
+        text = read_config_text(config_file(home)) or ""
+        edit_channel_prompt(text, probe, "x")
+        if settings["discord"]["freeResponse"]:
+            raw = free_read(home)
+            free_ids(raw)
+            if isinstance(raw, list):
+                edit_free_list(text, probe, True)
     except ProjectsError as error:
         return str(error)
     return None
@@ -7897,11 +7918,12 @@ def end_wait(home, slug):
     return machine
 
 
-def make_project(home, settings, idea, entry, state, layout, plan, commit, private, discord, send_to, warn):
+def make_project(home, settings, idea, entry, state, layout, plan, commit, private, discord, no_channel, send_to, warn):
     """Make the client, the repository, the clone, the seed and the project of one entry.
 
     `private` is the answer of `has_private`.
     `discord` is `create`, `default` or None: a channel that must be made, one that can fail, or none (contract 12.168).
+    `no_channel` is the reason why the machine `send_to` cannot bind one, or None.
     `send_to` is the machine that the project goes to next. The entry holds it until the transfer is complete.
     `warn(text)` keeps a warning that a later failure must not lose.
     Returns (warnings, openness of the repository at the push of the seed, path of the clone, whether the gateway needs a
@@ -7939,6 +7961,10 @@ def make_project(home, settings, idea, entry, state, layout, plan, commit, priva
                          f"{settings['boardPrefix']}{slug}", None, None, {}, slug if discord else None,
                          {"idea": idea["slug"], "component": entry["name"], **({"sendTo": send_to} if send_to else {})},
                          discord == "default")
+    # The next run finds the project, so it cannot say these any more.
+    for text in ([NO_CHANNEL.format(slug=slug, reason=no_channel)] if no_channel else []) + out.get("warnings", []) + (
+            [out["gateway"]["reason"]] if "gateway" in out else []):
+        warn(text)
     # A new copy after an earlier seed means that the branch, which can be `dev`, still has the files of the older plan.
     removed, left, now_open = False, [], who
     if seeded_before:
@@ -7946,8 +7972,7 @@ def make_project(home, settings, idea, entry, state, layout, plan, commit, priva
                                                        plan_copy(idea, commit, plan), private)
         stays = stays or changed and not removed
     where = f"{COPY_FOLDER}/" if gets_copy(who, private) else "the main plan"
-    return (out.get("warnings", []) + ([out["gateway"]["reason"]] if "gateway" in out else [])
-            + ([OLD_FILES_STAY.format(where=where)] if stays else [])
+    return (([OLD_FILES_STAY.format(where=where)] if stays else [])
             + ([COPY_REMOVED.format(why=now_open.reason) + SPEC_STAYS] if removed and not seed_removed else [])
             + left), who, path, "gateway" in out
 
@@ -8024,8 +8049,8 @@ def hand_off(home, args):
         out["moved"].append(name)
         return restart
 
-    def start(name, slug, restart):
-        said = start_project(home, {"project": find(load_registry(home), slug), "warnings": out["warnings"]}, restart)
+    def start(name, slug, restart, again=False):
+        said = start_project(home, {"project": find(load_registry(home), slug), "warnings": out["warnings"]}, restart, again)
         old = len(out["warnings"])
         out["warnings"] += [f"{name}: {text}" for text in said["warnings"][old:]]
         out["handedOver"].append(said["handedOver"])
@@ -8040,10 +8065,8 @@ def hand_off(home, args):
                 out["skipped"].append(name)
             elif state != "project":
                 warnings, who, path, restart = make_project(
-                    home, settings, idea, entry, state, layout, plan, commit, private, discord, send_to,
+                    home, settings, idea, entry, state, layout, plan, commit, private, discord, no_channel, send_to,
                     lambda text, name=name: out["warnings"].append(f"{name}: {text}"))
-                if no_channel:
-                    warnings.append(NO_CHANNEL.format(slug=entry["slug"], reason=no_channel))
                 if who != seen[name]:       # the text of the dry run is not true any more
                     old = copy_warnings(entry, seen[name], private)
                     out["warnings"] = [text for text in out["warnings"] if text not in old]
@@ -8075,7 +8098,7 @@ def hand_off(home, args):
                     send(name, project["slug"])
                 if waits == send_to if waits else waits_for_first(project):
                     # The earlier run wrote the route, and nobody knows whether the gateway was restarted after it.
-                    start(name, project["slug"], True)
+                    start(name, project["slug"], True, again=True)
                 elif waits:
                     out["warnings"].append(f"{name}: the project was made for machine {waits!r} and is still here; "
                                            f"run the hand-off again with --machine {waits}, or keep it here with: "

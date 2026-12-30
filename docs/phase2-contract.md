@@ -19567,7 +19567,11 @@ project of the owner. The new message has only the name of the project and the n
 - With `--machine M`, the command asks `M` with the step `inspect` whether it can bind a channel. The request has `"channel": true`,
   and the answer has `noChannel`: the reason, or `null`. When there is a reason, no channel is made, and the reason of the warning
   starts with `on machine '<M>': `. With a channel, the transfer to that machine would fail. An older version gives no `noChannel`,
-  and then the channel is made.
+  and then the channel is made. `M` looks at its PM profile, at the Discord server and at its `config.yaml`. It makes the edits of a
+  binding only in memory.
+- An error of the file system while `config.yaml` is written is a failure of the channel too. The file is put back.
+- The warning is in the output also when a later step of the same project fails, because the next run finds the project and cannot
+  say it any more.
 
 #### The first message
 
@@ -19594,6 +19598,8 @@ In the third case, the line is ``To start, write here: `The spec is approved.` o
 - The entry keeps the id of the message as `discordFirst`. It is `null` from the write of the entry until the message is posted. The
   next hand-off posts the message for an entry with `null`, and none for an entry with an id. So a run that stopped in between makes
   no second channel and no second message. That run cannot know whether the gateway was restarted, so its message has the last line.
+  The earlier run can have posted the message and stopped before the write of the id. So the next run first reads the newest 100
+  messages of the channel. It takes the id of a message that starts with the first line of the text, and posts none.
 - With `--machine`, this machine posts the message after the transfer of the project is complete. A transfer takes an id to the
   target, and never a `null`.
 - The key leaves the entry with the channel, as `discordGuide` does.
@@ -19671,6 +19677,9 @@ Read in Hermes at commit `d8778557d325ba4ad5c7da02ec9717c7e7b72e66`:
   the reason. The channels have their first messages.
 - A person can create a card from another chat against the rule. Nothing in this repository stops it.
 - A repeated `add` of the same slug is refused as before. When the first message of an `add` was refused, no command posts it again.
+- The bot reads the earlier messages only with the right Read Message History. Without it, a message whose id was lost can come twice.
+- A channel that was taken can belong to another project on the machine `M`, and only `M` knows that. Then the transfer stops with the
+  text of `add`. Run `projects.py set --slug <slug> --discord-channel none` here, and then the same hand-off again.
 - Not run live at the time of writing: a new channel on a real Discord server, and a hand-off to a real second machine.
 
 **Tests.**
@@ -19682,8 +19691,9 @@ Read in Hermes at commit `d8778557d325ba4ad5c7da02ec9717c7e7b72e66`:
 - `tests/test_projects.py`, `CardNotice`: the real Hermes creates a card on the board of a new home. Its notices go to the chat that
   created it, the tool has no parameter for another chat, and the two commands move them. Without `hermes`, the class is skipped.
 - `tests/test_handoff.py`, `NewChannels`: the same five cases for a hand-off; a second run; a run that stopped after the channel was
-  made. `OtherMachine`: the first message goes out once and after the transfer, also after a failed one; a machine that cannot bind a
-  channel; `handedOver` with the other machine.
+  made; a first message whose id was not stored. `OtherMachine`: the first message goes out once and after the transfer, also after a
+  failed one; a machine that cannot bind a channel, without a PM profile and with a `config.yaml` that cannot be edited; `handedOver`
+  with the other machine. `SeedOfAnOlderPlan`: the warning on the channel when a later step fails.
 - `tests/test_transfer.py`: the target makes no channel for a project without one, and takes `discordFirst`.
 - `tests/test_projects_plugin.py` and `tests/test_idea_routes.py`: the first choices, `noDiscord`, the lines on `handedOver` and the
   refusals of the backend.
