@@ -19947,8 +19947,8 @@ takes them to the target (12.23). A target with a version before 0.3.0 drops the
 
 #### The posts into a channel, with their kind
 
-A **state** is edited, so it notifies nobody. A **question** is a new message. A **notice** that needs an act of a person
-is a new message, too.
+A **state** is edited, so it notifies nobody. Since 12.171, a state is a new message when the status message is of
+another bot. A **question** is a new message. A **notice** that needs an act of a person is a new message, too.
 
 Point 3 of *Status reporting* has the rule for each place of the skill of the PM and of its references: a milestone
 without an act of the operator is a state (`discord status`). Where one of them says that the PM notifies the operator, the
@@ -19990,11 +19990,14 @@ channel fails on this machine and the project then goes to that machine. `set` i
 
 **Limits.**
 
-- The status message stays at its place in the channel. A person who wants to see it scrolls up to it.
+- The status message stays at its place in the channel. A person who wants to see it scrolls up to it. Since 12.171, a new
+  status message follows one of another bot. The old one stays until a person deletes it.
 - When Discord took a post and its answer did not arrive, the id is not stored, and the next run posts a second message.
-- A refused call is not tried again, also after a rate limit. The next run does it.
-- The list `discordQuestions` keeps the id of a question that nobody marks. A question whose message is gone stays in the
-  list, too.
+- A refused call is not tried again in the same run, also after a rate limit. The next run does it. A thread that was not
+  made is not made later. Since 12.171, an edit that gets 403 is an exception. `discord status` posts a new message, and
+  the next run uses that one. `discord answered` takes the id out of `discordQuestions`, so no later run marks the question.
+- The list `discordQuestions` keeps the id of a question that nobody marks. Since 12.171, the id of a question of another
+  bot leaves the list without a mark. A question whose message is gone stays in the list, too.
 - Only the first part `**Waits for you**` goes to the top.
 - A forum channel is no target of these commands.
 
@@ -20114,8 +20117,9 @@ starts with `To start, name me here and write: ` when `discord.freeResponse` is 
   target, and never a `null`.
 - The key leaves the entry with the channel, as `discordGuide` does.
 - A refused post is a warning: `the first message of <slug> was not posted: <HTTP status>`. A channel whose topic names another
-  project gets no message, with the warning of 12.93. Since 12.169, a 403 names the right in place of the status, and the
-  warning of a hand-off with `--machine` has another end.
+  project gets no message, with the warning of 12.93. Since 12.171, a found channel of this kind is not bound. Its warning
+  is then the one on a project without a channel, with the reason of 12.171. Since 12.169, a 403 names the right in place
+  of the status, and the warning of a hand-off with `--machine` has another end.
 - `--discord-channel` with a given id posts no first message, because people can use that channel already.
 
 #### Who has the project
