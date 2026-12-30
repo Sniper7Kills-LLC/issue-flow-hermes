@@ -26,9 +26,11 @@ from types import SimpleNamespace
 from unittest import mock
 
 try:
-    from tests.test_projects import CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, key_of, load_module
+    from tests.test_projects import (CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, guide_message,
+                                     guide_mark, key_of, load_module, timeless)
 except ImportError:
-    from test_projects import CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, key_of, load_module
+    from test_projects import (CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, guide_message,
+                               guide_mark, key_of, load_module, timeless)
 
 LOCAL = ".issue-flow.hermes.local.json"
 GUILD = "3" * 18
@@ -277,6 +279,63 @@ class TransferTo(TransferBase):
                 self.transfer()
                 self.assertEqual(guide, self.entry(self.target)["discordGuide"])
 
+    def test_the_target_makes_no_channel_for_a_project_without_one(self):
+        """Contract 12.168: a move brings a project into the registry of the target, and makes no channel there."""
+        self.begin("to")
+        self.on(self.source, "set", "--slug", "widgets", "--discord-channel", "none")
+        discord = FakeDiscord([{"id": GUILD, "name": "Acme HQ"}], {GUILD: []})
+        self.addCleanup(discord.stop)
+        self.env.update(DISCORD_BOT_TOKEN=TOKEN, ISSUE_FLOW_DISCORD_API=discord.url)
+        self.assertEqual(self.transfer()["warnings"], [])
+        entry = self.entry(self.target)
+        self.assertEqual((entry["discordChannel"], entry["notifyTarget"], "discordFirst" in entry), (None, None, False))
+        self.assertEqual(discord.calls(), [])
+
+    def test_the_status_message_and_the_open_questions_go_with_the_project(self):
+        """Contract 12.167: the target edits the message and marks the questions that are in the channel already."""
+        keys = {"discordStatus": "500000000000000005", "discordQuestions": ["500000000000000006"]}
+        for had_it in (False, True):
+            with self.subTest(had_it=had_it):
+                self.setUp()
+                self.begin("to")
+                if had_it:
+                    self.on(self.source, "set", "--slug", "widgets", "--owner", "thebeast")
+                    self.had_before()
+                    self.on(self.source, "set", "--slug", "widgets", "--owner", "local")
+                self.set_entry(self.source, **keys)
+                self.transfer()
+                entry = self.entry(self.target)
+                self.assertEqual(keys, {key: entry.get(key) for key in keys})
+
+    def test_the_id_of_the_first_message_goes_with_the_project(self):
+        self.begin("to")
+        self.set_entry(self.source, discordFirst="500000000000000004")
+        self.transfer()
+        self.assertEqual("500000000000000004", self.entry(self.target)["discordFirst"])
+
+    def test_the_target_edits_the_message_of_the_source_and_names_its_machine(self):
+        """Contract 12.166."""
+        for way in ("to", "from"):
+            with self.subTest(way=way):
+                self.setUp()
+                self.discord = FakeDiscord()
+                self.addCleanup(self.discord.stop)
+                self.env.update(DISCORD_BOT_TOKEN=TOKEN, ISSUE_FLOW_DISCORD_API=self.discord.url)
+                for side, machine in ((self.here, "here-box"), (self.box, "other-box")):
+                    self.on(side, "settings", "set", "--key", "machineName", "--value", machine)
+                self.begin(way)
+                (message_id,) = self.discord.messages
+                source, target = ("here-box", "other-box") if way == "to" else ("other-box", "here-box")
+                first = timeless(self.discord.messages[message_id]["content"])
+                self.assertEqual(guide_message("thread", address=None, machine=source, folder=str(self.repo)), first)
+                self.discord.requests.clear()
+                self.transfer()
+                self.assertEqual([message_id], list(self.discord.messages))
+                self.assertEqual(guide_message("thread", address=None, machine=target, folder=str(self.copy)),
+                                 timeless(self.discord.messages[message_id]["content"]))
+                self.assertIn(("PATCH", f"/channels/{CHANNEL}/messages/{message_id}"),
+                              [(method, path) for method, path, _ in self.discord.calls()])
+
     def test_a_second_run_changes_nothing(self):
         self.begin("to")
         self.transfer()
@@ -435,7 +494,8 @@ class ComesBack(TransferBase):
                 out = self.transfer()
                 self.assertEqual([] if way == "to" else [UNSAVED], out["warnings"])
                 topic = "widgets (acme): the PM of this project answers here. Name the bot and write your question to start a thread."
-                guide = {"message": "500000000000000001", "topic": topic}
+                guide = {"message": "500000000000000001", "topic": topic,
+                         "hash": guide_mark(self.discord.messages["500000000000000001"]["content"])}
                 entry = self.entry(self.target)
                 self.assertEqual(("local", "p_fake", guide),
                                  (entry["owner"], entry["hermesProject"], entry["discordGuide"]))

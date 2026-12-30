@@ -3779,7 +3779,11 @@ class ReadmeInstallTest(TextCase):
                 "name that issue-flow does not use, is never touched.",
                 "The gateway is never restarted by an update. When the Python files of the Projects page, of the "
                 "oversight plugin or of the enabled plugin for the Discord channels changed, the message says",
-                "An update that waits for a card gives no message, and a point that needs a person gives none either."],
+                "When a card runs, or a board cannot be read, the version waits. While a gateway runs, a version that waits "
+                "is tried each 10 seconds. It comes into use at the first look without a running card.",
+                "When a version has waited for more than 12 hours because a card runs each time, the channel of the "
+                "project with this card gets one message. The channels of the other projects get none. A point that "
+                "needs a person gives no message."],
             "4. What is never done by itself": [
                 "| You edited a `SOUL.md` (point 2 says what does not count as edited) |",
                 "| You have a skill of your own in a profile, and a new version has a skill with the same name |",
@@ -3999,6 +4003,27 @@ class PlannerLayoutTest(TextCase):
             "Each feature file belongs to at least one entry.",
             "The approval refuses a file below `docs/specs/features/` that no entry names, and a retired entry counts.",
             "When you delete an entry of a draft, delete the feature files that no other entry names.",
+        ])
+
+
+class AfterTheHandOffTest(TextCase):
+    """After the hand-off, the PM of each project has the project (12.168)."""
+
+    def test_the_skill_says_who_has_the_project(self):
+        text = read("project-planner/SKILL.md")
+        start = text.index("- Phase 5: the hand-off creates")
+        self.assert_rules(text[start:text.index("**An amendment", start)], [
+            "**After the hand-off, the PM of each project has the project.** Its build updates go only into its own channel. "
+            "Whoever made the hand-off gives the operator the result `handedOver` once, and then follows no build. "
+            "Give new work to a project as an issue on its tracker. Never create a card of a project from another chat: "
+            "the notices of a card go to the chat that created it. The PM of the project creates its cards.",
+        ])
+
+    def test_the_readme_says_who_has_the_project(self):
+        text = (Path(__file__).resolve().parents[1] / "README.md").read_text()
+        self.assert_rules(between(text, "#### From an approved plan to its projects", "#### Settings"), [
+            "After the hand-off, the PM of each project has the project. Its build updates go only into its own channel.",
+            "Whoever made the hand-off gives it to the operator once, and then follows no build.",
         ])
 
 
@@ -5907,7 +5932,7 @@ class ReworkLineTest(TextCase):
         self.assertLess(gate.index("5. **Before each merge into dev"), gate.index(step))
         self.assert_rules(read("issue-flow-pm/references/batching.md"), [
             "9. Compare the `rework:` lines ([below](#a-type-of-defect-that-comes-back)). Then the digest (terminal + "
-            "status issue + push notification), then Stage D.",
+            "status issue + status message of the channel), then Stage D.",
         ])
 
     def test_the_section_has_the_commands(self):
@@ -6925,7 +6950,7 @@ class ConflictBriefTest(TextCase):
     def test_the_plan_of_the_brief_names_the_message_of_the_merge(self):
         self.assertEqual(flat(self.plan).strip(), (
             "plan: Merge <remote>/<dev> into this branch with a merge commit (`git fetch <remote> <dev>`, then "
-            "`git merge --no-ff -m \"Merge <remote>/<dev> into fix/<tracking issue>-conflict-<dev> [skip ci]\" "
+            "`git merge --no-ff -m \"Merge <remote>/<dev> into fix/<tracking issue>-<fix slug> [skip ci]\" "
             "<remote>/<dev>`). Resolve only the conflicting hunks. Keep the additions of both sides. Change "
             "nothing else. Push, and open a draft PR into <integration-branch>. Criteria (report each one in "
             "`criteria`): 1. `git merge-base --is-ancestor <remote>/<dev> HEAD` exits 0. 2. No conflict markers "
@@ -6933,8 +6958,14 @@ class ConflictBriefTest(TextCase):
             "batch. 4. The full suite passes."))
 
     def test_the_command_of_the_brief_makes_a_merge_commit_that_skips_ci(self):
+        # A second conflict has a slug of its own, and the message names its branch, too (12.167).
+        for slug in ("conflict-dev", "conflict-dev-2"):
+            with self.subTest(slug=slug):
+                self.merge_with_the_command(slug)
+
+    def merge_with_the_command(self, slug):
         command = re.search(r"`(git merge [^`]*)`", flat(self.plan)).group(1)
-        for name, value in (("<remote>", "origin"), ("<dev>", "dev"), ("<tracking issue>", "7")):
+        for name, value in (("<remote>", "origin"), ("<dev>", "dev"), ("<tracking issue>", "7"), ("<fix slug>", slug)):
             command = command.replace(name, value)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -6948,14 +6979,14 @@ class ConflictBriefTest(TextCase):
 
         # The two branches change different files, so git has no conflict and makes the commit itself.
         run("git init -q -b dev && git config user.name test && git config user.email test@example.invalid "
-            "&& echo start > a && git add a && git commit -q -m start && git switch -q -c fix/7-conflict-dev "
+            "&& echo start > a && git add a && git commit -q -m start && git switch -q -c fix/7-" + slug + " "
             "&& echo work > w && git add w && git commit -q -m work && git switch -q dev "
             "&& echo dev > d && git add d && git commit -q -m dev && git update-ref refs/remotes/origin/dev dev "
-            "&& git switch -q fix/7-conflict-dev")
+            "&& git switch -q fix/7-" + slug)
         run(command)
         self.assertEqual(len(run("git show -s --format=%P HEAD").split()), 2)
         self.assertEqual(run("git show -s --format=%B HEAD").strip(),
-                         "Merge origin/dev into fix/7-conflict-dev [skip ci]")
+                         f"Merge origin/dev into fix/7-{slug} [skip ci]")
 
 
 class WorkerStopsTooEarlyTest(TextCase):
@@ -6990,6 +7021,122 @@ class WorkerStopsTooEarlyTest(TextCase):
             "**A young run goes on.** In the first 20 minutes of a run, only the first trigger and the "
             "budget notice count. Run `date` in one of your first commands, and again before you "
             "checkpoint."))
+
+
+class ChannelStatusTest(TextCase):
+    """One status message and one message for each question (12.167)."""
+
+    def test_point_3_of_the_status_reports_has_the_three_commands(self):
+        section = between(read("issue-flow-pm/SKILL.md"), "### Status reporting", "### ")
+        self.assertEqual(flat(between(section, "3. **", "Between milestones")).strip(), (
+            "3. **The channel of the project.** With a channel for this project in the registry, use these commands. "
+            "Write each text to a file first. Run each command without `HERMES_HOME`, as `(unset HERMES_HOME; python3 "
+            "~/.hermes/issue-flow/projects.py <command>)`. `<slug>` is the slug of this project in `projects.py "
+            "list`. "
+            "- **A state** goes into the one status message of the channel, at each milestone: `discord status "
+            "--slug <slug> --file <file>`. Put what waits for the operator under a line `**Waits for you**`, with no "
+            "empty line inside that part. An edit notifies nobody. "
+            "- **A question for the operator** is a new message with a thread: `discord ask --slug <slug> --file "
+            "<file>`. Its first line names the question. `--mention <user id>` notifies one person. Write the id of "
+            "the message that the command prints into the comment on the issue that holds the question, as the line "
+            "`asked in the channel: <id>`. A comment with this line means that the question was asked. After "
+            "`discord answered`, the answer on the issue is the trace, as before. "
+            "- **After the answer**, mark the question: `discord answered --slug <slug> --message <id> --file "
+            "<file>`. The file holds the answer. "
+            "A milestone without an act of the operator is a state (`discord status`). Where this skill or a "
+            "reference says that the PM notifies the operator, the operator must act, so it is a question "
+            "(`discord ask`), once for each thing that waits. "
+            "Without a channel in the registry, send a one-liner with `hermes send --to <target> \"<text>\"` from a "
+            "`terminal` call. Its text starts with the line `From the PM of <project>, on <machine>`, because one "
+            "bot account speaks for several roles. `<machine>` is the setting `machineName` of `projects.py settings "
+            "get`, or else the host name up to its first dot. When `discord.showPlace` is `false`, the line is "
+            "`From the PM of <project>`. The target is `notifyTarget` in "
+            "`.issue-flow.hermes.local.json` (for example `discord` for the home channel). No `notifyTarget`, or a "
+            "command fails: skip it silently — the other two ways to report carry the text."))
+
+    def test_each_milestone_of_the_skill_is_a_state_of_the_channel(self):
+        skill = read("issue-flow-pm/SKILL.md")
+        self.assert_rules(skill, [
+            "### Status reporting (three ways, low noise)",
+            "post a final digest in all three ways of *Status reporting* — shipped, deployed, blocked (why), "
+            "awaiting-feedback, awaiting human review, and anything skipped due to caps (never truncate silently). "
+            "In the channel, the final digest is a state (`discord status`).",
+            "Then do Stage C2 step 6 for the tracking issue. Digest (Stage E): a verified deploy is a state "
+            "(`discord status`). Done.",
+            "every milestone leaves a digest (terminal + status issue + status message of the channel).",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/batching.md"), [
+            "Then the digest (terminal + status issue + status message of the channel), then Stage D.",
+        ])
+        self.assertNotIn("push notification", flat(skill))
+        self.assertNotIn("three channels", flat(skill))
+
+    def test_each_notice_to_the_operator_is_a_question(self):
+        self.assert_rules(read("issue-flow-pm/SKILL.md"), [
+            "notify the operator **once per cap event** (a question: `discord ask`) that reviews are the "
+            "constraint",
+            "(removes `status:in-review` — a bare label add here leaves two `status:` labels), notify once "
+            "(a question: `discord ask`), and go schedule other work.",
+            "whichever single `status:` label the tracking issue is carrying), notify once (a question: "
+            "`discord ask`), and go do other work",
+            "**Default — park and notify, keep working.** Ensure each question is a crisp issue comment, ask it "
+            "once in the channel (`discord ask`), list them in the status digest",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/issue-worker.md"), [
+            "park per the feedback policy (notify with `discord ask`, once; ask interactively only when it "
+            "gates work;",
+        ])
+
+    def test_the_machine_reference_names_the_watch(self):
+        text = read("issue-flow-pm/references/operator-machines.md")
+        self.assert_rules(text, [
+            "When a card runs, the version waits. While a gateway runs, the version that waits is tried each 10 "
+            "seconds, so it comes into use at the first quiet moment.",
+        ])
+        self.assertNotIn("The hourly look brings it into use when no card runs.", flat(text))
+
+    def test_the_readme_has_the_status_message_and_the_question(self):
+        self.assert_rules((ROOT / "README.md").read_text(encoding="utf-8"), [
+            "The PM keeps the state of a project in one status message of its channel, and edits that message. "
+            "A question for you is a new message with a thread, because an edit notifies nobody. "
+            "After your answer the PM marks the question as answered. "
+            "For the thread the bot needs **Create Public Threads** in the channel.",
+        ])
+
+
+class JoinsOfTheBatchTest(TextCase):
+    """Contract 12.169: the sentences that join the members of batch #404."""
+
+    def test_the_skill_keeps_the_id_of_a_question_on_the_issue(self):
+        self.assert_rules(read("issue-flow-pm/SKILL.md"), [
+            "Write the id of the message that the command prints into the comment on the issue that holds the question, "
+            "as the line `asked in the channel: <id>`. A comment with this line means that the question was asked. "
+            "After `discord answered`, the answer on the issue is the trace, as before.",
+        ])
+
+    def test_the_skill_says_which_name_the_line_of_hermes_send_gives_the_machine(self):
+        self.assert_rules(read("issue-flow-pm/SKILL.md"), [
+            "`<machine>` is the setting `machineName` of `projects.py settings get`, or else the host name up to its "
+            "first dot. When `discord.showPlace` is `false`, the line is `From the PM of <project>`.",
+        ])
+
+    def test_the_limit_of_a_pause_names_the_watch(self):
+        text = read("issue-flow-pm/references/operator-machines.md")
+        self.assert_rules(text, [
+            "The limit is longer than ten minutes, because the watch looks each 10 seconds and has a pause of some "
+            "minutes in each hour.",
+        ])
+        self.assertNotIn("longer than one hourly look", flat(text))
+
+    def test_the_readme_has_the_pinned_message_and_the_two_differences_of_the_next_step(self):
+        self.assert_rules((ROOT / "README.md").read_text(encoding="utf-8"), [
+            "You see it at four places:",
+            "The pinned message of each project channel shows the version in use, a version that waits and a restart "
+            "that is needed.",
+            "For a project that is configured, the channel says `Work the issues.` and the page shows no step.",
+            "For a repository with code and without a specification, the page names the skill and the channel says "
+            "`Plan this project.`",
+        ])
 
 
 if __name__ == "__main__":

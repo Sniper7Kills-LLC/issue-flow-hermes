@@ -23,6 +23,7 @@ import os
 import re
 import shlex
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -80,7 +81,7 @@ class Base(unittest.TestCase):
                         FAKE_HERMES_LOG=str(self.log), FAKE_GH_LOG=str(self.gh_log))
         for key in ("HERMES_HOME", "ISSUE_FLOW_GIT_BIN", "FAKE_GH_FAIL", "FAKE_GH_SOURCE", "DISCORD_BOT_TOKEN",
                     # In a card these are set, and the last one names the boards of this machine (contract 12.98).
-                    "HERMES_KANBAN_DB", "HERMES_KANBAN_TASK", "HERMES_KANBAN_HOME", "HERMES_MANAGED_DIR",
+                    "HERMES_KANBAN_DB", "HERMES_KANBAN_TASK", "HERMES_KANBAN_HOME", "HERMES_MANAGED_DIR", "HERMES_REAL_HOME",
                     "DISCORD_FREE_RESPONSE_CHANNELS", "DISCORD_FREE_RESPONSE_AUTO_THREAD",
                     "ISSUE_FLOW_DISCORD_API", "FAKE_GH_EXISTS", "FAKE_GH_FAIL_ON", "FAKE_GH_ORGS", "FAKE_GH_LOGIN"):
             self.env.pop(key, None)
@@ -169,7 +170,15 @@ class Base(unittest.TestCase):
     def add(self, slug="widgets", client="acme", path=None, *extra):
         if path is None:
             path = self.make_repo(slug, remote=f"https://github.com/{client}/{slug}.git")
+        # The default makes a channel (contract 12.168). NewChannel tests it, and the other tests do not need one.
+        if not any(option.startswith("--discord-") for option in extra):
+            extra = (*extra, "--no-discord")
         return self.ok("add", "--slug", slug, "--client", client, "--path", str(path), *extra)
+
+    def handed_over(self, state="has no channel", slug="widgets", channel=None, **more):
+        """`handedOver` of a project of this machine without a spec (contract 12.168)."""
+        return {"slug": slug, "machine": "local", "board": f"if-{slug}", "channel": channel,
+                "pm": {"state": state, "step": "Plan this project."}, **more}
 
 
 class Validation(Base):
@@ -2994,6 +3003,7 @@ class FakeDiscord:
         self.counter = 500000000000000000
         self.topics = {}
         self.messages = {}
+        self.slow = 0           # seconds before a post is stored, so that two runs can meet
         fake = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -3039,7 +3049,13 @@ class FakeDiscord:
                             made = dict(body, id=str(fake.counter), position=len(chans))
                             chans.append(made)
                             return self.answer(201, made)
+                if method == "GET" and parts[0] == "channels" and parts[2:] == ["messages?limit=100"]:
+                    return self.answer(200, [{"id": id_, "content": m["content"]}
+                                             for id_, m in reversed(fake.messages.items()) if m["channel"] == parts[1]])
+                if method == "POST" and len(parts) == 5 and parts[0] == "channels" and parts[4] == "threads":
+                    return self.answer(201, {"id": parts[3], "name": body["name"]})
                 if method == "POST" and len(parts) == 3 and parts[0] == "channels" and parts[2] == "messages":
+                    time.sleep(fake.slow)
                     fake.counter += 1
                     made = str(fake.counter)
                     fake.messages[made] = {"channel": parts[1], "content": (body or {}).get("content"), "pinned": False}
@@ -3422,8 +3438,27 @@ MENTION_LINES = {
 ISSUES = "https://github.com/acme/widgets/issues"
 
 
-def guide_message(case, project="widgets", address=ISSUES):
-    """The whole message of contract 12.84, written out here on its own."""
+def who_part(folder="~/w", head="widgets (acme)", machine="box", profile="if-pm", version="not known", waits=None,
+             restart=False):
+    """The whole part "Who answers here" of contract 12.166, written out here on its own.
+
+    The time of the line "Written" is `0`, as `timeless` writes it."""
+    lines = ["**Who answers here**", "", f"- **Role:** the PM of {head}, profile `{profile}`"]
+    if machine:
+        lines.append(f"- **Machine:** {machine}")
+    if folder:
+        lines.append(f"- **Folder:** `{folder}`")
+    lines.append(f"- **Version:** {version}")
+    if waits:
+        lines.append(f"- **Waits:** {waits} is on this machine and not in use yet")
+    if restart:
+        lines.append("- **Restart:** the gateway of this machine needs a restart to finish the last update")
+    lines.append("- **Written:** <t:0:f>")
+    return "\n".join(lines)
+
+
+def help_part(case, project="widgets", address=ISSUES):
+    """The whole part "How this channel works" of contract 12.84, written out here on its own."""
     first = (f"The PM of {project} answers here when you name the bot." if case == "named" else
              f"The PM of {project} answers each message here. You do not need to name the bot.")
     text = ("**How this channel works**\n\n"
@@ -3437,8 +3472,29 @@ def guide_message(case, project="widgets", address=ISSUES):
     return text + (f"\n- **The work** is here: {address}" if address else "")
 
 
+def guide_message(case, project="widgets", address=ISSUES, **who):
+    """The whole pinned message."""
+    return who_part(**who) + "\n\n" + help_part(case, project, address)
+
+
+def timeless(value):
+    """A text, or the calls to Discord, with `0` for the time of each line "Written"."""
+    if isinstance(value, str):
+        return re.sub(r"(\*\*Written:\*\* <t:)\d+(:f>)", r"\g<1>0\2", value)
+    if isinstance(value, dict):
+        return {key: timeless(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(timeless(item) for item in value)
+    return value
+
+
+def guide_mark(message):
+    """What `discordGuide.hash` holds for a message: the SHA-256 of the text without its line "Written"."""
+    return hashlib.sha256(re.sub(r"(?m)^- \*\*Written:\*\* <t:\d+:f>\n?", "", message).encode()).hexdigest()
+
+
 class GuideTexts(unittest.TestCase):
-    """Contract 12.84: the whole topic and the whole message of each case."""
+    """Contract 12.84 and 12.166: the whole topic and the whole message of each case."""
 
     TOPICS = {
         "thread": "{}: the PM of this project answers here. Name the bot and write your question to start a thread.",
@@ -3446,38 +3502,65 @@ class GuideTexts(unittest.TestCase):
         "plain": "{}: the PM of this project answers here.",
         "each": "{}: the PM of this project answers here.",
     }
+    FACTS = {"profile": "if-pm", "machine": "box", "folder": "~/w", "version": None, "waits": None, "restart": False,
+             "written": 0}
 
     def setUp(self):
         self.module = load_module()
+
+    def texts(self, project, client, case, address, **facts):
+        return self.module.guide_texts(project, client, case, address, dict(self.FACTS, **facts))
 
     def test_each_case_with_and_without_a_client(self):
         for case, topic in self.TOPICS.items():
             for client, head in (("Acme Corp", "widgets (Acme Corp)"), (None, "widgets")):
                 with self.subTest(case=case, client=client):
-                    self.assertEqual((topic.format(head), guide_message(case)),
-                                     self.module.guide_texts("widgets", client, case, ISSUES))
+                    self.assertEqual((topic.format(head), guide_message(case, head=head)),
+                                     self.texts("widgets", client, case, ISSUES))
+
+    def test_each_case_with_a_version_a_version_that_waits_and_a_restart_that_is_due(self):
+        ways = {"a version": ({"version": "v0.3.0 (abc1234)"}, {"version": "issue-flow v0.3.0 (abc1234)"}),
+                "no version": ({"version": None}, {"version": "not known"}),
+                "waits": ({"version": "v0.3.0 (abc1234)", "waits": "v0.4.0 (def5678)"},
+                          {"version": "issue-flow v0.3.0 (abc1234)", "waits": "issue-flow v0.4.0 (def5678)"}),
+                "restart": ({"version": "abc1234", "restart": True},
+                            {"version": "issue-flow abc1234", "restart": True})}
+        for case in self.TOPICS:
+            for way, (facts, part) in ways.items():
+                with self.subTest(case=case, way=way):
+                    self.assertEqual(guide_message(case, head="widgets", **part),
+                                     self.texts("widgets", None, case, ISSUES, **facts)[1])
 
     def test_without_an_address_the_line_about_the_work_is_left_out(self):
-        self.assertEqual(guide_message("plain", address=None),
-                         self.module.guide_texts("widgets", None, "plain", None)[1])
+        self.assertEqual(guide_message("plain", address=None, head="widgets"),
+                         self.texts("widgets", None, "plain", None)[1])
+
+    def test_without_a_machine_and_a_folder_their_lines_are_left_out(self):
+        self.assertEqual(guide_message("plain", head="widgets", machine=None, folder=None),
+                         self.texts("widgets", None, "plain", ISSUES, machine=None, folder=None)[1])
 
     def test_a_name_is_not_read_as_markup_or_as_a_mention(self):
         for raw, safe in (("*bold*", "\\*bold\\*"), ("a_b", "a\\_b"), ("@everyone", "@\u200beveryone"),
                           ("<@1>", "<\u200b@\u200b1\\>"), ("[x](y)\nz", "\\[x\\](y) z")):
             for case, topic in self.TOPICS.items():
                 with self.subTest(raw=raw, case=case):
-                    self.assertEqual((topic.format(f"{safe} ({safe})"), guide_message(case, project=safe)),
-                                     self.module.guide_texts(raw, raw, case, ISSUES))
+                    self.assertEqual((topic.format(f"{safe} ({safe})"),
+                                      guide_message(case, project=safe, head=f"{safe} ({safe})", machine=safe)),
+                                     self.texts(raw, raw, case, ISSUES, machine=raw))
+
+    def test_a_backtick_of_a_folder_does_not_end_its_code(self):
+        self.assertEqual(guide_message("plain", head="widgets", folder="~/a'b"),
+                         self.texts("widgets", None, "plain", ISSUES, folder="~/a`b")[1])
 
     def test_the_longest_texts_are_below_the_limits_of_discord(self):
         address = "https://github.com/" + "o" * 39 + "/" + "r" * 100 + "/issues"
         for case in self.TOPICS:
-            topic, message = self.module.guide_texts("*" * 41, "*" * 80, case, address)
+            topic, message = self.texts("*" * 41, "*" * 80, case, address)
             self.assertLessEqual(len(topic), 1024, case)
             self.assertLess(len(message), 2000, case)
 
     def test_a_long_topic_is_cut_at_a_word(self):
-        topic = self.module.guide_texts("widgets", "word " * 300, "thread", ISSUES)[0]
+        topic = self.texts("widgets", "word " * 300, "thread", ISSUES)[0]
         whole = "widgets (" + ("word " * 300).strip() + "): the PM of this project answers here."
         self.assertEqual(topic, whole[:1023])      # 1023: the last whole word ends there
         self.assertEqual(topic[-5:], " word")
@@ -3486,30 +3569,53 @@ class GuideTexts(unittest.TestCase):
         address = "https://github.com/acme/" + "r" * 2000 + "/issues"
         for case, topic in self.TOPICS.items():
             with self.subTest(case=case):
-                self.assertEqual((topic.format("widgets"), guide_message(case, address=None)),
-                                 self.module.guide_texts("widgets", None, case, address))
+                self.assertEqual((topic.format("widgets"), guide_message(case, address=None, head="widgets")),
+                                 self.texts("widgets", None, case, address))
 
     def test_the_line_about_the_work_stays_up_to_exactly_2000_characters(self):
-        room = 2000 - len(guide_message("thread", address="x")) + 1
+        room = 2000 - len(guide_message("thread", address="x", head="widgets")) + 1
         for address, kept in (("a" * room, "a" * room), ("a" * (room + 1), None)):
             with self.subTest(length=len(address)):
-                self.assertEqual(guide_message("thread", address=kept),
-                                 self.module.guide_texts("widgets", None, "thread", address)[1])
+                self.assertEqual(guide_message("thread", address=kept, head="widgets"),
+                                 self.texts("widgets", None, "thread", address)[1])
 
-    def test_a_slug_of_2000_characters_is_cut_in_both_texts(self):
+    def test_over_2000_units_the_help_goes_line_by_line_from_the_last_one_up(self):
+        """The part "Who answers here" stays whole. A folder of emoji counts two units for each character."""
+        for case in self.TOPICS:
+            help_lines = help_part(case).split("\n")
+            # Each step keeps one line less: first the line about the work, then from the last one up.
+            for keep in range(len(help_lines) - 1, 2, -1):
+                with self.subTest(case=case, keep=keep):
+                    kept = "\n".join(help_lines[:keep])
+                    room = 2000 - len(who_part(head="widgets", folder="") + "\n- **Folder:** ``\n\n" + kept)
+                    folder = "\U0001F642" * (room // 2)
+                    message = self.texts("widgets", None, case, ISSUES, folder=folder)[1]
+                    self.assertEqual(who_part(head="widgets", folder=folder) + "\n\n" + kept, message)
+                    self.assertLessEqual(len(message.encode("utf-16-le")) // 2, 2000)
+            with self.subTest(case=case, keep=0):
+                folder = "f" * (1990 - len(who_part(head="widgets", folder="")) - len("- **Folder:** ``\n"))
+                self.assertEqual(who_part(head="widgets", folder=folder),
+                                 self.texts("widgets", None, case, ISSUES, folder=folder)[1])
+
+    def test_a_slug_of_2000_characters_is_cut_last(self):
         for case in self.TOPICS:
             with self.subTest(case=case):
-                name = "s" * (2000 - len(guide_message(case, project="", address=None)))
-                self.assertEqual(("s" * 1024, guide_message(case, project=name, address=None)),
-                                 self.module.guide_texts("s" * 2000, None, case, ISSUES))
+                name = "s" * (2000 - len(who_part(head="")))
+                self.assertEqual(("s" * 1024, who_part(head=name)), self.texts("s" * 2000, None, case, ISSUES))
+
+    def test_a_folder_that_alone_is_over_the_limit_loses_its_start(self):
+        message = self.texts("widgets", None, "plain", ISSUES, folder="/a" * 3000 + "/end")[1]
+        self.assertLessEqual(len(message), 2000)
+        self.assertGreater(len(message), 1990)
+        self.assertRegex(message, r"\n- \*\*Folder:\*\* `…[/a]+/end`\n- \*\*Version:\*\* not known\n")
 
     def test_the_limits_count_utf_16_code_units(self):
         # An emoji is one character and two units. A cut never keeps half of it.
-        topic = self.module.guide_texts("widgets", "\U0001F642 " * 600, "plain", ISSUES)[0]
+        topic = self.texts("widgets", "\U0001F642 " * 600, "plain", ISSUES)[0]
         self.assertEqual("widgets (" + "\U0001F642 " * 337 + "\U0001F642", topic)
-        room = 2000 - len(guide_message("thread", project="", address=None))
-        self.assertEqual(guide_message("thread", project="\U0001F642" * (room // 2), address=None),
-                         self.module.guide_texts("\U0001F642" * 2000, None, "thread", ISSUES)[1])
+        room = 2000 - len(who_part(head=""))
+        self.assertEqual(who_part(head="\U0001F642" * (room // 2)),
+                         self.texts("\U0001F642" * 2000, None, "thread", ISSUES)[1])
 
     def test_the_address_of_the_issues(self):
         tmp = Path(tempfile.mkdtemp(prefix="guide-"))
@@ -3543,10 +3649,22 @@ class Guide(DiscordBase):
 
     def setUp(self):
         super().setUp()
-        self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD)
+        self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD, "--key", "machineName", "--value",
+                "box")
         self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
 
     # -- helpers --
+    def message(self, case="thread", **who):
+        return guide_message(case, **dict({"folder": str(self.repo)}, **who))
+
+    def stored(self, message=None, id_=None, topic=None):
+        """The whole `discordGuide` after a message that Discord took."""
+        return {"message": id_ or self.ID, "topic": topic or self.TOPIC, "hash": guide_mark(message or self.message())}
+
+    def sent(self):
+        """The content of the message in the fake, with `0` for its time."""
+        return timeless(self.discord.messages[self.ID]["content"])
+
     def bind(self, *extra, **env):
         return self.ok("add", "--slug", "widgets", "--client", "acme", "--path", str(self.repo),
                        "--discord-channel", CHANNEL, *extra, env=env)
@@ -3583,8 +3701,8 @@ class Guide(DiscordBase):
     # -- a new binding --
     def test_a_new_binding_sends_these_calls_and_stores_the_entry(self):
         out = self.bind()
-        message = guide_message("thread")
-        self.assertEqual(self.discord.calls(), [
+        message = self.message()
+        self.assertEqual(timeless(self.discord.calls()), [
             ("GET", self.CH, None),
             ("PATCH", self.CH, {"topic": self.TOPIC}),
             ("POST", self.POSTS, {"content": message, "allowed_mentions": {"parse": []}}),
@@ -3592,7 +3710,7 @@ class Guide(DiscordBase):
         entry = {"slug": "widgets", "client": "acme", "path": str(self.repo), "board": "if-widgets",
                  "forge": {"type": "github", "owner": "acme", "repo": "widgets"}, "discordChannel": CHANNEL,
                  "notifyTarget": f"discord:{CHANNEL}", "addedAt": out["project"]["addedAt"], "owner": "local",
-                 "hermesProject": "p_fake", "discordGuide": {"message": self.ID, "topic": self.TOPIC}}
+                 "hermesProject": "p_fake", "discordGuide": self.stored()}
         self.assertEqual(entry, out["project"])
         self.assertEqual([entry], self.entries())
         self.assertNotIn("warnings", out)
@@ -3603,25 +3721,25 @@ class Guide(DiscordBase):
 
         def seen():
             out = self.describe()
-            return out["message"], self.discord.messages[self.ID]["content"]
+            return out["message"], self.sent()
 
         self.fake_state(channelsPlugin="disabled")
-        self.assertEqual(("edited", guide_message("plain")), seen())
+        self.assertEqual(("edited", self.message("plain")), seen())
         store = json.loads(config.read_text())
         config.write_text(json.dumps({**store, "discord.free_response_auto_thread": True}))
-        self.assertEqual(("edited", guide_message("each")), seen())
+        self.assertEqual(("edited", self.message("each")), seen())
         config.write_text(json.dumps({**store, "discord.free_response_channels": CHANNEL2}))
-        self.assertEqual(("edited", guide_message("named")), seen())
+        self.assertEqual(("edited", self.message("named")), seen())
         config.write_text(json.dumps(store))
         self.fake_state(channelsPlugin="enabled")
-        self.assertEqual(("edited", guide_message("thread")), seen())
+        self.assertEqual(("edited", self.message("thread")), seen())
         self.assertEqual([self.ID], list(self.discord.messages))
 
     def test_the_environment_wins_for_free_response_auto_thread(self):
         self.bound()
         (self.home / ".env").write_text("DISCORD_FREE_RESPONSE_AUTO_THREAD=true\n")
         self.describe()
-        self.assertEqual(guide_message("each"), self.discord.messages[self.ID]["content"])
+        self.assertEqual(self.message("each"), self.sent())
 
     def test_the_list_of_config_yaml_wins_over_the_variable(self):
         """Contract 12.88: the variable counts only when config.yaml does not set the key."""
@@ -3648,7 +3766,7 @@ class Guide(DiscordBase):
                 config.write_text(prompts.replace("discord:\n", f"discord:\n  {key}\n", 1))
                 (self.home / ".env").write_text(f"DISCORD_FREE_RESPONSE_CHANNELS={variable}\n" if variable else "")
                 self.describe()
-                self.assertEqual(guide_message(case), self.discord.messages[self.ID]["content"])
+                self.assertEqual(self.message(case), self.sent())
 
     def test_the_name_of_the_client_is_written_as_plain_text(self):
         self.ok("client", "add", "--slug", "acme", "--name", "@everyone *A_* <@1>")
@@ -3669,7 +3787,7 @@ class Guide(DiscordBase):
         del self.discord.messages[self.ID]
         self.assertEqual(self.result(message="posted"), self.describe())
         self.assertEqual(["500000000000000002"], list(self.discord.messages))
-        self.assertEqual({"message": "500000000000000002", "topic": self.TOPIC}, self.guide())
+        self.assertEqual(self.stored(id_="500000000000000002"), self.guide())
 
     def test_a_message_that_nobody_pinned_is_pinned(self):
         self.bound()
@@ -3723,7 +3841,7 @@ class Guide(DiscordBase):
         self.discord.topics[CHANNEL] = "Our own words"
         out = self.bind()
         self.assertEqual([self.PERSON], out["warnings"])
-        self.assertEqual({"message": self.ID, "topic": None}, self.guide())
+        self.assertEqual({"message": self.ID, "topic": None, "hash": guide_mark(self.message())}, self.guide())
 
     def test_a_topic_equal_to_ours_counts_as_ours_without_a_stored_one(self):
         # A run that stops between the write of the topic and the entry leaves this state.
@@ -3733,7 +3851,7 @@ class Guide(DiscordBase):
         self.registry.write_text(json.dumps(data))
         self.assertEqual(self.result(), self.describe())
         self.assertEqual([], self.writes())
-        self.assertEqual({"message": self.ID, "topic": self.TOPIC}, self.guide())
+        self.assertEqual(self.stored(), self.guide())
         self.ok("set", "--slug", "widgets", "--discord-channel", "none")
         self.assertEqual("", self.discord.topics[CHANNEL])
         self.assertIsNone(self.guide())
@@ -3812,14 +3930,14 @@ class Guide(DiscordBase):
         self.assertNotIn("discordGuide", out["project"])
         self.assertNotIn("warnings", out)
         self.assertIsNone(self.guide())
-        self.assertEqual({"channel": CHANNEL, "content": guide_message("thread"), "pinned": False},
-                         self.discord.messages[self.ID])
+        self.assertEqual({"channel": CHANNEL, "content": self.message(), "pinned": False},
+                         timeless(self.discord.messages[self.ID]))
 
     def test_set_to_another_channel_leaves_the_old_one_first(self):
         self.bound()
         self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL2)
         self.assertEqual(self.leave_calls(), self.discord.calls()[:3])
-        self.assertEqual({"message": "500000000000000002", "topic": self.TOPIC}, self.guide())
+        self.assertEqual(self.stored(id_="500000000000000002"), self.guide())
         self.assertEqual(CHANNEL2, self.discord.messages["500000000000000002"]["channel"])
 
     def test_remove_keeps_the_topic_of_a_person(self):
@@ -3979,9 +4097,10 @@ class Guide(DiscordBase):
         self.bound()
         out = self.ok("set", "--slug", "widgets", "--client", "globex")
         topic = self.TOPIC.replace("acme", "globex")
-        self.assertEqual({"message": self.ID, "topic": topic}, out["project"]["discordGuide"])
+        self.assertEqual(self.stored(self.message(head="widgets (globex)"), topic=topic), out["project"]["discordGuide"])
         self.assertNotIn("warnings", out)
-        self.assertEqual((topic, [("PATCH", self.CH)]), (self.discord.topics[CHANNEL], self.writes()))
+        self.assertEqual((topic, [("PATCH", self.CH), ("PATCH", f"{self.POSTS}/{self.ID}")]),
+                         (self.discord.topics[CHANNEL], self.writes()))
         self.refuse("PATCH", self.CH, 500)
         out = self.ok("set", "--slug", "widgets", "--client", "acme")
         self.assertEqual(["the topic of the channel of widgets was not set: 500"], out["warnings"])
@@ -4060,7 +4179,8 @@ class Guide(DiscordBase):
                  "hermesProject": "p_fake"}
         self.assertEqual({"project": entry, "created": self.created(board=True, channelPrompt=True, route=True,
                                                                     freeResponse=True),
-                          "gateway": self.gateway_note(), "warnings": [self.ANOTHER]}, out)
+                          "gateway": self.gateway_note(), "warnings": [self.ANOTHER],
+                          "handedOver": self.handed_over("waits for a restart of the gateway", channel=CHANNEL)}, out)
         self.assertEqual([entry], self.entries())
 
     def test_set_discord_channel_writes_nothing_into_the_channel_of_another_project(self):
@@ -4092,7 +4212,7 @@ class Guide(DiscordBase):
         self.assertEqual(self.result("written", "posted"), self.describe("--force"))
         self.assertEqual([("PATCH", self.CH), ("POST", self.POSTS), ("PUT", f"{self.POSTS}/pins/{self.ID}")],
                          self.writes())
-        self.assertEqual({"message": self.ID, "topic": self.TOPIC}, self.guide())
+        self.assertEqual(self.stored(), self.guide())
 
     def test_a_topic_of_the_project_with_another_name_of_the_client_is_written_as_its_own(self):
         self.bound()
@@ -4110,7 +4230,7 @@ class Guide(DiscordBase):
         topic = "Our channel: the PM of this project answers here."
         self.discord.topics[CHANNEL] = topic
         self.assertEqual([self.PERSON], self.bind()["warnings"])
-        self.assertEqual({"message": self.ID, "topic": None}, self.guide())
+        self.assertEqual({"message": self.ID, "topic": None, "hash": guide_mark(self.message())}, self.guide())
         self.assertEqual((topic, [self.ID]), (self.discord.topics[CHANNEL], self.pinned()))
 
     def test_all_goes_on_after_the_channel_of_another_project(self):
@@ -4156,10 +4276,537 @@ class Guide(DiscordBase):
                          self.ok("discord", "describe", "--all"))
 
 
+class StatusAndQuestions(DiscordBase):
+    """Contract 12.167: one status message that is edited, and a new message only for a question."""
+
+    POSTS = f"/channels/{CHANNEL}/messages"
+    ID = "500000000000000001"           # the first message of the fake
+    ID2 = "500000000000000002"
+    USER = "900000000000000007"
+    QUIET = {"parse": []}
+    TOPIC_READ = ("GET", f"/channels/{CHANNEL}", None)      # each command reads the topic first (contract 12.169)
+    ANOTHER = ("projects.py: the channel of widgets says that it belongs to another project; nothing was written there. "
+               "Give widgets another channel, or run: projects.py discord describe --slug widgets --force\n")
+    OTHER_TOPIC = "gadgets (globex): the PM of this project answers here."
+
+    def setUp(self):
+        super().setUp()
+        self.seed_registry([{"slug": "widgets", "client": "acme", "discordChannel": CHANNEL, "owner": "local"}])
+
+    def file(self, text, name="text.md"):
+        path = self.tmp / name
+        path.write_text(text)
+        return str(path)
+
+    def entry(self):
+        return self.entries()[0]
+
+    def status(self, text):
+        return self.ok("discord", "status", "--slug", "widgets", "--file", self.file(text))
+
+    def ask(self, text, *extra):
+        return self.ok("discord", "ask", "--slug", "widgets", "--file", self.file(text), *extra)
+
+    def answered(self, message, text):
+        return self.ok("discord", "answered", "--slug", "widgets", "--message", message, "--file", self.file(text))
+
+    def post(self, content, mentions=None):
+        return ("POST", self.POSTS, {"content": content, "allowed_mentions": mentions or self.QUIET})
+
+    def thread(self, message, name):
+        return ("POST", f"{self.POSTS}/{message}/threads", {"name": name})
+
+    def out(self, state, message=ID):
+        return {"slug": "widgets", "message": message, "status": state}
+
+    def test_the_first_state_is_posted_and_its_id_is_stored(self):
+        self.assertEqual(self.out("posted"), self.status("Batch 1 runs.\n"))
+        self.assertEqual([self.TOPIC_READ, self.post("Batch 1 runs.")], self.discord.calls())
+        self.assertEqual(self.ID, self.entry()["discordStatus"])
+        self.assertEqual(False, self.discord.messages[self.ID]["pinned"])
+
+    def test_a_second_state_edits_the_first_message(self):
+        self.status("Batch 1 runs.")
+        self.discord.requests.clear()
+        self.assertEqual(self.out("edited"), self.status("Batch 1 is merged."))
+        self.assertEqual([self.TOPIC_READ, ("GET", f"{self.POSTS}/{self.ID}", None),
+                          ("PATCH", f"{self.POSTS}/{self.ID}",
+                           {"content": "Batch 1 is merged.", "allowed_mentions": self.QUIET})], self.discord.calls())
+        self.assertEqual([self.ID], list(self.discord.messages))
+
+    def test_the_same_state_makes_no_write(self):
+        self.status("Batch 1 runs.")
+        self.discord.requests.clear()
+        self.assertEqual(self.out("unchanged"), self.status("Batch 1 runs.\n"))
+        self.assertEqual([self.TOPIC_READ, ("GET", f"{self.POSTS}/{self.ID}", None)], self.discord.calls())
+
+    def test_a_deleted_status_message_is_posted_again_once(self):
+        self.status("Batch 1 runs.")
+        del self.discord.messages[self.ID]
+        self.assertEqual(self.out("posted", self.ID2), self.status("Batch 2 runs."))
+        self.assertEqual(self.ID2, self.entry()["discordStatus"])
+        self.assertEqual(self.out("unchanged", self.ID2), self.status("Batch 2 runs."))
+        self.assertEqual([self.ID2], list(self.discord.messages))
+
+    def test_two_runs_at_the_same_time_leave_one_message(self):
+        self.discord.slow = 1
+        path, results = self.file("Batch 1 runs."), []
+        runs = [threading.Thread(target=lambda: results.append(
+            self.cli("discord", "status", "--slug", "widgets", "--file", path))) for _ in range(2)]
+        for run in runs:
+            run.start()
+        for run in runs:
+            run.join()
+        self.assertEqual([0, 0], [r.returncode for r in results], [r.stderr for r in results])
+        self.assertEqual(["posted", "unchanged"], sorted(json.loads(r.stdout)["status"] for r in results))
+        self.assertEqual([self.ID], list(self.discord.messages))
+
+    def test_a_long_state_keeps_what_waits_at_the_top_and_cuts_at_the_end_of_a_line(self):
+        waits = "**Waits for you**\n- Approve the promotion.\n- Name the server."
+        done = [f"- shipped {n:02d} " + "x" * 87 for n in range(30)]      # 100 units each
+        self.status("**Shipped**\n" + "\n".join(done[:2]) + "\n\n" + waits + "\n\n" + "\n".join(done[2:]))
+        kept = "**Shipped**\n" + "\n".join(done[:2]) + "\n\n" + "\n".join(done[2:19])
+        self.assertEqual(waits + "\n\n" + kept + "\n(cut)", self.discord.messages[self.ID]["content"])
+
+    def test_the_limit_counts_utf_16_units(self):
+        line = "\U0001F600" * 500          # 1000 units, 500 characters
+        self.status(line + "\n" + line)
+        self.assertEqual(line + "\n(cut)", self.discord.messages[self.ID]["content"])
+
+    def test_a_state_of_exactly_the_limit_is_not_cut(self):
+        text = "a" * 999 + "\n" + "b" * 1000
+        self.status(text)
+        self.assertEqual(text, self.discord.messages[self.ID]["content"])
+
+    def test_a_state_with_mentions_notifies_nobody(self):
+        self.status(f"@everyone and <@{self.USER}> see this.")
+        self.assertEqual([self.TOPIC_READ, self.post(f"@everyone and <@{self.USER}> see this.")], self.discord.calls())
+
+    def test_each_question_is_a_new_message_with_a_thread(self):
+        first = self.ask("Which region?\nThe choices are A and B.\n")
+        self.assertEqual({"slug": "widgets", "message": self.ID, "thread": self.ID}, first)
+        self.assertEqual({"slug": "widgets", "message": self.ID2, "thread": self.ID2}, self.ask("Which name?"))
+        self.assertEqual([self.TOPIC_READ, self.post("Which region?\nThe choices are A and B."),
+                          self.thread(self.ID, "Question: Which region?"),
+                          self.TOPIC_READ, self.post("Which name?"), self.thread(self.ID2, "Question: Which name?")],
+                         self.discord.calls())
+        self.assertEqual([self.ID, self.ID2], self.entry()["discordQuestions"])
+
+    def test_a_refused_thread_leaves_the_message_and_gives_a_warning(self):
+        self.discord.script[("POST", f"{self.POSTS}/{self.ID}/threads")] = [(403, {"message": "no"}, {})]
+        self.assertEqual({"slug": "widgets", "message": self.ID, "thread": None, "warnings": [
+            "the thread of the question of widgets was not made: the bot needs the right Create Public Threads"]},
+            self.ask("Which region?"))
+        self.assertEqual([self.ID], self.entry()["discordQuestions"])
+        self.assertEqual([self.ID], list(self.discord.messages))
+
+    def test_a_long_first_line_gives_a_thread_name_of_100_characters(self):
+        self.ask("y" * 200)
+        self.assertEqual(self.thread(self.ID, "Question: " + "y" * 90), self.discord.calls()[2])
+
+    def test_a_mention_allows_exactly_the_one_user(self):
+        self.ask("Which region? @everyone", "--mention", self.USER)
+        self.assertEqual(self.post(f"<@{self.USER}> Which region? @everyone", {"parse": [], "users": [self.USER]}),
+                         self.discord.calls()[1])
+        self.assertEqual(self.thread(self.ID, "Question: Which region? @everyone"), self.discord.calls()[2])
+
+    def test_a_mention_that_is_no_user_id_makes_no_call(self):
+        self.fails("discord", "ask", "--slug", "widgets", "--file", self.file("Which?"), "--mention", "everyone",
+                   text="discord user id 'everyone' is not valid: a Discord user id is 17 to 20 digits")
+        self.assertEqual([], self.discord.calls())
+
+    def test_a_question_over_the_limit_is_refused_and_nothing_is_posted(self):
+        self.assertEqual("projects.py: the question has 2001 UTF-16 units; the limit is 2000\n",
+                         self.fails("discord", "ask", "--slug", "widgets", "--file", self.file("z" * 2001)))
+        self.assertEqual([], self.discord.calls())
+        self.assertNotIn("discordQuestions", self.entry())
+
+    def test_a_question_that_is_not_posted_is_not_stored(self):
+        self.discord.script[("POST", self.POSTS)] = [(500, {"message": "no"}, {})]
+        self.assertEqual("projects.py: the question of widgets was not posted: 500\n",
+                         self.fails("discord", "ask", "--slug", "widgets", "--file", self.file("Which?")))
+        self.assertNotIn("discordQuestions", self.entry())
+
+    def test_answered_changes_only_the_message_of_this_question(self):
+        self.ask("Which region?\nA or B.")
+        self.ask("Which name?")
+        self.discord.requests.clear()
+        self.assertEqual({"slug": "widgets", "message": self.ID}, self.answered(self.ID, "Region A.\n"))
+        text = "**Answered:** Region A.\n\nWhich region?\nA or B."
+        self.assertEqual([self.TOPIC_READ, ("GET", f"{self.POSTS}/{self.ID}", None),
+                          ("PATCH", f"{self.POSTS}/{self.ID}", {"content": text, "allowed_mentions": self.QUIET})],
+                         self.discord.calls())
+        self.assertEqual(["Which name?", text], sorted((m["content"] for m in self.discord.messages.values()),
+                                                       key=len))
+        self.assertEqual([self.ID2], self.entry()["discordQuestions"])
+
+    def test_an_unknown_id_is_refused_before_any_call(self):
+        self.ask("Which region?")
+        self.answered(self.ID, "Region A.")
+        self.discord.requests.clear()
+        for message in (self.ID, self.ID2):     # answered already, and never asked
+            self.assertEqual(f"projects.py: widgets has no open question with the id {message}\n",
+                             self.fails("discord", "answered", "--slug", "widgets", "--message", message,
+                                        "--file", self.file("B.")))
+        self.assertEqual([], self.discord.calls())
+
+    def test_a_long_question_is_cut_below_its_answer(self):
+        lines = [f"line {n:02d} " + "q" * 91 for n in range(20)]     # 99 units each, 1999 together
+        self.ask("\n".join(lines))
+        self.answered(self.ID, "Region A.")
+        self.assertEqual("**Answered:** Region A.\n\n" + "\n".join(lines[:19]) + "\n(cut)",
+                         self.discord.messages[self.ID]["content"])
+
+    def test_an_answer_over_its_limit_is_refused_before_any_call(self):
+        self.ask("Which region?")
+        self.discord.requests.clear()
+        self.assertEqual("projects.py: the answer has 1801 UTF-16 units; the limit is 1800\n",
+                         self.fails("discord", "answered", "--slug", "widgets", "--message", self.ID,
+                                    "--file", self.file("a" * 1801)))
+        self.assertEqual([], self.discord.calls())
+
+    def test_a_deleted_question_is_not_marked(self):
+        self.ask("Which region?")
+        del self.discord.messages[self.ID]
+        self.assertEqual("projects.py: the question of widgets was not marked as answered: 404\n",
+                         self.fails("discord", "answered", "--slug", "widgets", "--message", self.ID,
+                                    "--file", self.file("A.")))
+
+    def refused(self, method, path, *command):
+        """The whole error of a command whose one call `method path` gets a 403."""
+        self.discord.script[(method, path)] = [(403, {"message": "no"}, {})]
+        return self.fails("discord", *command, "--slug", "widgets", "--file", self.file("Batch 2 runs."))
+
+    def test_a_refused_read_of_the_status_names_the_right_to_read(self):
+        self.status("Batch 1 runs.")
+        self.discord.requests.clear()
+        self.assertEqual("projects.py: the status message of widgets was not written: "
+                         "the bot needs the right Read Message History\n",
+                         self.refused("GET", f"{self.POSTS}/{self.ID}", "status"))
+        self.assertEqual([self.TOPIC_READ, ("GET", f"{self.POSTS}/{self.ID}", None)], self.discord.calls())
+
+    def test_a_refused_write_of_the_status_names_the_right_to_send(self):
+        line = ("projects.py: the status message of widgets was not written: "
+                "the bot needs the right View Channel and Send Messages\n")
+        self.assertEqual(line, self.refused("POST", self.POSTS, "status"))
+        self.status("Batch 1 runs.")
+        self.assertEqual(line, self.refused("PATCH", f"{self.POSTS}/{self.ID}", "status"))
+
+    def test_a_refused_call_of_answered_names_the_right_of_this_call(self):
+        self.ask("Which region?")
+        for method, right in (("GET", "Read Message History"), ("PATCH", "View Channel and Send Messages")):
+            with self.subTest(method=method):
+                self.assertEqual(
+                    f"projects.py: the question of widgets was not marked as answered: the bot needs the right {right}\n",
+                    self.refused(method, f"{self.POSTS}/{self.ID}", "answered", "--message", self.ID))
+        self.assertEqual([self.ID], self.entry()["discordQuestions"])
+
+    def test_set_to_no_channel_takes_both_keys_out(self):
+        self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD)
+        repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
+        for channel in ("none", CHANNEL2):
+            with self.subTest(channel=channel):
+                self.seed_registry([])
+                self.ok("add", "--slug", "widgets", "--client", "acme", "--path", str(repo),
+                        "--discord-channel", CHANNEL)
+                self.status("Batch 1 runs.")
+                self.ask("Which region?")
+                self.assertIn("discordStatus", self.entry())
+                self.assertIn("discordQuestions", self.entry())
+                self.ok("set", "--slug", "widgets", "--discord-channel", channel)
+                self.assertNotIn("discordStatus", self.entry())
+                self.assertNotIn("discordQuestions", self.entry())
+
+    def commands(self):
+        """The three commands, each with the start of the line for a read that Discord refused. One question is open."""
+        self.seed_registry([{"slug": "widgets", "client": "acme", "discordChannel": CHANNEL, "owner": "local",
+                             "discordQuestions": [self.ID]}])
+        self.discord.messages[self.ID] = {"channel": CHANNEL, "content": "Which region?", "pinned": False}
+        file = ("--slug", "widgets", "--file", self.file("Batch 2 runs."))
+        return ((("discord", "status", *file), "the status message of widgets was not written"),
+                (("discord", "ask", *file), "the question of widgets was not posted"),
+                (("discord", "answered", *file, "--message", self.ID),
+                 "the question of widgets was not marked as answered"))
+
+    def test_the_channel_of_another_project_stops_each_command_before_a_write(self):
+        for command, _ in self.commands():
+            with self.subTest(command=command[1]):
+                self.discord.topics[CHANNEL] = self.OTHER_TOPIC
+                self.discord.requests.clear()
+                before = self.registry.read_bytes()
+                r = self.cli(*command)
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", self.ANOTHER))
+                self.assertEqual([self.TOPIC_READ], self.discord.calls())
+                self.assertEqual(before, self.registry.read_bytes())
+
+    def test_a_topic_of_this_project_of_a_person_or_no_topic_stops_no_command(self):
+        for topic in ("widgets (acme): the PM of this project answers here.", "Our channel for widgets.", None):
+            self.discord.topics[CHANNEL] = topic
+            for command, _ in self.commands():
+                with self.subTest(topic=topic, command=command[1]):
+                    self.ok(*command)
+
+    def test_a_refused_read_of_the_topic_names_the_right_to_view(self):
+        for command, start in self.commands():
+            with self.subTest(command=command[1]):
+                self.discord.script[self.TOPIC_READ[:2]] = [(403, {"message": "no"}, {})]
+                self.discord.requests.clear()
+                self.assertEqual(f"projects.py: {start}: the bot needs the right View Channel\n", self.fails(*command))
+                self.assertEqual([self.TOPIC_READ], self.discord.calls())
+
+    def test_another_machine_and_no_channel_are_refused_before_any_call(self):
+        commands = (("status",), ("ask",), ("answered", "--message", self.ID))
+        for more, line in (({"owner": "thebeast", "discordChannel": CHANNEL},
+                            "project 'widgets' is owned by machine 'thebeast'; change it on that machine"),
+                           ({"owner": "local", "discordChannel": None}, "widgets has no Discord channel")):
+            self.seed_registry([{"slug": "widgets", "client": "acme", "discordQuestions": [self.ID], **more}])
+            for command in commands:
+                with self.subTest(command=command[0], line=line):
+                    self.assertEqual(f"projects.py: {line}\n", self.fails(
+                        "discord", *command, "--slug", "widgets", "--file", self.file("Text.")))
+        self.assertEqual([], self.discord.calls())
+
+
+class NewChannel(DiscordBase):
+    """Contract 12.168: `add` makes the channel, posts the first message and says who has the project."""
+
+    CATEGORY, MADE = "500000000000000001", "500000000000000002"      # the ids that the fake gives, in this order
+    RESTART = "waits for a restart of the gateway"
+    MISSING = ("widgets has no Discord channel: {}. Add one later: projects.py set --slug widgets "
+               "--discord-channel <channel id>")
+    NO_RIGHT = "the bot lacks the Manage Channels permission in this server"
+    HEAD = ("**This project starts here.** I am the PM of widgets. Its questions and its build updates come into this "
+            "channel, and into no other one.\nTo start, write here: ")
+    LAST = "\nI answer after the next restart of the gateway of this machine."
+    FIND = [("GET", "/users/@me/guilds", None), ("GET", f"/guilds/{GUILD}/channels", None)]
+    TOPIC = Guide.TOPIC
+    gateway = {"restartNeeded": True, "reason": load_module().GATEWAY_RESTART, "command": "hermes gateway restart"}
+
+    def setUp(self):
+        super().setUp()
+        self.maxDiff = None
+        self.ok("settings", "set", "--key", "machineName", "--value", "box")
+        self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
+        self.args = ("add", "--slug", "widgets", "--client", "acme", "--path", str(self.repo))
+
+    def guide_text(self):
+        return guide_message("thread", folder=str(self.repo))
+
+    def stored(self, message_id):
+        return {"message": message_id, "topic": self.TOPIC, "hash": guide_mark(self.guide_text())}
+
+    def entry(self, out, channel, **more):
+        return {"slug": "widgets", "client": "acme", "path": str(self.repo), "board": "if-widgets",
+                "forge": {"type": "github", "owner": "acme", "repo": "widgets"}, "discordChannel": channel,
+                "notifyTarget": channel and f"discord:{channel}", "addedAt": out["project"]["addedAt"], "owner": "local",
+                "hermesProject": "p_fake", **more}
+
+    def message_calls(self, channel, first, step="`Plan this project.`", last=LAST):
+        """The calls for the topic, the pinned message `first - 1` and the first message `first`."""
+        at = f"/channels/{channel}"
+        return [("GET", at, None), ("PATCH", at, {"topic": self.TOPIC}),
+                ("POST", f"{at}/messages", {"content": self.guide_text(), "allowed_mentions": {"parse": []}}),
+                ("PUT", f"{at}/messages/pins/{int(first) - 1}", None), ("GET", at, None),
+                ("POST", f"{at}/messages", {"content": self.HEAD + step + last, "allowed_mentions": {"parse": []}})]
+
+    def refuse(self, method, path, status=403, before=()):
+        self.discord.script[(method, path)] = [*before, (status, {"message": "no " + TOKEN}, {})]
+
+    def assert_without_channel(self, reason, created=None, notify=None):
+        """Exit 0, the project is there without a channel, and the one warning is the whole text."""
+        out = self.ok(*self.args)
+        entry = self.entry(out, None, notifyTarget=notify)
+        self.assertEqual({"project": entry, "created": created or self.created(board=True),
+                          "warnings": [self.MISSING.format(reason)], "handedOver": self.handed_over()}, out)
+        self.assertEqual([entry], self.entries())
+        self.assertEqual({"board": "if-widgets"}, json.loads((self.repo / ".issue-flow.hermes.local.json").read_text()))
+        self.assertEqual("", self.config_text())
+        self.assertNotIn(TOKEN, json.dumps(out))
+
+    # -- the five cases --
+    def test_a_bot_that_may_make_channels(self):
+        out = self.ok(*self.args)
+        first = "500000000000000004"
+        entry = self.entry(out, self.MADE, discordFirst=first,
+                           discordGuide=self.stored("500000000000000003"))
+        made = self.created(board=True, channelPrompt=True, route=True, freeResponse=True, channel=True, category=True)
+        self.assertEqual({"project": entry, "created": made, "gateway": self.gateway,
+                          "handedOver": self.handed_over(self.RESTART, channel=self.MADE)}, out)
+        self.assertEqual([entry], self.entries())
+        self.assertEqual([
+            *self.FIND, ("POST", f"/guilds/{GUILD}/channels", {"name": "acme", "type": 4}),
+            ("POST", f"/guilds/{GUILD}/channels", {"name": "widgets", "type": 0, "parent_id": self.CATEGORY}),
+            *self.message_calls(self.MADE, first)], timeless(self.discord.calls()))
+
+    def test_no_bot_token(self):
+        self.env.pop("DISCORD_BOT_TOKEN")
+        self.assert_without_channel(NO_TOKEN)
+        self.assertEqual([], self.discord.calls())
+
+    def test_a_bot_without_the_right(self):
+        self.refuse("POST", f"/guilds/{GUILD}/channels")
+        self.assert_without_channel(self.NO_RIGHT)
+        self.assertEqual([*self.FIND, ("POST", f"/guilds/{GUILD}/channels", {"name": "acme", "type": 4})],
+                         self.discord.calls())
+
+    def test_a_channel_of_this_name_that_is_there_already(self):
+        self.seed_channels()
+        out = self.ok(*self.args)
+        first = "500000000000000002"
+        entry = self.entry(out, CH_2, discordFirst=first, discordGuide=self.stored(self.CATEGORY))
+        made = self.created(board=True, channelPrompt=True, route=True, freeResponse=True, channel=False, category=False)
+        self.assertEqual({"project": entry, "created": made, "gateway": self.gateway,
+                          "handedOver": self.handed_over(self.RESTART, channel=CH_2)}, out)
+        self.assertEqual([entry], self.entries())
+        self.assertEqual([*self.FIND, *self.message_calls(CH_2, first)], timeless(self.discord.calls()))
+
+    def test_no_discord(self):
+        out = self.ok(*self.args, "--no-discord")
+        entry = self.entry(out, None)
+        self.assertEqual({"project": entry, "created": self.created(board=True), "handedOver": self.handed_over()}, out)
+        self.assertEqual(([entry], []), (self.entries(), self.discord.calls()))
+
+    # -- other failures of the default --
+    def test_a_category_that_was_made_before_the_failure_stays_in_the_client(self):
+        self.refuse("POST", f"/guilds/{GUILD}/channels", before=[(201, {"id": CAT_A, "name": "acme", "type": 4}, {})])
+        self.assert_without_channel(self.NO_RIGHT)
+        self.assertEqual(CAT_A, json.loads(self.registry.read_text())["clients"][0]["discordCategory"])
+
+    def test_no_pm_profile(self):
+        (self.home / "profiles" / "if-pm").rmdir()
+        out = self.ok(*self.args)
+        self.assertEqual([self.MISSING.format(f"profile if-pm not found at {self.home / 'profiles' / 'if-pm'}; "
+                                              "install the profiles first")], out["warnings"])
+        self.assertEqual([], self.discord.calls())
+
+    def test_the_channel_of_another_project(self):
+        self.seed_channels()
+        self.seed_registry([{"slug": "other", "client": "acme", "path": "/x", "board": "if-x", "discordChannel": CH_2}])
+        out = self.ok(*self.args)
+        self.assertEqual([self.MISSING.format(f"project 'other' already uses discord channel {CH_2}")], out["warnings"])
+        self.assertIsNone(out["project"]["discordChannel"])
+
+    def test_a_config_that_cannot_be_changed_leaves_no_half_entry(self):
+        config = self.home / "config.yaml"
+        config.write_text("discord: {require_mention: false}\n")
+        out = self.ok(*self.args, "--notify-target", "telegram:5")
+        self.assertEqual([self.MISSING.format("config.yaml: 'discord' is not a block mapping; not edited; "
+                                              "config.yaml was put back as it was")], out["warnings"])
+        entry = self.entry(out, None, notifyTarget="telegram:5")
+        self.assertEqual((entry, [entry]), (out["project"], self.entries()))
+        self.assertEqual({"board": "if-widgets", "notifyTarget": "telegram:5"},
+                         json.loads((self.repo / ".issue-flow.hermes.local.json").read_text()))
+        self.assertEqual("discord: {require_mention: false}\n", config.read_text())
+
+    def test_a_config_that_cannot_be_written_is_a_reason_too(self):
+        """An error of the file system is a failure of the channel, and what was written before it is put back."""
+        module = load_module()
+        config = self.home / "config.yaml"
+        config.write_text("a: 1\n")
+
+        def route(*args):
+            config.write_text("a: 2\n")
+            return True
+        entry = {"slug": "widgets", "discordChannel": CHANNEL}
+        with mock.patch.object(module, "route_change", route), mock.patch.object(module, "route_for"), \
+                mock.patch.object(module, "prompt_text"), \
+                mock.patch.object(module, "prompt_set", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(module.ProjectsError) as caught:
+                module.bind_channel(self.home, {}, entry, None)
+        self.assertEqual("[Errno 28] No space left on device; config.yaml was put back as it was", str(caught.exception))
+        self.assertEqual("a: 1\n", config.read_text())
+
+    def test_an_answer_that_cannot_be_read_is_a_reason_too(self):
+        self.discord.script[("GET", "/users/@me/guilds")] = [(429, "busy", {"Retry-After": "tomorrow"})]
+        self.assert_without_channel("could not convert string to float: 'tomorrow'")
+
+    # -- the options --
+    def test_discord_create_with_a_missing_right_still_stops(self):
+        self.refuse("POST", f"/guilds/{GUILD}/channels")
+        self.assertEqual(f"projects.py: {self.NO_RIGHT}\n", self.fails(*self.args, "--discord-create"))
+        self.assertFalse(self.registry.exists())
+
+    def test_no_discord_with_another_option_is_refused_before_anything_is_made(self):
+        for option in (("--discord-create",), ("--discord-channel", CHANNEL)):
+            self.assertEqual(f"projects.py: give {option[0]} or --no-discord, not both\n",
+                             self.fails(*self.args, "--no-discord", *option))
+        self.assertEqual(([], []), (self.calls(), self.discord.calls()))
+        self.assertFalse(self.registry.exists())
+
+    # -- the first message --
+    PLANNING = {"version": 1, "skill": "project-planner", "stage": "interview", "waitingFor": "answers", "questions": [],
+                "specCommit": None, "next": "Ask.", "updatedAt": "2026-01-31T12:00:00Z"}
+    STEPS = (({"docs/specs/planning.json": json.dumps(PLANNING)}, "`Go on with the plan.`", "Go on with the plan."),
+             ({}, "`Plan this project.`", "Plan this project."),
+             ({"docs/specs/spec.md": "---\nstatus: review\n---\n"},
+              "`The spec is approved.` or `Revise the spec: <what>`", "The spec is approved. or Revise the spec: <what>"),
+             ({"docs/specs/spec.md": "---\nstatus: approved\n---\n"}, "`Work the issues.`", "Work the issues."),
+             ({".issue-flow.json": "{}"}, "`Work the issues.`", "Work the issues."))
+
+    def test_the_first_message_of_each_step_with_and_without_the_line_on_the_restart(self):
+        route = {"name": "issue-flow-widgets", "platform": "discord", "guild_id": GUILD, "chat_id": CH_2, "profile": "if-pm"}
+        for files, step, said in self.STEPS:
+            for restart in (True, False):
+                with self.subTest(step=step, restart=restart):
+                    self.setUp()
+                    self.seed_channels()
+                    if not restart:         # the gateway has this route already
+                        (self.home / "fake-config.json").write_text(json.dumps({"gateway.profile_routes": [route]}))
+                    for name, text in files.items():
+                        (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+                        (self.repo / name).write_text(text)
+                    out = self.ok(*self.args)
+                    first = self.discord.messages[out["project"]["discordFirst"]]
+                    self.assertEqual({"channel": CH_2, "content": self.HEAD + step + (self.LAST if restart else ""),
+                                      "pinned": False}, first)
+                    state = self.RESTART if restart else "waits for the first message"
+                    self.assertEqual(self.handed_over(channel=CH_2, pm={"state": state, "step": said}), out["handedOver"])
+
+    def test_a_refused_first_message_is_a_warning(self):
+        self.seed_channels()
+        self.refuse("POST", f"/channels/{CH_2}/messages", before=[(200, {"id": "500000000000000009"}, {})])
+        self.discord.script[("PUT", f"/channels/{CH_2}/messages/pins/500000000000000009")] = [(204, None, {})]
+        out = self.ok(*self.args)
+        self.assertEqual(["the first message of widgets was not posted: "
+                          "the bot needs the right View Channel and Send Messages"], out["warnings"])
+        self.assertIsNone(self.entries()[0]["discordFirst"])
+
+    def test_the_first_message_names_the_bot_when_the_channel_is_not_free(self):
+        route = {"name": "issue-flow-widgets", "platform": "discord", "guild_id": GUILD, "chat_id": CH_2, "profile": "if-pm"}
+        head = self.HEAD.replace("To start, write here: ", "To start, name me here and write: ")
+        for restart in (True, False):
+            with self.subTest(restart=restart):
+                self.setUp()
+                self.ok("settings", "set", "--key", "discord.freeResponse", "--value", "false")
+                self.seed_channels()
+                if not restart:         # the gateway has this route already
+                    (self.home / "fake-config.json").write_text(json.dumps({"gateway.profile_routes": [route]}))
+                out = self.ok(*self.args)
+                first = self.discord.messages[out["project"]["discordFirst"]]
+                self.assertEqual(head + "`Plan this project.`" + (self.LAST if restart else ""), first["content"])
+
+    def test_the_channel_of_another_project_gets_no_message(self):
+        self.seed_channels()
+        self.discord.topics[CH_2] = "gadgets (globex): the PM of this project answers here."
+        out = self.ok(*self.args)
+        self.assertEqual([Guide.ANOTHER], out["warnings"])
+        self.assertEqual({}, self.discord.messages)
+
+    def test_a_given_channel_gets_no_first_message(self):
+        out = self.ok(*self.args, "--discord-channel", CHANNEL)
+        self.assertEqual([self.guide_text()], [timeless(m["content"]) for m in self.discord.messages.values()])
+        self.assertEqual(self.handed_over(self.RESTART, channel=CHANNEL), out["handedOver"])
+
+    def test_the_id_leaves_the_entry_with_the_channel(self):
+        self.ok(*self.args)
+        self.assertIn("discordFirst", self.entries()[0])
+        self.assertNotIn("discordFirst", self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL2)["project"])
+
+
 class SettingsCommands(Base):
     DEFAULTS = {"dataDir": "~/src", "pmProfile": "if-pm", "boardPrefix": "if-",
                 "github": {"owner": None, "visibility": "private"},
-                "discord": {"guildId": None, "freeResponse": True},
+                "discord": {"guildId": None, "freeResponse": True, "showPlace": True}, "machineName": None,
                 "ideas": {"notifyChannel": None, "notifyUser": None}}
 
     def settings_file(self):
@@ -5196,7 +5843,8 @@ class FileChats(OwnerBase):
                             hermesProject="hermesProject" in change)
         # This class has no token, so each binding also says that the channel was not described (12.84).
         self.assertEqual({"project": entry, "created": made, "gateway": self.GATEWAY,
-                          "warnings": [*warnings, NO_TOKEN]}, out)
+                          "warnings": [*warnings, NO_TOKEN],
+                          "handedOver": self.handed_over("waits for a restart of the gateway", channel=CHANNEL)}, out)
         self.assertEqual([entry], self.entries())
 
     EARLIER = ("{} chats were in the channel of widgets before. They are not filed. When they belong to widgets, run: "
@@ -5356,11 +6004,170 @@ class FileChats(OwnerBase):
         self.assertEqual({"project"}, {c[0] for c in self.calls()})
 
 
+class WhoAnswers(DiscordBase):
+    """Contract 12.166: the part "Who answers here" of the pinned message, from the files of this machine."""
+
+    TOPIC, ID, CH, POSTS = Guide.TOPIC, Guide.ID, Guide.CH, Guide.POSTS
+    bind, bound, describe, result = Guide.bind, Guide.bound, Guide.describe, Guide.result
+    writes, message, stored, sent, guide = Guide.writes, Guide.message, Guide.stored, Guide.sent, Guide.guide
+    def setUp(self):
+        DiscordBase.setUp(self)
+        self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD, "--key", "machineName", "--value",
+                "box")
+        self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
+
+    def release(self, version):
+        """Commit `plugin.yaml` with this version into the tracked checkout. Returns the commit and its name."""
+        checkout = self.home / "plugins" / "issue-flow"
+        if not checkout.exists():
+            checkout.mkdir(parents=True)
+            self.git("init", "-q", cwd=checkout)
+        (checkout / "plugin.yaml").write_text(f'version: "{version}"\n')
+        self.git("add", "-A", cwd=checkout)
+        self.git("commit", "-q", "-m", version, cwd=checkout)
+        commit = self.git("rev-parse", "HEAD", cwd=checkout).strip()
+        return commit, f"issue-flow v{version} ({commit[:7]})"
+
+    def apply(self, commit):
+        (self.home / "issue-flow" / "applied.json").write_text(json.dumps({"version": 1, "commit": commit}))
+
+    def edits(self, **who):
+        """`describe` edits the one message, and a second run writes nothing."""
+        self.discord.requests.clear()
+        self.assertEqual(self.result(message="edited"), self.describe())
+        self.assertEqual([("PATCH", f"{self.POSTS}/{self.ID}")], self.writes())
+        self.kept(**who)
+
+    def kept(self, **who):
+        """A run without a change writes nothing, and the line "Written" keeps its time."""
+        message = self.discord.messages[self.ID]
+        message["content"] = re.sub(r"<t:\d+:f>", "<t:1000:f>", message["content"])
+        self.discord.requests.clear()
+        before = self.registry.read_bytes()
+        self.assertEqual(self.result(), self.describe())
+        self.assertEqual([], self.writes())
+        self.assertEqual(before, self.registry.read_bytes())
+        self.assertEqual(self.message(**who).replace("<t:0:f>", "<t:1000:f>"), message["content"])
+        self.assertEqual(self.stored(self.message(**who), topic=self.discord.topics[CHANNEL]), self.guide())
+        self.assertEqual([self.ID], list(self.discord.messages))
+
+    def test_the_line_written_has_the_time_of_the_write(self):
+        before = int(time.time())
+        self.bind()
+        written = int(re.search(r"<t:(\d+):f>", self.discord.messages[self.ID]["content"]).group(1))
+        self.assertLessEqual(before, written)
+        self.assertLessEqual(written, int(time.time()))
+
+    def test_a_changed_version_folder_machine_name_and_client_each_edit_the_one_message(self):
+        commit, name = self.release("1.0.0")
+        self.apply(commit)
+        self.bind()
+        self.assertEqual(self.message(version=name), self.sent())
+        commit, name = self.release("1.1.0")
+        self.apply(commit)
+        self.edits(version=name)
+
+        moved = self.make_repo("moved", remote="https://github.com/acme/widgets.git")
+        data = json.loads(self.registry.read_text())
+        data["projects"][0]["path"] = str(moved)
+        self.registry.write_text(json.dumps(data))
+        self.edits(version=name, folder=str(moved))
+
+        self.ok("settings", "set", "--key", "machineName", "--value", "other-box")
+        self.edits(version=name, folder=str(moved), machine="other-box")
+
+        self.discord.requests.clear()
+        self.ok("set", "--slug", "widgets", "--client", "globex")       # `set` describes by itself
+        self.assertEqual([("PATCH", self.CH), ("PATCH", f"{self.POSTS}/{self.ID}")], self.writes())
+        self.kept(version=name, folder=str(moved), machine="other-box", head="widgets (globex)")
+
+    def test_a_version_that_waits_has_its_line(self):
+        applied, name = self.release("1.0.0")
+        self.apply(applied)
+        _, newer = self.release("1.1.0")
+        self.bind()
+        self.assertEqual(self.message(version=name, waits=newer), self.sent())
+
+    def test_a_folder_below_the_home_of_the_user_starts_with_a_tilde(self):
+        self.repo = self.user / "w"
+        self.make_repo("seed", remote="https://github.com/acme/widgets.git").rename(self.repo)
+        self.bind()
+        self.assertEqual(self.message(folder="~/w"), self.sent())
+
+    def test_the_tilde_is_the_home_of_the_user_also_when_home_is_a_folder_of_hermes(self):
+        self.repo = self.user / "w"
+        self.make_repo("seed", remote="https://github.com/acme/widgets.git").rename(self.repo)
+        self.bind(HOME=str(self.home / "profiles" / "if-pm" / "home"), HERMES_REAL_HOME=str(self.user))
+        self.assertEqual(self.message(folder="~/w"), self.sent())
+
+    def test_a_message_that_is_gone_and_cannot_be_posted_is_tried_again(self):
+        self.discord.topics[CHANNEL] = "Our own words"      # so no topic is stored
+        self.bind()
+        self.discord.messages.clear()
+        self.refuse_post()
+        self.cli("discord", "describe", "--slug", "widgets")
+        self.assertEqual({"message": None, "topic": None}, self.guide())
+
+    def refuse_post(self):
+        self.discord.script[("POST", self.POSTS)] = [(500, {}, {})]
+
+    def test_without_the_setting_the_machine_is_the_host_name_up_to_its_first_dot(self):
+        self.ok("settings", "set", "--key", "machineName", "--value", "null")
+        self.bind()
+        self.assertEqual(self.message(machine=socket.gethostname().split(".")[0]), self.sent())
+
+    def test_the_line_about_the_restart_is_there_only_while_the_gateway_is_older(self):
+        ticks = int(Path("/proc/self/stat").read_bytes().rsplit(b")", 1)[1].split()[19])
+        pid, update = self.home / "gateway.pid", self.home / "issue-flow" / "update.json"
+        self.bound()
+        for since, record, restart in (
+                ("2999-01-01T00:00:00Z", {"pid": os.getpid(), "start_time": ticks}, True),
+                ("2000-01-01T00:00:00Z", {"pid": os.getpid(), "start_time": ticks}, False),     # restarted since
+                ("2999-01-01T00:00:00Z", {"pid": os.getpid(), "start_time": ticks + 1}, False), # not this process
+                ("2999-01-01T00:00:00Z", {"pid": 2 ** 30, "start_time": ticks}, False),         # no such process
+                ("2999-01-01T00:00:00Z", {}, False),
+                (None, {"pid": os.getpid(), "start_time": ticks}, False)):
+            with self.subTest(since=since, record=record):
+                pid.write_text(json.dumps(record))
+                update.write_text(json.dumps({"restartSince": since}))
+                self.describe()
+                self.assertEqual(self.message(restart=restart), self.sent())
+
+    def test_without_show_place_there_is_no_machine_and_no_folder(self):
+        self.bound()
+        self.ok("settings", "set", "--key", "discord.showPlace", "--value", "false")
+        self.ok("discord", "describe", "--all")
+        self.assertEqual(self.message(machine=None, folder=None), self.sent())
+
+    def test_the_message_has_no_token_no_address_and_no_other_project(self):
+        (self.home / "gateway-connections.json").write_text(json.dumps({"version": 2, "connections": [
+            {"id": "far", "kind": "ssh", "label": "Far", "host": "10.9.8.7", "user": "someone"}]}))
+        other = self.make_repo("g", remote="https://github.com/globex/gadgets.git")
+        self.ok("add", "--slug", "gadgets", "--client", "globex", "--path", str(other),
+                "--discord-channel", CHANNEL2)
+        self.discord.requests.clear()
+        self.discord.messages.clear()
+        self.bind()
+        (content,) = [m["content"] for m in self.discord.messages.values()]
+        self.assertEqual(self.message(), timeless(content))
+        for secret in (TOKEN, "10.9.8.7", "someone", "gadgets", "globex", CHANNEL2):
+            self.assertNotIn(secret, content)
+
+    def test_the_two_settings_are_checked(self):
+        self.fails("settings", "set", "--key", "machineName", "--value", "m" * 65, text="machineName")
+        self.fails("settings", "set", "--key", "machineName", "--value", "a\nb", text="machineName")
+        self.fails("settings", "set", "--key", "discord.showPlace", "--value", "maybe", text="discord.showPlace")
+        out = self.ok("settings", "set", "--key", "machineName", "--value", "m" * 64,
+                      "--key", "discord.showPlace", "--value", "False")
+        self.assertEqual(("m" * 64, False), (out["settings"]["machineName"], out["settings"]["discord"]["showPlace"]))
+
+
 class ComeBack(DiscordBase):
     """Contract 12.88: the channel of a project that comes back is described."""
 
     def test_the_channel_is_described_and_a_failure_is_a_warning(self):
-        self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD)
+        self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD, "--key", "machineName", "--value",
+                "box")
         repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
         self.add("widgets", "acme", repo, "--discord-channel", CHANNEL)
         guide = self.entries()[0]["discordGuide"]
@@ -5373,10 +6180,10 @@ class ComeBack(DiscordBase):
         out = self.ok("set", "--slug", "widgets", "--owner", "local")
         self.assertNotIn("warnings", out)
         self.assertEqual(guide, out["project"]["discordGuide"])
-        body = {"content": guide_message("thread"), "allowed_mentions": {"parse": []}}
+        body = {"content": guide_message("thread", folder=str(repo)), "allowed_mentions": {"parse": []}}
         self.assertEqual([("GET", channel, None), ("PATCH", channel, {"topic": guide["topic"]}),
                           ("GET", f"{channel}/messages/{guide['message']}", None),
-                          ("PATCH", f"{channel}/messages/{guide['message']}", body)], self.discord.calls())
+                          ("PATCH", f"{channel}/messages/{guide['message']}", body)], timeless(self.discord.calls()))
         self.discord.script[("GET", channel)] = [(500, {}, {})]
         out = self.ok("set", "--slug", "widgets", "--owner", "local")
         self.assertEqual(["the topic of the channel of widgets was not set: 500"], out["warnings"])
@@ -6114,6 +6921,55 @@ def load_renderer(path):
     finally:
         sys.dont_write_bytecode = keep
     return module
+
+
+@unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
+class CardNotice(unittest.TestCase):
+    """Contract 12.168: the notice of a card goes to the chat that created it. The REAL Hermes creates the card, on a
+    board of a new home. HOME is a new folder too, because Hermes takes the live boards for a home below ~/.hermes."""
+
+    OFFICE, PROJECT = CHANNEL, CHANNEL2
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="card-notice-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.home, user = self.tmp / "home", self.tmp / "user"
+        self.home.mkdir()
+        user.mkdir()
+        (self.home / "marker-of-the-test").write_text("")
+        self.hermes = Path(hermes_for_a_new_home())
+        self.env = {"PATH": os.environ["PATH"], "HOME": str(user), "HERMES_HOME": str(self.home),
+                    "HERMES_DISABLE_LAZY_INSTALLS": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+
+    def create(self, **session):
+        asked = subprocess.run([shutil.which("hermes"), "--print-runtime-command"], capture_output=True, text=True)
+        source = re.search(r"sys\.path\.insert\(0, '([^']+)'\)", asked.stdout)[1]
+        r = subprocess.run([str(self.hermes.with_name("python")), str(FIX / "card_notice.py"), source], capture_output=True,
+                           text=True, env={**self.env, **session}, cwd=self.tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout.splitlines()[-1])
+
+    def kanban(self, *args):
+        r = subprocess.run([str(self.hermes), "kanban", *args], capture_output=True, text=True, env=self.env, cwd=self.tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_the_notice_of_a_card_goes_to_the_chat_that_created_it(self):
+        out = self.create(HERMES_SESSION_PLATFORM="discord", HERMES_SESSION_CHAT_ID=self.OFFICE)
+        self.assertEqual((out["subscribed"], out["chats"]), (True, [["discord", self.OFFICE, "notify+wake"]]))
+        # The tool has no parameter that names another chat.
+        self.assertEqual([], [name for name in out["parameters"] if re.search("notif|subscri|chat|channel|deliver", name)])
+        # The two commands of the contract move the notices of this one card.
+        self.kanban("notify-subscribe", out["card"], "--platform", "discord", "--chat-id", self.PROJECT,
+                    "--chat-type", "channel", "--notifier-profile", "if-pm")
+        self.kanban("notify-unsubscribe", out["card"], "--platform", "discord", "--chat-id", self.OFFICE)
+        self.assertEqual([(s["chat_id"], s["notifier_profile"], s["delivery_mode"])
+                          for s in json.loads(self.kanban("notify-list", out["card"], "--json"))],
+                         [(self.PROJECT, "if-pm", "notify")])
+
+    def test_a_card_that_no_chat_created_has_no_notice(self):
+        out = self.create()
+        self.assertEqual((out["subscribed"], out["chats"]), (False, []))
 
 
 class SpecBase(Base):

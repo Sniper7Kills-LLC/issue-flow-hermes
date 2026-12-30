@@ -1038,7 +1038,8 @@ class BackgroundCall(ShellCase):
         command = 'export TMPDIR=%s && echo x > "$TMPDIR/a"' % self.card
         self.assertIsNone(self.call(command, background=True))
 
-    # Contract 12.162: each of these commands ends with `&` and runs in the foreground.
+    # Contract 12.162: each of these commands ends with `&`. Without `background` and with a short `timeout`, the guard
+    # judges such a call as a foreground call, and as a background call, too.
     def link_in_the_card(self):
         """Put a link that leads out of the scratch directory in the directory of the card.
 

@@ -1084,3 +1084,9 @@ path = "tests/test_release_check.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/projects/card_notice.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."

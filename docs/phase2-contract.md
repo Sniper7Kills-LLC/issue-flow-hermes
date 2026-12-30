@@ -359,7 +359,7 @@ machine and is never committed.
 `discordChannel` and `notifyTarget` may be `null`. `owner` is `local` or the id of another
 machine; an entry without it is owned by `local` (section 12.20). `hermesProject` is the id of the Hermes
 project in the PM profile; an entry can lack it (section 12.83). An entry can have `discordGuide` (section
-12.84) and `discordIgnored`, and the file can have the list `discordLeft` (section 12.88). Writes are atomic (temporary file in the
+12.84), `discordStatus` and `discordQuestions` (section 12.167), `discordFirst` (section 12.168) and `discordIgnored`, and the file can have the list `discordLeft` (section 12.88). Writes are atomic (temporary file in the
 same directory, then rename) and keep unknown keys.
 
 ### 10.2 `scripts/projects.py` (repository tool, installed to `$HERMES_HOME/issue-flow/projects.py`)
@@ -378,9 +378,9 @@ lists, no shell). Options for every command: `--hermes-home DIR`. Executables fr
 | `parked show --slug S --card ID` | Read one parked card on the machine that owns the project (section 12.22). | the object of section 12.22 |
 | `parked answer --slug S --card ID --text-file F` | Write the answer of the operator to a parked card on that machine, and complete the card (section 12.22). | `{"slug", "card", "answered": true}` |
 | `request --slug S --title T --text-file F [--from NAME]` | Make one issue on the repository of the project, for every owner (section 12.42). | `{"slug", "issue", "url", "created": bool}` |
-| `update` | Bring the commit of the checkout `plugins/issue-flow` into use when no card runs on a board of this machine (section 12.67). After an uninstall it does nothing (section 12.72). | the object of section 12.67, with `open` (section 12.72) |
+| `update [--tell [--watch SECONDS]]` | Bring the commit of the checkout `plugins/issue-flow` into use when no card runs on a board of this machine (section 12.67). `--tell` posts in the channels (section 12.68), and `--watch` looks for a quiet moment (section 12.165). After an uninstall it does nothing (section 12.72). | the object of section 12.67, with `open` (section 12.72) |
 | `version` | Print the commit in use, the one of the checkout, and whether `main` is ahead (section 12.67). After an uninstall it says so (section 12.72). | the object of section 12.67 |
-| `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID] [--notify-target T]` | 1. Validate names; refuse a slug that exists (the message names another owner, section 12.20). 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry, with `"owner": "local"` (section 12.20). A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
+| `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID \| --discord-create \| --no-discord] [--notify-target T]` | Makes a channel by default (section 12.168). 1. Validate names; refuse a slug that exists (the message names another owner, section 12.20). 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry, with `"owner": "local"` (section 12.20). A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
 | `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Refuse a project of another owner (section 12.20). Update the entry, the local file and the channel prompt. With `--discord-channel`, the topic and the message of the channel follow (section 12.84). With `--client`, they do so too (section 12.88). | `{"project": {...}}` |
 | `set --slug S --owner local\|M` | Change the owner, for every owner; no other option (section 12.20). | `{"project": {...}}`, with `gateway` and `warnings` when they apply |
 | `transfer --slug S (--to M \| --from M) [--dest DIR] [--as NAME] [--dry-run]` | Move the project to or from a saved SSH machine: inspect both sides, push the branches, take the project on the target, release it on the source (section 12.23). Without `--dry-run`, write the state of the move before each step (section 12.91). | the object of section 12.23 |
@@ -498,6 +498,7 @@ file or key means the default.
 | `github.visibility` | `private` | `private`, `internal` or `public`. |
 | `discord.guildId` | `null` | Server the bot works in. `null`: the only server the bot is in; more than one is an error that names them. |
 | `discord.freeResponse` | `true` | A bound project channel answers without an @mention. |
+| `discord.showPlace`, `machineName` | `true`, `null` | The machine and the folder in the texts of section 12.166. |
 
 Commands: `settings get` prints `{"settings": {...effective values...}, "file": {...stored values...}}`;
 `settings set --key K --value V` (repeatable pairs; `--value null` resets a key) validates and
@@ -577,7 +578,8 @@ the output. A `github owners` command prints `{"login", "orgs": [...], "default"
 
 `add --dest`, when absent, is now `<client dataDir or settings dataDir>/<client>/<slug>`.
 `add --discord-create [--discord-name N]` creates the channel (11.3, `--client` form, name
-default `<slug>`) and binds it; exclusive with `--discord-channel`.
+default `<slug>`) and binds it; exclusive with `--discord-channel`. Since section 12.168, `add` makes a channel without this
+option too, and `--no-discord` leaves it out.
 
 `show` and `list` add to each project `"state": {"exists": bool, "configured": bool
 (.issue-flow.json is in the clone), "spec": bool (docs/specs/ holds a file), "specStatus":
@@ -591,7 +593,7 @@ whose status is not `approved` makes the row's next step "review the spec", not 
 and `GET /clients/full`, `POST /clients`, `PATCH /clients/{slug}`, `DELETE /clients/{slug}`,
 `GET /discord/channels`, `POST /discord/channels`, `GET /github/owners`, and `POST /projects`
 accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreate`,
-`discordName`). Each maps to one `projects.py` call. `GET /projects/{slug}/remote` maps to
+`discordName`, and `noDiscord` of section 12.168). Each maps to one `projects.py` call. `GET /projects/{slug}/remote` maps to
 `remote-status` (section 12.21) and `GET /projects/{slug}/digest` to `digest` (section 12.99).
 `GET /projects/{slug}/parked/{card}` maps to `parked show` and
 `POST /projects/{slug}/parked/{card}/answer` to `parked answer` (section 12.22).
@@ -611,7 +613,7 @@ accepts the new fields (`createRepo`, `visibility`, `description`, `discordCreat
   "existing folder"; the folder, filled in from the data directory, client and slug, and
   editable; Discord, one of "none", "existing channel" (a choice from `GET /discord/channels`,
   channels bound to another project shown as taken), "new channel" (name default = slug,
-  under the client's category). A failing Discord or GitHub lookup shows its error beside
+  under the client's category), which is chosen at first (section 12.168). A failing Discord or GitHub lookup shows its error beside
   that part and leaves the rest of the form usable. Section 12.119: the fields are a draft, so
   they stay when the operator leaves the page.
 - For a project on another machine, see section 12.24.
@@ -1072,9 +1074,10 @@ Registry: an idea entry gains `notifiedSeq` (integer, absent = 0).
 | `idea notify [--slug S] [--dry-run]` | For each idea with status `planning` (or the one named): read its state as `idea show` does. It **needs the operator** when the room is not working and one of: `waitingForOperator`; `pendingActions` > 0; `lastActivity` is `bounded`. When it does and `latestSeq` > `notifiedSeq`: post one Discord message to `ideas.notifyChannel` (`POST /channels/{id}/messages` through the existing Discord helper, `allowed_mentions` naming only `ideas.notifyUser`), then write `notifiedSeq = latestSeq` (registry lock). A room that cannot be read is skipped with its warning. `ideas.notifyChannel` `null`: exit 0, `{"notified": [], "checked": 0, "off": true}`, no gateway call. A Discord failure for one idea does not stop the others; it is listed in `failed` and the exit status is 1 at the end. `--dry-run` posts nothing and writes nothing. | `{"notified": [slugs], "checked": n, "skipped": [{"slug", "warning"}], "failed": [{"slug", "error"}]}` |
 | `idea context --slug S` | Compute purpose and notes as `idea add` does; when the room's context differs, set it (`groups.context`). For rooms made before a change of the notes template. | `{"slug", "changed": bool}` |
 
-Message text (at most 1900 characters; the excerpt is cut with `…` to fit):
+Message text (at most 1900 characters; the excerpt is cut with `…` to fit). Since 12.166, the first line says who wrote it:
 
 ```
+From the planning team of <room name>, on <machine>
 <@USER> **<room name>**: <reason>
 > <the last member message after the last operator message, first 600 characters, each line quoted>
 Open Webapp > Bots > <room name>
@@ -2557,7 +2560,7 @@ the state of the move on the calling machine before each step (section 12.91).
 
    The answer of the target has `"keepsIdea": true`. The answer of the source holds `idea` and
    `component` of the entry when it has them, and `take` stores them on the target (section 12.35). `discordGuide` goes
-   the same way (section 12.84). Both answers have `values`, for the list `replaces` (section 12.95). The answer of the
+   the same way (section 12.84), and so do `discordStatus` and `discordQuestions` (section 12.167) and the id in `discordFirst` (section 12.168). Both answers have `values`, for the list `replaces` (section 12.95). The answer of the
    source has `key`, for the state file (section 12.106).
 2. **`push`**, on the source. It pushes each local branch with commits that no branch of `origin`
    has, to the same name. It never uses force. It never pushes the default branch, `main`, `master`, `dev`,
@@ -3580,7 +3583,7 @@ from the plan. The operator made each of them by hand.
 
 #### `projects.py idea hand-off --slug S [--only NAME,...] [--discord-create]`
 
-`--machine M` makes the new projects on another machine (12.35).
+`--machine M` makes the new projects on another machine (12.35). `--no-discord` leaves the channels out (12.168).
 
 The command makes a project of each entry of the layout that is not retired (12.33), in the order of the file. It makes no
 scaffold and no code. The checks are those of 12.31, for all entries before the first write. These
@@ -3617,7 +3620,7 @@ Each step sees by itself that it is done, so each is safe to run again.
    push. It has a commit on that branch that `origin` does not have, or a changed or untracked file
    below `docs/specs/`: `the clone at <path> has work on <branch> that is not on origin; move it away first`.
 5. **The project**: the board, the local file, the registry entry and the Hermes project, as `add`
-   makes them. A channel is made only with `--discord-create`; its name is the slug. The entry has
+   makes them. A channel is made by default, and `--no-discord` leaves it out (12.168); its name is the slug. The entry has
    two more keys, `idea` and `component` (the `name` of the entry). The same write adds the slug to
    `projects` of the idea.
 
@@ -3704,7 +3707,7 @@ that must not have the copy gets no new one, and the run removes the one that is
 
 `status` and `projects` are those of the idea after the run. `done` are the new projects, and
 `updated` those with a new copy, or whose copy was removed (12.54). A warning starts with `<name>: `, but for the one about review comments
-(12.52). With `--discord-create` the
+(12.52). `handedOver` says who has each new project (12.168). With a new channel, the
 note about the gateway restart is a warning.
 
 A failure stops the run at that entry and keeps what is done. The command prints the output on stdout and
@@ -3748,9 +3751,9 @@ revision. The PM reads `docs/specs/program/` first, finishes the spec of this re
 does not ask what the main plan decided. 12.54 says what the PM does without `docs/specs/program/`.
 
 Route: `POST /ideas/{slug}/hand-off` with the body `{"dryRun": bool, "only": [names],
-"discordCreate": bool}`, and `"machine"` of 12.35. Each key is optional; a missing flag is `false`. A key that is there must have
+"discordCreate": bool}`, `"machine"` of 12.35 and `"noDiscord"` of 12.168. Each key is optional; a missing flag is `false`. A key that is there must have
 its type: `null` is a bad value, so that `{"dryRun": null}` never starts a real run. It runs `idea hand-off`
-with `--only=<names>`, `--dry-run` and `--discord-create`. A dry run has the time limit of `add`. A real run
+with `--only=<names>`, `--dry-run`, `--discord-create` and `--no-discord`. A dry run has the time limit of `add`. A real run
 has that limit for each entry. Without `only`, the route runs the dry run first to count the entries.
 
 | Status | When |
@@ -3911,7 +3914,7 @@ warnings of the dry run are above it (12.52):
 
 The text of a repository without the main plan ends with `, without the main plan` (12.54).
 
-"Also make a Discord channel for each project" starts off. N counts only `create` and `empty` rows.
+"Also make a Discord channel for each project" is checked at first (12.168). N counts only `create` and `empty` rows.
 If the idea has `handedOffCommit` or N is zero, the plan is an update.
 A plan whose repositories are all retired is an update too, and its run is offered (12.35).
 A first hand-off can fail after it makes one project. That project alone does not mean the plan is an update.
@@ -3922,7 +3925,7 @@ A first hand-off can fail after it makes one project. That project alone does no
 - When public repositories are to be made, the question also names them (12.54).
 
 Before a run, "Cancel" returns to the table.
-"Confirm" sends `{"discordCreate":bool}` to the same route once. The page says "This can take minutes."
+"Confirm" sends `{}`, or `{"noDiscord":true}` for an empty box (12.168), to the same route once. The page says "This can take minutes."
 
 A run that fails can make some projects first. The count of the table is then old.
 
@@ -3969,7 +3972,7 @@ The registry here keeps the entry with `owner` `M`, so the idea still lists its 
 on `M` is owned by `local`. Both entries have `idea` and `component`. An entry whose project is
 already on another machine stays there. A project that a run without `--machine` made stays here.
 
-A dry run does not look at the machine.
+A dry run does not look at the machine. 12.168 says when a new project gets its channel and its first message.
 
 **The check before any write.** `M` must be a saved SSH machine. That is checked before the plan is
 read. The refusals of 12.31 and 12.32 come next. Then the command asks `M` with the step `inspect`
@@ -7046,18 +7049,18 @@ the checkout. No rule about a file is in Python. `--update` does the work of a r
 **3. Safe moments.** `projects.py update` reads each board of `projects.json` whose project belongs to this machine
 (`has_local_board`), with `hermes kanban --board <board> list --json`.
 
-- A card in `running`: nothing is written. The next look is the next run of the idle task, about one hour later.
+- A card in `running`: nothing is written. The same run goes on looking for a quiet moment (section 12.165, before: one hour later).
   Exit 0 and:
 
   ```
-  issue-flow <new> is here and not in use yet: the card <id> on the board <board> is running. The next look is in about one hour.
+  issue-flow <new> is here and not in use yet: the card <id> on the board <board> is running. It comes into use at the next quiet moment.
   ```
 
 - A board that cannot be read counts as a board with a running card. Exit 0 (section 12.67 replaces the exit 1 that stood
   here, because `update` prints a JSON object in this case) and:
 
   ```
-  issue-flow <new> is here and not in use yet: the board <board> cannot be read. The next look is in about one hour.
+  issue-flow <new> is here and not in use yet: the board <board> cannot be read. It comes into use at the next quiet moment.
   ```
 
 - **A card starts while the files are written.** Hermes has no hold for this. The time is made short: the skills are
@@ -7681,7 +7684,8 @@ The plugin version does not change.
 
 This section builds issue 3 of the split in 12.63. It replaces two texts there: exit 1 for a board that cannot be read,
 and the sentence for the restart. Section 12.72 changes this one: a board that is gone, the key `open`, the state `off`, the
-sentence for the restart, and the random part of a folder name. Each place names it.
+sentence for the restart, and the random part of a folder name. Section 12.165 changes the last sentence of the two messages
+for `waiting`, adds the key `waitingSince`, and lets the command go on looking with `--watch`. Each place names it.
 
 **Cause** (issue #130). Hermes moves the checkout `<home>/plugins/issue-flow/` to a new commit of `main`. The files that
 the profiles use come into place only when `install.sh --update` runs (12.65). Nothing called it, nothing looked for a
@@ -7712,10 +7716,11 @@ It brings the commit of the checkout into use at a safe moment, and prints one o
 | 2 | The first look at the boards finds a running card, or a board that cannot be read. `install.sh` is not called | `waiting` |
 | 3 | `install.sh --update` runs. Directly before its first rename it runs the second look, which finds one of the two | `waiting` |
 | 4 | `install.sh` ended with 0. The third look follows | `applied` |
-| 5 | `install.sh` ended with 3 for another reason, for example the lock of another run. Nothing waits for that lock | `stopped` |
+| 5 | `install.sh` ended with 3 for another reason, for example the lock of another run. Nothing waits for that lock. Since 12.169, the lock of another run is no result for `update --tell` | `stopped` |
 | 6 | `install.sh` ended in another way, or there is no checkout. On an uninstalled machine, step 0 comes first (12.72) | exit 1 |
 
-Steps 0 to 5 end with exit 0. In step 2, 12.63 had exit 1 for a board that cannot be read. A JSON object needs exit 0.
+Steps 0 to 5 end with exit 0. In step 2, 12.63 had exit 1 for a board that cannot be read. A JSON object needs exit 0. With
+`--watch`, a `waiting` of step 2 or 3 does not end the command: it looks for a quiet moment and tries again (section 12.165).
 
 **A look** reads the board of each project of the registry with a local board (`has_local_board`), and the same board
 once. It names the first board with a running card in the order of the registry. For the first and the second look, a
@@ -7746,12 +7751,13 @@ Each look has the same environment, and `HERMES_KANBAN_HOME` when it is set: it 
 
 ```
 issue-flow <new> is in use.
-issue-flow <new> is here and not in use yet: the card <id> on the board <board> is running. The next look is in about one hour.
-issue-flow <new> is here and not in use yet: the board <board> cannot be read. The next look is in about one hour.
+issue-flow <new> is here and not in use yet: the card <id> on the board <board> is running. It comes into use at the next quiet moment.
+issue-flow <new> is here and not in use yet: the board <board> cannot be read. It comes into use at the next quiet moment.
 issue-flow <new> is here and not in use: <reason>.
 ```
 
-The first one is for `current` and `applied`, the next two are for `waiting`, and the last one is for `stopped`.
+The first one is for `current` and `applied`, the next two are for `waiting`, and the last one is for `stopped`. Section 12.165
+gave the two for `waiting` their last sentence.
 `<reason>` is the line of `install.sh` without `install.sh: stopped, nothing was changed: `. For `applied`, each of these
 sentences that is true follows after a space. The second one has the text of 12.72. The sentence of 12.72 for the open
 points comes last, for `applied` and for `current`. The message of `off` is in 12.72 too.
@@ -7793,7 +7799,8 @@ keys `told` and `toTell` of 12.68 beside these, and a run without `--tell` keeps
 - `restartSince` is the time of the last `applied` with `restart` true. Each later result keeps it, because this command
   cannot know that somebody restarted the gateway.
 - A `waiting` with the `message` and the `open` of the `waiting` before it does not change the file. So a reader can tell a new
-  message from an old one.
+  message from an old one. Since section 12.165, the file is written when it has no whole `waitingSince` of this commit.
+- A `waiting` has one more key, `waitingSince` (section 12.165).
 - `open` has the open points of 12.72 and 12.90. A `waiting`, a `stopped` and a `failed` can also have the key `openBefore`, which is
   explained there.
 
@@ -7866,7 +7873,8 @@ The tests do not run the real `install.sh`. The tests of section 12.69 run both 
 
 This section builds issue 5 of the split in 12.63. Section 12.72 changes the restart text for the channels and adds two things
 to the page. Section 12.80 changes the texts for `stopped` and `failed`, and a channel no longer gets a reason. Each place names
-it.
+it. Section 12.167 gives each post into a channel its kind. Each text of this section needs an act of a person, so it stays a
+new message.
 
 **Cause** (issue #132). After an update, the Projects page runs its old Python code until the gateway starts again. Nobody
 was told. An update that stops, for example because a profile is missing, stopped in silence. The page did not show which
@@ -7875,7 +7883,8 @@ version of issue-flow is in use.
 #### `projects.py update --tell`
 
 It does what `update` does (12.67). Then it posts one message in the Discord channel of each project that belongs to this
-machine and has a channel. It does so for three results only. `<new>` is the commit with 7 characters. Since section
+machine and has a channel. It does so for three results only. Section 12.165 adds one message for a long wait, which goes to one
+channel only. `<new>` is the commit with 7 characters. Since section
 12.146 it is `v<version> (<commit>)` when the version can be read.
 
 `applied` with `restart` true (the text of 12.72):
@@ -7893,7 +7902,8 @@ issue-flow <new> is on this machine and not in use. Some files can be new alread
 
 - No text has a reason (12.80). Without a checkout there is no commit, and `<new>` is `(unknown commit)`.
 - `waiting`, `current`, `off` (12.72) and `applied` without a restart have no text. Their `message` is never posted, and
-  neither are the open points of 12.72.
+  neither are the open points of 12.72. One exception is a `waiting` of more than 12 hours: the channel of the project with
+  the busy board gets the text of section 12.165.
 - A registry that cannot be read at the first look gives no result (12.67), so nothing is posted.
 
 **The request** is `POST /channels/<id>/messages` with this body. The empty list `parse` makes Discord ignore each mention
@@ -7905,7 +7915,8 @@ in the text. The bot needs the permissions View Channel and Send Messages.
 
 **What a channel must not see** (changed by 12.80). Each channel belongs to one project, and the reason of a `stopped` or a
 `failed` comes from the output of another program. So no channel gets it, and only the commit is put into a text, since
-section 12.146 with its version. The output
+section 12.146 with its version. The text of section 12.165 also has the name of a board, and only the channel of the project with
+this board gets it. The output
 of `update`, `update.json` and the page keep the reason. 12.67 already takes the user part and the query of an address out of
 it, and anything that looks like a token or a password. No text for a channel has the title of a card: this command does not
 write one, and `install.sh` does not read one.
@@ -7931,7 +7942,8 @@ write one, and `install.sh` does not read one.
 
 **A channel that fails** does not stop the others. It is not in `told`, and it gets the text at the next run. After `applied`,
 the next run is mostly `current`, which has no text. So `current` and `waiting` post the restart text of the
-version in use again, but only to the channels in `toTell`. With no such channel they post nothing. A project that is
+version in use again, but only to the channels in `toTell`. With no such channel they post nothing, apart from the text of
+section 12.165, which has its own mark `told` in `waitingSince`. A project that is
 added later does not get an old restart text. Any other result without a text removes `toTell`, because its text is no longer true.
 
 **The output.** A failed post never changes `state` or the exit code. The output gets one more key, only when a channel
@@ -8009,7 +8021,7 @@ No test posts to the real Discord. A fake server on this machine records each re
 
 This section builds issue 4 of the split in 12.63.
 
-**Cause** (issue #135). `install.sh --update` (12.65) and `projects.py update --tell` (12.67, 12.68) existed, and nothing
+**Cause** (issue #135). `install.sh --update` (12.65) and `projects.py update --tell` (12.67, 12.68, since 12.165 with `--watch`) existed, and nothing
 called them. The repository had no `plugin.yaml` at the top, so Hermes could not install and update it.
 
 `<home>` is the home of the profile that holds the plugin. `<new>` is a commit with its first 7 characters, since section
@@ -8033,11 +8045,11 @@ called them. The repository had no `plugin.yaml` at the top, so Hermes could not
 
 #### The idle task
 
-It starts this process and waits for it, without a time limit. A run that is stopped halfway would leave files of two
-versions.
+It starts this process and waits for it. The task sets no time limit, because a run that is stopped halfway would leave files of
+two versions. Since section 12.165, the process has `--watch 3300`: it looks for a quiet moment for this time and then ends by itself.
 
 ```
-python3 <checkout>/scripts/projects.py --hermes-home <home> update --tell
+python3 <checkout>/scripts/projects.py --hermes-home <home> update --tell --watch 3300
 ```
 
 - `<checkout>` is the folder of `__init__.py`, with each link resolved.
@@ -8045,7 +8057,8 @@ python3 <checkout>/scripts/projects.py --hermes-home <home> update --tell
   the process, because that can name another profile (12.63, question 4). The new process gets `<home>` as `HERMES_HOME`.
 - When `hermes` is not on PATH and `ISSUE_FLOW_HERMES_BIN` is not set, the process gets the `hermes` beside the Python of the
   gateway in that variable. The other two plugins do the same.
-- The task runs about once an hour. `projects.py update` looks for running cards, so the task does not (12.67).
+- The task runs about once an hour. `projects.py update` looks for running cards, so the task does not (12.67). While a version
+  waits, one run looks each 10 seconds (section 12.165).
 
 **The log.** Each run writes one line to the log of Hermes, below the name `hermes_plugins.issue_flow`. The same line is the
 result of the task, so `hermes plugins idle-tasks issue-flow` shows it.
@@ -8062,6 +8075,8 @@ The task never raises. In the fourth case no process starts. A link at `<home>/p
 leads to a checkout that Hermes does not own. A `<home>` or a `plugins/` behind a link is the same place and works.
 
 A text that did not reach a channel is not in the log. `update.json` has it in `toTell` (12.68), and the next run tries again.
+The message after 12 hours (12.165) is not in `toTell`. When its post failed, `waitingSince` of `update.json` keeps
+`told: false`, and the next run tries again (12.166).
 
 #### The step before a promotion
 
@@ -8171,7 +8186,7 @@ No test needs a network. Each one has a temporary home.
 - `WholeWay` in the same file: a local Git repository with a copy of this one, a clone at `<home>/plugins/issue-flow`, the real
   `install.sh` and the real `projects.py`. The fake `hermes` is the one of `tests/test_install.py`. After a new commit,
   `git pull --ff-only` and one run of the task, the five files and `applied.json` are the new ones. With a card in `running` they stay
-  the old ones, `update.json` has the whole `waiting` object, and the next run after the card brings the new files. With the clone at a
+  the old ones, `update.json` has the whole `waiting` object with `waitingSince` (12.165), and the next run after the card brings the new files. With the clone at a
   fixed commit and the install record of a pin, a new commit changes nothing, and the test asserts the whole object of `version`.
 - `tests/test_self_update_spike.py`: the last five lines and exit 0. Exit 1 with the whole message when the idle task brings
   nothing. The scanned commit is the one of the checkout.
@@ -8205,7 +8220,7 @@ the machine, and that a version waits as long as a card runs at each look. One s
 |---|---|
 | 1. Install | The one line, what it makes, the page, one restart. This run does not look for running cards |
 | 2. From an install by hand | The same line. What stays, what is replaced, which `SOUL.md` does not count as edited, and `--force-soul` with what it overwrites |
-| 3. What happens then | The daily look at `main`, the hourly look for a new version, which reads the boards only when there is one, a skill that is dropped, no restart, and the three places where it is visible, with 12.72. Only the hourly look posts in a channel (`update --tell`, 12.69) |
+| 3. What happens then | The daily look at `main`, the hourly look for a new version, which reads the boards only when there is one, a skill that is dropped, no restart, and the three places where it is visible, with 12.72. Only the hourly look posts in a channel (`update --tell`, 12.69). A version that waits is tried each 10 seconds, and a wait of more than 12 hours gives one message (12.165) |
 | 4. What is never done by itself | The cases of 12.63, point 4, the four open points of 12.71, one of them with the rules of 12.73 and 12.74, the three of 12.75, a board that is gone (12.72), and the refusal by Hermes itself, each with the step of the operator. Where an open point is visible and when it goes. What `./install.sh` of another clone does |
 | 5. Stop | The pin to the commit in use, `auto-update off` and `on` with the effect, and the uninstall in two lines |
 | 6. Go back | The line, its limit, and what to do for an older commit |
@@ -10731,14 +10746,17 @@ start for this one.
 `/new` does.
 
 Each member of the channel reads the texts. No text has a path, an id, the name of a machine, of an account or of another
-project. The address of the issues is the one exception: it has the owner and the name of the repository.
+project. The address of the issues is the one exception: it has the owner and the name of the repository. Since 12.166, the
+pinned message has a second exception: its part "Who answers here" has the folder of the project, the name of the machine and
+the profile. The topic keeps this rule.
 
 #### The command
 
 `projects.py discord describe (--slug S | --all) [--force]` sets the topic of the channel, and posts and pins one message.
 `add` with a channel and `set --discord-channel <id>` do the same after the entry is written and the chats are filed
 (12.83) or named (12.88). So do `set --client`, `client set --name` and the way back of a project (12.88). There each failure is a
-warning. `projects.py` calls Discord itself, as it does to create a channel. No call runs
+warning. Since 12.166, `update --tell` also writes the pinned message again when its text has changed. Its failures are in
+`notDescribed`. `projects.py` calls Discord itself, as it does to create a channel. No call runs
 while the registry lock is held. A lock of its own, `issue-flow/discord-guide.lock`, lets one run at a time describe or
 leave a channel, so two runs cannot post two messages.
 
@@ -10774,7 +10792,7 @@ in the cases `thread` and `named`, and then in `plain` and `each`:
 <project> (<client>): the PM of this project answers here.
 ```
 
-The message:
+The message. Since 12.166, the part "Who answers here" stands above this text:
 
 ```
 **How this channel works**
@@ -10810,7 +10828,8 @@ The PM of <project> answers here when you name the bot.
   That count is never below the count of characters, so it is the stricter one. A cut never keeps half a character.
 - A longer topic is cut at a word.
 - A longer message first loses the line about the work. When it is still too long, `<project>` in it is cut to the
-  length that fits. The slug and the address have no limit of their own.
+  length that fits. The slug and the address have no limit of their own. Section 12.166 replaces the order of these cuts: the
+  other lines of the help go before `<project>` is cut.
 - The address is `<forge>/<owner>/<repo>/issues`. The forge is the first of these: `forge.host` of `.issue-flow.json`, the
   web address of an `http(s)` remote `origin`, `https://github.com` for GitHub, the host of an SSH remote when it has a dot.
   A name without a dot is an alias or a name of the local network, so no text gets it. A user or a token in an address is
@@ -10844,10 +10863,11 @@ No sentence of issue #175 was changed there. Section 12.88 says why the question
 #### The entry
 
 `discordGuide` is `{"message": "<id>", "topic": "<the topic that was written>"}`. A value that was never written is `null`.
+Since 12.166, it also has the key `hash` of the message.
 The page and the registry show it. No text for Discord has it. A transfer (12.23) takes it to the target, so the target
 edits the message and posts no second one. It does so in the transfer (12.88). A target that puts the project on another
-channel drops it. A hand-off
-(12.32) does not describe a channel: run `discord describe` once after it.
+channel drops it. Since section 12.168, a hand-off
+(12.32) describes the channel of each new project too.
 
 #### A second run
 
@@ -10857,7 +10877,7 @@ It reads the topic and the message first, and writes only what differs.
 |---|---|
 | The new topic, stored or not | No write of the topic. It is stored as the one of the script |
 | A topic that is not empty, not the stored one, not one of `discordLeft` (12.88) and not the new one | The topic stays, without `--force`. The rest is done. A topic of this script for another project stops the rest too, and a topic of this script for the same project is replaced (12.93) |
-| Another text in the message | It edits the message |
+| Another text in the message | It edits the message. Since 12.166, another time in the line **Written** alone is no other text |
 | The message is gone (404) | It posts a new one |
 | The message is not pinned | It pins it |
 | The message cannot be read (another error) | No new message is posted. The pin is tried |
@@ -10917,7 +10937,8 @@ stderr after `projects.py: `, joined with `; `. A missing token stops the comman
 
 `set --discord-channel none`, a change to another channel and `remove` unpin the message of the old channel and leave it
 there. They empty the topic only when it is still the stored one. They take `discordGuide` out, and what fails stays in
-`discordLeft` and is tried again (section 12.88). A change to another channel
+`discordLeft` and is tried again (section 12.88). Section 12.167 adds `discordStatus` and `discordQuestions`, which leave
+the entry with the channel. A change to another channel
 does this before it describes the new one. A failure is a warning, and `remove` gets the key `warnings` only then. What is
 gone already (404) gives none.
 
@@ -11622,7 +11643,7 @@ registry lock:
 1. An entry without `hermesProject` gets it. The Hermes project is found or made as `add` does it (12.17).
 2. The chats of the channel are filed (12.83), when the entry was of another machine and had this channel. So they are the
    project's own. Else the chats can be of another project, and the warning of "Chats from before the binding" names them.
-3. The channel is described (12.84).
+3. The channel is described (12.84). Since 12.166, the pinned message then names this machine and this folder.
 
 Without a channel, only the first step runs. Each failure is a warning with the text of its section, and the owner stays
 `local`. When the topic of the channel names another project, step 3 writes nothing there (12.93). `set --owner local` for
@@ -11642,7 +11663,8 @@ for an empty answer, the script looks for the key in the file.
 
 #### The name of the client
 
-`set --client` for a project with a channel describes it (12.84). `client set --name` describes each project of this machine
+`set --client` for a project with a channel describes it (12.84). Since 12.166, the name of the client is in the pinned
+message, too. `client set --name` describes each project of this machine
 that has the client and a channel. It makes no call for a project of another machine or without a channel. Each failure is a
 warning, and the name is stored all the same. `client set` gets the key `warnings` only then, and the same text is there once.
 
@@ -12269,7 +12291,8 @@ of another client.
 2. The name of a new thread is the start of the message, and a log line of Hermes has that name. Section 12.79 did not
    say so.
 
-**Behaviour.** `write_guide` reads the topic first. The channel says that it belongs to another project when all of this
+**Behaviour.** `write_guide` reads the topic first. Since 12.169, `discord status`, `discord ask` and `discord answered` use
+the same rule. The channel says that it belongs to another project when all of this
 is true:
 
 - The topic has the form of a topic of this script.
@@ -12960,7 +12983,8 @@ the registry and the counts in one request (section 12.99).
 (`REMOTE_BOARD`, in the same one SSH call). The function is `board_file_rows`. `REMOTE_BOARD` holds its source, so both machines run the same code.
 
 **What keeps the command.** Each check that decides whether something may happen: `transfer` (`open_cards`) and `update` (`running_cards`, which
-calls `local_cards`). `parked show` and `parked answer` read their card with the command too.
+calls `local_cards`). `parked show` and `parked answer` read their card with the command too. The small look of `update --watch` (section
+12.165) reads the file, because it decides only when `update` looks again with the command.
 
 **The file.**
 
@@ -17025,7 +17049,7 @@ methods and count each `wait`.
 
 Not run live at the time of writing: a change of the host, or a closed page, in the real app during one of these requests.
 
-The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`, 12.140 to `0.15.1`, and 12.144 to `0.15.2`).
+The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`, 12.140 to `0.15.1`, 12.144 to `0.15.2`, and 12.168 to `0.16.0`).
 
 ### 12.131 Reverted work is not lost at the next promotion
 
@@ -17190,7 +17214,7 @@ list as newer than the add, the run of the driver fails, too. The last two cases
 
 Not run live at the time of writing: a project that is removed and added again from another window.
 
-The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json` (12.140 raises it to `0.15.1`, and 12.144 to `0.15.2`).
+The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json` (12.140 raises it to `0.15.1`, 12.144 to `0.15.2`, and 12.168 to `0.16.0`).
 
 ### 12.133 One next step for each case, and three rules for the PM
 
@@ -17893,7 +17917,7 @@ row.
 
 Not run live at the time of writing: a project that is removed and added again from another window.
 
-The plugin version is `0.15.1` in `plugin.yaml` and `dashboard/manifest.json` (12.144 raises it to `0.15.2`).
+The plugin version is `0.15.1` in `plugin.yaml` and `dashboard/manifest.json` (12.144 raises it to `0.15.2`, and 12.168 to `0.16.0`).
 
 ### 12.141 A refused deploy check is read by one line for each deploy
 
@@ -18163,7 +18187,7 @@ these cases. `check_page_state` compares their names with this table. The cases 
 | `` a `wait` without a change of the host or profile shows its error, also after an earlier change `` | 3 |
 | `` the page stops to listen when the `wait` ends, with each result `` | 4 |
 
-The plugin version is `0.15.2` in `plugin.yaml` and `dashboard/manifest.json`.
+The plugin version is `0.15.2` in `plugin.yaml` and `dashboard/manifest.json` (12.168 raises it to `0.16.0`).
 
 ### 12.145 The README describes what the last versions brought
 
@@ -18235,8 +18259,8 @@ one comes from its own commit. The name takes the place of the short commit in e
 
 ```
 issue-flow <name> is in use.
-issue-flow <name> is here and not in use yet: the card <id> on the board <board> is running. The next look is in about one hour.
-issue-flow <name> is here and not in use yet: the board <board> cannot be read. The next look is in about one hour.
+issue-flow <name> is here and not in use yet: the card <id> on the board <board> is running. It comes into use at the next quiet moment.
+issue-flow <name> is here and not in use yet: the board <board> cannot be read. It comes into use at the next quiet moment.
 issue-flow <name> is here and not in use: <reason>.
 issue-flow <name> is not completely in place: <last line>; run projects.py update again
 The checkout has <name>, which is not in use yet.
@@ -19356,6 +19380,9 @@ or a project of the owner. The new text has none of them.
 
   > `git merge --no-ff -m "Merge <remote>/<dev> into fix/<tracking issue>-conflict-<dev> [skip ci]" <remote>/<dev>`
 
+  Since section 12.167, the brief has `<fix slug>` in place of `conflict-<dev>` in this command and in its line `branch:`,
+  so that the message fits a second conflict.
+
 **Limits.**
 
 - The title test stays wide: it takes `Revert` without a quotation mark. A narrow test can miss a revert that a person wrote,
@@ -19490,7 +19517,8 @@ or a project of the owner. The new text has none of them.
 
 - The floor of behaviour 4 is a time and not a number of calls, because a worker cannot count its calls and can read the
   clock.
-- `references/forge.md`, the limit of three checkpoints in the skill of the PM and the SOUL of the worker do not change.
+- This section does not change `references/forge.md`, the limit of three checkpoints in the skill of the PM, or the SOUL of
+  the worker. Section 12.163 changes the SOUL.
 - An installed profile has the new texts only after the next update.
 - No test runs a worker or a PM.
 
@@ -19503,3 +19531,801 @@ or a project of the owner. The new text has none of them.
 
 The tests of `WorkerStopsTooEarlyTest`, the test of the 13 points and the test of the points 12 and 13 fail on the texts
 before this section.
+
+### 12.165 A new version comes into use on a busy machine, too
+
+Issue #399. This section changes 12.63, 12.67, 12.68, 12.69, 12.70, 12.98 and 12.146. Each place names it, or has the new text.
+
+**Readers:** the members of one project channel (the message for a long wait), and each user of this repository; must not see: in
+a channel, the board, a card or the name of another project; in the repository, a name of a machine, a person, a customer, a
+channel or a project of the owner.
+
+**Cause.** A new version came into use only when `projects.py update` found no running card (12.67), and it looked about once an
+hour. On a machine with a busy project, the hourly look almost never met a quiet moment. So the version could wait without
+an end, and no channel was told.
+
+Measured on one machine over 13 hours, from `task_runs` of its boards: 5 moments without a running card, 222 seconds together
+(0.5 %). The longest one had 84 seconds, the shortest one 9. No hourly look met one of them.
+
+**Facts from the source of Hermes**, commit `d8778557d3`:
+
+- An idle task runs at most once an hour (`hermes_cli/plugins_idle_tasks.py`, `MIN_INTERVAL_HOURS`), and the gateway polls each
+  60 minutes. So a shorter interval of the task is not possible.
+- One run has a thread of its own and no time limit (`_run_one` and `_execute` in the same file). The interval counts from its start.
+- Only one run holds the claim, and the claim of a process that has ended is taken over (`agent/idle_schedule.py`, `claim_run`
+  and `_abandoned`). So one run can go on looking.
+- A gateway that stops waits 4 seconds for its runs and then leaves them (`hermes_cli/plugins_idle_tasks.py`,
+  `SHUTDOWN_JOIN_SECONDS`).
+- Hermes lists a board when its folder has a `board.json` (`hermes_cli/kanban_db_boards.py`, `_dir_holds_board` and `list_boards`).
+  An archived board has `"archived": true` there.
+
+#### `projects.py update --tell --watch <seconds>`
+
+1. `<seconds>` is a whole number from 1 to 3500, and `--watch` needs `--tell`. The time counts from the start of the command. The
+   idle task calls `update --tell --watch 3300`. A wrong call ends with exit 1 before any look, with one of these lines:
+
+   ```
+   projects.py: --watch must be a whole number of seconds from 1 to 3500
+   projects.py: --watch needs --tell
+   ```
+
+2. The command first does what `update --tell` does. When the state is not `waiting`, it ends with that result. When it is
+   `waiting`, it goes on looking.
+3. **A small look** comes each 10 seconds. It reads the boards of the registry that belong to this machine with `board_file_rows`
+   (12.98). It starts no process, writes nothing, and does not change `update.json`.
+   - A board that is gone (12.72) does not count. The small look sees it in the files: there is no `board.json`, or it says
+     `archived`.
+   - A board whose file cannot be read counts as busy. A registry that cannot be read does so, too.
+   - `HERMES_KANBAN_DB` and `HERMES_KANBAN_TASK` do not count, as for each look of 12.67.
+4. When a small look finds no running card, the command runs `projects.py --hermes-home <home> update --tell` of the checkout as a
+   new process.
+   - So the safety of 12.67 stays as it is: the first look, the second look before the renames, the third look and the lock of
+     `install.sh`.
+   - A checkout that has moved meanwhile runs its own code.
+   - When the state is `waiting` again, the small looks go on. Each other result ends the watch, and it is the result of the
+     command: the same object, or the same line on stderr with exit 1.
+   - A new process that ends without a result and without a line gives this line:
+
+     ```
+     projects.py: projects.py of the checkout ended with exit <code> and without a result
+     ```
+
+5. Before each small look, the command ends with the last result and exit 0 in each of these cases. The last result is a `waiting`. It
+   can get or lose `notDescribed`, because the pinned messages are looked at once more (12.166, changed by 12.169):
+   - The time is over.
+   - `applied.json` has the commit that waits, because another run brought it into use.
+   - The folder of the plugin is gone, or its `.git` or its `scripts/projects.py`.
+   - `applied.json` has `"uninstalled": true` (12.71).
+   - The process that started the command has ended.
+6. **Two watches at the same time** never write together, because only `install.sh` writes, under its lock. A watch also holds a lock
+   on the folder of the checkout while its new process runs. The other watch waits for it and then asks point 5 again. Without
+   this lock, `install.sh` would stop the second run, and each channel would get a wrong text for `stopped`. The lock makes no file.
+   A run of `install.sh` that no watch started holds no such lock. Since 12.169, a try that meets it is no result.
+
+#### A long wait
+
+`update.json` gets one more key. It is there only while this commit waits, so only with the state `waiting`:
+
+```
+"waitingSince": {"checkout": "<40 hex>", "at": "<time>", "told": true or false}
+```
+
+- `at` is the time of the first `waiting` of this commit. It stays through each later `waiting` of the same commit, also with
+  another card or another board. Another commit starts again. So does a key that is not whole.
+- When a commit has waited for more than 12 hours, `update --tell` posts one message for this commit. It goes to the channel of the
+  project whose card the look found. When two projects have this board, the first one with a channel gets it.
+- No other channel gets it, because a channel must not see the board of another project (12.80), and nobody there can act.
+- `told` is true after the post. A post that fails is in `notTold` (12.68), `told` stays false, and the next run tries again.
+- Without a channel, only the page shows the wait, as before.
+
+Since 12.166, the last sentence of this text is another one:
+
+```
+issue-flow <new> has waited on this machine for more than 12 hours, because a card runs on the board <board> each time. The version before stays in use. To bring the new one into use, start no card on this machine for ten minutes.
+```
+
+The two messages for `waiting` of 12.67 are now:
+
+```
+issue-flow <new> is here and not in use yet: the card <id> on the board <board> is running. It comes into use at the next quiet moment.
+issue-flow <new> is here and not in use yet: the board <board> cannot be read. It comes into use at the next quiet moment.
+```
+
+Since 12.169, `update --tell` has a third message for `waiting`, for another run of `install.sh`. This `waiting` is not stored,
+so it starts no wait and sets no `at`.
+
+`version` in the top `plugin.yaml` is `0.3.0`. No other version changes.
+
+**Why these numbers.** 10 seconds, because the shortest measured moment had 9 and the read costs almost nothing. 12 hours, because
+one night without a quiet moment is no rare case. 3300 seconds, because the next run of the task can start 3600 seconds after this one.
+
+**Limits.**
+
+- A quiet moment of less than 10 seconds can pass between two small looks.
+- A gateway or another program that polls the idle tasks must run. Between two runs of the task there are some minutes without a look.
+- A running gateway has the new call only after it loaded the new `__init__.py`.
+- When a `.env` file of Hermes names the boards (12.98), each small look counts as busy. Then only the look at the start of each run counts.
+- After an end of point 5, the output still has the `waiting` of the last try, also when another run brought the version into use.
+  `update.json` has the result of that other run.
+- When the checkout moved during the watch and another run brought the newer commit into use, the watch ends at the next quiet
+  moment with `current`.
+- A long wait gives no message when the look found a board that cannot be read, because the text would not be true.
+- After a `stopped` or a `failed`, a later `waiting` of the same commit is a new wait. After 12 more hours it can give the
+  message again.
+- When Discord took the post and its answer did not arrive, the message can come twice (12.68).
+- SQLite keeps the files `kanban.db-wal` and `kanban.db-shm` beside an open board. When nobody has the board open, a read makes them,
+  as each read of 12.98 does. They then hold no card. The board file itself does not change.
+
+**Tests.** No test waits 10 seconds for a look, and none posts to the real Discord.
+
+- `tests/test_update_command.py`, class `UpdateWatch`: real processes, with a step of a tenth of a second.
+  - A running card at the first look and none at a later small look: the version comes into use in the same call. The same from
+    the shell of a card.
+  - A card that starts between the first and the second look of the new process stops the write. The watch goes on, and the version
+    comes into use at a later quiet moment.
+  - A checkout that moved runs its own code. A failure of the new process is the one of the command.
+  - Each end of point 5, with the whole output, and no process of the watch is left.
+  - Two watches at the same time, with an `install.sh` that has a lock and notes its runs. Both end with exit 0, and no channel gets a text.
+  - The line of the refusal for `--watch 0`, `--watch 3501`, `--watch x` and `--watch 60` without `--tell`, without any look.
+- Class `SmallLook`: no process and no changed file, for one look and for a whole watch. A board that is gone, and each file that
+  cannot be read. A board that nobody has open. The step is 10 seconds.
+- Class `LongWait`: the whole message, only in the channel of the busy board, once for one commit and again for another one. A failed
+  post and a missing token are tried again. The cases without a message. The life of `waitingSince`.
+- The other classes assert both messages for `waiting` as a whole, and `waitingSince` in each whole `update.json`.
+- `tests/test_self_update.py`: the whole call of the idle task, and the whole `waiting` object with the real `install.sh`.
+- `tests/test_skill_texts.py`: the sentences of the README on the 10 seconds and on the 12 hours.
+
+The tests of `UpdateWatch`, `SmallLook` and `LongWait` fail on the code before this section.
+
+### 12.166 The pinned message says who answers
+
+Issue #400. This section changes 12.7, 12.69, 12.84, 12.88 and 12.165. Each place names it, or has the new text.
+
+**Readers:** the members of one project channel, and each user of this repository; must not see: in a channel, a secret, a token,
+an address of a machine, an account, or anything of another project; in the repository, a name of a machine, a person, a
+customer, a channel or a project of the owner.
+
+**Cause.** Several bots and roles of several machines answer in one Discord server. The pinned message of a project channel
+(12.84, 12.88) says how the channel works. It did not say which role and profile answers, on which machine, in which folder,
+and with which version. 12.84 forbade a path and the name of a machine in each text. The operator asked for both in this one
+message. The topic keeps the rule of 12.84.
+
+#### The new part
+
+The pinned message starts with this part. It stands above `**How this channel works**`, with one empty line between them:
+
+```
+**Who answers here**
+
+- **Role:** the PM of <project> (<client>), profile `<profile>`
+- **Machine:** <machine>
+- **Folder:** `<folder>`
+- **Version:** issue-flow v<version> (<commit>)
+- **Waits:** issue-flow v<version> (<commit>) is on this machine and not in use yet
+- **Restart:** the gateway of this machine needs a restart to finish the last update
+- **Written:** <t:<seconds>:f>
+```
+
+- `<project>` and `<client>` are written as in 12.84. Without a client, ` (<client>)` is left out. `<profile>` is the setting
+  `pmProfile`.
+- `<machine>` is the setting `machineName`. Without it, it is the host name of the machine up to its first dot. It is written as
+  plain text, as a name of 12.84. It is never the address of an SSH connection.
+- `<folder>` is the path of the entry, with `~` for the home folder of the user. A backtick in it becomes `'`. The home
+  folder is `HERMES_REAL_HOME`, else `HOME`. A `HOME` of Hermes itself (`<Hermes home>/…/home`) does not count, and the
+  home of the account is used then. So each caller writes the same folder.
+- The line **Version** has the commit of `applied.json` with the name of 12.146: `issue-flow v<version> (<commit>)`, or
+  `issue-flow <commit>` when the commit has no version. When `applied.json` has no commit that can be read, the line is
+  `- **Version:** not known`.
+- The line **Waits** is there only when the checkout has another commit than `applied.json`, and both can be read. It has the
+  same form of the name.
+- The line **Restart** is there only when `restartSince` of `update.json` is later than the start of the running gateway of the
+  default profile. When the start cannot be read, the line is not there.
+- `**Written:**` has a time stamp of Discord. Each reader sees it in the own time zone.
+
+#### The start of the gateway
+
+Read in the source of Hermes at commit `d8778557d3`. None of it was run.
+
+- The gateway of the default profile writes `<Hermes home>/gateway.pid` (`gateway/status.py`, `_get_pid_path` and
+  `write_pid_file`).
+- The file is a JSON object with `pid` and `start_time` (`gateway/status.py`, `_build_pid_record`).
+- On Linux, `start_time` is field 22 of `/proc/<pid>/stat`: the clock ticks since the boot of the system
+  (`gateway/status.py`, `_get_process_start_time`, and `hermes_cli/_subprocess_compat.py`, `process_start_time_stdlib`).
+- The script takes the start only when the process with this `pid` has this `start_time` now. So the file of a gateway that
+  has ended does not count. The time is `btime` of `/proc/stat` plus `start_time` divided by the ticks of one second.
+
+#### The settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `machineName` | `null` | The name of this machine in the texts: a line of at most 64 characters. `null`: the host name up to its first dot. |
+| `discord.showPlace` | `true` | With `false`, the lines **Machine** and **Folder** are not there, and `idea notify` names no machine. Since 12.169, the line of the PM with `hermes send` names none, too. |
+
+`settings set` changes both, and `--value null` resets one. `discord describe --all` brings a change into the channels, and
+so does the next `update --tell` that writes pinned messages (below, changed by 12.169). The settings page of the plugin does not show them. It does not change them when it saves.
+
+#### When the message is written
+
+- Each command that describes a channel (12.84, 12.88) writes it: `add`, `set --discord-channel`, `set --client`,
+  `client set --name`, `discord describe`, the way back of a project and the target of a transfer. So a transfer names the new
+  machine, in the message of the source.
+- `update --tell` writes it at its end, for each project of this machine that has a channel and a `discordGuide`. It also does
+  so after an update that failed. A watch of 12.165 that ends without a new run does the same. After an uninstall (12.72),
+  none of them writes it (12.169). A try that meets another run of `install.sh` writes none. A watch that ends by its time
+  after such a try still writes it, as before (12.169).
+- `idea hand-off` writes it for each project that it describes (12.168, named here by 12.169).
+- A change of any line but **Written** is a change. A run without a change makes no write, and **Written** keeps its time.
+  The same message is edited, and no second one is posted.
+- `discordGuide` gets the key `hash`: the SHA-256 of the message without its line **Written**, as UTF-8 text in hex:
+  `{"message": "<id>", "topic": "<topic>", "hash": "<64 hex>"}`. `update --tell` compares the new text with it. When both are
+  equal, it makes no call to Discord.
+- A message that failed gets no `hash`, so the next run tries it again. When the message is gone, the new post fails and no
+  topic is stored, the entry keeps `{"message": null, "topic": null}` for that run. An entry from before this section has none, so the
+  first run writes its message. When the channel belongs to another project (12.93), the entry gets the `hash` anyway. So
+  Discord is asked again only after a change of the text.
+
+A failure in `update --tell` changes neither the state nor the exit code. The output has the key `notDescribed`, only when
+there is a failure:
+
+```
+"notDescribed": [{"slug": "<slug>", "error": "<reason>"}]
+```
+
+`<reason>` is the failures of `discord describe` for this project, joined with `; `. They have the texts of 12.84 and 12.88,
+and no text of an answer of Discord. A missing token is named only for a project whose text has changed.
+
+#### The limit of 2000 characters
+
+The part **Who answers here** is never cut. The count is the one of 12.84, in UTF-16 code units. In this order:
+
+1. The line about the work goes first.
+2. Then the other lines of the help go, from the last one up.
+3. When no line of the help is left, its heading goes, too.
+4. Then `<project>` is cut, as in 12.84.
+5. Only a path of thousands of characters is still too long then. It loses its start, and `…` stands for it.
+
+#### The message after 12 hours
+
+This replaces the last sentence of the text of 12.165:
+
+```
+issue-flow <new> has waited on this machine for more than 12 hours, because a card runs on the board <board> each time. The version before stays in use. To bring the new one into use, start no card on this machine for ten minutes.
+```
+
+A quiet board is not enough while a card runs on another one, and the watch has a pause of some minutes in each hour.
+
+#### The posts of `projects.py`
+
+One bot account speaks for several roles. So a post outside the channel of a project says who wrote it. These are all the
+messages that `projects.py` posts. Since 12.167, it also posts and edits the status message and the questions in the
+channel of a project, with the text of their file (the table of 12.167).
+
+| Post | Channel | Line that says who wrote it |
+|---|---|---|
+| The pinned message (12.84) | The channel of the project | No. The message has the part above. |
+| The first message of a new project (12.168) | The channel of the project | No |
+| The text of an update (12.68, 12.80) | The channel of each project of this machine | No |
+| The message after 12 hours (12.165) | The channel of the project whose card runs | No |
+| `idea notify` (12.7) | `ideas.notifyChannel`, outside of the projects | Yes |
+
+The text of `idea notify` starts with one of these lines, and the mention and the rest follow below it:
+
+```
+From the planning team of <idea>, on <machine>
+From the planning team of <idea>
+```
+
+The second one is for `discord.showPlace` set to `false`. `<idea>` is the name as the rest of the message writes it. The
+limit of 1900 characters stays. The quote is cut first, and the end of the message after it, so the first line stays whole.
+
+#### Limits
+
+- A system without `/proc` gives no start of the gateway, so the line **Restart** is never there.
+- The names `not known`, **Waits** and **Restart** follow the files of this machine at the time of the write. A restart of the
+  gateway changes the message at the next `update --tell`, which comes within about an hour.
+- The run of `update` that brings a new version into use has the code from before. A change of the form of this message
+  comes with the next run.
+- A message that another bot wrote cannot be edited (12.84). Each change of the text then gives `notDescribed`.
+- A pin that fails in `update --tell` is named once. `discord describe` tries it again.
+- `discord describe` on a machine without a new text reads the message and writes nothing.
+
+#### Tests
+
+No test posts to the real Discord.
+
+- `tests/test_projects.py`, `GuideTexts`: the whole message of each case (`thread`, `plain`, `each`, `named`) with a version,
+  without one, with a version that waits and with a restart. The limit, line by line, and the cut of a project and a folder.
+- Class `WhoAnswers`: a changed version, folder, `machineName` and client each edit the one message. A second run writes
+  nothing, and **Written** keeps its time. The restart line with a real process. `discord.showPlace`. No token, no address
+  and no other project.
+- `tests/test_update_command.py`, classes `PinnedMessage` and `PinnedMessageOfAWatch`: no request without a change, the edit
+  after a new version, `notDescribed` for a 500 and for a Discord that does not answer, and the watch.
+- `tests/test_transfer.py`: the target edits the message of the source, and the text names the target.
+- `tests/test_ideas.py`, `NotifyTests`: the whole text of `idea notify` with and without a mention, with `discord.showPlace`
+  set to `false`, and at its limit.
+
+### 12.167 One status message that is edited, and a new post only for a question
+
+Issue #401. This section changes 10.1, 12.23, 12.68, 12.84, 12.162, 12.164, 12.166 and 12.168. Each place names it, or has the new text. It
+changes `scripts/projects.py`, the skill of the PM, its references `operator-machines.md`, `batching.md` and
+`issue-worker.md`, and `README.md`.
+
+**Readers:** the members of one project channel, and each user of this repository; must not see: in a channel, a secret or
+anything of another project; in the repository, a name of a machine, a person, a customer, a channel or a project of the
+owner.
+
+**Cause** (the operator, 2026-12-30). Each session of a PM run posted new digests, and each update posted notices. Old
+states stayed in the channel beside new ones, and a question to the operator was lost between them.
+
+#### The three commands
+
+Each text goes out with `"allowed_mentions": {"parse": []}`. A run holds `discord-guide.lock` (12.84) while it reads,
+writes and stores, so two runs at the same time leave one status message. The commands refuse a project of another machine
+(12.20) and a project without a channel, before any call:
+
+```
+projects.py: project '<slug>' is owned by machine '<machine>'; change it on that machine
+projects.py: <slug> has no Discord channel
+```
+
+The text is the file, without white space at its start and its end. The rules for the file are those of 12.13: UTF-8, not
+empty, and no control character other than newline and tab. Nothing is deleted or pinned.
+
+1. **`discord status --slug <slug> --file <file>`** brings the text into the one status message of the channel. The first
+   run posts it and stores its id in the entry as `discordStatus`. Each later run reads the message. It edits it, or makes
+   no write when the text is the same. When the message is gone (404), it posts a new one, once. Another failure of the read
+   posts nothing, because the message can be there. The output is the next object. `status` is `posted`, `edited` or
+   `unchanged`.
+
+   ```
+   {"slug": "<slug>", "message": "<id>", "status": "posted"}
+   ```
+
+   - The part that starts with the line `**Waits for you**` and ends before the next empty line goes to the top of the
+     message. An empty line separates it from the rest.
+   - A message over 2000 UTF-16 units is cut at the end of a line, and the last line is then `(cut)`. The part that waits is
+     at the top, so the cut takes it last. When the first line alone is too long, it is cut in the middle.
+
+2. **`discord ask --slug <slug> --file <file> [--mention <user id>]`** posts the text as a new message. Its id goes into the
+   list `discordQuestions` of the entry. Then the command opens a thread at the message
+   (`POST /channels/<channel>/messages/<id>/threads` with `{"name": "Question: <first line>"}`, cut at 100 units). With
+   `--mention`, the message starts with `<@<user id>>` and a space, and the request allows exactly this user:
+   `{"parse": [], "users": ["<user id>"]}`. A question over 2000 units is refused, and nothing is posted. The output is:
+
+   ```
+   {"slug": "<slug>", "message": "<id>", "thread": "<id>"}
+   ```
+
+   When the thread cannot be made, the message stays, `thread` is `null`, and the output has a warning:
+
+   ```
+   the thread of the question of <slug> was not made: the bot needs the right Create Public Threads
+   the thread of the question of <slug> was not made: <status or class>
+   ```
+
+3. **`discord answered --slug <slug> --message <id> --file <file>`** edits only this message. It puts
+   `**Answered:** <text of the file>` and an empty line above the question. It takes the id out of `discordQuestions`. An id
+   that is not in the list is refused before any call. An answer over 1800 units is refused before any call. When answer and
+   question are together over 2000 units, the question below is cut as a status message is, and the answer stays whole.
+   When the message starts with this answer already, a run ended after the edit, and there is no second edit. The output is
+   `{"slug": "<slug>", "message": "<id>"}`.
+
+The lines of a refusal or a failure, each with exit code 1:
+
+```
+projects.py: <slug> has no open question with the id <id>
+projects.py: discord user id '<value>' is not valid: a Discord user id is 17 to 20 digits
+projects.py: the question has <count> UTF-16 units; the limit is 2000
+projects.py: the answer has <count> UTF-16 units; the limit is 1800
+projects.py: the status message of <slug> was not written: <status, class or missing right>
+projects.py: the question of <slug> was not posted: <status, class or missing right>
+projects.py: the question of <slug> was not marked as answered: <status, class or missing right>
+```
+
+A missing right is the next one. It is the right that the refused call needs.
+
+- A read of a message, in `status` and in `answered`: `the bot needs the right Read Message History`.
+- A post or an edit: `the bot needs the right View Channel and Send Messages`.
+- The read of the topic, since 12.169: `the bot needs the right View Channel`.
+
+Since 12.169, each of the three commands reads the topic of the channel first, and stops for the channel of another project.
+
+A project that leaves its channel (12.84, "The channel is left") loses `discordStatus` and `discordQuestions`. A transfer
+takes them to the target (12.23). A target with a version before 0.3.0 drops them (12.169, "Named limits").
+
+#### The posts into a channel, with their kind
+
+A **state** is edited, so it notifies nobody. A **question** is a new message. A **notice** that needs an act of a person
+is a new message, too.
+
+Point 3 of *Status reporting* has the rule for each place of the skill of the PM and of its references: a milestone
+without an act of the operator is a state (`discord status`). Where one of them says that the PM notifies the operator, the
+operator must act, so it is a question (`discord ask`), once for each thing that waits.
+
+| Text | Kind | How it is posted |
+|---|---|---|
+| Skill of the PM, *Status reporting* point 3: the state at a milestone, the final digest | state | `discord status` |
+| The same point: a question for the operator | question | `discord ask` |
+| The same point: the mark after the answer | state of one question | `discord answered` |
+| The same point: the line of a project without a channel in the registry | notice | `hermes send`, a new message |
+| Skill of the PM, the heading of *Status reporting* (\"three ways\") and the final digest at *Stop* | state | `discord status` |
+| Skill of the PM, its last rules, and `references/batching.md`, the end of a batch: the digest of a milestone | state | `discord status` |
+| Skill of the PM, *Stage D*: a verified deploy | state | `discord status` |
+| Skill of the PM, the cap of the batches that wait for a review; also in `references/session-config.md` | question | `discord ask` |
+| Skill of the PM, a pull request of a member or of a batch that waits for a review; also in `references/session-config.md` | question | `discord ask` |
+| Skill of the PM, a parked question, and `references/issue-worker.md`, the verdict `needs-feedback` | question | `discord ask` |
+| `references/session-config.md`: `notifyTarget`, the target of this line | notice | `hermes send` |
+| The pinned message (12.84, 12.166) | state | its own message, written by `discord describe` and `update --tell` |
+| The first message of a new project (12.168) | question | its own post, `discordFirst` |
+| A version that waits for more than 12 hours (12.165) | notice | a new message of `update --tell` |
+| Restart, `stopped` and `failed` (12.68, 12.80) | notice | a new message of `update --tell` |
+| `waiting` (12.67) | state | no post; the pinned message has it (12.166) |
+| `idea notify` (12.7, named here by 12.169) | notice | a new message in `ideas.notifyChannel`, outside of the projects |
+
+The line of a project without a channel starts with `From the PM of <project>, on <machine>`, because one bot account
+speaks for several roles. Section 12.169 says which name `<machine>` is, and when the line has no machine.
+
+The texts of the skill are point 3 of *Status reporting* and the sentences of the places in the table. In the conflict
+brief of Stage C2 step 4, the line `branch:` and the message of the merge have `<fix slug>`, so that both fit a second
+conflict with the slug `conflict-<dev>-2`. The reference `operator-machines.md` says that a version that waits is tried each
+10 seconds while a gateway runs.
+
+**Rests of the sections before.** A comment in `tests/test_readonly_guard.py` no longer says that each command of its
+class runs in the foreground. 12.164 says that it does not change the SOUL of the worker. The warning of a hand-off with
+`--machine` for a machine that cannot bind a channel names that machine (12.168). The warning names it also when the
+channel fails on this machine and the project then goes to that machine. `set` is refused here after the transfer.
+
+**Limits.**
+
+- The status message stays at its place in the channel. A person who wants to see it scrolls up to it.
+- When Discord took a post and its answer did not arrive, the id is not stored, and the next run posts a second message.
+- A refused call is not tried again, also after a rate limit. The next run does it.
+- The list `discordQuestions` keeps the id of a question that nobody marks. A question whose message is gone stays in the
+  list, too.
+- Only the first part `**Waits for you**` goes to the top.
+- A forum channel is no target of these commands.
+
+**Tests.** None talks to the real Discord.
+
+- `tests/test_projects.py`, class `StatusAndQuestions`: whole requests and outputs of the three commands, two runs at the
+  same time, the cut, the mentions, each refusal without a request, the right that each 403 names, and `set` to none or
+  to another channel.
+- `tests/test_transfer.py`: the target takes both keys.
+- `tests/test_handoff.py`: the whole warning for a machine that cannot bind a channel, and for a channel that fails on
+  this machine.
+- `tests/test_skill_texts.py`: the whole point 3, the sentences of the places in the table, the conflict brief with a
+  second conflict, the sentence of `operator-machines.md` and the sentences of the README.
+
+The tests of this section fail on the code and the texts before it.
+
+### 12.168 A new project gets its channel, and its PM starts after the hand-off
+
+Issue #402. This section changes 10.2, 11.2, 11.5, 11.6, 12.23, 12.32, 12.35 and 12.84. It changes `scripts/projects.py`, the plugin
+`issue-flow-projects`, `skills/project-planner/SKILL.md` and `README.md`.
+
+**Readers:** the members of the channel of a new project, and each user of this repository; must not see: in the channel, a path, a
+secret, or anything of another project or another client; in the repository, a name of a machine, a person, a customer, a channel or a
+project of the owner. The new message has only the name of the project and the next step.
+
+**Causes.**
+
+1. A channel came only with `--discord-create` or `--discord-channel`. A project without one has no place where its PM answers, so
+   the one who made the project went on to manage it.
+2. Nothing told the operator who has the project after a hand-off, and what to write to its PM.
+3. The build updates of a project came into another chat. The notice of a card goes to the chat that created it (below).
+
+**The ways into the registry.**
+
+| Way | Channel |
+|---|---|
+| `projects.py add`, also with `--clone` and `--create-repo` | by default |
+| The add form of the page (`POST /projects`) | by default. "A new channel" is chosen at first |
+| `idea hand-off`, from the command line and from the page, also with `--machine` | by default |
+| The target side of `transfer` | none is made. The project keeps the channel of the source, and one without a channel stays without one |
+
+#### The channel by default
+
+- `add` without `--discord-channel`, `--discord-create` and `--no-discord` makes the channel as `--discord-create` does. So does
+  `idea hand-off` without `--discord-create` and `--no-discord`. The name is the slug, below the category of the client. A channel of
+  this name that is there already is taken. `--discord-name` still needs `--discord-create`.
+- `--no-discord` leaves the channel out. Two of the options together are refused before anything is made:
+
+  ```
+  projects.py: give --discord-create or --no-discord, not both
+  projects.py: give --discord-channel or --no-discord, not both
+  ```
+- In the default case, no failure of the channel stops the project. The project is added without a channel, the exit code is 0, and
+  one warning has the reason that the command has with `--discord-create`:
+
+  ```
+  <slug> has no Discord channel: <reason>. Add one later: projects.py set --slug <slug> --discord-channel <channel id>
+  ```
+
+  The reasons include a missing bot token, a missing PM profile, a missing right of the bot, a channel that another project has, and
+  a `config.yaml` that cannot be changed. The entry and the local file then have no channel, and `config.yaml` is as it was. A
+  category or a channel that was made before the failure stays. A category stays in the client, too. With `--machine M`, a
+  channel that fails on this machine gives the warning that names `M` (below), because the project then goes to `M`
+  (section 12.167).
+- With `--discord-create`, a failure stops the command as before.
+- With `--machine M`, the command asks `M` with the step `inspect` whether it can bind a channel. The request has `"channel": true`,
+  and the answer has `noChannel`: the reason, or `null`. When there is a reason, no channel is made, and the reason of the warning
+  starts with `on machine '<M>': `. This warning ends in another way, because this machine refuses `set` after the transfer
+  (section 12.167):
+
+  ```
+  <slug> has no Discord channel: <reason>. Add one later on machine '<M>': projects.py set --slug <slug> --discord-channel <channel id>
+  ```
+
+  With a channel, the transfer to that machine would fail. An older version gives no `noChannel`,
+  and then the channel is made. `M` looks at its PM profile, at the Discord server and at its `config.yaml`. It makes the edits of a
+  binding only in memory.
+- An error of the file system while `config.yaml` is written is a failure of the channel too, and the file is put back. An answer
+  of Discord that cannot be read is such a failure, too.
+- The warning is in the output also when a later step of the same project fails, because the next run finds the project and cannot
+  say it any more.
+
+#### The first message
+
+After the topic and the pinned message (12.84), one message goes into the channel that was made or taken for a new project:
+
+```
+**This project starts here.** I am the PM of <project>. Its questions and its build updates come into this channel, and into no other one.
+To start, write here: `<step>`
+I answer after the next restart of the gateway of this machine.
+```
+
+Since 12.169, the second line is ``To start, name me here and write: `<step>` `` when `discord.freeResponse` is `false`.
+The last line is there only when the gateway needs a restart. `<step>` follows the state of the clone, with the rule `nextStepKind`
+of the page (12.169 names the two differences):
+
+| State of the clone | Step |
+|---|---|
+| A plan that is not finished | `Go on with the plan.` |
+| No spec and no `.issue-flow.json` | `Plan this project.` |
+| A spec that waits for the approval, and no `.issue-flow.json` | `The spec is approved.` or `Revise the spec: <what>` |
+| Each other case | `Work the issues.` |
+
+In the third case, the line is ``To start, write here: `The spec is approved.` or `Revise the spec: <what>` ``. Since 12.169, it
+starts with `To start, name me here and write: ` when `discord.freeResponse` is `false`.
+
+- The entry keeps the id of the message as `discordFirst`. It is `null` from the write of the entry until the message is posted. The
+  next hand-off posts the message for an entry with `null`, and none for an entry with an id. So a run that stopped in between makes
+  no second channel and no second message. That run cannot know whether the gateway was restarted, so its message has the last line.
+  The earlier run can have posted the message and stopped before the write of the id. So the next run first reads the newest 100
+  messages of the channel. It takes the id of a message that starts with the first line of the text, and posts none.
+- With `--machine`, this machine posts the message after the transfer of the project is complete. A transfer takes an id to the
+  target, and never a `null`.
+- The key leaves the entry with the channel, as `discordGuide` does.
+- A refused post is a warning: `the first message of <slug> was not posted: <HTTP status>`. A channel whose topic names another
+  project gets no message, with the warning of 12.93. Since 12.169, a 403 names the right in place of the status, and the
+  warning of a hand-off with `--machine` has another end.
+- `--discord-channel` with a given id posts no first message, because people can use that channel already.
+
+#### Who has the project
+
+The output of `add` has the key `handedOver`. The output of a hand-off has the list `handedOver`, with one object for each project
+that was made in this run or that this run finished:
+
+```
+{"slug": "<slug>", "machine": "local" or "<id>", "board": "<board>", "channel": "<id>" or null,
+ "pm": {"state": "waits for the first message" or "waits for a restart of the gateway" or "has no channel", "step": "<step>"}}
+```
+
+`step` has no backticks. The two steps of a spec that waits are joined with ` or `.
+
+#### The page
+
+- In the add form, "A new channel" is chosen at first. "None" sends `noDiscord: true`. The form sends `discordCreate` and
+  `discordName` only when the operator typed a name for the channel. Then a failure of the channel stops the add.
+- In the hand-off panel, "Also make a Discord channel for each project" is checked at first. An empty box sends `noDiscord: true`. A
+  checked box sends no key, so a failure of a channel is a warning.
+- `POST /projects` and `POST /ideas/{slug}/hand-off` take `noDiscord`, and it is `--no-discord`. These are 400, before any process:
+  `noDiscord is not valid: true or false`, `give discordCreate or noDiscord, not both` and, for an add,
+  `give discordChannel or noDiscord, not both`.
+- After an add, the box "Project <slug> was added." has one line on `handedOver`. After a hand-off, the box
+  "The run is done. Read this:" has one line for each project, until "Close". The two forms of the line are:
+
+  ```
+  <slug> runs on <machine>. Its channel is #<name>. To start, write there: <step>
+  <slug> runs on <machine>. It has no Discord channel. Tell its PM: <step>
+  ```
+
+  `<machine>` is `this machine`, or the label of the other one. While the page does not know the name of the channel, the line has
+  `the one with the id <id>` in place of `#<name>`. When the gateway needs a restart, the line ends with
+  ` The PM answers after a restart of the gateway there.`
+
+The plugin version is `0.16.0` in `plugin.yaml` and `dashboard/manifest.json`.
+
+#### Who does what after the hand-off
+
+`skills/project-planner/SKILL.md` has these rules after its point on phase 5, and the README says the same:
+
+> **After the hand-off, the PM of each project has the project.** Its build updates go only into its own channel. Whoever made the hand-off gives the operator the result `handedOver` once, and then follows no build. Give new work to a project as an issue on its tracker. Never create a card of a project from another chat: the notices of a card go to the chat that created it. The PM of the project creates its cards.
+
+Decided by the PM: the PM asks for its first message in the new channel, and no card and no run starts by itself. The plan needs the
+answers of the operator at its first step, so a run would stop at once. A run that starts by itself would also spend money that nobody
+asked for.
+
+#### Where the notice of a card goes
+
+Read in Hermes at commit `d8778557d325ba4ad5c7da02ec9717c7e7b72e66`:
+
+- The tool `kanban_create` subscribes the chat that calls it (`_maybe_auto_subscribe` and `_resolve_notify_target` in
+  `tools/kanban_tools.py`). The chat comes from the session (`HERMES_SESSION_PLATFORM` and `HERMES_SESSION_CHAT_ID`). In a chat of
+  Discord, the mode is `notify+wake`, so each notice also wakes the agent of that chat.
+- **The tool has no parameter that names another chat.** So Hermes gives no way to create a card from one chat with its notices in
+  another one, and the skill forbids to create a card of a project from another chat.
+- `kanban.auto_subscribe_on_create: false` switches the subscription off for all cards of a profile. It names no other chat.
+- A card that exists can be moved by hand, with two commands on its board:
+
+  ```
+  hermes kanban notify-subscribe <card> --platform discord --chat-id <channel of the project> --chat-type channel --notifier-profile <PM profile>
+  hermes kanban notify-unsubscribe <card> --platform discord --chat-id <the other chat>
+  ```
+- A card of `cards.py` comes from the command line and subscribes no chat. The PM waits for it with `cards.py wait` (12.25).
+
+**Limits.**
+
+- The PM answers in a new channel only after a restart of the gateway, because Hermes reads the routes at its start.
+- A hand-off that stops at a project gives no `handedOver` of the projects before it to the page, because the route then gives only
+  the reason. The channels have their first messages.
+- A person can create a card from another chat against the rule. Nothing in this repository stops it.
+- The page of the version before can still make a channel for "None" (12.169, "Named limits").
+- A repeated `add` of the same slug is refused as before. When the first message of an `add` was refused, no command posts it again.
+- The bot reads the earlier messages only with the right Read Message History. Without it, a message whose id was lost can come twice.
+- A channel that was taken can belong to another project on the machine `M`, and only `M` knows that. Then the transfer stops with the
+  text of `add`. Run `projects.py set --slug <slug> --discord-channel none` here, and then the same hand-off again.
+- Not run live at the time of writing: a new channel on a real Discord server, and a hand-off to a real second machine.
+
+**Tests.**
+
+- `tests/test_projects.py`, `NewChannel`: the calls to Discord and the whole output of `add` for a bot that may make channels, no bot
+  token, a bot without the right, a channel that is there already, and `--no-discord`; the other failures; `--discord-create` with a
+  missing right; the refused options; the whole first message for each step, with and without the last line; a refused message; the
+  key that leaves with the channel. The other tests of `add` give `--no-discord`.
+- `tests/test_projects.py`, `CardNotice`: the real Hermes creates a card on the board of a new home. Its notices go to the chat that
+  created it, the tool has no parameter for another chat, and the two commands move them. Without `hermes`, the class is skipped.
+- `tests/test_handoff.py`, `NewChannels`: the same five cases for a hand-off; a second run; a run that stopped after the channel was
+  made; a first message whose id was not stored. `OtherMachine`: the first message goes out once and after the transfer, also after a
+  failed one; a machine that cannot bind a channel, without a PM profile and with a `config.yaml` that cannot be edited; `handedOver`
+  with the other machine. `SeedOfAnOlderPlan`: the warning on the channel when a later step fails.
+- `tests/test_transfer.py`: the target makes no channel for a project without one, and takes `discordFirst`.
+- `tests/test_projects_plugin.py` and `tests/test_idea_routes.py`: the first choices, `noDiscord`, the lines on `handedOver` and the
+  refusals of the backend.
+- `tests/test_skill_texts.py`, `AfterTheHandOffTest`: the sentences of the skill and of the README.
+
+### 12.169 Joins between the members of batch #404
+
+Issue #410. This section changes 12.93, 12.165, 12.166, 12.167, 12.168 and the table of 12.67. Each place names it, or has the new
+text. It changes `scripts/projects.py`, the skill of the PM, its reference `operator-machines.md`, `README.md` and the docstring of
+`plugin_api.py`.
+
+**Readers:** the members of one project channel, and each user of this repository; must not see: in a channel, a text of another
+project or the name of a machine that `discord.showPlace` hides; in the repository, a name of a machine, a person, a customer, a
+channel or a project of the owner.
+
+**Cause.** The four members of batch #404 (12.165 to 12.168) were built side by side. Between them, some paths were not joined. A
+state could go into a channel that another project had taken. A run by hand could make a false message in each channel. Some texts
+named a step that did not fit.
+
+#### The channel of another project
+
+`discord status`, `discord ask` and `discord answered` read the channel first (`GET /channels/<channel>`). They do so after the
+refusals that need no call, and before each request that writes. The topic names another project by the rule of 12.93. When it
+does, the command ends with exit code 1, writes nothing and stores nothing:
+
+```
+projects.py: the channel of <slug> says that it belongs to another project; nothing was written there. Give <slug> another channel, or run: projects.py discord describe --slug <slug> --force
+```
+
+A topic of this project, a topic of a person and no topic do not stop them. A refused read ends with exit code 1:
+
+```
+projects.py: the status message of <slug> was not written: the bot needs the right View Channel
+projects.py: the question of <slug> was not posted: the bot needs the right View Channel
+projects.py: the question of <slug> was not marked as answered: the bot needs the right View Channel
+```
+
+Another status than 403 stands in place of `the bot needs the right View Channel`.
+
+#### A run of `install.sh` at the same time
+
+`install.sh` stops with `another run of install.sh is at work` when it cannot take its lock (12.75). For `update --tell`, and so for
+each try of a watch (12.165), this stop is no result:
+
+- `update.json` keeps its content.
+- No channel gets a message.
+- The try writes no pinned message.
+- A watch goes on. When it ends by its time after such a try, it still writes the pinned messages (12.166).
+
+The output of one `update --tell` without a watch has exit code 0:
+
+```
+{"state": "waiting", "applied": "<commit or null>", "checkout": "<commit>", "restart": false,
+ "message": "issue-flow <new> is on this machine and waits: another run of install.sh is at work. It comes into use at the next quiet moment.",
+ "open": [<the points of the failed runs>]}
+```
+
+`update` by hand, without `--tell`, gives `stopped` as before.
+
+#### After an uninstall
+
+`update --tell` reads and writes no pinned message on a machine that was uninstalled (12.72).
+
+#### The first message
+
+In the case `named` (`discord.freeResponse` is `false`), the second line of the first message is:
+
+```
+To start, name me here and write: <step>
+```
+
+In each other case it stays `To start, write here: <step>`. For a project of this machine, the case is the one of the pinned message
+(12.84). For a project of another machine, this machine has only its own setting `discord.freeResponse`, and uses it.
+
+A 403 at the first message names the right, as `discord status` does:
+
+```
+the first message of <slug> was not posted: the bot needs the right View Channel
+the first message of <slug> was not posted: the bot needs the right Read Message History
+the first message of <slug> was not posted: the bot needs the right View Channel and Send Messages
+```
+
+The first one is for the read of the topic, the second one for the read of the earlier messages, the third one for the post.
+
+#### A hand-off with `--machine`
+
+This machine refuses `set` and `discord describe` for a project that machine `<M>` owns. So the warning for a channel that says that
+it belongs to another project is this one, also for the warning that the target of the transfer gives:
+
+```
+the channel of <slug> says that it belongs to another project; nothing was written there. Give <slug> another channel on machine '<M>', or run there: projects.py discord describe --slug <slug> --force
+```
+
+#### The skill of the PM
+
+Point 3 of *Status reporting* has these sentences:
+
+> Write the id of the message that the command prints into the comment on the issue that holds the question, as the line `asked in the channel: <id>`. A comment with this line means that the question was asked. After `discord answered`, the answer on the issue is the trace, as before.
+
+> `<machine>` is the setting `machineName` of `projects.py settings get`, or else the host name up to its first dot. When `discord.showPlace` is `false`, the line is `From the PM of <project>`.
+
+`references/operator-machines.md` has this sentence for the limit of a pause:
+
+> The limit is longer than ten minutes, because the watch looks each 10 seconds and has a pause of some minutes in each hour.
+
+#### The next step, and other texts
+
+- The step of the first message follows `nextStepKind` of the page with two differences. For a project that is configured, the
+  channel says `Work the issues.` and the page shows no step. For a repository with code and without a specification, the page names
+  the skill and the channel says `Plan this project.` The README and the docstring of `next_steps` say so.
+- The README names the pinned message as a fourth place that shows the version, the one that waits and the restart.
+- 12.165 point 5 and the docstring of `watch` say that the last result can get or lose `notDescribed`.
+- 12.166 has `idea hand-off` in the commands that write the pinned message.
+- 12.167 has `idea notify` in the table of the posts.
+- The docstring of `plugin_api.py` names `--no-discord` at the hand-off.
+- `described_at_the_end` returns one value on each way.
+
+#### Named limits
+
+- 12.168: until the gateway restarts after the update, the loaded page of the version before can still make a channel for "None".
+  `set --discord-channel none` takes it out.
+- 12.167: a target machine of a transfer with a version before 0.3.0 drops `discordStatus` and `discordQuestions`. So the next state
+  is a new message there.
+
+#### Tests
+
+No test talks to the real Discord.
+
+- `tests/test_projects.py`, `StatusAndQuestions`: the three commands with a topic of another project, of this project, of a person
+  and without a topic, and a refused read of the topic.
+- `tests/test_projects.py`, `NewChannel`: the whole first message with `discord.freeResponse` `false`, with and without the line on
+  the restart, and the whole warning for a 403.
+- `tests/test_update_command.py`, `LockedInstaller`: one run and a watch with a fake `install.sh` that has a lock, and
+  `update` by hand.
+- `tests/test_update_command.py`, `LockedRealInstaller`: `update --tell` with the real `install.sh`, while the test holds the
+  lock on `.install.lock`.
+- `tests/test_update_command.py`, `PinnedMessage`: `update --tell` after an uninstall makes no request to Discord.
+- `tests/test_update_command.py`, `SmallLook`: the test of a whole watch compares the value of the result.
+- `tests/test_handoff.py`, `OtherMachine`: the whole warning of a hand-off with `--machine`.
+- `tests/test_skill_texts.py`, `JoinsOfTheBatchTest`: the sentences of the skill, of the reference and of the README.

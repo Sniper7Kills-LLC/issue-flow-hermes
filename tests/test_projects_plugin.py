@@ -327,6 +327,22 @@ class SecondVersionRoutes(PluginBase):
                           {"path": "/x", "dest": "/y"}):
                 self.assertEqual(self.error(self.api.add_project, dict(base, **extra)).status, 400, extra)
 
+    def test_add_without_a_channel(self):
+        """Contract 12.168: `noDiscord` is `--no-discord`, and it does not go with a channel."""
+        base = {"slug": "w", "client": "acme", "path": "/x"}
+        both = "give {} or noDiscord, not both"
+        with self.no_process():
+            for more, detail in (({"noDiscord": "yes"}, "noDiscord is not valid: true or false"),
+                                 ({"noDiscord": None}, "noDiscord is not valid: true or false"),
+                                 ({"noDiscord": True, "discordCreate": True}, both.format("discordCreate")),
+                                 ({"noDiscord": True, "discordChannel": CHANNEL}, both.format("discordChannel"))):
+                err = self.error(self.api.add_project, {**base, **more})
+                self.assertEqual((err.status, err.detail), (400, detail))
+        with mock.patch.object(self.api, "projects_cli", side_effect=lambda args: args):
+            argv = ["add", "--slug", "w", "--client", "acme", "--path", "/x"]
+            self.assertEqual(self.api.add_project({**base, "noDiscord": True}), [*argv, "--no-discord"])
+            self.assertEqual(self.api.add_project({**base, "noDiscord": False}), argv)
+
     def test_new_values_are_passed_as_single_arguments(self):
         calls = []
         real = subprocess.run
@@ -1767,8 +1783,8 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.15.2")
-        self.assertIn('\nversion: "0.15.2"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.16.0")
+        self.assertIn('\nversion: "0.16.0"\n', (PLUGIN / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
         m = self.manifest
@@ -1815,7 +1831,7 @@ RESTART_NOTICE = ("Restart the gateway of this machine, and `hermes serve` or `h
 STOPPED_NOTICE = "issue-flow 0123456 is here and not in use: another run of install.sh is at work."
 FAILED_NOTICE = "issue-flow 0123456 is not completely in place: cp failed; run projects.py update again"
 WAITING_TEXT = ("issue-flow fedcba9 is here and not in use yet: the card t_1 on the board if-one is running. "
-                "The next look is in about one hour.")
+                "It comes into use at the next quiet moment.")
 OPEN_SOUL = "the SOUL.md of if-pm was edited and stays; the new text is in /src/issue-flow/profiles/if-pm/SOUL.md"
 OPEN_BOARD = "the board if-old of the project old is not there"
 OFF_TEXT = ("issue-flow was uninstalled on this machine, and nothing is updated. "
@@ -2739,10 +2755,10 @@ class DesktopHalf(unittest.TestCase):
         self.assertIn(question + " The new projects go to The Beast. Confirm", m["confirm"])
         self.assertIn(question + " Confirm", m["local"])
         self.assertEqual(m["call"], [["POST", "/ideas/stock/hand-off",
-                                      {"discordCreate": False, "machine": "thebeast"}, 3100000]])
-        self.assertEqual(m["localCall"], [["POST", "/ideas/stock/hand-off", {"discordCreate": False}, 1860000]])
+                                      {"machine": "thebeast"}, 3100000]])
+        self.assertEqual(m["localCall"], [["POST", "/ideas/stock/hand-off", {"noDiscord": True}, 1860000]])
         self.assertIn("Update the projects from this plan?", m["retired"])
-        self.assertEqual(m["retiredCall"], [["POST", "/ideas/stock/hand-off", {"discordCreate": False}, 1860000]])
+        self.assertEqual(m["retiredCall"], [["POST", "/ideas/stock/hand-off", {}, 1860000]])
 
     def check_hand_off_waits(self, w):
         """Contract 12.50: the row, the choice and the question for a project that waits for its transfer."""
@@ -2753,7 +2769,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual((one["kept"], one["again"]), ("local", "thebeast"), "the operator can change it; a new preview sets it")
         self.assertIn(" Send 1 projects to The Beast? Confirm", one["confirm"])
         self.assertEqual(one["call"], [["POST", "/ideas/stock/hand-off",
-                                        {"discordCreate": False, "machine": "thebeast"}, 3100000]])
+                                        {"machine": "thebeast"}, 3100000]])
         self.assertEqual((w["new"]["cells"], w["new"]["choice"]), (["waits for The Beast", "will be made"], "thebeast"))
         self.assertIn("Create 1 repositories on GitHub and register 1 projects? The new projects go to The Beast. Confirm",
                       w["new"]["confirm"])
@@ -2768,7 +2784,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(w["late"], {"before": ["gets the new plan", "waits for thebeast"],
                                      "cells": ["gets the new plan", "waits for The Beast"], "choice": "thebeast"})
         self.assertIn(update + " Confirm", w["asked"]["confirm"])
-        self.assertEqual(w["asked"]["call"], [["POST", "/ideas/stock/hand-off", {"discordCreate": False}, 1860000]])
+        self.assertEqual(w["asked"]["call"], [["POST", "/ideas/stock/hand-off", {}, 1860000]])
 
     def check_hand_off_readers(self, r):
         """Contract 12.54: the row of a repository without the main plan, and the question for the public ones."""
@@ -2809,10 +2825,10 @@ class DesktopHalf(unittest.TestCase):
             ["will be made", "is there and empty", "has a project already", "Wrong owner."])])
         self.assertIn("Change the plan first: 1 repositories cannot be made.", hand["blocked"])
         self.assertEqual(hand["create"], [])
-        self.assertFalse(hand["initial"])
+        self.assertTrue(hand["initial"], "contract 12.168")
         self.assertIn("Create 2 repositories on GitHub and register 2 projects?", hand["confirm"][0])
         self.assertEqual(hand["confirm"][1], [])
-        write = ["POST", "/ideas/stock/hand-off", {"discordCreate": True}, 1860000]
+        write = ["POST", "/ideas/stock/hand-off", {}, 1860000]
         self.assertIn("This can take minutes.", hand["running"][0])
         self.assertEqual(hand["running"][1:], [[write], True])
         read = ["GET", "/ideas/stock", None, 130000]
@@ -2841,7 +2857,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertIn("Plan not readable.", hand["previewFailed"]["text"])
         self.assertNotIn(stopped, hand["previewFailed"]["text"])
         self.assertEqual(hand["previewFailed"]["calls"], [preview])
-        self.assertFalse(hand["newChoice"])
+        self.assertTrue(hand["newChoice"])
         self.assertIn("Create 1 repositories on GitHub and register 1 projects?", hand["newCount"])
         self.assertIn("has a project already", hand["newCount"])
         for text in ("Plan not readable.", "Team busy."):
@@ -2864,6 +2880,10 @@ class DesktopHalf(unittest.TestCase):
         self.check_hand_off_waits(hand["waits"])
         self.check_hand_off_readers(hand["readers"])
         self.check_hand_off_warnings(hand["warnings"])
+        self.assertEqual(hand["handedOver"], [[
+            "The run is done. Read this: Close widgets runs on The Beast. Its channel is #free. To start, write there: "
+            "Go on with the plan. gadgets runs on this machine. It has no Discord channel. Tell its PM: Go on with the plan. "
+            "tool-1: no channel"], []], "contract 12.168")
         # Contract 12.52: the warnings of the dry run, as text and above the table.
         self.assertEqual(hand["planWarnings"], [
             ['the plan has 2 open review comments; a hand-off does not use them; send them to the team with '
@@ -2877,7 +2897,7 @@ class DesktopHalf(unittest.TestCase):
         for case in ("update", "existing"):
             self.assertIn("gets the new plan", hand[case])
             self.assertIn("Update the projects from this plan?", hand[case])
-        self.assertEqual(hand["updateCall"], [["POST", "/ideas/stock/hand-off", {"discordCreate": False}, 1860000]])
+        self.assertEqual(hand["updateCall"], [["POST", "/ideas/stock/hand-off", {}, 1860000]])
         for case in hand["amend"]:
             self.assertEqual(case["disabled"], [True, False, False, True, False])
             self.assertEqual(case["failed"][0], amend[2]["text"])
@@ -3230,8 +3250,14 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(r["folderKept"], "/mine/newest", "an edited folder stays")
         self.assertEqual(r["channelName"], "newone", "the channel name defaults to the slug")
         self.assertEqual(r["post"], [["POST", "/projects", {"client": "acme", "slug": "newone", "createRepo": "acme-org/custom-name",
-                                                           "visibility": "public", "dest": "/src/acme/newone",
-                                                           "discordCreate": True, "discordName": "newone"}, 620000]])
+                                                           "visibility": "public", "dest": "/src/acme/newone"}, 620000]])
+        # Contract 12.168: the new channel is the first choice, and the page says who has the project.
+        self.assertTrue(r["discordFirst"])
+        self.assertEqual(r["handedOver"], ["newone runs on this machine. Its channel is #free. To start, write there: "
+                                           "Plan this project. The PM answers after a restart of the gateway there."])
+        body = {"client": "acme", "slug": "newone", "path": "/home/me/newone"}
+        self.assertEqual(self.sc["addChannel"], {name: [["POST", "/projects", {**body, **more}, 620000]] for name, more in (
+            ("none", {"noDiscord": True}), ("named", {"discordCreate": True, "discordName": "widget-talk"}))})
         self.assertTrue(r["busy"])
         self.assertIn("is disabled", r["noSecondRequest"], "one request in flight")
         self.assertIn("Project newone was added.", r["afterAdd"])

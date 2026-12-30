@@ -244,7 +244,8 @@ copy. After it, the updates keep each `SOUL.md` current that you do not edit.
    checkout `~/.hermes/plugins/issue-flow/` to it. The files in use do not change yet.
 2. About once an hour, the plugin looks whether a new version is in the checkout. Only then it reads the
    boards of this machine's projects and looks for running cards. When no card runs, it brings the new
-   version into use. When a card runs, or a board cannot be read, the next look is about an hour later. A
+   version into use. When a card runs, or a board cannot be read, the version waits. While a gateway runs, a
+   version that waits is tried each 10 seconds. It comes into use at the first look without a running card. A
    board that was deleted or archived does not count. When the new version drops a skill, the update removes
    it from the profile. A skill of your own, with a name that issue-flow does not use, is never touched.
    An update deletes no skill of issue-flow that was changed. It moves the old folder (point 4).
@@ -252,14 +253,17 @@ copy. After it, the updates keep each `SOUL.md` current that you do not edit.
    oversight plugin or of the enabled plugin for the Discord channels changed, the message says
    `a plugin of issue-flow still runs the old version.` That is so until you restart the gateway.
 
-You see it at three places:
+You see it at four places:
 
 - The foot of the Projects page says which version is in use, and why a new one waits. A notice says when
   a restart is needed, when an update stopped or failed, or when a point needs a person.
 - The Discord channel of each project of this machine gets a message from the hourly look, when a restart is
-  needed and when an update stopped or failed. An update that waits for a card gives no message, and a point
-  that needs a person gives none either. `projects.py update` by hand (points 6 and 7) prints its result and
-  posts nothing.
+  needed and when an update stopped or failed. When a version has waited for more than 12 hours because a card
+  runs each time, the channel of the project with this card gets one message. The channels of the other projects
+  get none. A point that needs a person gives no message. `projects.py update` by hand (points 6 and 7) prints
+  its result and posts nothing.
+- The pinned message of each project channel shows the version in use, a version that waits and a restart that
+  is needed. The plugin edits this message.
 - This command says which commit is in use, and whether `main` is ahead:
 
 ```bash
@@ -603,11 +607,13 @@ Choose **Add project** beside **Refresh** on the **Projects** tab.
 3. **Where the code comes from.** A new GitHub repository (created with a README, private
    by default), a URL to clone, or a folder that is already on the machine.
 4. **Folder.** Filled in as `<data directory>/<client>/<project>`. You can change it.
-5. **Discord channel.** None, an existing channel from a list, or a new channel. A new
-   channel is created under the client's category; the category is created when the client
-   has none.
+5. **Discord channel.** A new channel is chosen at first. You can also choose an existing one from
+   a list, or none. A new channel is created under the client's category; the category is created
+   when the client has none. When the bot cannot make the channel, the project is added without
+   one, and the page says why. When you type a name of your own for the channel, such a failure stops the add.
 
-Adding a project never creates labels and never starts a PM. Removing one removes only its
+Adding a project never creates labels and never starts a PM. A new channel gets one message that says
+what to write there to start the PM, and the page shows the same step. Removing a project removes only its
 entry and its Discord binding: the repository, the clone and the Discord channel stay.
 
 #### What the page shows while it reads
@@ -690,6 +696,24 @@ client and the PM. They also post and pin one message that says how to start a s
 the issues are. For this the bot needs **Manage Channels** and **Pin Messages** in the channel. A topic that a person wrote
 stays. Run `describe --all` as above after each change of a Discord setting, too.
 
+One bot can answer for several roles and machines. So the pinned message starts with the part **Who answers here**. It
+shows:
+
+- the role (the PM of the project and its client) and the Hermes profile;
+- the machine and the folder of the project;
+- the version of issue-flow that is in use;
+- a version that is on the machine and not in use yet, and a restart of the gateway that is needed;
+- the time when the message was written.
+
+`projects.py update --tell` edits the message when one of these changes. A new time alone is no change. The machine is the host name up to its first dot.
+The setting `machineName` gives it another name. When the members of a channel must not see the machine and the folder, set
+`discord.showPlace` to `false`. Set each one with `projects.py settings set --key <key> --value <value>`. Then run
+`discord describe --all`.
+
+The PM keeps the state of a project in one status message of its channel, and edits that message. A question for you is a
+new message with a thread, because an edit notifies nobody. After your answer the PM marks the question as answered. For
+the thread the bot needs **Create Public Threads** in the channel.
+
 #### What to do after a project is added
 
 ![The next step for a project](docs/images/projects-next-step.png)
@@ -705,6 +729,12 @@ the text to give the PM, in the project's Discord channel or in a PM session
 | A specification that is not approved | Review it: see [Review a specification](#review-a-specification) |
 | An approved specification, no `.issue-flow.json` | `issue-flow-pm`: the first run asks its configuration questions |
 | Configured | Nothing. The row shows the card counts |
+
+The first message of a new channel names a step, too. It differs from the page in two cases:
+
+- For a project that is configured, the channel says `Work the issues.` and the page shows no step.
+- For a repository with code and without a specification, the page names the skill and the channel says
+  `Plan this project.`
 
 #### Review a specification
 
@@ -741,6 +771,15 @@ page makes the projects:
 3. **Create the projects (N)** asks once more. Then it creates the repositories on GitHub, puts
    its part of the plan into the first commit of each one, and registers the projects. When a run
    stops halfway, **Continue** makes what is left.
+
+Each new project gets its own Discord channel. Clear the box **Also make a Discord channel for each
+project** when you want none. When a channel cannot be made, the project is made without one, and a warning says why.
+
+After the hand-off, the PM of each project has the project. Its build updates go only into its own
+channel. The result `handedOver` names the machine, the channel and the first step of each project. Whoever made the
+hand-off gives it to the operator once, and then follows no build. To start the PM, restart the
+gateway when the result says so, and write the step into the channel. Give new work to a project
+as an issue on its tracker. Do not create its cards from another chat: the notices of a card go to the chat that created it.
 
 Before the first run, let `git` use the login of `gh`. The hand-off pushes over HTTPS, and `gh`
 alone can be set to SSH. Run `gh auth setup-git` on the machine that makes the projects.
@@ -793,6 +832,8 @@ python3 $P idea amend --slug <idea> --text "<the change>"
 | Visibility | `private` | Visibility of new repositories |
 | Discord server id | the only server the bot is in | Needed when the bot is in several servers |
 | Answer without an @mention | on | For bound project channels |
+| `machineName` | the host name up to its first dot | The name of this machine in the pinned message. Command line only |
+| `discord.showPlace` | `true` | Show the machine and the folder to the channel. Command line only |
 
 #### Command line
 
@@ -801,12 +842,16 @@ Everything the page does goes through one script, which you can also run yoursel
 ```bash
 P=~/.hermes/issue-flow/projects.py
 python3 $P list --cards
-python3 $P add --client acme --slug widgets --create-repo acme-widgets --discord-create
+python3 $P add --client acme --slug widgets --create-repo acme-widgets
 python3 $P add --client acme --slug site --path ~/src/acme/site --discord-channel <channel id>
+python3 $P add --client acme --slug tools --path ~/src/acme/tools --no-discord
 python3 $P set --slug site --discord-channel none
 python3 $P settings get
 python3 $P discord channels
 ```
+
+`add` and `idea hand-off` make a Discord channel for each new project. With `--no-discord` they make none. With
+`--discord-create`, a channel that cannot be made stops the command.
 
 ### Two machines
 
