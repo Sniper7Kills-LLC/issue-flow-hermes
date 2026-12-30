@@ -5932,7 +5932,7 @@ class ReworkLineTest(TextCase):
         self.assertLess(gate.index("5. **Before each merge into dev"), gate.index(step))
         self.assert_rules(read("issue-flow-pm/references/batching.md"), [
             "9. Compare the `rework:` lines ([below](#a-type-of-defect-that-comes-back)). Then the digest (terminal + "
-            "status issue + push notification), then Stage D.",
+            "status issue + status message of the channel), then Stage D.",
         ])
 
     def test_the_section_has_the_commands(self):
@@ -7041,12 +7041,48 @@ class ChannelStatusTest(TextCase):
             "the message that the command prints. "
             "- **After the answer**, mark the question: `discord answered --slug <slug> --message <id> --file "
             "<file>`. The file holds the answer. "
+            "A milestone without an act of the operator is a state (`discord status`). Where this skill or a "
+            "reference says that the PM notifies the operator, the operator must act, so it is a question "
+            "(`discord ask`), once for each thing that waits. "
             "Without a channel in the registry, send a one-liner with `hermes send --to <target> \"<text>\"` from a "
             "`terminal` call. Its text starts with the line `From the PM of <project>, on <machine>`, because one "
             "bot account speaks for several roles. `<machine>` is the name that the pinned message of a channel "
             "gives this machine, or else the host name. The target is `notifyTarget` in "
             "`.issue-flow.hermes.local.json` (for example `discord` for the home channel). No `notifyTarget`, or a "
             "command fails: skip it silently — the other two ways to report carry the text."))
+
+    def test_each_milestone_of_the_skill_is_a_state_of_the_channel(self):
+        skill = read("issue-flow-pm/SKILL.md")
+        self.assert_rules(skill, [
+            "### Status reporting (three ways, low noise)",
+            "post a final digest in all three ways of *Status reporting* — shipped, deployed, blocked (why), "
+            "awaiting-feedback, awaiting human review, and anything skipped due to caps (never truncate silently). "
+            "In the channel, the final digest is a state (`discord status`).",
+            "Then do Stage C2 step 6 for the tracking issue. Digest (Stage E): a verified deploy is a state "
+            "(`discord status`). Done.",
+            "every milestone leaves a digest (terminal + status issue + status message of the channel).",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/batching.md"), [
+            "Then the digest (terminal + status issue + status message of the channel), then Stage D.",
+        ])
+        self.assertNotIn("push notification", flat(skill))
+        self.assertNotIn("three channels", flat(skill))
+
+    def test_each_notice_to_the_operator_is_a_question(self):
+        self.assert_rules(read("issue-flow-pm/SKILL.md"), [
+            "notify the operator **once per cap event** (a question: `discord ask`) that reviews are the "
+            "constraint",
+            "(removes `status:in-review` — a bare label add here leaves two `status:` labels), notify once "
+            "(a question: `discord ask`), and go schedule other work.",
+            "whichever single `status:` label the tracking issue is carrying), notify once (a question: "
+            "`discord ask`), and go do other work",
+            "**Default — park and notify, keep working.** Ensure each question is a crisp issue comment, ask it "
+            "once in the channel (`discord ask`), list them in the status digest",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/issue-worker.md"), [
+            "park per the feedback policy (notify with `discord ask`, once; ask interactively only when it "
+            "gates work;",
+        ])
 
     def test_the_machine_reference_names_the_watch(self):
         text = read("issue-flow-pm/references/operator-machines.md")

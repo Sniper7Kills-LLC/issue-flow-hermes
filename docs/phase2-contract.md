@@ -19666,7 +19666,8 @@ Reserved for issue #400. Not built yet.
 ### 12.167 One status message that is edited, and a new post only for a question
 
 Issue #401. This section changes 10.1, 12.23, 12.68, 12.84, 12.162, 12.164 and 12.168. Each place names it, or has the new text. It
-changes `scripts/projects.py`, the skill of the PM, its reference `operator-machines.md` and `README.md`.
+changes `scripts/projects.py`, the skill of the PM, its references `operator-machines.md`, `batching.md` and
+`issue-worker.md`, and `README.md`.
 
 **Readers:** the members of one project channel, and each user of this repository; must not see: in a channel, a secret or
 anything of another project; in the repository, a name of a machine, a person, a customer, a channel or a project of the
@@ -19751,12 +19752,22 @@ takes them to the target (12.23).
 A **state** is edited, so it notifies nobody. A **question** is a new message. A **notice** that needs an act of a person
 is a new message, too.
 
+Point 3 of *Status reporting* has the rule for each place of the skill of the PM and of its references: a milestone
+without an act of the operator is a state (`discord status`). Where one of them says that the PM notifies the operator, the
+operator must act, so it is a question (`discord ask`), once for each thing that waits.
+
 | Text | Kind | How it is posted |
 |---|---|---|
 | Skill of the PM, *Status reporting* point 3: the state at a milestone, the final digest | state | `discord status` |
 | The same point: a question for the operator | question | `discord ask` |
 | The same point: the mark after the answer | state of one question | `discord answered` |
 | The same point: the line of a project without a channel in the registry | notice | `hermes send`, a new message |
+| Skill of the PM, the heading of *Status reporting* (\"three ways\") and the final digest at *Stop* | state | `discord status` |
+| Skill of the PM, its last rules, and `references/batching.md`, the end of a batch: the digest of a milestone | state | `discord status` |
+| Skill of the PM, *Stage D*: a verified deploy | state | `discord status` |
+| Skill of the PM, the cap of the batches that wait for a review; also in `references/session-config.md` | question | `discord ask` |
+| Skill of the PM, a pull request of a member or of a batch that waits for a review; also in `references/session-config.md` | question | `discord ask` |
+| Skill of the PM, a parked question, and `references/issue-worker.md`, the verdict `needs-feedback` | question | `discord ask` |
 | `references/session-config.md`: `notifyTarget`, the target of this line | notice | `hermes send` |
 | The pinned message (12.84, 12.166) | state | `discord describe`, its own message |
 | The first message of a new project (12.168) | question | its own post, `discordFirst` |
@@ -19767,9 +19778,10 @@ is a new message, too.
 The line of a project without a channel starts with `From the PM of <project>, on <machine>`, because one bot account
 speaks for several roles.
 
-The texts of the skill are point 3 of *Status reporting*. In the conflict brief of Stage C2 step 4, the line `branch:` and
-the message of the merge have `<fix slug>`, so that both fit a second conflict with the slug `conflict-<dev>-2`. The
-reference `operator-machines.md` says that a version that waits is tried each 10 seconds while a gateway runs.
+The texts of the skill are point 3 of *Status reporting* and the sentences of the places in the table. In the conflict
+brief of Stage C2 step 4, the line `branch:` and the message of the merge have `<fix slug>`, so that both fit a second
+conflict with the slug `conflict-<dev>-2`. The reference `operator-machines.md` says that a version that waits is tried each
+10 seconds while a gateway runs.
 
 **Rests of the sections before.** A comment in `tests/test_readonly_guard.py` no longer says that each command of its
 class runs in the foreground. 12.164 says that it does not change the SOUL of the worker. The warning of a hand-off with
@@ -19791,8 +19803,8 @@ class runs in the foreground. 12.164 says that it does not change the SOUL of th
   same time, the cut, the mentions, each refusal without a request, and `set` to none or to another channel.
 - `tests/test_transfer.py`: the target takes both keys.
 - `tests/test_handoff.py`: the whole warning for a machine that cannot bind a channel.
-- `tests/test_skill_texts.py`: the whole point 3, the conflict brief with a second conflict, the sentence of
-  `operator-machines.md` and the sentences of the README.
+- `tests/test_skill_texts.py`: the whole point 3, the sentences of the places in the table, the conflict brief with a
+  second conflict, the sentence of `operator-machines.md` and the sentences of the README.
 
 The tests of this section fail on the code and the texts before it.
 
