@@ -1480,9 +1480,11 @@ class UpdateWatch(WatchBase):
         self.commit_file("install.sh", INSTALL.replace("mode=${FAKE_INSTALL_MODE:-ok}\n",
                                                        lock + "mode=${FAKE_INSTALL_MODE:-ok}\n"))
         self.cards(one="t_1")
-        both = [self.start(), self.start()]
-        # Each first look asks for the list of the boards once.
-        self.until(lambda: self.calls().count(["kanban", "--board", "if-one", "list", "--json"]) == 2)
+        both = [self.start()]
+        self.until_waiting("t_1")
+        (self.flow / "update.json").rename(self.tmp / "first.json")      # the first watch does not write it again
+        both.append(self.start())
+        self.until_waiting("t_1")
         self.cards()
         results = []
         for process in both:
