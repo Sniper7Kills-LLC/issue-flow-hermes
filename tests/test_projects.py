@@ -4284,6 +4284,10 @@ class StatusAndQuestions(DiscordBase):
     ID2 = "500000000000000002"
     USER = "900000000000000007"
     QUIET = {"parse": []}
+    TOPIC_READ = ("GET", f"/channels/{CHANNEL}", None)      # each command reads the topic first (contract 12.169)
+    ANOTHER = ("projects.py: the channel of widgets says that it belongs to another project; nothing was written there. "
+               "Give widgets another channel, or run: projects.py discord describe --slug widgets --force\n")
+    OTHER_TOPIC = "gadgets (globex): the PM of this project answers here."
 
     def setUp(self):
         super().setUp()
@@ -4317,7 +4321,7 @@ class StatusAndQuestions(DiscordBase):
 
     def test_the_first_state_is_posted_and_its_id_is_stored(self):
         self.assertEqual(self.out("posted"), self.status("Batch 1 runs.\n"))
-        self.assertEqual([self.post("Batch 1 runs.")], self.discord.calls())
+        self.assertEqual([self.TOPIC_READ, self.post("Batch 1 runs.")], self.discord.calls())
         self.assertEqual(self.ID, self.entry()["discordStatus"])
         self.assertEqual(False, self.discord.messages[self.ID]["pinned"])
 
@@ -4325,7 +4329,7 @@ class StatusAndQuestions(DiscordBase):
         self.status("Batch 1 runs.")
         self.discord.requests.clear()
         self.assertEqual(self.out("edited"), self.status("Batch 1 is merged."))
-        self.assertEqual([("GET", f"{self.POSTS}/{self.ID}", None),
+        self.assertEqual([self.TOPIC_READ, ("GET", f"{self.POSTS}/{self.ID}", None),
                           ("PATCH", f"{self.POSTS}/{self.ID}",
                            {"content": "Batch 1 is merged.", "allowed_mentions": self.QUIET})], self.discord.calls())
         self.assertEqual([self.ID], list(self.discord.messages))
@@ -4334,7 +4338,7 @@ class StatusAndQuestions(DiscordBase):
         self.status("Batch 1 runs.")
         self.discord.requests.clear()
         self.assertEqual(self.out("unchanged"), self.status("Batch 1 runs.\n"))
-        self.assertEqual([("GET", f"{self.POSTS}/{self.ID}", None)], self.discord.calls())
+        self.assertEqual([self.TOPIC_READ, ("GET", f"{self.POSTS}/{self.ID}", None)], self.discord.calls())
 
     def test_a_deleted_status_message_is_posted_again_once(self):
         self.status("Batch 1 runs.")
@@ -4376,15 +4380,15 @@ class StatusAndQuestions(DiscordBase):
 
     def test_a_state_with_mentions_notifies_nobody(self):
         self.status(f"@everyone and <@{self.USER}> see this.")
-        self.assertEqual([self.post(f"@everyone and <@{self.USER}> see this.")], self.discord.calls())
+        self.assertEqual([self.TOPIC_READ, self.post(f"@everyone and <@{self.USER}> see this.")], self.discord.calls())
 
     def test_each_question_is_a_new_message_with_a_thread(self):
         first = self.ask("Which region?\nThe choices are A and B.\n")
         self.assertEqual({"slug": "widgets", "message": self.ID, "thread": self.ID}, first)
         self.assertEqual({"slug": "widgets", "message": self.ID2, "thread": self.ID2}, self.ask("Which name?"))
-        self.assertEqual([self.post("Which region?\nThe choices are A and B."),
+        self.assertEqual([self.TOPIC_READ, self.post("Which region?\nThe choices are A and B."),
                           self.thread(self.ID, "Question: Which region?"),
-                          self.post("Which name?"), self.thread(self.ID2, "Question: Which name?")],
+                          self.TOPIC_READ, self.post("Which name?"), self.thread(self.ID2, "Question: Which name?")],
                          self.discord.calls())
         self.assertEqual([self.ID, self.ID2], self.entry()["discordQuestions"])
 
@@ -4398,13 +4402,13 @@ class StatusAndQuestions(DiscordBase):
 
     def test_a_long_first_line_gives_a_thread_name_of_100_characters(self):
         self.ask("y" * 200)
-        self.assertEqual(self.thread(self.ID, "Question: " + "y" * 90), self.discord.calls()[1])
+        self.assertEqual(self.thread(self.ID, "Question: " + "y" * 90), self.discord.calls()[2])
 
     def test_a_mention_allows_exactly_the_one_user(self):
         self.ask("Which region? @everyone", "--mention", self.USER)
         self.assertEqual(self.post(f"<@{self.USER}> Which region? @everyone", {"parse": [], "users": [self.USER]}),
-                         self.discord.calls()[0])
-        self.assertEqual(self.thread(self.ID, "Question: Which region? @everyone"), self.discord.calls()[1])
+                         self.discord.calls()[1])
+        self.assertEqual(self.thread(self.ID, "Question: Which region? @everyone"), self.discord.calls()[2])
 
     def test_a_mention_that_is_no_user_id_makes_no_call(self):
         self.fails("discord", "ask", "--slug", "widgets", "--file", self.file("Which?"), "--mention", "everyone",
@@ -4429,7 +4433,7 @@ class StatusAndQuestions(DiscordBase):
         self.discord.requests.clear()
         self.assertEqual({"slug": "widgets", "message": self.ID}, self.answered(self.ID, "Region A.\n"))
         text = "**Answered:** Region A.\n\nWhich region?\nA or B."
-        self.assertEqual([("GET", f"{self.POSTS}/{self.ID}", None),
+        self.assertEqual([self.TOPIC_READ, ("GET", f"{self.POSTS}/{self.ID}", None),
                           ("PATCH", f"{self.POSTS}/{self.ID}", {"content": text, "allowed_mentions": self.QUIET})],
                          self.discord.calls())
         self.assertEqual(["Which name?", text], sorted((m["content"] for m in self.discord.messages.values()),
@@ -4479,7 +4483,7 @@ class StatusAndQuestions(DiscordBase):
         self.assertEqual("projects.py: the status message of widgets was not written: "
                          "the bot needs the right Read Message History\n",
                          self.refused("GET", f"{self.POSTS}/{self.ID}", "status"))
-        self.assertEqual([("GET", f"{self.POSTS}/{self.ID}", None)], self.discord.calls())
+        self.assertEqual([self.TOPIC_READ, ("GET", f"{self.POSTS}/{self.ID}", None)], self.discord.calls())
 
     def test_a_refused_write_of_the_status_names_the_right_to_send(self):
         line = ("projects.py: the status message of widgets was not written: "
@@ -4512,6 +4516,43 @@ class StatusAndQuestions(DiscordBase):
                 self.ok("set", "--slug", "widgets", "--discord-channel", channel)
                 self.assertNotIn("discordStatus", self.entry())
                 self.assertNotIn("discordQuestions", self.entry())
+
+    def commands(self):
+        """The three commands, each with the start of the line for a read that Discord refused. One question is open."""
+        self.seed_registry([{"slug": "widgets", "client": "acme", "discordChannel": CHANNEL, "owner": "local",
+                             "discordQuestions": [self.ID]}])
+        self.discord.messages[self.ID] = {"channel": CHANNEL, "content": "Which region?", "pinned": False}
+        file = ("--slug", "widgets", "--file", self.file("Batch 2 runs."))
+        return ((("discord", "status", *file), "the status message of widgets was not written"),
+                (("discord", "ask", *file), "the question of widgets was not posted"),
+                (("discord", "answered", *file, "--message", self.ID),
+                 "the question of widgets was not marked as answered"))
+
+    def test_the_channel_of_another_project_stops_each_command_before_a_write(self):
+        for command, _ in self.commands():
+            with self.subTest(command=command[1]):
+                self.discord.topics[CHANNEL] = self.OTHER_TOPIC
+                self.discord.requests.clear()
+                before = self.registry.read_bytes()
+                r = self.cli(*command)
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", self.ANOTHER))
+                self.assertEqual([self.TOPIC_READ], self.discord.calls())
+                self.assertEqual(before, self.registry.read_bytes())
+
+    def test_a_topic_of_this_project_of_a_person_or_no_topic_stops_no_command(self):
+        for topic in ("widgets (acme): the PM of this project answers here.", "Our channel for widgets.", None):
+            self.discord.topics[CHANNEL] = topic
+            for command, _ in self.commands():
+                with self.subTest(topic=topic, command=command[1]):
+                    self.ok(*command)
+
+    def test_a_refused_read_of_the_topic_names_the_right_to_view(self):
+        for command, start in self.commands():
+            with self.subTest(command=command[1]):
+                self.discord.script[self.TOPIC_READ[:2]] = [(403, {"message": "no"}, {})]
+                self.discord.requests.clear()
+                self.assertEqual(f"projects.py: {start}: the bot needs the right View Channel\n", self.fails(*command))
+                self.assertEqual([self.TOPIC_READ], self.discord.calls())
 
     def test_another_machine_and_no_channel_are_refused_before_any_call(self):
         commands = (("status",), ("ask",), ("answered", "--message", self.ID))
@@ -4726,8 +4767,23 @@ class NewChannel(DiscordBase):
         self.refuse("POST", f"/channels/{CH_2}/messages", before=[(200, {"id": "500000000000000009"}, {})])
         self.discord.script[("PUT", f"/channels/{CH_2}/messages/pins/500000000000000009")] = [(204, None, {})]
         out = self.ok(*self.args)
-        self.assertEqual(["the first message of widgets was not posted: 403"], out["warnings"])
+        self.assertEqual(["the first message of widgets was not posted: "
+                          "the bot needs the right View Channel and Send Messages"], out["warnings"])
         self.assertIsNone(self.entries()[0]["discordFirst"])
+
+    def test_the_first_message_names_the_bot_when_the_channel_is_not_free(self):
+        route = {"name": "issue-flow-widgets", "platform": "discord", "guild_id": GUILD, "chat_id": CH_2, "profile": "if-pm"}
+        head = self.HEAD.replace("To start, write here: ", "To start, name me here and write: ")
+        for restart in (True, False):
+            with self.subTest(restart=restart):
+                self.setUp()
+                self.ok("settings", "set", "--key", "discord.freeResponse", "--value", "false")
+                self.seed_channels()
+                if not restart:         # the gateway has this route already
+                    (self.home / "fake-config.json").write_text(json.dumps({"gateway.profile_routes": [route]}))
+                out = self.ok(*self.args)
+                first = self.discord.messages[out["project"]["discordFirst"]]
+                self.assertEqual(head + "`Plan this project.`" + (self.LAST if restart else ""), first["content"])
 
     def test_the_channel_of_another_project_gets_no_message(self):
         self.seed_channels()

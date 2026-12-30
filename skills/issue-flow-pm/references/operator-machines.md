@@ -48,7 +48,8 @@ back for a long time. An update never restarts the gateway.
    - Write no marker that says that the backlog is empty.
    - Write the next card into the digest first.
    - Read the result of the update from `~/.hermes/issue-flow/update.json`.
-   - Go on after a fixed limit, also when the update failed. The limit is longer than one hourly look.
+   - Go on after a fixed limit, also when the update failed. The limit is longer than ten minutes, because the
+     watch looks each 10 seconds and has a pause of some minutes in each hour.
    - Load this skill again before the next launch.
 4. Ask apart from the pause for a plugin that must be enabled. Ask apart for a restart of the gateway,
    too. Each of them is another decision.

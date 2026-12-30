@@ -34,7 +34,7 @@ Four routes (contract 12.5: GET /ideas, GET /ideas/{slug}, POST /ideas, DELETE /
 `projects.py idea list|show|add|remove`. Five more (contract 12.8: GET /ideas/{slug}/questions, POST /ideas/{slug}/questions/request,
 POST /ideas/{slug}/answers, POST /ideas/{slug}/plan, POST /ideas/{slug}/approve, POST /ideas/{slug}/continue) map to
 `idea questions [--request]|answer|plan|approve|continue`. POST /ideas/{slug}/hand-off (contract 12.32) maps to
-`idea hand-off [--only=...] [--dry-run|--discord-create] [--machine=...]`, and GET /machines (contract 12.35) to
+`idea hand-off [--only=...] [--dry-run|--discord-create|--no-discord] [--machine=...]`, and GET /machines (contract 12.35) to
 `machines`. POST /ideas/{slug}/amend (contract 12.33) maps to
 `idea amend --text-file=...`.
 

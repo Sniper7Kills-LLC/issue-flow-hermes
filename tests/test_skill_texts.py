@@ -7037,8 +7037,10 @@ class ChannelStatusTest(TextCase):
             "--slug <slug> --file <file>`. Put what waits for the operator under a line `**Waits for you**`, with no "
             "empty line inside that part. An edit notifies nobody. "
             "- **A question for the operator** is a new message with a thread: `discord ask --slug <slug> --file "
-            "<file>`. Its first line names the question. `--mention <user id>` notifies one person. Keep the id of "
-            "the message that the command prints. "
+            "<file>`. Its first line names the question. `--mention <user id>` notifies one person. Write the id of "
+            "the message that the command prints into the comment on the issue that holds the question, as the line "
+            "`asked in the channel: <id>`. A comment with this line means that the question was asked. After "
+            "`discord answered`, the answer on the issue is the trace, as before. "
             "- **After the answer**, mark the question: `discord answered --slug <slug> --message <id> --file "
             "<file>`. The file holds the answer. "
             "A milestone without an act of the operator is a state (`discord status`). Where this skill or a "
@@ -7046,8 +7048,9 @@ class ChannelStatusTest(TextCase):
             "(`discord ask`), once for each thing that waits. "
             "Without a channel in the registry, send a one-liner with `hermes send --to <target> \"<text>\"` from a "
             "`terminal` call. Its text starts with the line `From the PM of <project>, on <machine>`, because one "
-            "bot account speaks for several roles. `<machine>` is the name that the pinned message of a channel "
-            "gives this machine, or else the host name. The target is `notifyTarget` in "
+            "bot account speaks for several roles. `<machine>` is the setting `machineName` of `projects.py settings "
+            "get`, or else the host name up to its first dot. When `discord.showPlace` is `false`, the line is "
+            "`From the PM of <project>`. The target is `notifyTarget` in "
             "`.issue-flow.hermes.local.json` (for example `discord` for the home channel). No `notifyTarget`, or a "
             "command fails: skip it silently — the other two ways to report carry the text."))
 
@@ -7098,6 +7101,41 @@ class ChannelStatusTest(TextCase):
             "A question for you is a new message with a thread, because an edit notifies nobody. "
             "After your answer the PM marks the question as answered. "
             "For the thread the bot needs **Create Public Threads** in the channel.",
+        ])
+
+
+class JoinsOfTheBatchTest(TextCase):
+    """Contract 12.169: the sentences that join the members of batch #404."""
+
+    def test_the_skill_keeps_the_id_of_a_question_on_the_issue(self):
+        self.assert_rules(read("issue-flow-pm/SKILL.md"), [
+            "Write the id of the message that the command prints into the comment on the issue that holds the question, "
+            "as the line `asked in the channel: <id>`. A comment with this line means that the question was asked. "
+            "After `discord answered`, the answer on the issue is the trace, as before.",
+        ])
+
+    def test_the_skill_says_which_name_the_line_of_hermes_send_gives_the_machine(self):
+        self.assert_rules(read("issue-flow-pm/SKILL.md"), [
+            "`<machine>` is the setting `machineName` of `projects.py settings get`, or else the host name up to its "
+            "first dot. When `discord.showPlace` is `false`, the line is `From the PM of <project>`.",
+        ])
+
+    def test_the_limit_of_a_pause_names_the_watch(self):
+        text = read("issue-flow-pm/references/operator-machines.md")
+        self.assert_rules(text, [
+            "The limit is longer than ten minutes, because the watch looks each 10 seconds and has a pause of some "
+            "minutes in each hour.",
+        ])
+        self.assertNotIn("longer than one hourly look", flat(text))
+
+    def test_the_readme_has_the_pinned_message_and_the_two_differences_of_the_next_step(self):
+        self.assert_rules((ROOT / "README.md").read_text(encoding="utf-8"), [
+            "You see it at four places:",
+            "The pinned message of each project channel shows the version in use, a version that waits and a restart "
+            "that is needed.",
+            "For a project that is configured, the channel says `Work the issues.` and the page shows no step.",
+            "For a repository with code and without a specification, the page names the skill and the channel says "
+            "`Plan this project.`",
         ])
 
 
