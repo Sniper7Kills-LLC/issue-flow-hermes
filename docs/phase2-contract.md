@@ -19391,3 +19391,7 @@ Verified against: `tools/arg_coercion.py` (`_coerce_number`) of Hermes, commit `
 ### 12.163 The SOUL of the worker permits the same merges as its runbook
 
 Reserved for issue #394. Not built yet.
+
+### 12.164 A worker stops too early, and two rules for criteria
+
+Reserved for issue #397. Not built yet.
