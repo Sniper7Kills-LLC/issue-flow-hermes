@@ -1891,27 +1891,41 @@ class PinnedMessage(TellBase):
         self.describe()
         self.ok("settings", "set", "--key", "machineName", "--value", "other")
         ids = {slug: self.message_id(slug) for slug in ("one", "two")}
+        guides = {slug: entry["discordGuide"] for slug, entry in self.entries_by_slug().items()}
         if status == 500:
-            for slug, channel in (("one", self.A), ("two", self.B)):
-                for method, path in (("GET", f"/channels/{channel}"),
-                                     ("GET", f"/channels/{channel}/messages/{ids[slug]}"),
-                                     ("PUT", f"/channels/{channel}/messages/pins/{ids[slug]}")):
-                    self.discord.script[(method, path)] = [(500, {"message": "broken"}, None)]
+            for channel in (self.A, self.B):
+                self.refuse_read(channel, 500)
         r = self.cli("update", "--tell", env=env)
-        errors = [{"slug": slug, "error": "; ".join(f"{text}: {status}" for text in (
-            f"the topic of the channel of {slug} was not set", f"the message of {slug} was not posted",
-            f"the message of {slug} was not pinned"))} for slug in ("one", "two")]
+        # A read of the topic that fails stops the three steps (contract 12.171).
+        errors = [{"slug": slug, "error": f"the topic of the channel of {slug} was not set: {status}"}
+                  for slug in ("one", "two")]
         self.assertEqual((0, ""), (r.returncode, r.stderr))
         self.assertEqual({"state": "current", "applied": self.commit, "checkout": self.commit, "restart": False,
                           "message": f"{self.new} is in use.", "open": [], "notDescribed": errors},
                          json.loads(r.stdout))
         self.assertEqual("current", self.stored()["state"])
-        self.assertNotIn("hash", self.entries_by_slug()["one"]["discordGuide"])
+        self.assertEqual([], [r for r in self.discord.requests if r["method"] != "GET"])
+        self.assertEqual(ids, {slug: self.message_id(slug) for slug in ids})
+        self.assertEqual(guides, {slug: entry["discordGuide"] for slug, entry in self.entries_by_slug().items()})
         self.assertNotIn(TOKEN, r.stdout)
         # The next run tries again.
         out = self.ok("update", "--tell")
         self.assertNotIn("notDescribed", out)
         self.assertEqual(self.message("one", version=self.new, machine="other"), self.contents()[self.A])
+
+    def test_a_read_of_the_topic_that_gets_403_writes_nothing(self):
+        self.apply(self.commit)
+        self.describe()
+        self.ok("settings", "set", "--key", "machineName", "--value", "other")
+        before = (self.contents(), self.entries_by_slug())
+        for channel in (self.A, self.B):
+            self.refuse_read(channel, 403)
+        out = self.ok("update", "--tell")
+        self.assertEqual([{"slug": slug, "error": f"the topic of the channel of {slug} was not set: 403"}
+                          for slug in ("one", "two")], out["notDescribed"])
+        self.assertEqual([("GET", f"/channels/{channel}") for channel in (self.A, self.B)],
+                         [(r["method"], r["path"]) for r in self.discord.requests])
+        self.assertEqual(before, (self.contents(), self.entries_by_slug()))
 
     def test_a_discord_that_answers_500_stops_no_update(self):
         self.fails_in_discord(500)

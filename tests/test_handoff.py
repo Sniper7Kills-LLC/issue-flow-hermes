@@ -908,7 +908,35 @@ class NewChannels(WriteBase):
                                              {"id": channel, "name": "inventory-api", "type": 0, "parent_id": category}]
         self.assertEqual(self.ok(*self.ONE), self.one([self.ROUTE], channel, self.RESTART))
         self.assertEqual(projects_tests.timeless(self.discord.calls()),
-                         [*self.FIND, *self.message_calls(channel, "500000000000000001")])
+                         [*self.FIND, ("GET", f"/channels/{channel}", None),
+                          *self.message_calls(channel, "500000000000000001")])
+
+    def seed_found_channel(self, topic=None):
+        category, channel = projects_tests.CAT_A, projects_tests.CH_1
+        self.discord.channels[self.GUILD] = [{"id": category, "name": "Acme", "type": 4},
+                                             {"id": channel, "name": "inventory-api", "type": 0, "parent_id": category}]
+        if topic:
+            self.discord.topics[channel] = topic
+        return channel
+
+    def test_a_found_channel_of_another_project_is_not_bound(self):
+        channel = self.seed_found_channel("gadgets (globex): the PM of this project answers here.")
+        reason = "the channel inventory-api says that it belongs to another project"
+        self.assertEqual(self.ok(*self.ONE), self.one([self.MISSING.format(reason)]))
+        self.assertEqual(self.discord.calls(), [*self.FIND, ("GET", f"/channels/{channel}", None)])
+        entry = self.entries()[0]
+        self.assertEqual((entry["slug"], entry["discordChannel"], entry["notifyTarget"]), ("inventory-api", None, None))
+        self.assertEqual(self.config_text(), "")
+        self.assertFalse((self.home / "fake-config.json").exists())     # no route and no free response
+
+    def test_a_found_channel_with_a_topic_of_this_project_or_of_a_person_is_bound(self):
+        for topic in (self.TOPIC, "Our own words"):
+            with self.subTest(topic=topic):
+                self.setUp()
+                channel = self.seed_found_channel(topic)
+                out = self.ok(*self.ONE)
+                self.assertEqual((out["handedOver"][0]["channel"], self.entries()[0]["discordChannel"]),
+                                 (channel, channel))
 
     def test_no_discord(self):
         self.assertEqual(self.ok(*self.ONE, "--no-discord"), self.one())
@@ -1489,6 +1517,8 @@ class OtherMachine(WriteBase):
         discord.channels[NewChannels.GUILD] = [{"id": category, "name": "Acme", "type": 4},
                                               {"id": channel, "name": "inventory-api", "type": 0, "parent_id": category}]
         discord.topics[channel] = "gadgets (globex): the PM of this project answers here."
+        # The other project takes the channel after the look before the binding (12.171).
+        discord.script[("GET", f"/channels/{channel}")] = [(200, {"id": channel, "topic": None}, {})]
         (self.home / "gateway-connections.json").write_text(json.dumps({"version": 2, "connections": [
             {"id": "spare-box", "kind": "ssh", "label": "Spare box", "host": "10.0.0.3", "user": "builder",
              "remoteHermesPath": str(projects_tests.FIX / "hermes")}]}))

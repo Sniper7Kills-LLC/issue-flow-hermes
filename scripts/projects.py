@@ -2736,6 +2736,10 @@ def write_guide(channel, slug, topic, message, stored, force, keep, left=()):
         right = step == "PATCH" and error.status == 403
         refused(f"the topic of the channel of {slug} was not set", error,
                 "Manage Channels" if right else None, fails=not right)
+        if step is None:
+            # Without the topic, nobody knows whose channel it is. So no step writes there (contract 12.171).
+            out["message"] = "kept"
+            return out, failed, stored or None
 
     body = {"content": message, "allowed_mentions": {"parse": []}}
     found, unknown = None, False
@@ -2820,8 +2824,10 @@ def describe_project(home, slug, force=False, only_changed=False):
         out, failed, guide = write_guide(channel, slug, topic, message, entry.get("discordGuide") or {}, force, keep,
                                          [record["topic"] for record in left if record.get("topic")])
         # A message that failed keeps no mark, so the next `update --tell` tries it again. The channel of another
-        # project keeps one: without a new text, no run asks Discord again.
-        if guide and out["message"] != "failed":
+        # project keeps one: without a new text, no run asks Discord again. After a failed read of the topic, the
+        # value stays as it is (contract 12.171).
+        unread = out["topic"] == "failed" and out["message"] == "kept"
+        if guide and out["message"] != "failed" and not unread:
             guide = dict(guide, hash=mark)
         elif not guide and out["message"] == "failed" and entry.get("discordGuide"):
             # The message is gone, and the new post failed. Without the key, no `update --tell` would try again.
@@ -2982,6 +2988,17 @@ def refuse_taken_channel(home, entry, failed):
         raise ProjectsError(GUIDE_ANOTHER.format(entry["slug"]))
 
 
+def look_before_binding(home, slug, channel):
+    """Stop a new binding to a found channel that another project has taken, or that cannot be read."""
+    name = channel["name"]
+    try:
+        taken = channel_is_taken(home, {"slug": slug, "discordChannel": channel["id"]})
+    except DiscordRefused as error:
+        raise ProjectsError(f"the channel {name} was not read: {refused_right(error, 'View Channel')}")
+    if taken:
+        raise ProjectsError(f"the channel {name} says that it belongs to another project")
+
+
 def cmd_discord_status(home, args):
     message = status_message(file_text(args, "state"))
     body = {"content": message, "allowed_mentions": {"parse": []}}
@@ -2989,6 +3006,7 @@ def cmd_discord_status(home, args):
         entry = channel_project(home, args.slug)
         where = f"/channels/{entry['discordChannel']}/messages"
         message_id, found, state = entry.get("discordStatus"), None, "unchanged"
+        other = None                            # a stored message that another bot wrote
         discord_token()                         # before any call
         refuse_taken_channel(home, entry, f"the status message of {args.slug} was not written")
         right = "View Channel and Send Messages"
@@ -3000,17 +3018,27 @@ def cmd_discord_status(home, args):
                     if error.status != 404:     # it can be there, so no second one is posted
                         right = "Read Message History"
                         raise
+            if found is not None and found.get("content") != message:
+                try:
+                    discord_request("PATCH", f"{where}/{message_id}", body, step=True)
+                    state = "edited"
+                except DiscordRefused as error:
+                    if error.status != 403:
+                        raise
+                    # Only the author may edit the content of a message (contract 12.171).
+                    other, found = message_id, None
             if found is None:
                 message_id = str(discord_request("POST", where, body, step=True)["id"])
                 store_in_entry(home, args.slug, "discordStatus", message_id)
                 state = "posted"
-            elif found.get("content") != message:
-                discord_request("PATCH", f"{where}/{message_id}", body, step=True)
-                state = "edited"
         except DiscordRefused as error:
             raise ProjectsError(f"the status message of {args.slug} was not written: "
                                 f"{refused_right(error, right)}")
-    return {"slug": args.slug, "message": message_id, "status": state}
+    out = {"slug": args.slug, "message": message_id, "status": state}
+    if other:
+        out["warnings"] = [f"the status message {other} is of another bot and stays in the channel; "
+                           "delete it by hand"]
+    return out
 
 
 def cmd_discord_ask(home, args):
@@ -3059,18 +3087,27 @@ def cmd_discord_answered(home, args):
         discord_token()
         refuse_taken_channel(home, entry, f"the question of {args.slug} was not marked as answered")
         right = "Read Message History"
+        warnings = []
         try:
             question = discord_request("GET", where, step=True)["content"]
             # A run that ended after the edit left the id in the entry. The answer is not put there twice.
             if not question.startswith(head):
                 content = head + cut_at_line(question, GUIDE_MESSAGE_MAX - discord_length(head))
                 right = "View Channel and Send Messages"
-                discord_request("PATCH", where, {"content": content, "allowed_mentions": {"parse": []}}, step=True)
+                try:
+                    discord_request("PATCH", where, {"content": content, "allowed_mentions": {"parse": []}}, step=True)
+                except DiscordRefused as error:
+                    if error.status != 403:
+                        raise
+                    # Only the author may edit the content of a message (contract 12.171).
+                    warnings = [f"the question {args.message} is of another bot and was not marked; "
+                                "the answer is on the issue"]
         except DiscordRefused as error:
             raise ProjectsError(f"the question of {args.slug} was not marked as answered: "
                                 f"{refused_right(error, right)}")
         store_in_entry(home, args.slug, "discordQuestions", [q for q in questions if q != args.message])
-    return {"slug": args.slug, "message": args.message}
+    out = {"slug": args.slug, "message": args.message}
+    return add_warnings(out, warnings)
 
 
 # ---- the first message of a new project, and who has the project (contract 12.168) -----------
@@ -4506,6 +4543,10 @@ def finish_add(home, data, settings, slug, client, path, board, channel, notify,
             for other in data["projects"]:
                 if other.get("discordChannel") == found:
                     raise ProjectsError(f"project {other.get('slug')!r} already uses discord channel {found}")
+            # A channel that was found can belong to a project of another machine, which this registry does not have.
+            # The look comes before the binding, so nothing is written there (contract 12.171).
+            if not made["created"]["channel"]:
+                look_before_binding(home, slug, made["channel"])
         # An answer that breaks off or that has a `Retry-After` of another form is no ProjectsError (contract 12.168).
         except (ProjectsError, ValueError, OSError, http.client.HTTPException) as error:
             if not optional:
