@@ -18355,7 +18355,8 @@ looks only at the first revert. After the merge, point 1b prints nothing, and th
   the work has a hotfix of its own, open or merged: without step 2 here, this merge takes the work out of dev. The result holds for
   this head, and a new head needs a new look. When a person merges, look before you ask them, and name the head. The head of such a
   pull request is a branch of its own, and never live itself.`
-  Section 12.156 gives the two sentences on `git merge-base` and `git log` their text.
+  Section 12.156 gives the two sentences on `git merge-base` and `git log` their text. Section 12.161 adds two sentences
+  directly after the one on `git log`.
 - B. The same section, point 1 of the merge steps, at its end: `For exit 0, look again for new reverts, as above.`
 - C. The same section, the case `**No hotfix belongs to the revert**`, after `merge live into dev with a pull request and a merge
   commit.`: `Look again directly before that merge, as above.`
@@ -18933,6 +18934,7 @@ The new text has none of them.
 - B. In `**Look again directly before the merge.**`, in place of the two sentences on `git merge-base` and `git log`: `Then
   `git merge-base --all <remote>/<live> <head of the branch>` prints the newest commits of live that the branch has: one, and sometimes
   more. Then `git log --no-merges --format='%H %s' <all these commits> --not <remote>/<dev>` prints what the merge brings from live.`
+  Section 12.161 adds two sentences directly after these.
 - C. In `**The hotfix is merged into dev already**`, the first of the points: `dev and live are two branches, a pull request into dev
   is open, and its branch has live → that branch gets step 1 again, and step 2 for this work.`
 
