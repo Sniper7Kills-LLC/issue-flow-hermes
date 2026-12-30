@@ -2982,6 +2982,17 @@ def refuse_taken_channel(home, entry, failed):
         raise ProjectsError(GUIDE_ANOTHER.format(entry["slug"]))
 
 
+def look_before_binding(home, slug, channel):
+    """Stop a new binding to a found channel that another project has taken, or that cannot be read."""
+    name = channel["name"]
+    try:
+        taken = channel_is_taken(home, {"slug": slug, "discordChannel": channel["id"]})
+    except DiscordRefused as error:
+        raise ProjectsError(f"the channel {name} was not read: {refused_right(error, 'View Channel')}")
+    if taken:
+        raise ProjectsError(f"the channel {name} says that it belongs to another project")
+
+
 def cmd_discord_status(home, args):
     message = status_message(file_text(args, "state"))
     body = {"content": message, "allowed_mentions": {"parse": []}}
@@ -4506,6 +4517,10 @@ def finish_add(home, data, settings, slug, client, path, board, channel, notify,
             for other in data["projects"]:
                 if other.get("discordChannel") == found:
                     raise ProjectsError(f"project {other.get('slug')!r} already uses discord channel {found}")
+            # A channel that was found can belong to a project of another machine, which this registry does not have.
+            # The look comes before the binding, so nothing is written there (contract 12.171).
+            if not made["created"]["channel"]:
+                look_before_binding(home, slug, made["channel"])
         # An answer that breaks off or that has a `Retry-After` of another form is no ProjectsError (contract 12.168).
         except (ProjectsError, ValueError, OSError, http.client.HTTPException) as error:
             if not optional:

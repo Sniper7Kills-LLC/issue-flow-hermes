@@ -4658,7 +4658,63 @@ class NewChannel(DiscordBase):
         self.assertEqual({"project": entry, "created": made, "gateway": self.gateway,
                           "handedOver": self.handed_over(self.RESTART, channel=CH_2)}, out)
         self.assertEqual([entry], self.entries())
-        self.assertEqual([*self.FIND, *self.message_calls(CH_2, first)], timeless(self.discord.calls()))
+        self.assertEqual([*self.FIND, ("GET", f"/channels/{CH_2}", None), *self.message_calls(CH_2, first)],
+                         timeless(self.discord.calls()))
+
+    # -- the look before the binding (contract 12.171) --
+    OTHER_TOPIC = "gadgets (globex): the PM of this project answers here."
+    TAKEN = "the channel widgets says that it belongs to another project"
+    LOOK = ("GET", f"/channels/{CH_2}", None)
+
+    def test_a_found_channel_of_another_project_is_not_bound(self):
+        self.seed_channels()
+        self.discord.topics[CH_2] = self.OTHER_TOPIC
+        self.assert_without_channel(self.TAKEN)
+        self.assertEqual([*self.FIND, self.LOOK], self.discord.calls())      # no request that writes
+        self.assertEqual({}, self.fake_config())
+        self.assertFalse((self.home / "fake-config.json").exists())     # no route and no free response
+
+    def test_discord_create_stops_for_a_found_channel_of_another_project(self):
+        self.seed_channels()
+        self.discord.topics[CH_2] = self.OTHER_TOPIC
+        self.assertEqual(f"projects.py: {self.TAKEN}\n", self.fails(*self.args, "--discord-create"))
+        self.assertFalse(self.registry.exists())
+        self.assertEqual([*self.FIND, self.LOOK], self.discord.calls())
+        self.assertEqual("", self.config_text())
+        self.assertFalse((self.home / "fake-config.json").exists())
+
+    def test_a_failed_read_of_a_found_channel_is_a_failure_of_the_channel(self):
+        for status, end in ((403, "the bot needs the right View Channel"), (500, "500")):
+            with self.subTest(status=status):
+                self.setUp()
+                self.seed_channels()
+                self.refuse("GET", f"/channels/{CH_2}", status)
+                reason = f"the channel widgets was not read: {end}"
+                self.assert_without_channel(reason)
+                self.assertEqual([*self.FIND, self.LOOK], self.discord.calls())
+
+    def test_discord_create_stops_for_a_failed_read_of_a_found_channel(self):
+        self.seed_channels()
+        self.refuse("GET", f"/channels/{CH_2}", 500)
+        self.assertEqual("projects.py: the channel widgets was not read: 500\n",
+                         self.fails(*self.args, "--discord-create"))
+        self.assertFalse(self.registry.exists())
+        self.assertEqual([*self.FIND, self.LOOK], self.discord.calls())
+
+    def test_a_found_channel_of_this_project_or_of_a_person_is_bound(self):
+        for topic in (self.TOPIC, "Our own words"):
+            with self.subTest(topic=topic):
+                self.setUp()
+                self.seed_channels()
+                self.discord.topics[CH_2] = topic
+                out = self.ok(*self.args)
+                self.assertEqual((CH_2, True, True), (out["project"]["discordChannel"], out["created"]["route"],
+                                                      out["created"]["channelPrompt"]))
+
+    def test_a_named_channel_of_another_project_is_bound_as_before(self):
+        self.discord.topics[CHANNEL] = self.OTHER_TOPIC
+        out = self.ok(*self.args, "--discord-channel", CHANNEL)
+        self.assertEqual((CHANNEL, True), (out["project"]["discordChannel"], out["created"]["route"]))
 
     def test_no_discord(self):
         out = self.ok(*self.args, "--no-discord")
