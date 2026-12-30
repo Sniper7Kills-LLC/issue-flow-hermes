@@ -1700,9 +1700,11 @@ activity:
    Add one line to the digest: `harness: hermes <version>`, with the version from
    `hermes --version`. A PM of another harness that reads the digest skips the line.
 3. **The channel of the project.** With a channel for this project in the registry, use these
-   commands. Write each text to a file first. Run each command without `HERMES_HOME`, as
-   `(unset HERMES_HOME; python3 ~/.hermes/issue-flow/projects.py <command>)`. `<slug>` is the
-   slug of this project in `projects.py list`.
+   commands. Write each text to a file first. Run each command of `projects.py` without
+   `HERMES_HOME`, as `(unset HERMES_HOME; python3 ~/.hermes/issue-flow/projects.py <command>)`.
+   This rule holds for `settings get`, too, also for a project without a channel. With
+   `HERMES_HOME` of a profile, the command reads the settings of the profile and not the ones of
+   the machine. `<slug>` is the slug of this project in `projects.py list`.
    - **A state** goes into the one status message of the channel, at each milestone:
      `discord status --slug <slug> --file <file>`. Put what waits for the operator under a
      line `**Waits for you**`, with no empty line inside that part. An edit notifies nobody.
@@ -1712,12 +1714,23 @@ activity:
      prints into the comment on the issue that holds the question, as the line
      `asked in the channel: <id>`. A comment with this line means that the question was asked.
      After `discord answered`, the answer on the issue is the trace, as before.
+     Ask first, and then post the comment with the question and this line. When the comment is
+     there already, post a second comment with the line
+     `asked in the channel: <id>, for <URL of the comment>`. A question without an issue has its
+     line in your block of the status issue, beside the question.
    - **After the answer**, mark the question:
      `discord answered --slug <slug> --message <id> --file <file>`. The file holds the answer.
 
    A milestone without an act of the operator is a state (`discord status`). Where this skill
    or a reference says that the PM notifies the operator, the operator must act, so it is a
    question (`discord ask`), once for each thing that waits.
+
+   When `discord status`, `ask` or `answered` fails, name the failure in the digest. A question
+   stays on the issue and in the digest. The next session asks it again, because no line
+   `asked in the channel: <id>` is there. When `answered` fails, the answer stays on the issue,
+   and the next session runs the same `discord answered` again. Never run
+   `discord describe --force` because of the refusal. Which project has the channel is a
+   decision of the operator.
 
    Without a channel in the registry, send a one-liner with `hermes send --to <target> "<text>"`
    from a `terminal` call. Its text starts with the line `From the PM of <project>, on <machine>`,

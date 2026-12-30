@@ -257,11 +257,11 @@ You see it at four places:
 
 - The foot of the Projects page says which version is in use, and why a new one waits. A notice says when
   a restart is needed, when an update stopped or failed, or when a point needs a person.
-- The Discord channel of each project of this machine gets a message from the hourly look, when a restart is
-  needed and when an update stopped or failed. When a version has waited for more than 12 hours because a card
-  runs each time, the channel of the project with this card gets one message. The channels of the other projects
-  get none. A point that needs a person gives no message. `projects.py update` by hand (points 6 and 7) prints
-  its result and posts nothing.
+- The Discord channel of each project of this machine gets a message from the plugin while a gateway runs, when
+  a restart is needed and when an update stopped or failed. When a version has waited for more than 12 hours
+  because a card runs each time, the channel of the project with this card gets one message. The channels of the
+  other projects get none. A point that needs a person gives no message. A channel whose topic names another
+  project gets no message. `projects.py update` by hand (points 6 and 7) prints its result and posts nothing.
 - The pinned message of each project channel shows the version in use, a version that waits and a restart that
   is needed. The plugin edits this message.
 - This command says which commit is in use, and whether `main` is ahead:
@@ -353,8 +353,10 @@ hermes -p default plugins install Sniper7Kills-LLC/issue-flow-hermes --force --r
 ```
 
 The output says whether the version is in use and whether a restart is needed. When a card runs, the
-version comes into use at a later look. The install is pinned to this commit until point 7. When the
-output has a reason of point 4, do the step there.
+version comes into use at a later look. For a version before 0.3.0, restart the gateway, or run
+`projects.py update` again when no card runs. The loaded plugin calls an option that the older version
+does not know. The install is pinned to this commit until point 7. When the output has a reason of
+point 4, do the step there.
 
 For an older commit, first remove the plugin:
 
