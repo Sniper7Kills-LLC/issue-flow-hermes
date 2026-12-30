@@ -823,6 +823,122 @@ Python 3.14
         self.assertEqual(len({p["discordChannel"] for p in self.entries()} - {None}), 3)
 
 
+class NewChannels(WriteBase):
+    """Contract 12.168: a hand-off makes a channel for each new project, and says who has the project."""
+
+    ONE = (*WriteBase.CHANNELS, "--only", "inventory-api")
+    CATEGORY, MADE = "500000000000000001", "500000000000000002"      # the ids that the fake gives, in this order
+    GUILD = projects_tests.GUILD
+    ROUTE = f"inventory-api: {projects_tests.load_module().GATEWAY_RESTART}"
+    RESTART = "waits for a restart of the gateway"
+    MISSING = ("inventory-api: inventory-api has no Discord channel: {}. Add one later: projects.py set "
+               "--slug inventory-api --discord-channel <channel id>")
+    FIRST = ("**This project starts here.** I am the PM of inventory-api. Its questions and its build updates come into this "
+             "channel, and into no other one.\nTo start, write here: `Go on with the plan.`\n"
+             "I answer after the next restart of the gateway of this machine.")
+    TOPIC = "inventory-api (Acme): the PM of this project answers here. Name the bot and write your question to start a thread."
+
+    def setUp(self):
+        super().setUp()
+        self.maxDiff = None
+        self.discord = projects_tests.FakeDiscord()
+        self.addCleanup(self.discord.stop)
+        self.env.update(DISCORD_BOT_TOKEN=projects_tests.TOKEN, ISSUE_FLOW_DISCORD_API=self.discord.url)
+
+    def one(self, warnings=(), channel=None, state="has no channel", **more):
+        """The whole output of a hand-off of the first entry alone."""
+        return self.output(**{"status": "approved", "done": NAMES[:1], "projects": SLUGS[:1], "warnings": list(warnings),
+                              "handedOver": [self.handed(NAMES[0], channel=channel, state=state)], **more})
+
+    def guide(self):
+        return projects_tests.guide_message("thread", "inventory-api", "https://github.com/acme/inventory-api/issues")
+
+    def message_calls(self, channel, guide):
+        at, quiet = f"/channels/{channel}", {"allowed_mentions": {"parse": []}}
+        return [("GET", at, None), ("PATCH", at, {"topic": self.TOPIC}),
+                ("POST", f"{at}/messages", {"content": self.guide(), **quiet}),
+                ("PUT", f"{at}/messages/pins/{guide}", None), ("GET", at, None),
+                ("POST", f"{at}/messages", {"content": self.FIRST, **quiet})]
+
+    FIND = [("GET", "/users/@me/guilds", None), ("GET", f"/guilds/{GUILD}/channels", None)]
+    MAKE = [("POST", f"/guilds/{GUILD}/channels", {"name": "Acme", "type": 4}),
+            ("POST", f"/guilds/{GUILD}/channels", {"name": "inventory-api", "type": 0, "parent_id": CATEGORY})]
+
+    def first_messages(self):
+        return [m["channel"] for m in self.discord.messages.values() if m["content"] == self.FIRST]
+
+    def test_a_bot_that_may_make_channels(self):
+        self.assertEqual(self.ok(*self.ONE), self.one([self.ROUTE], self.MADE, self.RESTART))
+        self.assertEqual(self.discord.calls(),
+                         [*self.FIND, *self.MAKE, *self.message_calls(self.MADE, "500000000000000003")])
+        entry = self.entries()[0]
+        self.assertEqual((entry["discordChannel"], entry["notifyTarget"], entry["discordFirst"], entry["discordGuide"]),
+                         (self.MADE, f"discord:{self.MADE}", "500000000000000004",
+                          {"message": "500000000000000003", "topic": self.TOPIC}))
+
+    def test_no_bot_token(self):
+        self.env.pop("DISCORD_BOT_TOKEN")
+        self.assertEqual(self.ok(*self.ONE), self.one([self.MISSING.format(projects_tests.NO_TOKEN)]))
+        self.assertEqual(([p["slug"] for p in self.entries()], self.discord.calls()), (SLUGS[:1], []))
+
+    NO_RIGHT = "the bot lacks the Manage Channels permission in this server"
+
+    def refuse_channels(self):
+        self.discord.script[("POST", f"/guilds/{self.GUILD}/channels")] = [(403, {"message": "no"}, {})]
+
+    def test_a_bot_without_the_right(self):
+        self.refuse_channels()
+        self.assertEqual(self.ok(*self.ONE), self.one([self.MISSING.format(self.NO_RIGHT)]))
+        self.assertEqual(self.discord.calls(), [*self.FIND, self.MAKE[0]])
+        self.assertIsNone(self.entries()[0]["discordChannel"])
+
+    def test_discord_create_with_a_missing_right_still_stops(self):
+        self.refuse_channels()
+        self.fails_after(NAMES[0], self.NO_RIGHT, 0, *self.ONE, "--discord-create", total=1, status="approved", projects=[])
+        self.assertEqual(self.entries(), [])
+
+    def test_a_channel_of_this_name_that_is_there_already(self):
+        category, channel = projects_tests.CAT_A, projects_tests.CH_1
+        self.discord.channels[self.GUILD] = [{"id": category, "name": "Acme", "type": 4},
+                                             {"id": channel, "name": "inventory-api", "type": 0, "parent_id": category}]
+        self.assertEqual(self.ok(*self.ONE), self.one([self.ROUTE], channel, self.RESTART))
+        self.assertEqual(self.discord.calls(), [*self.FIND, *self.message_calls(channel, "500000000000000001")])
+
+    def test_no_discord(self):
+        self.assertEqual(self.ok(*self.ONE, "--no-discord"), self.one())
+        self.assertEqual(self.discord.calls(), [])
+
+    def test_no_discord_with_discord_create_is_refused_before_anything_is_made(self):
+        before = self.snapshot()
+        self.assertEqual(self.refused(*self.CHANNELS, "--no-discord", "--discord-create"),
+                         "projects.py: give --discord-create or --no-discord, not both\n")
+        self.assertEqual((self.snapshot(), self.gh_calls(), self.discord.calls()), (before, [], []))
+
+    def test_a_second_run_makes_no_second_channel_and_no_second_message(self):
+        self.ok(*self.CHANNELS)
+        self.discord.requests.clear()
+        self.assertEqual(self.ok(*self.CHANNELS), self.output(skipped=NAMES))
+        self.assertEqual(self.discord.calls(), [])
+
+    def test_a_run_that_stopped_after_the_channel_was_made(self):
+        """`hermes` ends the run before the route is written, and after the entry is written."""
+        for at, found in (("config set gateway.profile_routes", {"done": NAMES[:1]}),
+                          ("project show inventory-api", {"done": [], "skipped": NAMES[:1]})):
+            with self.subTest(at=at):
+                self.setUp()
+                real, stop = self.env["ISSUE_FLOW_HERMES_BIN"], self.tmp / "stop"
+                stop.write_text(f'#!/bin/sh\ncase "$*" in "{at}"*) kill -9 $PPID; exit 1;; esac\nexec "{real}" "$@"\n')
+                stop.chmod(0o755)
+                self.assertEqual(self.cli(*self.ONE, env={"ISSUE_FLOW_HERMES_BIN": str(stop)}).returncode, -9)
+                self.assertEqual(self.discord.posts(), [body for _, _, body in self.MAKE])
+                self.assertEqual(self.first_messages(), [])
+                out = self.ok(*self.ONE)
+                self.assertEqual(out, self.one([self.ROUTE] if found["done"] else [], self.MADE, self.RESTART, **found))
+                self.ok(*self.ONE)
+                self.assertEqual(len(self.discord.posts()), 2)
+                self.assertEqual(self.first_messages(), [self.MADE])
+
+
 class ReviewComments(WriteBase):
     """Contract 12.52: docs/specs/review-comments.md of an approved plan does not stop its hand-off."""
 
@@ -1283,6 +1399,66 @@ class OtherMachine(WriteBase):
         before = files()
         self.assertEqual(self.refused(*(args or self.TO)), f"projects.py: {text}\n")
         self.assertEqual(files(), before)
+
+    # -- the channels of the new projects (contract 12.168) --
+    CHANNELS_TO = (*WriteBase.CHANNELS, "--only", "inventory-api", "--machine", "thebeast")
+
+    def fake_discord(self):
+        discord = projects_tests.FakeDiscord()
+        self.addCleanup(discord.stop)
+        self.env.update(DISCORD_BOT_TOKEN=projects_tests.TOKEN, ISSUE_FLOW_DISCORD_API=discord.url)
+        (self.box / "profiles" / "if-pm").mkdir(parents=True)
+        self.maxDiff = None
+        return discord
+
+    def channel_output(self, *warnings, **more):
+        channel, state = NewChannels.MADE, NewChannels.RESTART
+        return self.output(**{
+            "machine": "thebeast", "moved": NAMES[:1], "status": "approved", "done": NAMES[:1], "projects": SLUGS[:1],
+            "handedOver": [self.handed(NAMES[0], "thebeast", channel, state)], "warnings": list(warnings), **more})
+
+    def test_the_first_message_goes_out_once_and_after_the_transfer(self):
+        discord = self.fake_discord()
+        route = NewChannels.ROUTE.removeprefix("inventory-api: ")
+        self.assertEqual(self.ok(*self.CHANNELS_TO), self.channel_output(
+            f"inventory-api: {route}", f"inventory-api: source: {route}", f"inventory-api: target: {route}"))
+        guide, first = discord.messages["500000000000000003"], discord.messages["500000000000000004"]
+        self.assertEqual((guide["pinned"], first), (True, {
+            "channel": NewChannels.MADE, "content": NewChannels.FIRST, "pinned": False}))
+        here, there = (json.loads(path.read_text())["projects"][0] for path in (self.registry, self.there))
+        self.assertEqual((here["owner"], here["discordFirst"]), ("thebeast", "500000000000000004"))
+        # The target described the channel. It has no key for the message that the source had not posted yet.
+        self.assertEqual((there["discordChannel"], there["discordGuide"]["message"], "discordFirst" in there),
+                         (NewChannels.MADE, "500000000000000003", False))
+        discord.requests.clear()
+        self.assertEqual(self.ok(*self.CHANNELS_TO), self.channel_output(done=[], moved=[], skipped=NAMES[:1], handedOver=[]))
+        self.assertEqual(discord.calls(), [])
+
+    def test_a_failed_transfer_posts_no_first_message_and_the_next_run_does(self):
+        discord = self.fake_discord()
+        used = self.box_src / REPOSITORIES[0]
+        used.mkdir(parents=True)
+        (used / "keep.txt").write_text("x")
+        r = self.cli(*self.CHANNELS_TO)
+        out = json.loads(r.stdout)
+        self.assertEqual((r.returncode, out["failed"]["name"], out["handedOver"], discord.messages), (1, NAMES[0], [], {}))
+        self.assertEqual(len(discord.posts()), 2)
+        (used / "keep.txt").unlink()
+        out = self.ok(*self.CHANNELS_TO)
+        self.assertEqual(out["handedOver"], [self.handed(NAMES[0], "thebeast", NewChannels.MADE, NewChannels.RESTART)])
+        self.ok(*self.CHANNELS_TO)
+        self.assertEqual(len(discord.posts()), 2)
+        self.assertEqual([m["content"] for m in discord.messages.values()].count(NewChannels.FIRST), 1)
+
+    def test_a_machine_that_cannot_bind_a_channel_gets_the_project_without_one(self):
+        discord = self.fake_discord()
+        profile = self.box / "profiles" / "if-pm"
+        profile.rmdir()
+        self.assertEqual(self.ok(*self.CHANNELS_TO), self.channel_output(
+            NewChannels.MISSING.format(f"on machine 'thebeast': profile if-pm not found at {profile}; "
+                                       "install the profiles first"),
+            handedOver=[self.handed(NAMES[0], "thebeast")]))
+        self.assertEqual((discord.posts(), discord.messages), ([], {}))
 
     def test_each_project_is_owned_there_and_stays_listed_here(self):
         self.assertEqual(self.ok(*self.TO), self.moved(done=NAMES))
