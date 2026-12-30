@@ -2882,6 +2882,9 @@ FIRST_MESSAGE = ("**This project starts here.** I am the PM of {project}. Its qu
 FIRST_RESTART = "\nI answer after the next restart of the gateway of this machine."
 NO_CHANNEL = ("{slug} has no Discord channel: {reason}. Add one later: projects.py set --slug {slug} "
               "--discord-channel <channel id>")
+# This machine refuses `set` after the transfer, so the warning names the machine that takes the project.
+NO_CHANNEL_THERE = ("{slug} has no Discord channel: {reason}. Add one later on machine '{machine}': projects.py set "
+                    "--slug {slug} --discord-channel <channel id>")
 
 
 def next_steps(entry):
@@ -8115,8 +8118,8 @@ def make_project(home, settings, idea, entry, state, layout, plan, commit, priva
                          {"idea": idea["slug"], "component": entry["name"], **({"sendTo": send_to} if send_to else {})},
                          discord == "default")
     # The next run finds the project, so it cannot say these any more.
-    for text in ([NO_CHANNEL.format(slug=slug, reason=no_channel)] if no_channel else []) + out.get("warnings", []) + (
-            [out["gateway"]["reason"]] if "gateway" in out else []):
+    for text in ([NO_CHANNEL_THERE.format(slug=slug, reason=no_channel, machine=send_to)] if no_channel else []) + out.get(
+            "warnings", []) + ([out["gateway"]["reason"]] if "gateway" in out else []):
         warn(text)
     # A new copy after an earlier seed means that the branch, which can be `dev`, still has the files of the older plan.
     removed, left, now_open = False, [], who
