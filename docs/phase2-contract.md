@@ -18983,7 +18983,7 @@ Issue #369.
 **Behaviour.**
 
 1. `hooks/readonly-guard.py`: a `terminal` call goes into the background when one of these is true:
-   - `background` in its input is true;
+   - `background` in its input is true (section 12.161 says which values are true);
    - `timeout` in its input is a number above the limit. The limit is `TERMINAL_MAX_FOREGROUND_TIMEOUT` of the environment
      when that is a whole number, else 600;
    - the command, without the space at its end, ends with `&` and not with `&&`.
@@ -19130,9 +19130,9 @@ or a project of the owner. The new text has none of them.
 
 **Behaviour.**
 
-1. `in_background` of `hooks/readonly-guard.py` reads a text as Hermes does. For `background`, the text `true` counts as true,
-   without regard to case and to space around it. For `timeout`, a text that is a finite number counts as this number. Examples
-   are `900`, ` 900 `, `900.0` and `9e2`. Each other text counts as before: it makes no background call.
+1. `in_background` of `hooks/readonly-guard.py` reads a text as Hermes does. For `background`, section 12.161 has the rule: each
+   text except the empty one and `false` counts as true. For `timeout`, a text that is a finite number counts as this number.
+   Examples are `900`, ` 900 `, `900.0` and `9e2`. Each other text of `timeout` makes no background call.
 2. Section 12.149 names the two cases of cause 2 in its limits. The guard does not change for them. A refusal there brings back
    the refusals that 12.149 removes.
 3. `preflight.py` leaves out a file with a pin when `testdata` or `vendor` is a folder of its path.
@@ -19168,7 +19168,7 @@ or a project of the owner. The new text has none of them.
 - `tests/test_readonly_guard.py`, class `BackgroundCall`. With the old link, the write is refused with `background` as each of
   the texts `true`, `True` and ` true `. It is refused with `timeout` as each of the texts `900`, ` 900 `, `900.0` and `9e2`.
   These tests fail on the code before this section. With a real directory of the card, the write is permitted with `background`
-  as `false` and `yes`, and with `timeout` as `600`, `nan`, `inf` and `soon`.
+  as `false`, and with `timeout` as `600`, `nan`, `inf` and `soon`. Section 12.161 has the other values of `background`.
 - `tests/test_preflight.py` `PreflightTest`: `testdata/go.mod`, `a/testdata/b/go.mod` and `vendor/x/go.mod` give no entry, and
   `testdata2/go.mod` gives one.
 - `tests/test_skill_texts.py`:
@@ -19204,7 +19204,9 @@ comment of the PM asks for it. No operator has to allow it. No message of a scri
 - C. `skills/issue-flow-worker/SKILL.md`, *Hard limits*. These two points take the place of the point "Never merge.":
 
   > - **Never merge a pull request.** Never push to base/dev/live or any integration branch directly. Never force-push a shared branch. You stop at `ready-to-merge`; merging the pull request is the PM's gate.
-  > - **A merge into your own branch is your work.** When your brief or a comment of the PM asks for it, run `git merge` in your worktree. It brings your base, or another branch that the brief or the comment names, into your own branch. Resolve the conflicts, commit and push. No operator has to allow it. When both sides changed the same logic in two ways, return `needs-feedback`.
+  > - **A merge into your own branch is your work.** When your brief or a comment of the PM asks for it, run `git merge` in your worktree. It brings your base, or another branch that the brief or the comment names, into your own branch. With `ci: skip`, name the message yourself: `git merge -m "Merge <branch> into <your branch> [skip ci]" <branch>`. After a conflict, `git commit --no-edit` keeps this message. Resolve the conflicts, commit and push. No operator has to allow it. When both sides changed the same logic in two ways, return `needs-feedback`.
+
+  Section 12.161 adds the two sentences on the message of the merge.
 
 - D. `skills/issue-flow-worker/SKILL.md`, the point "Rework run", directly after "Fix exactly what the comment names.":
 
@@ -19226,4 +19228,67 @@ comment of the PM asks for it. No operator has to allow it. No message of a scri
 
 ### 12.161 Three rests of the audit: a background value in the guard, the message of a base merge, a revert with another title
 
-Reserved for issue #388. Not built yet.
+Issue #388, from the audit before the promotion of `version` 0.2.1. This section extends 12.147, 12.157, 12.159 and 12.160. It
+changes `hooks/readonly-guard.py`, SKILL.md of the worker, `references/deploy.md` of the PM and the tests that assert them.
+
+**Readers:** each user of these skills and of this repository; must not see: a name of a machine, a person, a customer, a channel
+or a project of the owner. The new text has none of them.
+
+**Causes.**
+
+1. **The guard takes some background calls for foreground calls.** Hermes changes only the texts `true` and `false` of
+   `background` to a boolean, without regard to case and to space around them. It keeps each other value, and then asks
+   `if not background`. So `yes`, `1`, `no`, `0`, `null` and a number that is not 0 start the command in the background. The
+   guard counted them as foreground. It then took the directory of the card for `$TMPDIR`, and permitted a write through an
+   old link in the shared scratch root.
+2. **A merge of the base can start CI.** When no file conflicts, `git merge` makes the commit itself, with the message of git and
+   without `[skip ci]`. The worker pushes it as the head of its branch.
+3. **The second look for reverts names no test.** It prints only titles. A revert with another title then looks like other work,
+   and the merge takes its work out of dev.
+
+**Behaviour.**
+
+1. `in_background` of `hooks/readonly-guard.py` reads `background` as Hermes does:
+   - A text counts as false when it is empty, or when it is `false` without regard to case and to space around it. Each other
+     text counts as true, also a text of spaces only.
+   - Each other value counts as Python counts it: `1` is true, and `0`, `None` and a missing value are false.
+
+   The rule for `timeout` and the messages of the guard do not change.
+2. A worker with `ci: skip` names the message of its merge, and the message has `[skip ci]`.
+3. The second look uses the test of *Promotion to live* point 1b for each printed commit.
+
+**Exact new texts.**
+
+- A. `skills/issue-flow-worker/SKILL.md`, *Hard limits*, the point "A merge into your own branch is your work.", directly after
+  the sentence "It brings your base, or another branch that the brief or the comment names, into your own branch.":
+
+  > With `ci: skip`, name the message yourself: `git merge -m "Merge <branch> into <your branch> [skip ci]" <branch>`. After a conflict, `git commit --no-edit` keeps this message.
+
+- B. `skills/issue-flow-pm/references/deploy.md`, the paragraph "Look again directly before the merge", directly after the
+  sentence that ends with "prints what the merge brings from live.":
+
+  > A printed commit is a revert when the test in *Promotion to live* point 1b says so. A title alone does not show it.
+
+**Limits.**
+
+- When the branch has no commit of its own, `git merge` moves it forward and makes no commit. The message of text A has no
+  effect there, and the head is a commit of the other branch.
+- An installed profile has the new code and texts only after the next update.
+- No test starts a background command, and no test runs a worker or a PM.
+
+Verified against: `tools/arg_coercion.py` (`_coerce_boolean`) and `tools/terminal_tool.py` (`if not background`) of Hermes,
+commit `d8778557d3`.
+
+**Tests.**
+
+- `tests/test_readonly_guard.py`, class `BackgroundCall`. With the old link, the write is refused with `background` as each of
+  the texts `true`, `yes`, `1`, `no`, `0`, `null` and one space, and as the number 1. With a real directory of the card, the
+  write is permitted with `background` as the texts `false`, ` False ` and the empty text, as the number 0 and as `None`. The
+  refusals for `yes`, `1`, `no`, `0`, `null`, one space and the number 1 fail on the code before this section.
+- `tests/test_skill_texts.py`:
+  - `WorkerMergesBaseTest` has the whole point with the text A.
+  - `WorkerMergesBaseTest` runs the command of text A with git in a temporary directory, once without a conflict and once with
+    one. In both cases the head has two parents, and its message has `[skip ci]`.
+  - `MergedHotfixTest` has the whole paragraph with the text B.
+
+`python3 -m unittest tests.test_upstream_sync` passes.
