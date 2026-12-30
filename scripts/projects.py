@@ -1052,12 +1052,14 @@ def _choice(options, what):
     return check
 
 
-def _bool(value):
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str) and value.strip().lower() in ("true", "false"):
-        return value.strip().lower() == "true"
-    raise ProjectsError(f"discord.freeResponse {value!r} is not valid: use true or false")
+def _bool(what):
+    def check(value):
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+            return value.strip().lower() == "true"
+        raise ProjectsError(f"{what} {value!r} is not valid: use true or false")
+    return check
 
 
 # key -> (default, validator). `github.*` and `discord.*` are nested objects in the file.
@@ -1068,7 +1070,9 @@ SETTINGS = {
     "github.owner": (None, _pattern(GITHUB_LOGIN, "github.owner", "a GitHub user or organisation name")),
     "github.visibility": ("private", _choice(VISIBILITIES, "github.visibility")),
     "discord.guildId": (None, _pattern(CHANNEL, "discord.guildId", "a Discord server id is 17 to 20 digits")),
-    "discord.freeResponse": (True, _bool),
+    "discord.freeResponse": (True, _bool("discord.freeResponse")),
+    "discord.showPlace": (True, _bool("discord.showPlace")),     # the machine and the folder in texts (12.166)
+    "machineName": (None, _text(64, "machineName")),
     "ideas.notifyChannel": (None, _pattern(CHANNEL, "ideas.notifyChannel", "a Discord channel id is 17 to 20 digits")),
     "ideas.notifyUser": (None, _pattern(CHANNEL, "ideas.notifyUser", "a Discord user id is 17 to 20 digits")),
 }
@@ -1130,7 +1134,7 @@ def cmd_settings_set(home, args):
                 if not container and "." in key:
                     stored.pop(key.split(".")[0], None)
             else:
-                container[last] = SETTINGS[key][1](_bool(value) if key == "discord.freeResponse" else value)
+                container[last] = SETTINGS[key][1](value)
         write_json_atomic(settings_path(home), stored)
         return settings_view(*load_settings(home))
 
@@ -2401,6 +2405,8 @@ def cmd_discord_create_channel(home, args):
 GUIDE_TOPIC_MAX = 1024
 GUIDE_MESSAGE_MAX = 2000
 GUIDE_HEAD = "**How this channel works**"
+GUIDE_WHO = "**Who answers here**"
+GUIDE_WRITTEN = re.compile(r"(?m)^- \*\*Written:\*\* <t:\d+:f>$\n?")
 GUIDE_MENTIONS = {
     # Hermes drops a message with nothing but the mention, so the texts ask for the question, too.
     "thread": "**A side topic:** name the bot and write your question. It opens a thread with a conversation of its "
@@ -2440,8 +2446,10 @@ def discord_cut(text, limit):
     return text.encode("utf-16-le")[:2 * limit].decode("utf-16-le", "ignore")
 
 
-def guide_texts(project, client, case, address):
-    """(topic, message) of the channel in the case `thread`, `plain`, `each` or `named`."""
+def guide_texts(project, client, case, address, facts):
+    """(topic, message) of the channel in the case `thread`, `plain`, `each` or `named`.
+
+    `facts` says who answers (contract 12.166), as `guide_facts` gives it. The part about that is never cut."""
     name = guide_name(project)
     head = f"{name} ({guide_name(client)})" if client else name
     topic = head + GUIDE_ANSWERS
@@ -2450,18 +2458,51 @@ def guide_texts(project, client, case, address):
     if discord_length(topic) > GUIDE_TOPIC_MAX:
         cut = discord_cut(topic, GUIDE_TOPIC_MAX + 1)
         topic = (cut.rsplit(" ", 1)[0] if " " in cut else discord_cut(cut, GUIDE_TOPIC_MAX)).rstrip("\\")
-    message = guide_message_text(name, case, address)
-    if discord_length(message) > GUIDE_MESSAGE_MAX:     # the line about the work goes first
-        message = guide_message_text(name, case, None)
-        over = discord_length(message) - GUIDE_MESSAGE_MAX
-        if over > 0:
-            name = discord_cut(name, discord_length(name) - over).rstrip("\\")
-            message = guide_message_text(name, case, None)
-    return topic, message
+    client = guide_name(client) if client else None
+    lines = guide_help_lines(name, case, address)
+
+    def message():
+        return guide_message_text(name, client, facts, lines)
+
+    def over():
+        return discord_length(message()) - GUIDE_MESSAGE_MAX
+
+    if over() > 0 and address:                          # the line about the work goes first
+        lines.pop()
+    while over() > 0 and len(lines) > 3:                # then the other lines of the help, from the last one up
+        lines.pop()
+    if over() > 0:
+        lines = []                                      # a heading without a line says nothing
+    if over() > 0:
+        name = discord_cut(name, max(0, discord_length(name) - over())).rstrip("\\")
+    if over() > 0 and facts["folder"]:
+        # Only a path of thousands of characters comes here. Its end names the folder, so the start goes.
+        folder = facts["folder"]
+        while over() > 0 and len(folder) > 1:
+            folder = folder[max(1, over()) + 1:]
+            facts = dict(facts, folder="…" + folder)
+    return topic, message()
 
 
-def guide_message_text(name, case, address):
-    """The message with this name of the project, at any length."""
+def guide_who_lines(name, client, facts):
+    """The lines of the part "Who answers here" (contract 12.166)."""
+    head = f"{name} ({client})" if client else name
+    lines = [GUIDE_WHO, "", f"- **Role:** the PM of {head}, profile `{facts['profile']}`"]
+    if facts["machine"]:
+        lines.append(f"- **Machine:** {guide_name(facts['machine'])}")
+    if facts["folder"]:
+        lines.append("- **Folder:** `{}`".format(facts["folder"].replace("`", "'")))
+    lines.append(f"- **Version:** issue-flow {facts['version']}" if facts["version"] else "- **Version:** not known")
+    if facts["waits"]:
+        lines.append(f"- **Waits:** issue-flow {facts['waits']} is on this machine and not in use yet")
+    if facts["restart"]:
+        lines.append("- **Restart:** the gateway of this machine needs a restart to finish the last update")
+    lines.append(f"- **Written:** <t:{facts['written']}:f>")
+    return lines
+
+
+def guide_help_lines(name, case, address):
+    """The lines of the part "How this channel works"."""
     first = (f"The PM of {name} answers here when you name the bot." if case == "named" else
              f"The PM of {name} answers each message here. You do not need to name the bot.")
     lines = [GUIDE_HEAD, "", first, "- " + GUIDE_MENTIONS[case],
@@ -2472,7 +2513,77 @@ def guide_message_text(name, case, address):
              "A decision from here reaches it when the PM has written it on the issue."]
     if address:
         lines.append(f"- **The work** is here: {address}")
-    return "\n".join(lines)
+    return lines
+
+
+def guide_message_text(name, client, facts, help_lines):
+    """The message with these parts, at any length."""
+    lines = guide_who_lines(name, client, facts)
+    return "\n".join([*lines, "", *help_lines] if help_lines else lines)
+
+
+def guide_without_time(message):
+    """The message without its line "Written". A change of that line alone is no change."""
+    return GUIDE_WRITTEN.sub("", message, count=1)
+
+
+def guide_mark(message):
+    """What `discordGuide` stores to know this text again without a call to Discord."""
+    return hashlib.sha256(guide_without_time(message).encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def machine_name(settings):
+    """The setting `machineName`, else the host name up to its first dot. It is never an SSH address."""
+    return settings["machineName"] or socket.gethostname().split(".")[0]
+
+
+def home_relative(path):
+    """The path with `~` for the home folder of the user."""
+    path, home = str(path), os.path.expanduser("~").rstrip("/")
+    if home and (path == home or path.startswith(home + "/")):
+        return "~" + path[len(home):]
+    return path
+
+
+def gateway_start(home):
+    """When the running gateway of the default profile started, in seconds since 1970, or None.
+
+    Hermes writes the process id and the start of the process into `gateway.pid` (`gateway/status.py`,
+    `_build_pid_record`). On Linux the start is field 22 of `/proc/<pid>/stat`: clock ticks since boot.
+    A system without `/proc` gives None."""
+    record = read_quiet(home / "gateway.pid")
+    pid, ticks = record.get("pid"), record.get("start_time")
+    if type(pid) is not int or type(ticks) is not int or pid <= 0:
+        return None
+    try:
+        # The name of the process can have spaces, so the fields count from the last ")".
+        fields = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[1].split()
+        if int(fields[19]) != ticks:        # the gateway has ended, and another process has its id
+            return None
+        boot = re.search(r"(?m)^btime (\d+)$", Path("/proc/stat").read_text())
+        return int(boot[1]) + ticks / os.sysconf("SC_CLK_TCK") if boot else None
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def restart_due(home):
+    """Is `restartSince` of `update.json` later than the start of the running gateway? No, when one is unknown."""
+    since = read_quiet(home / "issue-flow" / "update.json").get("restartSince")
+    age, start = seconds_since(since), gateway_start(home)
+    return age is not None and start is not None and time.time() - age > start
+
+
+def guide_facts(home, settings, entry):
+    """What the part "Who answers here" says about this project on this machine (contract 12.166)."""
+    applied, checkout = applied_commit(home), checkout_commit(home)
+    shown = settings["discord"]["showPlace"]
+    return {"profile": settings["pmProfile"],
+            "machine": machine_name(settings) if shown else None,
+            "folder": home_relative(entry.get("path")) if shown else None,
+            "version": commit_name(home, applied) if applied else None,
+            "waits": commit_name(home, checkout) if applied and checkout and checkout != applied else None,
+            "restart": restart_due(home),
+            "written": int(time.time())}
 
 
 def issues_address(entry):
@@ -2611,7 +2722,7 @@ def write_guide(channel, slug, topic, message, stored, force, keep, left=()):
             message_id = str(discord_request("POST", f"{where}/messages", body, step=True)["id"])
             out["message"] = "posted"
             keep({"message": message_id, "topic": new_topic})
-        elif found.get("content") != message:
+        elif guide_without_time(found.get("content") or "") != guide_without_time(message):
             discord_request("PATCH", f"{where}/messages/{message_id}", body, step=True)
             out["message"] = "edited"
     except DiscordRefused as error:
@@ -2630,8 +2741,10 @@ def write_guide(channel, slug, topic, message, stored, force, keep, left=()):
     return out, failed, guide
 
 
-def describe_project(home, slug, force=False):
-    """`discord describe` for one project: (output, the failures that give exit code 1, the entry)."""
+def describe_project(home, slug, force=False, only_changed=False):
+    """`discord describe` for one project: (output, the failures that give exit code 1, the entry).
+
+    With `only_changed`, a message that has the stored text makes no call to Discord, and the result is None."""
     settings = load_settings(home)[1]
     with guide_lock(home):
         data = load_registry(home)
@@ -2641,10 +2754,18 @@ def describe_project(home, slug, force=False):
         if not channel:
             raise ProjectsError(f"{slug} has no Discord channel")
         need_pm_profile(home, settings)
-        discord_token()                         # before any call
+        if not only_changed:
+            discord_token()                     # before any call
         client = next((c.get("name") for c in data["clients"] if c.get("slug") == entry.get("client")), None)
         topic, message = guide_texts(entry["slug"], client or entry.get("client"),
-                                     guide_case(home, settings, channel), issues_address(entry))
+                                     guide_case(home, settings, channel), issues_address(entry),
+                                     guide_facts(home, settings, entry))
+        mark = guide_mark(message)
+        if only_changed:
+            if (entry.get("discordGuide") or {}).get("hash") == mark:
+                return None
+            discord_token()
+
         def keep(guide):
             with registry_lock(home):
                 data = load_registry(home)
@@ -2668,6 +2789,10 @@ def describe_project(home, slug, force=False):
                 errors += failures
         out, failed, guide = write_guide(channel, slug, topic, message, entry.get("discordGuide") or {}, force, keep,
                                          [record["topic"] for record in left if record.get("topic")])
+        # A message that failed keeps no mark, so the next `update --tell` tries it again. The channel of another
+        # project keeps one: without a new text, no run asks Discord again.
+        if guide and out["message"] != "failed":
+            guide = dict(guide, hash=mark)
         entry = keep(guide)
         if out["topic"] != "failed":
             for record in left:
@@ -2675,6 +2800,29 @@ def describe_project(home, slug, force=False):
                     settle_left(home, record, "topic")
         out["warnings"] = warnings + out["warnings"]
     return out, errors + failed, entry
+
+
+def describe_changed(home):
+    """Write each pinned message of this machine whose text has changed (contract 12.166).
+
+    Returns `notDescribed`: [{"slug", "error"}]. Nothing here stops an update."""
+    try:
+        data = load_registry(home)
+    except ProjectsError:           # `tell_channels` names it when it has a text to post
+        return []
+    failures = []
+    for entry in data["projects"]:
+        if owner_of(entry) != "local" or not entry.get("discordChannel") or not entry.get("discordGuide"):
+            continue
+        slug = entry.get("slug")
+        try:
+            done = describe_project(home, slug, only_changed=True)
+        except (ProjectsError, http.client.HTTPException, OSError, ValueError) as error:
+            failures.append({"slug": slug, "error": str(error)})
+            continue
+        if done and done[1]:
+            failures.append({"slug": slug, "error": "; ".join(done[1])})
+    return failures
 
 
 def cmd_discord_describe(home, args):
@@ -5758,9 +5906,11 @@ def last_member_text(events):
     return event_text(members[-1]).strip() if members else ""
 
 
-def idea_notify_text(entry, reason, excerpt, user):
+def idea_notify_text(entry, reason, excerpt, user, machine):
+    """The text for `ideas.notifyChannel`. One bot speaks for several roles there, so line 1 says who wrote it."""
     name = entry.get("roomName") or entry.get("room") or entry.get("slug")
-    head = (f"<@{user}> " if user else "") + f"**{name}**: {NOTIFY_REASONS[reason]}"
+    source = f"From the planning team of {name}" + (f", on {guide_name(machine)}" if machine else "")
+    head = source + "\n" + (f"<@{user}> " if user else "") + f"**{name}**: {NOTIFY_REASONS[reason]}"
     tail = f"Open Webapp > Bots > {name}"
     if len(excerpt) > NOTIFY_EXCERPT_MAX:
         excerpt = excerpt[:NOTIFY_EXCERPT_MAX - 1].rstrip() + "…"
@@ -5778,8 +5928,9 @@ def idea_notify_text(entry, reason, excerpt, user):
 
 
 def cmd_idea_notify(home, args):
-    settings = load_settings(home)[1]["ideas"]
-    channel, user = settings["notifyChannel"], settings["notifyUser"]
+    settings = load_settings(home)[1]
+    channel, user = settings["ideas"]["notifyChannel"], settings["ideas"]["notifyUser"]
+    machine = machine_name(settings) if settings["discord"]["showPlace"] else None
     if channel is None:
         return {"notified": [], "checked": 0, "off": True}
     data = load_registry(home)
@@ -5804,7 +5955,7 @@ def cmd_idea_notify(home, args):
         if args.dry_run:
             out["notified"].append(slug)
             continue
-        payload = {"content": idea_notify_text(entry, reason, last_member_text(events), user),
+        payload = {"content": idea_notify_text(entry, reason, last_member_text(events), user, machine),
                    "allowed_mentions": {"parse": [], "users": [user] if user else []}}
         try:
             discord_request("POST", f"/channels/{channel}/messages", payload)
@@ -7987,7 +8138,7 @@ TELL_NOT_IN_USE = {
 # must not see the board of another project.
 TELL_LONG_WAIT = ("issue-flow {} has waited on this machine for more than 12 hours, because a card runs on the board {} "
                   "each time. The version before stays in use. To bring the new one into use, start no card on this "
-                  "board for two minutes.")
+                  "machine for ten minutes.")
 LONG_WAIT = 12 * 3600       # seconds
 WATCH_STEP = 10             # seconds between two small looks: the shortest measured quiet moment had 9
 WATCH_MAX = 3500            # seconds: the idle task runs again after one hour
@@ -8386,13 +8537,15 @@ def cmd_update(home, args):
 
 
 def update_once(home, tell):
-    """One try to bring the checkout into use, and its messages for the channels with `tell`."""
+    """One try to bring the checkout into use. With `tell`, its messages for the channels and the pinned messages."""
     try:
         out = bring_into_use(home)
     except UpdateFailure as error:
-        not_told = tell_channels(home, "failed", error.commit) if tell else []
-        if not_told:
-            raise PartialFailure(str(error), {"notTold": not_told})
+        missed = {}
+        if tell:
+            missed = missed_channels(tell_channels(home, "failed", error.commit), describe_changed(home))
+        if missed:
+            raise PartialFailure(str(error), missed)
         raise
     busy = out.pop("busy", None)
     if not tell:
@@ -8400,7 +8553,22 @@ def update_once(home, tell):
     not_told = tell_channels(home, out["state"], out["checkout"], out["applied"], out["restart"])
     if busy:
         not_told += tell_long_wait(home, out["checkout"], busy)
-    return dict(out, notTold=not_told) if not_told else out
+    return dict(out, **missed_channels(not_told, describe_changed(home)))
+
+
+def missed_channels(not_told, not_described):
+    """The keys of the output for what Discord did not take, each one only when there is something in it."""
+    return {key: value for key, value in (("notTold", not_told), ("notDescribed", not_described)) if value}
+
+
+def described_at_the_end(home, last):
+    """The result of a watch that ends without a new run, after one more look at the pinned messages.
+
+    Another run can have brought the version into use, maybe one without `--tell`."""
+    if is_uninstalled(home) or not (tracked_folder(home) / "scripts" / "projects.py").is_file():
+        return last
+    out = {key: value for key, value in last.items() if key != "notDescribed"}
+    return dict(out, **missed_channels([], describe_changed(home)))
 
 
 def board_is_gone(home, board):
@@ -8448,7 +8616,7 @@ def watch(home, last, parent, end):
     while True:
         time.sleep(max(0, min(WATCH_STEP, end - time.monotonic())))
         if watch_is_over(home, last["checkout"], parent, end):
-            return last
+            return described_at_the_end(home, last)
         if not boards_are_quiet(home):
             continue
         try:
