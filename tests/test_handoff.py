@@ -846,6 +846,7 @@ class NewChannels(WriteBase):
         self.discord = projects_tests.FakeDiscord()
         self.addCleanup(self.discord.stop)
         self.env.update(DISCORD_BOT_TOKEN=projects_tests.TOKEN, ISSUE_FLOW_DISCORD_API=self.discord.url)
+        self.ok("settings", "set", "--key", "machineName", "--value", "box")
 
     def one(self, warnings=(), channel=None, state="has no channel", **more):
         """The whole output of a hand-off of the first entry alone."""
@@ -853,7 +854,8 @@ class NewChannels(WriteBase):
                               "handedOver": [self.handed(NAMES[0], channel=channel, state=state)], **more})
 
     def guide(self):
-        return projects_tests.guide_message("thread", "inventory-api", "https://github.com/acme/inventory-api/issues")
+        return projects_tests.guide_message("thread", "inventory-api", "https://github.com/acme/inventory-api/issues",
+                                            head="inventory-api (Acme)", folder=self.entries()[0]["path"])
 
     def message_calls(self, channel, guide):
         at, quiet = f"/channels/{channel}", {"allowed_mentions": {"parse": []}}
@@ -871,12 +873,13 @@ class NewChannels(WriteBase):
 
     def test_a_bot_that_may_make_channels(self):
         self.assertEqual(self.ok(*self.ONE), self.one([self.ROUTE], self.MADE, self.RESTART))
-        self.assertEqual(self.discord.calls(),
+        self.assertEqual(projects_tests.timeless(self.discord.calls()),
                          [*self.FIND, *self.MAKE, *self.message_calls(self.MADE, "500000000000000003")])
         entry = self.entries()[0]
         self.assertEqual((entry["discordChannel"], entry["notifyTarget"], entry["discordFirst"], entry["discordGuide"]),
                          (self.MADE, f"discord:{self.MADE}", "500000000000000004",
-                          {"message": "500000000000000003", "topic": self.TOPIC}))
+                          {"message": "500000000000000003", "topic": self.TOPIC,
+                           "hash": projects_tests.guide_mark(self.guide())}))
 
     def test_no_bot_token(self):
         self.env.pop("DISCORD_BOT_TOKEN")
@@ -904,7 +907,8 @@ class NewChannels(WriteBase):
         self.discord.channels[self.GUILD] = [{"id": category, "name": "Acme", "type": 4},
                                              {"id": channel, "name": "inventory-api", "type": 0, "parent_id": category}]
         self.assertEqual(self.ok(*self.ONE), self.one([self.ROUTE], channel, self.RESTART))
-        self.assertEqual(self.discord.calls(), [*self.FIND, *self.message_calls(channel, "500000000000000001")])
+        self.assertEqual(projects_tests.timeless(self.discord.calls()),
+                         [*self.FIND, *self.message_calls(channel, "500000000000000001")])
 
     def test_no_discord(self):
         self.assertEqual(self.ok(*self.ONE, "--no-discord"), self.one())

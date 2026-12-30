@@ -23,6 +23,7 @@ import os
 import re
 import shlex
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -80,7 +81,7 @@ class Base(unittest.TestCase):
                         FAKE_HERMES_LOG=str(self.log), FAKE_GH_LOG=str(self.gh_log))
         for key in ("HERMES_HOME", "ISSUE_FLOW_GIT_BIN", "FAKE_GH_FAIL", "FAKE_GH_SOURCE", "DISCORD_BOT_TOKEN",
                     # In a card these are set, and the last one names the boards of this machine (contract 12.98).
-                    "HERMES_KANBAN_DB", "HERMES_KANBAN_TASK", "HERMES_KANBAN_HOME", "HERMES_MANAGED_DIR",
+                    "HERMES_KANBAN_DB", "HERMES_KANBAN_TASK", "HERMES_KANBAN_HOME", "HERMES_MANAGED_DIR", "HERMES_REAL_HOME",
                     "DISCORD_FREE_RESPONSE_CHANNELS", "DISCORD_FREE_RESPONSE_AUTO_THREAD",
                     "ISSUE_FLOW_DISCORD_API", "FAKE_GH_EXISTS", "FAKE_GH_FAIL_ON", "FAKE_GH_ORGS", "FAKE_GH_LOGIN"):
             self.env.pop(key, None)
@@ -3437,8 +3438,27 @@ MENTION_LINES = {
 ISSUES = "https://github.com/acme/widgets/issues"
 
 
-def guide_message(case, project="widgets", address=ISSUES):
-    """The whole message of contract 12.84, written out here on its own."""
+def who_part(folder="~/w", head="widgets (acme)", machine="box", profile="if-pm", version="not known", waits=None,
+             restart=False):
+    """The whole part "Who answers here" of contract 12.166, written out here on its own.
+
+    The time of the line "Written" is `0`, as `timeless` writes it."""
+    lines = ["**Who answers here**", "", f"- **Role:** the PM of {head}, profile `{profile}`"]
+    if machine:
+        lines.append(f"- **Machine:** {machine}")
+    if folder:
+        lines.append(f"- **Folder:** `{folder}`")
+    lines.append(f"- **Version:** {version}")
+    if waits:
+        lines.append(f"- **Waits:** {waits} is on this machine and not in use yet")
+    if restart:
+        lines.append("- **Restart:** the gateway of this machine needs a restart to finish the last update")
+    lines.append("- **Written:** <t:0:f>")
+    return "\n".join(lines)
+
+
+def help_part(case, project="widgets", address=ISSUES):
+    """The whole part "How this channel works" of contract 12.84, written out here on its own."""
     first = (f"The PM of {project} answers here when you name the bot." if case == "named" else
              f"The PM of {project} answers each message here. You do not need to name the bot.")
     text = ("**How this channel works**\n\n"
@@ -3452,8 +3472,29 @@ def guide_message(case, project="widgets", address=ISSUES):
     return text + (f"\n- **The work** is here: {address}" if address else "")
 
 
+def guide_message(case, project="widgets", address=ISSUES, **who):
+    """The whole pinned message."""
+    return who_part(**who) + "\n\n" + help_part(case, project, address)
+
+
+def timeless(value):
+    """A text, or the calls to Discord, with `0` for the time of each line "Written"."""
+    if isinstance(value, str):
+        return re.sub(r"(\*\*Written:\*\* <t:)\d+(:f>)", r"\g<1>0\2", value)
+    if isinstance(value, dict):
+        return {key: timeless(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(timeless(item) for item in value)
+    return value
+
+
+def guide_mark(message):
+    """What `discordGuide.hash` holds for a message: the SHA-256 of the text without its line "Written"."""
+    return hashlib.sha256(re.sub(r"(?m)^- \*\*Written:\*\* <t:\d+:f>\n?", "", message).encode()).hexdigest()
+
+
 class GuideTexts(unittest.TestCase):
-    """Contract 12.84: the whole topic and the whole message of each case."""
+    """Contract 12.84 and 12.166: the whole topic and the whole message of each case."""
 
     TOPICS = {
         "thread": "{}: the PM of this project answers here. Name the bot and write your question to start a thread.",
@@ -3461,38 +3502,65 @@ class GuideTexts(unittest.TestCase):
         "plain": "{}: the PM of this project answers here.",
         "each": "{}: the PM of this project answers here.",
     }
+    FACTS = {"profile": "if-pm", "machine": "box", "folder": "~/w", "version": None, "waits": None, "restart": False,
+             "written": 0}
 
     def setUp(self):
         self.module = load_module()
+
+    def texts(self, project, client, case, address, **facts):
+        return self.module.guide_texts(project, client, case, address, dict(self.FACTS, **facts))
 
     def test_each_case_with_and_without_a_client(self):
         for case, topic in self.TOPICS.items():
             for client, head in (("Acme Corp", "widgets (Acme Corp)"), (None, "widgets")):
                 with self.subTest(case=case, client=client):
-                    self.assertEqual((topic.format(head), guide_message(case)),
-                                     self.module.guide_texts("widgets", client, case, ISSUES))
+                    self.assertEqual((topic.format(head), guide_message(case, head=head)),
+                                     self.texts("widgets", client, case, ISSUES))
+
+    def test_each_case_with_a_version_a_version_that_waits_and_a_restart_that_is_due(self):
+        ways = {"a version": ({"version": "v0.3.0 (abc1234)"}, {"version": "issue-flow v0.3.0 (abc1234)"}),
+                "no version": ({"version": None}, {"version": "not known"}),
+                "waits": ({"version": "v0.3.0 (abc1234)", "waits": "v0.4.0 (def5678)"},
+                          {"version": "issue-flow v0.3.0 (abc1234)", "waits": "issue-flow v0.4.0 (def5678)"}),
+                "restart": ({"version": "abc1234", "restart": True},
+                            {"version": "issue-flow abc1234", "restart": True})}
+        for case in self.TOPICS:
+            for way, (facts, part) in ways.items():
+                with self.subTest(case=case, way=way):
+                    self.assertEqual(guide_message(case, head="widgets", **part),
+                                     self.texts("widgets", None, case, ISSUES, **facts)[1])
 
     def test_without_an_address_the_line_about_the_work_is_left_out(self):
-        self.assertEqual(guide_message("plain", address=None),
-                         self.module.guide_texts("widgets", None, "plain", None)[1])
+        self.assertEqual(guide_message("plain", address=None, head="widgets"),
+                         self.texts("widgets", None, "plain", None)[1])
+
+    def test_without_a_machine_and_a_folder_their_lines_are_left_out(self):
+        self.assertEqual(guide_message("plain", head="widgets", machine=None, folder=None),
+                         self.texts("widgets", None, "plain", ISSUES, machine=None, folder=None)[1])
 
     def test_a_name_is_not_read_as_markup_or_as_a_mention(self):
         for raw, safe in (("*bold*", "\\*bold\\*"), ("a_b", "a\\_b"), ("@everyone", "@\u200beveryone"),
                           ("<@1>", "<\u200b@\u200b1\\>"), ("[x](y)\nz", "\\[x\\](y) z")):
             for case, topic in self.TOPICS.items():
                 with self.subTest(raw=raw, case=case):
-                    self.assertEqual((topic.format(f"{safe} ({safe})"), guide_message(case, project=safe)),
-                                     self.module.guide_texts(raw, raw, case, ISSUES))
+                    self.assertEqual((topic.format(f"{safe} ({safe})"),
+                                      guide_message(case, project=safe, head=f"{safe} ({safe})", machine=safe)),
+                                     self.texts(raw, raw, case, ISSUES, machine=raw))
+
+    def test_a_backtick_of_a_folder_does_not_end_its_code(self):
+        self.assertEqual(guide_message("plain", head="widgets", folder="~/a'b"),
+                         self.texts("widgets", None, "plain", ISSUES, folder="~/a`b")[1])
 
     def test_the_longest_texts_are_below_the_limits_of_discord(self):
         address = "https://github.com/" + "o" * 39 + "/" + "r" * 100 + "/issues"
         for case in self.TOPICS:
-            topic, message = self.module.guide_texts("*" * 41, "*" * 80, case, address)
+            topic, message = self.texts("*" * 41, "*" * 80, case, address)
             self.assertLessEqual(len(topic), 1024, case)
             self.assertLess(len(message), 2000, case)
 
     def test_a_long_topic_is_cut_at_a_word(self):
-        topic = self.module.guide_texts("widgets", "word " * 300, "thread", ISSUES)[0]
+        topic = self.texts("widgets", "word " * 300, "thread", ISSUES)[0]
         whole = "widgets (" + ("word " * 300).strip() + "): the PM of this project answers here."
         self.assertEqual(topic, whole[:1023])      # 1023: the last whole word ends there
         self.assertEqual(topic[-5:], " word")
@@ -3501,30 +3569,53 @@ class GuideTexts(unittest.TestCase):
         address = "https://github.com/acme/" + "r" * 2000 + "/issues"
         for case, topic in self.TOPICS.items():
             with self.subTest(case=case):
-                self.assertEqual((topic.format("widgets"), guide_message(case, address=None)),
-                                 self.module.guide_texts("widgets", None, case, address))
+                self.assertEqual((topic.format("widgets"), guide_message(case, address=None, head="widgets")),
+                                 self.texts("widgets", None, case, address))
 
     def test_the_line_about_the_work_stays_up_to_exactly_2000_characters(self):
-        room = 2000 - len(guide_message("thread", address="x")) + 1
+        room = 2000 - len(guide_message("thread", address="x", head="widgets")) + 1
         for address, kept in (("a" * room, "a" * room), ("a" * (room + 1), None)):
             with self.subTest(length=len(address)):
-                self.assertEqual(guide_message("thread", address=kept),
-                                 self.module.guide_texts("widgets", None, "thread", address)[1])
+                self.assertEqual(guide_message("thread", address=kept, head="widgets"),
+                                 self.texts("widgets", None, "thread", address)[1])
 
-    def test_a_slug_of_2000_characters_is_cut_in_both_texts(self):
+    def test_over_2000_units_the_help_goes_line_by_line_from_the_last_one_up(self):
+        """The part "Who answers here" stays whole. A folder of emoji counts two units for each character."""
+        for case in self.TOPICS:
+            help_lines = help_part(case).split("\n")
+            # Each step keeps one line less: first the line about the work, then from the last one up.
+            for keep in range(len(help_lines) - 1, 2, -1):
+                with self.subTest(case=case, keep=keep):
+                    kept = "\n".join(help_lines[:keep])
+                    room = 2000 - len(who_part(head="widgets", folder="") + "\n- **Folder:** ``\n\n" + kept)
+                    folder = "\U0001F642" * (room // 2)
+                    message = self.texts("widgets", None, case, ISSUES, folder=folder)[1]
+                    self.assertEqual(who_part(head="widgets", folder=folder) + "\n\n" + kept, message)
+                    self.assertLessEqual(len(message.encode("utf-16-le")) // 2, 2000)
+            with self.subTest(case=case, keep=0):
+                folder = "f" * (1990 - len(who_part(head="widgets", folder="")) - len("- **Folder:** ``\n"))
+                self.assertEqual(who_part(head="widgets", folder=folder),
+                                 self.texts("widgets", None, case, ISSUES, folder=folder)[1])
+
+    def test_a_slug_of_2000_characters_is_cut_last(self):
         for case in self.TOPICS:
             with self.subTest(case=case):
-                name = "s" * (2000 - len(guide_message(case, project="", address=None)))
-                self.assertEqual(("s" * 1024, guide_message(case, project=name, address=None)),
-                                 self.module.guide_texts("s" * 2000, None, case, ISSUES))
+                name = "s" * (2000 - len(who_part(head="")))
+                self.assertEqual(("s" * 1024, who_part(head=name)), self.texts("s" * 2000, None, case, ISSUES))
+
+    def test_a_folder_that_alone_is_over_the_limit_loses_its_start(self):
+        message = self.texts("widgets", None, "plain", ISSUES, folder="/a" * 3000 + "/end")[1]
+        self.assertLessEqual(len(message), 2000)
+        self.assertGreater(len(message), 1990)
+        self.assertRegex(message, r"\n- \*\*Folder:\*\* `…[/a]+/end`\n- \*\*Version:\*\* not known\n")
 
     def test_the_limits_count_utf_16_code_units(self):
         # An emoji is one character and two units. A cut never keeps half of it.
-        topic = self.module.guide_texts("widgets", "\U0001F642 " * 600, "plain", ISSUES)[0]
+        topic = self.texts("widgets", "\U0001F642 " * 600, "plain", ISSUES)[0]
         self.assertEqual("widgets (" + "\U0001F642 " * 337 + "\U0001F642", topic)
-        room = 2000 - len(guide_message("thread", project="", address=None))
-        self.assertEqual(guide_message("thread", project="\U0001F642" * (room // 2), address=None),
-                         self.module.guide_texts("\U0001F642" * 2000, None, "thread", ISSUES)[1])
+        room = 2000 - len(who_part(head=""))
+        self.assertEqual(who_part(head="\U0001F642" * (room // 2)),
+                         self.texts("\U0001F642" * 2000, None, "thread", ISSUES)[1])
 
     def test_the_address_of_the_issues(self):
         tmp = Path(tempfile.mkdtemp(prefix="guide-"))
@@ -3558,10 +3649,22 @@ class Guide(DiscordBase):
 
     def setUp(self):
         super().setUp()
-        self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD)
+        self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD, "--key", "machineName", "--value",
+                "box")
         self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
 
     # -- helpers --
+    def message(self, case="thread", **who):
+        return guide_message(case, **dict({"folder": str(self.repo)}, **who))
+
+    def stored(self, message=None, id_=None, topic=None):
+        """The whole `discordGuide` after a message that Discord took."""
+        return {"message": id_ or self.ID, "topic": topic or self.TOPIC, "hash": guide_mark(message or self.message())}
+
+    def sent(self):
+        """The content of the message in the fake, with `0` for its time."""
+        return timeless(self.discord.messages[self.ID]["content"])
+
     def bind(self, *extra, **env):
         return self.ok("add", "--slug", "widgets", "--client", "acme", "--path", str(self.repo),
                        "--discord-channel", CHANNEL, *extra, env=env)
@@ -3598,8 +3701,8 @@ class Guide(DiscordBase):
     # -- a new binding --
     def test_a_new_binding_sends_these_calls_and_stores_the_entry(self):
         out = self.bind()
-        message = guide_message("thread")
-        self.assertEqual(self.discord.calls(), [
+        message = self.message()
+        self.assertEqual(timeless(self.discord.calls()), [
             ("GET", self.CH, None),
             ("PATCH", self.CH, {"topic": self.TOPIC}),
             ("POST", self.POSTS, {"content": message, "allowed_mentions": {"parse": []}}),
@@ -3607,7 +3710,7 @@ class Guide(DiscordBase):
         entry = {"slug": "widgets", "client": "acme", "path": str(self.repo), "board": "if-widgets",
                  "forge": {"type": "github", "owner": "acme", "repo": "widgets"}, "discordChannel": CHANNEL,
                  "notifyTarget": f"discord:{CHANNEL}", "addedAt": out["project"]["addedAt"], "owner": "local",
-                 "hermesProject": "p_fake", "discordGuide": {"message": self.ID, "topic": self.TOPIC}}
+                 "hermesProject": "p_fake", "discordGuide": self.stored()}
         self.assertEqual(entry, out["project"])
         self.assertEqual([entry], self.entries())
         self.assertNotIn("warnings", out)
@@ -3618,25 +3721,25 @@ class Guide(DiscordBase):
 
         def seen():
             out = self.describe()
-            return out["message"], self.discord.messages[self.ID]["content"]
+            return out["message"], self.sent()
 
         self.fake_state(channelsPlugin="disabled")
-        self.assertEqual(("edited", guide_message("plain")), seen())
+        self.assertEqual(("edited", self.message("plain")), seen())
         store = json.loads(config.read_text())
         config.write_text(json.dumps({**store, "discord.free_response_auto_thread": True}))
-        self.assertEqual(("edited", guide_message("each")), seen())
+        self.assertEqual(("edited", self.message("each")), seen())
         config.write_text(json.dumps({**store, "discord.free_response_channels": CHANNEL2}))
-        self.assertEqual(("edited", guide_message("named")), seen())
+        self.assertEqual(("edited", self.message("named")), seen())
         config.write_text(json.dumps(store))
         self.fake_state(channelsPlugin="enabled")
-        self.assertEqual(("edited", guide_message("thread")), seen())
+        self.assertEqual(("edited", self.message("thread")), seen())
         self.assertEqual([self.ID], list(self.discord.messages))
 
     def test_the_environment_wins_for_free_response_auto_thread(self):
         self.bound()
         (self.home / ".env").write_text("DISCORD_FREE_RESPONSE_AUTO_THREAD=true\n")
         self.describe()
-        self.assertEqual(guide_message("each"), self.discord.messages[self.ID]["content"])
+        self.assertEqual(self.message("each"), self.sent())
 
     def test_the_list_of_config_yaml_wins_over_the_variable(self):
         """Contract 12.88: the variable counts only when config.yaml does not set the key."""
@@ -3663,7 +3766,7 @@ class Guide(DiscordBase):
                 config.write_text(prompts.replace("discord:\n", f"discord:\n  {key}\n", 1))
                 (self.home / ".env").write_text(f"DISCORD_FREE_RESPONSE_CHANNELS={variable}\n" if variable else "")
                 self.describe()
-                self.assertEqual(guide_message(case), self.discord.messages[self.ID]["content"])
+                self.assertEqual(self.message(case), self.sent())
 
     def test_the_name_of_the_client_is_written_as_plain_text(self):
         self.ok("client", "add", "--slug", "acme", "--name", "@everyone *A_* <@1>")
@@ -3684,7 +3787,7 @@ class Guide(DiscordBase):
         del self.discord.messages[self.ID]
         self.assertEqual(self.result(message="posted"), self.describe())
         self.assertEqual(["500000000000000002"], list(self.discord.messages))
-        self.assertEqual({"message": "500000000000000002", "topic": self.TOPIC}, self.guide())
+        self.assertEqual(self.stored(id_="500000000000000002"), self.guide())
 
     def test_a_message_that_nobody_pinned_is_pinned(self):
         self.bound()
@@ -3738,7 +3841,7 @@ class Guide(DiscordBase):
         self.discord.topics[CHANNEL] = "Our own words"
         out = self.bind()
         self.assertEqual([self.PERSON], out["warnings"])
-        self.assertEqual({"message": self.ID, "topic": None}, self.guide())
+        self.assertEqual({"message": self.ID, "topic": None, "hash": guide_mark(self.message())}, self.guide())
 
     def test_a_topic_equal_to_ours_counts_as_ours_without_a_stored_one(self):
         # A run that stops between the write of the topic and the entry leaves this state.
@@ -3748,7 +3851,7 @@ class Guide(DiscordBase):
         self.registry.write_text(json.dumps(data))
         self.assertEqual(self.result(), self.describe())
         self.assertEqual([], self.writes())
-        self.assertEqual({"message": self.ID, "topic": self.TOPIC}, self.guide())
+        self.assertEqual(self.stored(), self.guide())
         self.ok("set", "--slug", "widgets", "--discord-channel", "none")
         self.assertEqual("", self.discord.topics[CHANNEL])
         self.assertIsNone(self.guide())
@@ -3827,14 +3930,14 @@ class Guide(DiscordBase):
         self.assertNotIn("discordGuide", out["project"])
         self.assertNotIn("warnings", out)
         self.assertIsNone(self.guide())
-        self.assertEqual({"channel": CHANNEL, "content": guide_message("thread"), "pinned": False},
-                         self.discord.messages[self.ID])
+        self.assertEqual({"channel": CHANNEL, "content": self.message(), "pinned": False},
+                         timeless(self.discord.messages[self.ID]))
 
     def test_set_to_another_channel_leaves_the_old_one_first(self):
         self.bound()
         self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL2)
         self.assertEqual(self.leave_calls(), self.discord.calls()[:3])
-        self.assertEqual({"message": "500000000000000002", "topic": self.TOPIC}, self.guide())
+        self.assertEqual(self.stored(id_="500000000000000002"), self.guide())
         self.assertEqual(CHANNEL2, self.discord.messages["500000000000000002"]["channel"])
 
     def test_remove_keeps_the_topic_of_a_person(self):
@@ -3994,9 +4097,10 @@ class Guide(DiscordBase):
         self.bound()
         out = self.ok("set", "--slug", "widgets", "--client", "globex")
         topic = self.TOPIC.replace("acme", "globex")
-        self.assertEqual({"message": self.ID, "topic": topic}, out["project"]["discordGuide"])
+        self.assertEqual(self.stored(self.message(head="widgets (globex)"), topic=topic), out["project"]["discordGuide"])
         self.assertNotIn("warnings", out)
-        self.assertEqual((topic, [("PATCH", self.CH)]), (self.discord.topics[CHANNEL], self.writes()))
+        self.assertEqual((topic, [("PATCH", self.CH), ("PATCH", f"{self.POSTS}/{self.ID}")]),
+                         (self.discord.topics[CHANNEL], self.writes()))
         self.refuse("PATCH", self.CH, 500)
         out = self.ok("set", "--slug", "widgets", "--client", "acme")
         self.assertEqual(["the topic of the channel of widgets was not set: 500"], out["warnings"])
@@ -4108,7 +4212,7 @@ class Guide(DiscordBase):
         self.assertEqual(self.result("written", "posted"), self.describe("--force"))
         self.assertEqual([("PATCH", self.CH), ("POST", self.POSTS), ("PUT", f"{self.POSTS}/pins/{self.ID}")],
                          self.writes())
-        self.assertEqual({"message": self.ID, "topic": self.TOPIC}, self.guide())
+        self.assertEqual(self.stored(), self.guide())
 
     def test_a_topic_of_the_project_with_another_name_of_the_client_is_written_as_its_own(self):
         self.bound()
@@ -4126,7 +4230,7 @@ class Guide(DiscordBase):
         topic = "Our channel: the PM of this project answers here."
         self.discord.topics[CHANNEL] = topic
         self.assertEqual([self.PERSON], self.bind()["warnings"])
-        self.assertEqual({"message": self.ID, "topic": None}, self.guide())
+        self.assertEqual({"message": self.ID, "topic": None, "hash": guide_mark(self.message())}, self.guide())
         self.assertEqual((topic, [self.ID]), (self.discord.topics[CHANNEL], self.pinned()))
 
     def test_all_goes_on_after_the_channel_of_another_project(self):
@@ -4411,8 +4515,15 @@ class NewChannel(DiscordBase):
     def setUp(self):
         super().setUp()
         self.maxDiff = None
+        self.ok("settings", "set", "--key", "machineName", "--value", "box")
         self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
         self.args = ("add", "--slug", "widgets", "--client", "acme", "--path", str(self.repo))
+
+    def guide_text(self):
+        return guide_message("thread", folder=str(self.repo))
+
+    def stored(self, message_id):
+        return {"message": message_id, "topic": self.TOPIC, "hash": guide_mark(self.guide_text())}
 
     def entry(self, out, channel, **more):
         return {"slug": "widgets", "client": "acme", "path": str(self.repo), "board": "if-widgets",
@@ -4424,7 +4535,7 @@ class NewChannel(DiscordBase):
         """The calls for the topic, the pinned message `first - 1` and the first message `first`."""
         at = f"/channels/{channel}"
         return [("GET", at, None), ("PATCH", at, {"topic": self.TOPIC}),
-                ("POST", f"{at}/messages", {"content": guide_message("thread"), "allowed_mentions": {"parse": []}}),
+                ("POST", f"{at}/messages", {"content": self.guide_text(), "allowed_mentions": {"parse": []}}),
                 ("PUT", f"{at}/messages/pins/{int(first) - 1}", None), ("GET", at, None),
                 ("POST", f"{at}/messages", {"content": self.HEAD + step + last, "allowed_mentions": {"parse": []}})]
 
@@ -4447,7 +4558,7 @@ class NewChannel(DiscordBase):
         out = self.ok(*self.args)
         first = "500000000000000004"
         entry = self.entry(out, self.MADE, discordFirst=first,
-                           discordGuide={"message": "500000000000000003", "topic": self.TOPIC})
+                           discordGuide=self.stored("500000000000000003"))
         made = self.created(board=True, channelPrompt=True, route=True, freeResponse=True, channel=True, category=True)
         self.assertEqual({"project": entry, "created": made, "gateway": self.gateway,
                           "handedOver": self.handed_over(self.RESTART, channel=self.MADE)}, out)
@@ -4455,7 +4566,7 @@ class NewChannel(DiscordBase):
         self.assertEqual([
             *self.FIND, ("POST", f"/guilds/{GUILD}/channels", {"name": "acme", "type": 4}),
             ("POST", f"/guilds/{GUILD}/channels", {"name": "widgets", "type": 0, "parent_id": self.CATEGORY}),
-            *self.message_calls(self.MADE, first)], self.discord.calls())
+            *self.message_calls(self.MADE, first)], timeless(self.discord.calls()))
 
     def test_no_bot_token(self):
         self.env.pop("DISCORD_BOT_TOKEN")
@@ -4472,12 +4583,12 @@ class NewChannel(DiscordBase):
         self.seed_channels()
         out = self.ok(*self.args)
         first = "500000000000000002"
-        entry = self.entry(out, CH_2, discordFirst=first, discordGuide={"message": self.CATEGORY, "topic": self.TOPIC})
+        entry = self.entry(out, CH_2, discordFirst=first, discordGuide=self.stored(self.CATEGORY))
         made = self.created(board=True, channelPrompt=True, route=True, freeResponse=True, channel=False, category=False)
         self.assertEqual({"project": entry, "created": made, "gateway": self.gateway,
                           "handedOver": self.handed_over(self.RESTART, channel=CH_2)}, out)
         self.assertEqual([entry], self.entries())
-        self.assertEqual([*self.FIND, *self.message_calls(CH_2, first)], self.discord.calls())
+        self.assertEqual([*self.FIND, *self.message_calls(CH_2, first)], timeless(self.discord.calls()))
 
     def test_no_discord(self):
         out = self.ok(*self.args, "--no-discord")
@@ -4598,7 +4709,7 @@ class NewChannel(DiscordBase):
 
     def test_a_given_channel_gets_no_first_message(self):
         out = self.ok(*self.args, "--discord-channel", CHANNEL)
-        self.assertEqual([guide_message("thread")], [m["content"] for m in self.discord.messages.values()])
+        self.assertEqual([self.guide_text()], [timeless(m["content"]) for m in self.discord.messages.values()])
         self.assertEqual(self.handed_over(self.RESTART, channel=CHANNEL), out["handedOver"])
 
     def test_the_id_leaves_the_entry_with_the_channel(self):
@@ -4610,7 +4721,7 @@ class NewChannel(DiscordBase):
 class SettingsCommands(Base):
     DEFAULTS = {"dataDir": "~/src", "pmProfile": "if-pm", "boardPrefix": "if-",
                 "github": {"owner": None, "visibility": "private"},
-                "discord": {"guildId": None, "freeResponse": True},
+                "discord": {"guildId": None, "freeResponse": True, "showPlace": True}, "machineName": None,
                 "ideas": {"notifyChannel": None, "notifyUser": None}}
 
     def settings_file(self):
@@ -5808,11 +5919,170 @@ class FileChats(OwnerBase):
         self.assertEqual({"project"}, {c[0] for c in self.calls()})
 
 
+class WhoAnswers(DiscordBase):
+    """Contract 12.166: the part "Who answers here" of the pinned message, from the files of this machine."""
+
+    TOPIC, ID, CH, POSTS = Guide.TOPIC, Guide.ID, Guide.CH, Guide.POSTS
+    bind, bound, describe, result = Guide.bind, Guide.bound, Guide.describe, Guide.result
+    writes, message, stored, sent, guide = Guide.writes, Guide.message, Guide.stored, Guide.sent, Guide.guide
+    def setUp(self):
+        DiscordBase.setUp(self)
+        self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD, "--key", "machineName", "--value",
+                "box")
+        self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
+
+    def release(self, version):
+        """Commit `plugin.yaml` with this version into the tracked checkout. Returns the commit and its name."""
+        checkout = self.home / "plugins" / "issue-flow"
+        if not checkout.exists():
+            checkout.mkdir(parents=True)
+            self.git("init", "-q", cwd=checkout)
+        (checkout / "plugin.yaml").write_text(f'version: "{version}"\n')
+        self.git("add", "-A", cwd=checkout)
+        self.git("commit", "-q", "-m", version, cwd=checkout)
+        commit = self.git("rev-parse", "HEAD", cwd=checkout).strip()
+        return commit, f"issue-flow v{version} ({commit[:7]})"
+
+    def apply(self, commit):
+        (self.home / "issue-flow" / "applied.json").write_text(json.dumps({"version": 1, "commit": commit}))
+
+    def edits(self, **who):
+        """`describe` edits the one message, and a second run writes nothing."""
+        self.discord.requests.clear()
+        self.assertEqual(self.result(message="edited"), self.describe())
+        self.assertEqual([("PATCH", f"{self.POSTS}/{self.ID}")], self.writes())
+        self.kept(**who)
+
+    def kept(self, **who):
+        """A run without a change writes nothing, and the line "Written" keeps its time."""
+        message = self.discord.messages[self.ID]
+        message["content"] = re.sub(r"<t:\d+:f>", "<t:1000:f>", message["content"])
+        self.discord.requests.clear()
+        before = self.registry.read_bytes()
+        self.assertEqual(self.result(), self.describe())
+        self.assertEqual([], self.writes())
+        self.assertEqual(before, self.registry.read_bytes())
+        self.assertEqual(self.message(**who).replace("<t:0:f>", "<t:1000:f>"), message["content"])
+        self.assertEqual(self.stored(self.message(**who), topic=self.discord.topics[CHANNEL]), self.guide())
+        self.assertEqual([self.ID], list(self.discord.messages))
+
+    def test_the_line_written_has_the_time_of_the_write(self):
+        before = int(time.time())
+        self.bind()
+        written = int(re.search(r"<t:(\d+):f>", self.discord.messages[self.ID]["content"]).group(1))
+        self.assertLessEqual(before, written)
+        self.assertLessEqual(written, int(time.time()))
+
+    def test_a_changed_version_folder_machine_name_and_client_each_edit_the_one_message(self):
+        commit, name = self.release("1.0.0")
+        self.apply(commit)
+        self.bind()
+        self.assertEqual(self.message(version=name), self.sent())
+        commit, name = self.release("1.1.0")
+        self.apply(commit)
+        self.edits(version=name)
+
+        moved = self.make_repo("moved", remote="https://github.com/acme/widgets.git")
+        data = json.loads(self.registry.read_text())
+        data["projects"][0]["path"] = str(moved)
+        self.registry.write_text(json.dumps(data))
+        self.edits(version=name, folder=str(moved))
+
+        self.ok("settings", "set", "--key", "machineName", "--value", "other-box")
+        self.edits(version=name, folder=str(moved), machine="other-box")
+
+        self.discord.requests.clear()
+        self.ok("set", "--slug", "widgets", "--client", "globex")       # `set` describes by itself
+        self.assertEqual([("PATCH", self.CH), ("PATCH", f"{self.POSTS}/{self.ID}")], self.writes())
+        self.kept(version=name, folder=str(moved), machine="other-box", head="widgets (globex)")
+
+    def test_a_version_that_waits_has_its_line(self):
+        applied, name = self.release("1.0.0")
+        self.apply(applied)
+        _, newer = self.release("1.1.0")
+        self.bind()
+        self.assertEqual(self.message(version=name, waits=newer), self.sent())
+
+    def test_a_folder_below_the_home_of_the_user_starts_with_a_tilde(self):
+        self.repo = self.user / "w"
+        self.make_repo("seed", remote="https://github.com/acme/widgets.git").rename(self.repo)
+        self.bind()
+        self.assertEqual(self.message(folder="~/w"), self.sent())
+
+    def test_the_tilde_is_the_home_of_the_user_also_when_home_is_a_folder_of_hermes(self):
+        self.repo = self.user / "w"
+        self.make_repo("seed", remote="https://github.com/acme/widgets.git").rename(self.repo)
+        self.bind(HOME=str(self.home / "profiles" / "if-pm" / "home"), HERMES_REAL_HOME=str(self.user))
+        self.assertEqual(self.message(folder="~/w"), self.sent())
+
+    def test_a_message_that_is_gone_and_cannot_be_posted_is_tried_again(self):
+        self.discord.topics[CHANNEL] = "Our own words"      # so no topic is stored
+        self.bind()
+        self.discord.messages.clear()
+        self.refuse_post()
+        self.cli("discord", "describe", "--slug", "widgets")
+        self.assertEqual({"message": None, "topic": None}, self.guide())
+
+    def refuse_post(self):
+        self.discord.script[("POST", self.POSTS)] = [(500, {}, {})]
+
+    def test_without_the_setting_the_machine_is_the_host_name_up_to_its_first_dot(self):
+        self.ok("settings", "set", "--key", "machineName", "--value", "null")
+        self.bind()
+        self.assertEqual(self.message(machine=socket.gethostname().split(".")[0]), self.sent())
+
+    def test_the_line_about_the_restart_is_there_only_while_the_gateway_is_older(self):
+        ticks = int(Path("/proc/self/stat").read_bytes().rsplit(b")", 1)[1].split()[19])
+        pid, update = self.home / "gateway.pid", self.home / "issue-flow" / "update.json"
+        self.bound()
+        for since, record, restart in (
+                ("2999-01-01T00:00:00Z", {"pid": os.getpid(), "start_time": ticks}, True),
+                ("2000-01-01T00:00:00Z", {"pid": os.getpid(), "start_time": ticks}, False),     # restarted since
+                ("2999-01-01T00:00:00Z", {"pid": os.getpid(), "start_time": ticks + 1}, False), # not this process
+                ("2999-01-01T00:00:00Z", {"pid": 2 ** 30, "start_time": ticks}, False),         # no such process
+                ("2999-01-01T00:00:00Z", {}, False),
+                (None, {"pid": os.getpid(), "start_time": ticks}, False)):
+            with self.subTest(since=since, record=record):
+                pid.write_text(json.dumps(record))
+                update.write_text(json.dumps({"restartSince": since}))
+                self.describe()
+                self.assertEqual(self.message(restart=restart), self.sent())
+
+    def test_without_show_place_there_is_no_machine_and_no_folder(self):
+        self.bound()
+        self.ok("settings", "set", "--key", "discord.showPlace", "--value", "false")
+        self.ok("discord", "describe", "--all")
+        self.assertEqual(self.message(machine=None, folder=None), self.sent())
+
+    def test_the_message_has_no_token_no_address_and_no_other_project(self):
+        (self.home / "gateway-connections.json").write_text(json.dumps({"version": 2, "connections": [
+            {"id": "far", "kind": "ssh", "label": "Far", "host": "10.9.8.7", "user": "someone"}]}))
+        other = self.make_repo("g", remote="https://github.com/globex/gadgets.git")
+        self.ok("add", "--slug", "gadgets", "--client", "globex", "--path", str(other),
+                "--discord-channel", CHANNEL2)
+        self.discord.requests.clear()
+        self.discord.messages.clear()
+        self.bind()
+        (content,) = [m["content"] for m in self.discord.messages.values()]
+        self.assertEqual(self.message(), timeless(content))
+        for secret in (TOKEN, "10.9.8.7", "someone", "gadgets", "globex", CHANNEL2):
+            self.assertNotIn(secret, content)
+
+    def test_the_two_settings_are_checked(self):
+        self.fails("settings", "set", "--key", "machineName", "--value", "m" * 65, text="machineName")
+        self.fails("settings", "set", "--key", "machineName", "--value", "a\nb", text="machineName")
+        self.fails("settings", "set", "--key", "discord.showPlace", "--value", "maybe", text="discord.showPlace")
+        out = self.ok("settings", "set", "--key", "machineName", "--value", "m" * 64,
+                      "--key", "discord.showPlace", "--value", "False")
+        self.assertEqual(("m" * 64, False), (out["settings"]["machineName"], out["settings"]["discord"]["showPlace"]))
+
+
 class ComeBack(DiscordBase):
     """Contract 12.88: the channel of a project that comes back is described."""
 
     def test_the_channel_is_described_and_a_failure_is_a_warning(self):
-        self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD)
+        self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD, "--key", "machineName", "--value",
+                "box")
         repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
         self.add("widgets", "acme", repo, "--discord-channel", CHANNEL)
         guide = self.entries()[0]["discordGuide"]
@@ -5825,10 +6095,10 @@ class ComeBack(DiscordBase):
         out = self.ok("set", "--slug", "widgets", "--owner", "local")
         self.assertNotIn("warnings", out)
         self.assertEqual(guide, out["project"]["discordGuide"])
-        body = {"content": guide_message("thread"), "allowed_mentions": {"parse": []}}
+        body = {"content": guide_message("thread", folder=str(repo)), "allowed_mentions": {"parse": []}}
         self.assertEqual([("GET", channel, None), ("PATCH", channel, {"topic": guide["topic"]}),
                           ("GET", f"{channel}/messages/{guide['message']}", None),
-                          ("PATCH", f"{channel}/messages/{guide['message']}", body)], self.discord.calls())
+                          ("PATCH", f"{channel}/messages/{guide['message']}", body)], timeless(self.discord.calls()))
         self.discord.script[("GET", channel)] = [(500, {}, {})]
         out = self.ok("set", "--slug", "widgets", "--owner", "local")
         self.assertEqual(["the topic of the channel of widgets was not set: 500"], out["warnings"])

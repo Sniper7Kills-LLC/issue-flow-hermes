@@ -694,6 +694,20 @@ client and the PM. They also post and pin one message that says how to start a s
 the issues are. For this the bot needs **Manage Channels** and **Pin Messages** in the channel. A topic that a person wrote
 stays. Run `describe --all` as above after each change of a Discord setting, too.
 
+One bot can answer for several roles and machines. So the pinned message starts with the part **Who answers here**. It
+shows:
+
+- the role (the PM of the project and its client) and the Hermes profile;
+- the machine and the folder of the project;
+- the version of issue-flow that is in use;
+- a version that is on the machine and not in use yet, and a restart of the gateway that is needed;
+- the time when the message was written.
+
+`projects.py update --tell` edits the message when one of these changes. A new time alone is no change. The machine is the host name up to its first dot.
+The setting `machineName` gives it another name. When the members of a channel must not see the machine and the folder, set
+`discord.showPlace` to `false`. Set each one with `projects.py settings set --key <key> --value <value>`. Then run
+`discord describe --all`.
+
 The PM keeps the state of a project in one status message of its channel, and edits that message. A question for you is a
 new message with a thread, because an edit notifies nobody. After your answer the PM marks the question as answered. For
 the thread the bot needs **Create Public Threads** in the channel.
@@ -810,6 +824,8 @@ python3 $P idea amend --slug <idea> --text "<the change>"
 | Visibility | `private` | Visibility of new repositories |
 | Discord server id | the only server the bot is in | Needed when the bot is in several servers |
 | Answer without an @mention | on | For bound project channels |
+| `machineName` | the host name up to its first dot | The name of this machine in the pinned message. Command line only |
+| `discord.showPlace` | `true` | Show the machine and the folder to the channel. Command line only |
 
 #### Command line
 
