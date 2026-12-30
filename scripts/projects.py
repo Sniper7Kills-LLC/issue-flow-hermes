@@ -4604,7 +4604,7 @@ def no_binding(home):
             free_ids(raw)
             if isinstance(raw, list):
                 edit_free_list(text, probe, True)
-    except ProjectsError as error:
+    except (ProjectsError, ValueError, OSError, http.client.HTTPException) as error:
         return str(error)
     return None
 
