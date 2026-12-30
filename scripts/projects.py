@@ -6,7 +6,7 @@
     projects.py [--hermes-home DIR] add --slug S --client C
                     (--path DIR | --clone URL [--dest DIR] | --create-repo [OWNER/]NAME [--visibility V]
                      [--description D] [--dest DIR])
-                    [--board B] [--discord-channel ID | --discord-create [--discord-name N]]
+                    [--board B] [--discord-channel ID | --discord-create [--discord-name N] | --no-discord]
                     [--notify-target T]
     projects.py [--hermes-home DIR] set --slug S [--client C] [--discord-channel ID|none]
                                         [--notify-target T|none]
@@ -40,7 +40,7 @@
                     | say --slug S (--text T | --text-file F) | log --slug S [--since N]
                     | remove --slug S [--disband] | notify [--slug S] [--dry-run] | context --slug S
                     | questions --slug S [--request] | answer --slug S --answers-file F
-                    | hand-off --slug S [--dry-run] [--only NAME,...] [--discord-create]
+                    | hand-off --slug S [--dry-run] [--only NAME,...] [--discord-create | --no-discord]
                     | plan --slug S [--force] | approve --slug S | continue --slug S
                     | amend --slug S (--text T | --text-file F)
 
@@ -116,6 +116,10 @@ the channel works. `add` and `set --discord-channel` do the same. `set` to anoth
 unpin the message and empty the topic that this script wrote. The entry keeps both in `discordGuide`. What Discord
 refused then is in the list `discordLeft` of the registry, and the next `describe` tries it again (contract 12.88).
 A channel whose topic names another project is left alone, unless `describe` has `--force` (contract 12.93).
+
+`add` and `idea hand-off` make a channel for each new project (contract 12.168). `--no-discord` leaves it out. Without
+`--discord-create`, a failure there is a warning. One message in the new channel asks for the first message to the PM, and
+the entry keeps its id in `discordFirst`. `handedOver` of the output says who has the project now.
 
 A machine that gives a project away puts its channel into `discord.ignored_channels`, and the entry gets
 `discordIgnored`. Two machines can run the same bot, and else both would answer there (contract 12.88).
@@ -2100,8 +2104,12 @@ def bind_channel(home, settings, entry, guild):
         done["channelPrompt"] = prompt_set(home, channel, prompt_text(entry))
         if settings["discord"]["freeResponse"]:
             done["freeResponse"] = free_change(home, channel, True)
-    except ProjectsError as error:
-        put_back(config, old)
+    except (ProjectsError, OSError) as error:
+        try:
+            if read_config_text(config) != old:
+                put_back(config, old)
+        except (ProjectsError, OSError) as second:
+            raise ProjectsError(f"{error}; config.yaml could not be put back: {second}")
         raise ProjectsError(put_back_text(error))
     entry.pop("discordIgnored", None)
     return done
@@ -2868,6 +2876,90 @@ def describe_bound(home, out):
         return add_warnings(out, row["warnings"])
     except ProjectsError as error:
         return add_warnings(out, [str(error)])
+
+
+# ---- the first message of a new project, and who has the project (contract 12.168) -----------
+
+FIRST_MESSAGE = ("**This project starts here.** I am the PM of {project}. Its questions and its build updates come into "
+                 "this channel, and into no other one.\n"
+                 "To start, write here: {step}")
+FIRST_RESTART = "\nI answer after the next restart of the gateway of this machine."
+NO_CHANNEL = ("{slug} has no Discord channel: {reason}. Add one later: projects.py set --slug {slug} "
+              "--discord-channel <channel id>")
+
+
+def next_steps(entry):
+    """What a person writes to the PM next: one text, or the two choices for a spec that waits.
+
+    The rule is `nextStepKind` of the Projects page (desktop/plugin.js).
+    """
+    state = project_state(entry)
+    if state["planning"] and state["planning"]["stage"] != "approved":
+        return ["Go on with the plan."]
+    if not state["configured"] and not state["spec"]:
+        return ["Plan this project."]
+    if not state["configured"] and state["specStatus"] not in (None, "", "approved"):
+        return ["The spec is approved.", "Revise the spec: <what>"]
+    return ["Work the issues."]
+
+
+def waits_for_first(entry):
+    """Whether the channel of this project still has to get its first message. `finish_add` stores null for that."""
+    return bool(entry.get("discordChannel")) and "discordFirst" in entry and not entry["discordFirst"]
+
+
+def post_first(home, slug, restart, again):
+    """Post the first message once, and store its id. Returns (the warnings, the entry).
+
+    This machine posts it for a project of another machine too, because it made the channel. `again` says that an earlier
+    run stopped. It can have posted the message without storing the id, so the channel is read first.
+    """
+    with guide_lock(home):
+        entry = find(load_registry(home), slug)
+        if not waits_for_first(entry):          # another run was faster
+            return [], entry
+        channel = entry["discordChannel"]
+        text = FIRST_MESSAGE.format(project=guide_name(slug), step=" or ".join(f"`{step}`" for step in next_steps(entry)))
+        try:
+            script = GUIDE_TOPIC_OF.fullmatch(discord_request("GET", f"/channels/{channel}", step=True).get("topic") or "")
+            if script and script.group(1) != guide_name(slug):      # maybe a project of another client
+                return [GUIDE_ANOTHER.format(slug)], entry
+            there = discord_request("GET", f"/channels/{channel}/messages?limit=100", step=True) if again else []
+            made = next((m for m in there if m["content"].startswith(text.split("\n")[0])), None) or discord_request(
+                "POST", f"/channels/{channel}/messages",
+                {"content": text + (FIRST_RESTART if restart else ""), "allowed_mentions": {"parse": []}}, step=True)
+        except DiscordRefused as error:
+            return [f"the first message of {slug} was not posted: {error.status}"], entry
+        except ProjectsError as error:          # no token
+            return [str(error)], entry
+        with registry_lock(home):
+            data = load_registry(home)
+            entry = find(data, slug)
+            if entry.get("discordChannel") == channel:
+                entry["discordFirst"] = str(made["id"])
+                write_json_atomic(registry_path(home), data)
+        return [], entry
+
+
+def start_project(home, out, restart, again=False):
+    """Bring the channel of a new project up to date, and put `handedOver` into its output `out`.
+
+    `restart` says that the gateway of the owner has to read the new route first, and `again` that an earlier run stopped.
+    """
+    entry = out["project"]
+    if entry.get("discordChannel") and owner_of(entry) == "local":      # else the other machine has described it
+        describe_bound(home, out)
+    if waits_for_first(out["project"]):
+        warnings, out["project"] = post_first(home, entry["slug"], restart, again)
+        said = out.get("warnings", [])
+        add_warnings(out, [text for text in warnings if not any(other.endswith(text) for other in said)])
+    entry = out["project"]
+    state = ("has no channel" if not entry.get("discordChannel") else
+             "waits for a restart of the gateway" if restart else "waits for the first message")
+    out["handedOver"] = {"slug": entry["slug"], "machine": owner_of(entry), "board": entry["board"],
+                         "channel": entry.get("discordChannel"),
+                         "pm": {"state": state, "step": " or ".join(next_steps(entry))}}
+    return out
 
 
 # What a project leaves behind in a channel is in the list `discordLeft` of the registry until Discord has taken it
@@ -4109,6 +4201,9 @@ def cmd_add(home, args):
     board = check_board(args.board) if args.board else f"{settings['boardPrefix']}{slug}"
     if args.discord_channel and args.discord_create:
         raise ProjectsError("give --discord-channel or --discord-create, not both")
+    if args.no_discord and (args.discord_channel or args.discord_create):
+        raise ProjectsError(f"give {'--discord-channel' if args.discord_channel else '--discord-create'} or --no-discord, "
+                            "not both")
     channel = check_channel(args.discord_channel) if args.discord_channel else None
     notify = check_notify(args.notify_target) if args.notify_target else (f"discord:{channel}" if channel else None)
     if sum(bool(x) for x in (args.path, args.clone, args.create_repo)) != 1:
@@ -4157,8 +4252,8 @@ def cmd_add(home, args):
                 created["clone"] = clone_repository(args.clone or url, path)
             guide = getattr(args, "guide", None)    # only a transfer: the message that the channel has already
             result = finish_add(home, data, settings, slug, client, path, board, channel, notify, created,
-                                args.discord_name or slug if args.discord_create else None,
-                                {"discordGuide": guide} if guide else None)
+                                None if channel or args.no_discord else args.discord_name or slug,
+                                {"discordGuide": guide} if guide else None, not args.discord_create)
         except ProjectsError as error:
             if url:
                 raise ProjectsError(f"{error}; the GitHub repository {owner}/{name} was created and is left as it is"
@@ -4169,9 +4264,9 @@ def cmd_add(home, args):
                                     "run the same command again to continue")
             raise
     # Without the lock: the channel is some calls of Discord.
-    if not result["project"]["discordChannel"]:
-        return result
-    return describe_bound(home, name_earlier_chats(home, settings, result))
+    if result["project"]["discordChannel"]:
+        name_earlier_chats(home, settings, result)
+    return start_project(home, result, "gateway" in result)
 
 
 def refuse_used_folder(path):
@@ -4182,23 +4277,35 @@ def refuse_used_folder(path):
         raise ProjectsError(f"clone destination {path} exists and is not empty")
 
 
-def finish_add(home, data, settings, slug, client, path, board, channel, notify, created, new_channel, more=None):
+def finish_add(home, data, settings, slug, client, path, board, channel, notify, created, new_channel, more=None,
+               optional=False):
     """The board, the local file, the channel, the entry and the Hermes project of a clone that is there.
 
     `more` holds further keys of the entry. The caller holds the registry lock, and `data` is written once.
+    With `optional`, a failure of the channel `new_channel` is a warning, and the entry gets no channel.
     """
     forge = forge_of(path)
     created["board"] = ensure_board(home, board, path)
-    guild = None
+    guild, refused, given = None, None, notify
     warnings = []
     if new_channel:
-        made = ensure_discord_channel(data, settings, new_channel, client=client["slug"])
-        channel, guild = made["channel"]["id"], made["guild"]["id"]
-        created["channel"], created["category"] = made["created"]["channel"], made["created"]["category"]
-        for other in data["projects"]:
-            if other.get("discordChannel") == channel:
-                raise ProjectsError(f"project {other.get('slug')!r} already uses discord channel {channel}")
-        notify = notify or f"discord:{channel}"
+        try:
+            discord_token()
+            need_pm_profile(home, settings)
+            made = ensure_discord_channel(data, settings, new_channel, client=client["slug"])
+            found = made["channel"]["id"]
+            for other in data["projects"]:
+                if other.get("discordChannel") == found:
+                    raise ProjectsError(f"project {other.get('slug')!r} already uses discord channel {found}")
+        # An answer that breaks off or that has a `Retry-After` of another form is no ProjectsError (contract 12.168).
+        except (ProjectsError, ValueError, OSError, http.client.HTTPException) as error:
+            if not optional:
+                raise
+            refused = str(error)
+        else:
+            channel, guild = found, made["guild"]["id"]
+            created["channel"], created["category"] = made["created"]["channel"], made["created"]["category"]
+            notify = notify or f"discord:{channel}"
     entry = {"slug": slug, "client": client["slug"], "path": str(path), "board": board, "forge": forge,
              "discordChannel": channel, "notifyTarget": notify, "addedAt": now(), "owner": "local", **(more or {})}
     write_local_file(path, board, notify)
@@ -4207,8 +4314,18 @@ def finish_add(home, data, settings, slug, client, path, board, channel, notify,
         if guild is None:
             guild, warning = route_guild(settings)
             warnings += [warning] if warning else []
-        done = bind_channel(home, settings, entry, guild)
-        created.update(done)
+        try:
+            created.update(bind_channel(home, settings, entry, guild))
+        except ProjectsError as error:
+            if not new_channel or not optional:
+                raise
+            refused, channel = str(error), None
+            entry.update(discordChannel=None, notifyTarget=given)
+            write_local_file(path, board, given)
+    if refused:
+        warnings.append(NO_CHANNEL.format(slug=slug, reason=refused))
+    elif new_channel:
+        entry["discordFirst"] = None        # a run that stops before the post leaves this for the next hand-off
     data["projects"].append(entry)
     write_json_atomic(registry_path(home), data)
     created["hermesProject"], project, warning = hermes_project(home, settings, slug, path, board)
@@ -4313,7 +4430,8 @@ def change_project(home, args):
                     if channel and other is not entry and other.get("discordChannel") == channel:
                         raise ProjectsError(f"project {other.get('slug')!r} already uses discord channel {channel}")
             old_guide, was_ignored = None, None
-            if channel != old_channel:      # both are about the old channel
+            if channel != old_channel:      # these keys are about the old channel
+                new.pop("discordFirst", None)
                 old_guide, was_ignored = new.pop("discordGuide", None), new.pop("discordIgnored", None)
             if args.notify_target is not None:
                 new["notifyTarget"] = None if args.notify_target == "none" else check_notify(args.notify_target)
@@ -4585,8 +4703,8 @@ def refuse_startable(home, cards):
 
 
 HAND_OFF_KEYS = ("idea", "component")     # what a hand-off adds to an entry; a transfer keeps them
-# A transfer keeps these too. `discordGuide` names the message that is in the channel already, so no second one is posted.
-TRANSFER_KEYS = (*HAND_OFF_KEYS, "discordGuide")
+# A transfer keeps these too. They name the messages that are in the channel already, so no second one is posted.
+TRANSFER_KEYS = (*HAND_OFF_KEYS, "discordGuide", "discordFirst")
 TAKEN_FIELDS = ("client", "discordChannel", "notifyTarget")     # `take` writes these over an entry of the target
 
 
@@ -4622,9 +4740,30 @@ def inspect_source(home, request):
     dirty, detached, warnings = left_in_worktrees(path, on_origin)
     return {"origin": url_without_user(origin_url(path)), "given": owner == target, "push": push,
             "project": {**{key: entry.get(key) for key in ("client", "board", "discordChannel", "notifyTarget")},
-                        **{key: entry[key] for key in TRANSFER_KEYS if key in entry}},
+                        # Without a null: the first message that is not posted yet stays the work of this machine.
+                        **{key: entry[key] for key in TRANSFER_KEYS if entry.get(key) is not None}},
             "values": taken_values(entry), "key": project_key(entry),
             "left": {"dirty": dirty, "detached": detached, "cards": [c["id"] for c in cards]}, "warnings": warnings}
+
+
+def no_binding(home):
+    """Why this machine cannot bind a channel, or None. It makes the edits of `bind_channel` only in memory."""
+    probe = "1" * 18        # a channel id that no list has
+    try:
+        settings = load_settings(home)[1]
+        need_pm_profile(home, settings)
+        route_guild(settings)
+        routes_get(home)
+        text = read_config_text(config_file(home)) or ""
+        edit_channel_prompt(text, probe, "x")
+        if settings["discord"]["freeResponse"]:
+            raw = free_read(home)
+            free_ids(raw)
+            if isinstance(raw, list):
+                edit_free_list(text, probe, True)
+    except (ProjectsError, ValueError, OSError, http.client.HTTPException) as error:
+        return str(error)
+    return None
 
 
 def inspect_target(home, request):
@@ -4632,11 +4771,12 @@ def inspect_target(home, request):
 
     `keepsIdea` says that the step `take` of this version stores `HAND_OFF_KEYS` (contract 12.35).
     `values` holds the `TAKEN_FIELDS` of the entry here (contract 12.95). It is missing without an entry.
+    With `channel` in the request, `noChannel` is the reason why a channel cannot be bound here, or null (contract 12.168).
     """
     slug = request["slug"]
     entry = next((e for e in load_registry(home)["projects"] if e.get("slug") == slug), None)
     if entry is None:
-        return {"done": False, "keepsIdea": True}
+        return {"done": False, "keepsIdea": True, **({"noChannel": no_binding(home)} if request.get("channel") else {})}
     origin = origin_url(Path(entry["path"])) if is_git_repo(Path(entry["path"])) else None
     if origin:
         same = same_url(url_without_user(origin), request["origin"])
@@ -4690,6 +4830,7 @@ def step_take(home, request):
                 f"--board={project['board']}"]
         argv += [f"{option}={value}" for option, value in
                  (("--dest", dest), ("--discord-channel", channel), ("--notify-target", notify)) if value]
+        argv += [] if channel else ["--no-discord"]      # a move makes no channel (contract 12.168)
         parsed = build_parser().parse_args(argv)
         parsed.guide = project.get("discordGuide")
         out = cmd_add(home, parsed)
@@ -4697,7 +4838,7 @@ def step_take(home, request):
             git_text(out["project"]["path"], "fetch", "--quiet", "origin")
         if channel and not notify:          # `add` takes the channel as the notify target when none is given
             change_project(home, build_parser().parse_args(["set", f"--slug={slug}", "--notify-target=none"]))
-        kept = {key: project[key] for key in HAND_OFF_KEYS if key in project}
+        kept = {key: project[key] for key in (*HAND_OFF_KEYS, "discordFirst") if key in project}
         if kept:
             with registry_lock(home):
                 data = load_registry(home)
@@ -4725,7 +4866,8 @@ def step_take(home, request):
         if old_channel and old_channel != channel:
             change = unbind_channel(home, slug, old_channel, keep_route=bool(channel),
                                     ignore=False if entry.get("discordIgnored") else None)
-        if old_channel != channel:              # both are about the other channel
+        if old_channel != channel:              # these keys are about the other channel
+            entry.pop("discordFirst", None)
             entry.pop("discordGuide", None)
             entry.pop("discordIgnored", None)
         ensure_client(data, check_name(project["client"], "client"))
@@ -7883,24 +8025,30 @@ def clone_url(repository):
     return f"https://github.com/{repository}.git"
 
 
-def check_receiver(settings, machine, entries):
+def check_receiver(settings, machine, entries, channel):
     """Ask the machine that gets the new projects, before the first write (contract 12.35).
 
     Raises ProjectsError when it gives no answer, is too old or has another project of the same slug.
+    With `channel`, returns the reason why it cannot bind a channel, or None. An older version gives no reason.
     """
     # With nothing to make, an empty slug still proves that the machine answers and is new enough.
     asks = [{"slug": entry["slug"], "origin": clone_url(entry["repository"]),
              "board": f"{settings['boardPrefix']}{entry['slug']}"} for entry in entries] or [{"slug": ""}]
+    reason = None
     for ask in asks:
-        answer = remote_step(machine, "inspect", {"side": "target", "given": False, **ask})
+        answer = remote_step(machine, "inspect", {"side": "target", "given": False, **ask,
+                                                  **({"channel": True} if channel and entries else {})})
         if not answer.get("keepsIdea"):     # it would drop `idea` and `component` without a word
             raise too_old(machine)
+        reason = reason or answer.get("noChannel")
+    return f"on machine {machine['id']!r}: {reason}" if reason else None
 
 
 def send_project(home, slug, machine_id):
-    """Move one new project with the steps of `transfer --to`. Returns the warnings."""
+    """Move one new project with the steps of `transfer --to`. Returns (the warnings, whether the target restarts)."""
     out = cmd_transfer(home, build_parser().parse_args(["transfer", f"--slug={slug}", f"--to={machine_id}"]))
-    return out["warnings"] + [f"{side}: {note['reason']}" for side, note in out["gateway"].items() if note]
+    return (out["warnings"] + [f"{side}: {note['reason']}" for side, note in out["gateway"].items() if note],
+            bool(out["gateway"]["target"]))
 
 
 def record_copy(home, idea_slug, name, commit):
@@ -7925,13 +8073,16 @@ def end_wait(home, slug):
     return machine
 
 
-def make_project(home, settings, idea, entry, state, layout, plan, commit, private, discord, send_to, warn):
+def make_project(home, settings, idea, entry, state, layout, plan, commit, private, discord, no_channel, send_to, warn):
     """Make the client, the repository, the clone, the seed and the project of one entry.
 
     `private` is the answer of `has_private`.
+    `discord` is `create`, `default` or None: a channel that must be made, one that can fail, or none (contract 12.168).
+    `no_channel` is the reason why the machine `send_to` cannot bind one, or None.
     `send_to` is the machine that the project goes to next. The entry holds it until the transfer is complete.
     `warn(text)` keeps a warning that a later failure must not lose.
-    Returns (warnings, openness of the repository at the push of the seed, path of the clone).
+    Returns (warnings, openness of the repository at the push of the seed, path of the clone, whether the gateway needs a
+    restart).
     """
     client = hand_off_client(home, idea, entry)
     slug, repository = entry["slug"], entry["repository"]
@@ -7963,7 +8114,12 @@ def make_project(home, settings, idea, entry, state, layout, plan, commit, priva
         stored["projects"] = slugs if slug in slugs else [*slugs, slug]
         out = finish_add(home, data, settings, slug, find_client(data, client["slug"]), path,
                          f"{settings['boardPrefix']}{slug}", None, None, {}, slug if discord else None,
-                         {"idea": idea["slug"], "component": entry["name"], **({"sendTo": send_to} if send_to else {})})
+                         {"idea": idea["slug"], "component": entry["name"], **({"sendTo": send_to} if send_to else {})},
+                         discord == "default")
+    # The next run finds the project, so it cannot say these any more.
+    for text in ([NO_CHANNEL.format(slug=slug, reason=no_channel)] if no_channel else []) + out.get("warnings", []) + (
+            [out["gateway"]["reason"]] if "gateway" in out else []):
+        warn(text)
     # A new copy after an earlier seed means that the branch, which can be `dev`, still has the files of the older plan.
     removed, left, now_open = False, [], who
     if seeded_before:
@@ -7971,10 +8127,9 @@ def make_project(home, settings, idea, entry, state, layout, plan, commit, priva
                                                        plan_copy(idea, commit, plan), private)
         stays = stays or changed and not removed
     where = f"{COPY_FOLDER}/" if gets_copy(who, private) else "the main plan"
-    return (out.get("warnings", []) + ([out["gateway"]["reason"]] if "gateway" in out else [])
-            + ([OLD_FILES_STAY.format(where=where)] if stays else [])
+    return (([OLD_FILES_STAY.format(where=where)] if stays else [])
             + ([COPY_REMOVED.format(why=now_open.reason) + SPEC_STAYS] if removed and not seed_removed else [])
-            + left), who, path
+            + left), who, path, "gateway" in out
 
 
 def close_hand_off(home, idea, layout, commit):
@@ -8000,6 +8155,8 @@ def close_hand_off(home, idea, layout, commit):
 
 
 def cmd_idea_hand_off(home, args):
+    if args.discord_create and args.no_discord:
+        raise ProjectsError("give --discord-create or --no-discord, not both")
     if args.dry_run:
         return look_at_plan(home, args)[0]
     with hand_off_lock(find_idea(load_registry(home), args.slug)):
@@ -8031,16 +8188,27 @@ def hand_off(home, args):
         if state not in ("project", "retired"):
             seed_files(idea, commit, entry, layout, plan, seen[name], private)      # each error before the first write
     send_to = machine and machine["id"]
+    discord, no_channel = None if args.no_discord else "create" if args.discord_create else "default", None
     if machine:
-        check_receiver(settings, machine,
-                       [entry for _, entry, state, _ in work if state not in ("project", "retired")])
+        no_channel = check_receiver(settings, machine, [entry for _, entry, state, _ in work
+                                                        if state not in ("project", "retired")], discord == "default")
+    if no_channel:                  # with a channel, the transfer to that machine would fail
+        discord = None
     out = {"slug": idea["slug"], "commit": commit, "status": idea["status"], "done": [], "updated": [], "skipped": [],
-           "failed": None, "projects": [], "warnings": look["warnings"],
+           "failed": None, "projects": [], "warnings": look["warnings"], "handedOver": [],
            **({"machine": send_to, "moved": []} if machine else {})}
 
     def send(name, slug):
-        out["warnings"] += [f"{name}: {text}" for text in send_project(home, slug, send_to)]
+        warnings, restart = send_project(home, slug, send_to)
+        out["warnings"] += [f"{name}: {text}" for text in warnings]
         out["moved"].append(name)
+        return restart
+
+    def start(name, slug, restart, again=False):
+        said = start_project(home, {"project": find(load_registry(home), slug), "warnings": out["warnings"]}, restart, again)
+        old = len(out["warnings"])
+        out["warnings"] += [f"{name}: {text}" for text in said["warnings"][old:]]
+        out["handedOver"].append(said["handedOver"])
 
     for name, entry, state, project in work:
         try:
@@ -8051,8 +8219,8 @@ def hand_off(home, args):
                     out["warnings"].append(f"{name}: {RETIRED_STAYS.format(slug=project['slug'], machine=waited)}")
                 out["skipped"].append(name)
             elif state != "project":
-                warnings, who, path = make_project(
-                    home, settings, idea, entry, state, layout, plan, commit, private, args.discord_create, send_to,
+                warnings, who, path, restart = make_project(
+                    home, settings, idea, entry, state, layout, plan, commit, private, discord, no_channel, send_to,
                     lambda text, name=name: out["warnings"].append(f"{name}: {text}"))
                 if who != seen[name]:       # the text of the dry run is not true any more
                     old = copy_warnings(entry, seen[name], private)
@@ -8062,7 +8230,8 @@ def hand_off(home, args):
                 out["warnings"] += [f"{name}: {text}" for text in names_left(path, entry, who, layout)]
                 record_copy(home, idea["slug"], name, commit)
                 if machine:
-                    send(name, entry["slug"])
+                    restart = send(name, entry["slug"])
+                start(name, entry["slug"], restart)
                 out["done"].append(name)
             else:
                 owner = owner_of(project)
@@ -8082,6 +8251,9 @@ def hand_off(home, args):
                 waits = waits_for(project)
                 if waits and waits == send_to:      # an earlier run stopped in the transfer
                     send(name, project["slug"])
+                if waits == send_to if waits else waits_for_first(project):
+                    # The earlier run wrote the route, and nobody knows whether the gateway was restarted after it.
+                    start(name, project["slug"], True, again=True)
                 elif waits:
                     out["warnings"].append(f"{name}: the project was made for machine {waits!r} and is still here; "
                                            f"run the hand-off again with --machine {waits}, or keep it here with: "
@@ -8779,6 +8951,7 @@ def build_parser():
     p.add_argument("--board")
     p.add_argument("--discord-channel")
     p.add_argument("--discord-create", action="store_true")
+    p.add_argument("--no-discord", action="store_true")
     p.add_argument("--discord-name")
     p.add_argument("--notify-target")
     p = command("set")
@@ -8920,6 +9093,7 @@ def build_parser():
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--only")
     p.add_argument("--discord-create", action="store_true")
+    p.add_argument("--no-discord", action="store_true")
     p.add_argument("--machine", default="local")
     p = command("continue", g)
     p.add_argument("--slug", required=True)
