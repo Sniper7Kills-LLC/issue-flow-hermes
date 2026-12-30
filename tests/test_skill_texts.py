@@ -3779,7 +3779,11 @@ class ReadmeInstallTest(TextCase):
                 "name that issue-flow does not use, is never touched.",
                 "The gateway is never restarted by an update. When the Python files of the Projects page, of the "
                 "oversight plugin or of the enabled plugin for the Discord channels changed, the message says",
-                "An update that waits for a card gives no message, and a point that needs a person gives none either."],
+                "When a card runs, or a board cannot be read, the version waits. While a gateway runs, a version that waits "
+                "is tried each 10 seconds. It comes into use at the first look without a running card.",
+                "When a version has waited for more than 12 hours because a card runs each time, the channel of the "
+                "project with this card gets one message. The channels of the other projects get none. A point that "
+                "needs a person gives no message."],
             "4. What is never done by itself": [
                 "| You edited a `SOUL.md` (point 2 says what does not count as edited) |",
                 "| You have a skill of your own in a profile, and a new version has a skill with the same name |",

@@ -23,7 +23,7 @@
     projects.py [--hermes-home DIR] parked show --slug S --card ID | answer --slug S --card ID --text-file F
     projects.py [--hermes-home DIR] request --slug S --title T --text-file F [--from NAME]
     projects.py [--hermes-home DIR] pm-session --slug S
-    projects.py [--hermes-home DIR] update [--tell]
+    projects.py [--hermes-home DIR] update [--tell [--watch SECONDS]]
     projects.py [--hermes-home DIR] version
     projects.py [--hermes-home DIR] settings get | set --key K --value V [--key K --value V ...]
     projects.py [--hermes-home DIR] client list | add --slug S [--name N] [--github-owner O]
@@ -86,6 +86,8 @@ update.json`. `version` only reads: the commit in use, the one of the checkout, 
 command `update-look` is the look at the boards that install.sh runs directly before it writes. `update --tell` (contract
 12.68) also posts in the Discord channel of each project of this machine when a restart is needed, and when the new
 version did not come into use. Each text goes to a channel once. After an uninstall, `update` does nothing (contract 12.72).
+With `--watch` (contract 12.165), a version that waits is tried again at the next quiet moment within this time. When it
+waited for more than 12 hours, `--tell` says so once in the channel of the project whose card runs.
 
 `spec` (contract 11.7) reads the package `<clone>/docs/specs` and writes exactly one file there, `review-comments.md`
 (atomically, existing text kept byte for byte, a file it cannot parse never rewritten), plus `<hermes home>/issue-flow/
@@ -360,16 +362,23 @@ def find_client(data, slug):
 
 
 @contextmanager
-def registry_lock(home):
-    """Serialise read-modify-write of the registry: an advisory lock on its directory."""
-    directory = registry_path(home).parent
-    directory.mkdir(parents=True, exist_ok=True)
+def directory_lock(directory):
+    """An advisory lock on a directory. It makes no file."""
     fd = os.open(str(directory), os.O_RDONLY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
     finally:
         os.close(fd)
+
+
+@contextmanager
+def registry_lock(home):
+    """Serialise read-modify-write of the registry: an advisory lock on its directory."""
+    directory = registry_path(home).parent
+    directory.mkdir(parents=True, exist_ok=True)
+    with directory_lock(directory):
+        yield
 
 
 def find(data, slug):
@@ -7950,9 +7959,9 @@ INSTALL_RESTART = "Restart the gateway: "                       # in its last li
 INSTALL_LINE_MAX = 1000      # a stop can name each profile
 IN_USE = "issue-flow {} is in use."
 CARD_RUNS = ("issue-flow {} is here and not in use yet: the card {} on the board {} is running. "
-             "The next look is in about one hour.")
+             "It comes into use at the next quiet moment.")
 BOARD_UNREAD = ("issue-flow {} is here and not in use yet: the board {} cannot be read. "
-                "The next look is in about one hour.")
+                "It comes into use at the next quiet moment.")
 CARD_STARTED = "The card {} on the board {} started during the update; look at its result with care."
 NEED_RESTART = ("Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
                 "a plugin of issue-flow still runs the old version.")
@@ -7974,6 +7983,14 @@ TELL_NOT_IN_USE = {
     "failed": ("issue-flow {} is on this machine and not in use. Some files can be new already. "
                "The Projects page has the reason."),
 }
+# A version that waits (contract 12.165). Only the channel of the project with this board gets the text, because a channel
+# must not see the board of another project.
+TELL_LONG_WAIT = ("issue-flow {} has waited on this machine for more than 12 hours, because a card runs on the board {} "
+                  "each time. The version before stays in use. To bring the new one into use, start no card on this "
+                  "board for two minutes.")
+LONG_WAIT = 12 * 3600       # seconds
+WATCH_STEP = 10             # seconds between two small looks: the shortest measured quiet moment had 9
+WATCH_MAX = 3500            # seconds: the idle task runs again after one hour
 # Where Hermes is on this machine and how it is managed: the names that Hermes itself keeps for a card
 # (hermes_cli/kanban_worker_env.py:35-45), without the ones that name a home, a scratch folder or a board.
 HOST_VARIABLES = ("HERMES_RUNTIME_DIR", "HERMES_INSTALL_ROOT", "HERMES_PYTHON_SRC_ROOT", "HERMES_DATA_DIR_SUFFIX",
@@ -8149,12 +8166,30 @@ def with_open(message, points):
     return f"{message} {count} a person: {'; '.join(points)}."
 
 
+def seconds_since(at):
+    """The seconds since a time in the form of `now()`, or None when it cannot be read."""
+    try:
+        then = datetime.datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    except (TypeError, ValueError):
+        return None
+    return (datetime.datetime.now(datetime.timezone.utc) - then).total_seconds()
+
+
+def waiting_since(stored, commit):
+    """`waitingSince` of `update.json` when it is whole and of this commit, else None (contract 12.165)."""
+    since = stored.get("waitingSince")
+    whole = (isinstance(since, dict) and since.get("checkout") == commit and isinstance(since.get("told"), bool)
+             and seconds_since(since.get("at")) is not None)
+    return since if whole else None
+
+
 def save_update(home, state, commit, message, restart=False, points=()):
     """Write `update.json`, but not for a `waiting` that says the same as before."""
     path = home / "issue-flow" / "update.json"
     before, at = read_quiet(path), now()
+    waits = waiting_since(before, commit)
     if (state == "waiting" and (before.get("state"), before.get("message")) == (state, message)
-            and before.get("open", []) == list(points)):
+            and before.get("open", []) == list(points) and waits):
         return
     since = before.get("restartSince")
     data = {"version": 1, "at": at, "state": state, "checkout": commit, "message": message,
@@ -8162,6 +8197,8 @@ def save_update(home, state, commit, message, restart=False, points=()):
     # The version before can come back into use. Its open points are then true again.
     if state in IN_BETWEEN and last_open(home, before):
         data["openBefore"] = last_open(home, before)
+    if state == "waiting":
+        data["waitingSince"] = waits or {"checkout": commit, "at": at, "told": False}
     data.update({key: before[key] for key in ("told", "toTell") if key in before})
     write_json_atomic(path, data)
 
@@ -8191,9 +8228,11 @@ def update_failure(home, commit, message, points):
 
 
 def waiting_result(home, commit, busy, points):
+    """The result `waiting`. Its key `busy` is for `update_once`, which takes it out of the output."""
     name = commit_name(home, commit)
-    return update_result(home, "waiting", commit, CARD_RUNS.format(name, busy["card"], busy["board"])
-                         if busy["card"] else BOARD_UNREAD.format(name, busy["board"]), points=points)
+    out = update_result(home, "waiting", commit, CARD_RUNS.format(name, busy["card"], busy["board"])
+                        if busy["card"] else BOARD_UNREAD.format(name, busy["board"]), points=points)
+    return dict(out, busy=busy)
 
 
 def run_installer(home):
@@ -8290,11 +8329,9 @@ def tell_channels(home, state, commit, applied=None, restart=False):
         return [{"slug": None, "error": str(error)}]
     not_told = []
     for channel, slug in slugs.items():
-        try:
-            discord_request("POST", f"/channels/{channel}/messages",
-                            {"content": text, "allowed_mentions": {"parse": []}})
-        except (ProjectsError, http.client.HTTPException, OSError, ValueError) as error:    # also an answer that breaks off
-            not_told.append({"slug": slug, "error": str(error)})
+        error = post_notice(channel, text)
+        if error:
+            not_told.append({"slug": slug, "error": error})
             continue
         done = [*done, channel]
         waiting.remove(channel)
@@ -8302,19 +8339,144 @@ def tell_channels(home, state, commit, applied=None, restart=False):
     return not_told
 
 
+def post_notice(channel, text):
+    """Post a text without a mention. Returns None, or the reason when Discord did not take it."""
+    try:
+        discord_request("POST", f"/channels/{channel}/messages", {"content": text, "allowed_mentions": {"parse": []}})
+    except (ProjectsError, http.client.HTTPException, OSError, ValueError) as error:    # also an answer that breaks off
+        return str(error)
+    return None
+
+
+def tell_long_wait(home, commit, busy):
+    """Post once for a commit that it waited too long, only in the channel of the project whose card runs (contract
+    12.165). Returns `notTold`. Nothing is posted for a board that cannot be read: the text would not be true."""
+    path = home / "issue-flow" / "update.json"
+    since = waiting_since(read_quiet(path), commit)
+    if not busy["card"] or not since or since["told"] or seconds_since(since["at"]) <= LONG_WAIT:
+        return []
+    for entry in load_registry(home)["projects"]:
+        channel = entry.get("discordChannel")
+        if (has_local_board(entry) and entry["board"] == busy["board"] and isinstance(channel, str)
+                and CHANNEL.fullmatch(channel)):
+            break
+    else:
+        return []
+    error = post_notice(channel, TELL_LONG_WAIT.format(commit_name(home, commit), busy["board"]))
+    if error:
+        return [{"slug": entry.get("slug"), "error": error}]
+    stored = read_quiet(path)
+    if waiting_since(stored, commit):       # another run can have brought the version into use meanwhile
+        write_json_atomic(path, dict(stored, waitingSince=dict(since, told=True)))
+    return []
+
+
 def cmd_update(home, args):
+    parent, start = os.getppid(), time.monotonic()
     home = Path(os.path.abspath(home))
-    if not args.tell:
-        return bring_into_use(home)
+    if args.watch is not None:
+        if not re.fullmatch(r"[0-9]{1,4}", args.watch) or not 1 <= int(args.watch) <= WATCH_MAX:
+            raise ProjectsError(f"--watch must be a whole number of seconds from 1 to {WATCH_MAX}")
+        if not args.tell:
+            raise ProjectsError("--watch needs --tell")
+    out = update_once(home, args.tell)
+    if args.watch is None or out["state"] != "waiting":
+        return out
+    return watch(home, out, parent, start + int(args.watch))
+
+
+def update_once(home, tell):
+    """One try to bring the checkout into use, and its messages for the channels with `tell`."""
     try:
         out = bring_into_use(home)
     except UpdateFailure as error:
-        not_told = tell_channels(home, "failed", error.commit)
+        not_told = tell_channels(home, "failed", error.commit) if tell else []
         if not_told:
             raise PartialFailure(str(error), {"notTold": not_told})
         raise
+    busy = out.pop("busy", None)
+    if not tell:
+        return out
     not_told = tell_channels(home, out["state"], out["checkout"], out["applied"], out["restart"])
+    if busy:
+        not_told += tell_long_wait(home, out["checkout"], busy)
     return dict(out, notTold=not_told) if not_told else out
+
+
+def board_is_gone(home, board):
+    """Does the list of the boards of Hermes leave out this board (contract 12.72)? It reads only the files."""
+    slug = str(board).strip().lower()
+    try:
+        if slug == "default" or env_names_boards(home):
+            return False
+        meta = kanban_root(home) / "kanban" / "boards" / slug / "board.json"
+        return not meta.exists() or bool(json.loads(meta.read_text(encoding="utf-8-sig")).get("archived"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def boards_are_quiet(home):
+    """The small look: does no card run on a board of this machine? It starts no process and writes nothing.
+
+    What cannot be read counts as busy. A `True` only starts the looks of `update`, which decide."""
+    try:
+        boards = {entry["board"] for entry in load_registry(home)["projects"] if has_local_board(entry)}
+    except ProjectsError:
+        return False
+    for board in boards:
+        rows = board_file_rows(home, board)
+        busy = any(row["status"] == "running" for row in rows) if rows is not None else not board_is_gone(home, board)
+        if busy:
+            return False
+    return True
+
+
+def watch_is_over(home, commit, parent, end):
+    """Is there nothing left to wait for? Like the small look, it only reads files."""
+    folder = tracked_folder(home)
+    return (time.monotonic() >= end or os.getppid() != parent or is_uninstalled(home) or applied_commit(home) == commit
+            or not (folder / ".git").exists() or not (folder / "scripts" / "projects.py").is_file())
+
+
+def watch(home, last, parent, end):
+    """Look for a quiet moment until `end`, and bring the version into use then (contract 12.165).
+
+    `last` is the result `waiting` of the first try. Returns the result of the last try."""
+    # In a card, these two make Hermes take the board of the card for each board. The looks of `update` drop them, too.
+    for name in ("HERMES_KANBAN_DB", "HERMES_KANBAN_TASK"):
+        os.environ.pop(name, None)
+    while True:
+        time.sleep(max(0, min(WATCH_STEP, end - time.monotonic())))
+        if watch_is_over(home, last["checkout"], parent, end):
+            return last
+        if not boards_are_quiet(home):
+            continue
+        try:
+            # Two watches see the same quiet moment. Without this lock, the second one would say in each channel that the
+            # version is not in use, because install.sh stops beside another run.
+            with directory_lock(tracked_folder(home)):
+                if not watch_is_over(home, last["checkout"], parent, end):
+                    last = update_again(home)
+        except OSError:         # the folder is gone
+            return last
+        if last["state"] != "waiting":
+            return last
+
+
+def update_again(home):
+    """The output of `update --tell` of the checkout in a new process, because the checkout can have moved."""
+    done = run([sys.executable, str(tracked_folder(home) / "scripts" / "projects.py"), "--hermes-home", str(home),
+                "update", "--tell"], check=False)
+    try:
+        out = json.loads(done.stdout)
+    except ValueError:
+        out = None
+    if done.returncode == 0 and isinstance(out, dict) and "state" in out:
+        return out
+    lines = done.stderr.strip().splitlines()
+    reason = (lines[-1].removeprefix("projects.py: ") if lines else
+              f"projects.py of the checkout ended with exit {done.returncode} and without a result")
+    raise PartialFailure(reason, out) if out else ProjectsError(reason)
 
 
 def bring_into_use(home):
@@ -8621,6 +8783,7 @@ def build_parser():
     p.add_argument("--id", required=True)
     p = command("update")
     p.add_argument("--tell", action="store_true")
+    p.add_argument("--watch")
     command("version")
     p = command("update-look")          # internal: `update` gives it to install.sh
     p.add_argument("--found", required=True)

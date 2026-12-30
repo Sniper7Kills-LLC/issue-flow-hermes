@@ -244,7 +244,8 @@ copy. After it, the updates keep each `SOUL.md` current that you do not edit.
    checkout `~/.hermes/plugins/issue-flow/` to it. The files in use do not change yet.
 2. About once an hour, the plugin looks whether a new version is in the checkout. Only then it reads the
    boards of this machine's projects and looks for running cards. When no card runs, it brings the new
-   version into use. When a card runs, or a board cannot be read, the next look is about an hour later. A
+   version into use. When a card runs, or a board cannot be read, the version waits. While a gateway runs, a
+   version that waits is tried each 10 seconds. It comes into use at the first look without a running card. A
    board that was deleted or archived does not count. When the new version drops a skill, the update removes
    it from the profile. A skill of your own, with a name that issue-flow does not use, is never touched.
    An update deletes no skill of issue-flow that was changed. It moves the old folder (point 4).
@@ -257,9 +258,10 @@ You see it at three places:
 - The foot of the Projects page says which version is in use, and why a new one waits. A notice says when
   a restart is needed, when an update stopped or failed, or when a point needs a person.
 - The Discord channel of each project of this machine gets a message from the hourly look, when a restart is
-  needed and when an update stopped or failed. An update that waits for a card gives no message, and a point
-  that needs a person gives none either. `projects.py update` by hand (points 6 and 7) prints its result and
-  posts nothing.
+  needed and when an update stopped or failed. When a version has waited for more than 12 hours because a card
+  runs each time, the channel of the project with this card gets one message. The channels of the other projects
+  get none. A point that needs a person gives no message. `projects.py update` by hand (points 6 and 7) prints
+  its result and posts nothing.
 - This command says which commit is in use, and whether `main` is ahead:
 
 ```bash
