@@ -81,7 +81,7 @@ class Base(unittest.TestCase):
                         FAKE_HERMES_LOG=str(self.log), FAKE_GH_LOG=str(self.gh_log))
         for key in ("HERMES_HOME", "ISSUE_FLOW_GIT_BIN", "FAKE_GH_FAIL", "FAKE_GH_SOURCE", "DISCORD_BOT_TOKEN",
                     # In a card these are set, and the last one names the boards of this machine (contract 12.98).
-                    "HERMES_KANBAN_DB", "HERMES_KANBAN_TASK", "HERMES_KANBAN_HOME", "HERMES_MANAGED_DIR",
+                    "HERMES_KANBAN_DB", "HERMES_KANBAN_TASK", "HERMES_KANBAN_HOME", "HERMES_MANAGED_DIR", "HERMES_REAL_HOME",
                     "DISCORD_FREE_RESPONSE_CHANNELS", "DISCORD_FREE_RESPONSE_AUTO_THREAD",
                     "ISSUE_FLOW_DISCORD_API", "FAKE_GH_EXISTS", "FAKE_GH_FAIL_ON", "FAKE_GH_ORGS", "FAKE_GH_LOGIN"):
             self.env.pop(key, None)
@@ -5783,6 +5783,23 @@ class WhoAnswers(DiscordBase):
         self.make_repo("seed", remote="https://github.com/acme/widgets.git").rename(self.repo)
         self.bind()
         self.assertEqual(self.message(folder="~/w"), self.sent())
+
+    def test_the_tilde_is_the_home_of_the_user_also_when_home_is_a_folder_of_hermes(self):
+        self.repo = self.user / "w"
+        self.make_repo("seed", remote="https://github.com/acme/widgets.git").rename(self.repo)
+        self.bind(HOME=str(self.home / "profiles" / "if-pm" / "home"), HERMES_REAL_HOME=str(self.user))
+        self.assertEqual(self.message(folder="~/w"), self.sent())
+
+    def test_a_message_that_is_gone_and_cannot_be_posted_is_tried_again(self):
+        self.discord.topics[CHANNEL] = "Our own words"      # so no topic is stored
+        self.bind()
+        self.discord.messages.clear()
+        self.refuse_post()
+        self.cli("discord", "describe", "--slug", "widgets")
+        self.assertEqual({"message": None, "topic": None}, self.guide())
+
+    def refuse_post(self):
+        self.discord.script[("POST", self.POSTS)] = [(500, {}, {})]
 
     def test_without_the_setting_the_machine_is_the_host_name_up_to_its_first_dot(self):
         self.ok("settings", "set", "--key", "machineName", "--value", "null")

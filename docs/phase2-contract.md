@@ -10753,9 +10753,9 @@ the profile. The topic keeps this rule.
 
 `projects.py discord describe (--slug S | --all) [--force]` sets the topic of the channel, and posts and pins one message.
 `add` with a channel and `set --discord-channel <id>` do the same after the entry is written and the chats are filed
-(12.83) or named (12.88). So do `set --client`, `client set --name` and the way back of a project (12.88). Since 12.166,
-`update --tell` writes the pinned message again when its text has changed. There each failure is a
-warning. `projects.py` calls Discord itself, as it does to create a channel. No call runs
+(12.83) or named (12.88). So do `set --client`, `client set --name` and the way back of a project (12.88). There each failure is a
+warning. Since 12.166, `update --tell` also writes the pinned message again when its text has changed. Its failures are in
+`notDescribed`. `projects.py` calls Discord itself, as it does to create a channel. No call runs
 while the registry lock is held. A lock of its own, `issue-flow/discord-guide.lock`, lets one run at a time describe or
 leave a channel, so two runs cannot post two messages.
 
@@ -19698,7 +19698,9 @@ The pinned message starts with this part. It stands above `**How this channel wo
   `pmProfile`.
 - `<machine>` is the setting `machineName`. Without it, it is the host name of the machine up to its first dot. It is written as
   plain text, as a name of 12.84. It is never the address of an SSH connection.
-- `<folder>` is the path of the entry, with `~` for the home folder of the user. A backtick in it becomes `'`.
+- `<folder>` is the path of the entry, with `~` for the home folder of the user. A backtick in it becomes `'`. The home
+  folder is `HERMES_REAL_HOME`, else `HOME`. A `HOME` of Hermes itself (`<Hermes home>/…/home`) does not count, and the
+  home of the account is used then. So each caller writes the same folder.
 - The line **Version** has the commit of `applied.json` with the name of 12.146: `issue-flow v<version> (<commit>)`, or
   `issue-flow <commit>` when the commit has no version. When `applied.json` has no commit that can be read, the line is
   `- **Version:** not known`.
@@ -19742,7 +19744,8 @@ so does the next `update --tell`. The settings page of the plugin does not show 
 - `discordGuide` gets the key `hash`: the SHA-256 of the message without its line **Written**, as UTF-8 text in hex:
   `{"message": "<id>", "topic": "<topic>", "hash": "<64 hex>"}`. `update --tell` compares the new text with it. When both are
   equal, it makes no call to Discord.
-- A message that failed gets no `hash`, so the next run tries it again. An entry from before this section has none, so the
+- A message that failed gets no `hash`, so the next run tries it again. When the message is gone, the new post fails and no
+  topic is stored, the entry keeps `{"message": null, "topic": null}` for that run. An entry from before this section has none, so the
   first run writes its message. When the channel belongs to another project (12.93), the entry gets the `hash` anyway. So
   Discord is asked again only after a change of the text.
 

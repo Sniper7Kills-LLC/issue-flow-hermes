@@ -146,6 +146,7 @@ import inspect
 import json
 import os
 import posixpath
+import pwd
 import re
 import secrets
 import shlex
@@ -2545,11 +2546,23 @@ def machine_name(settings):
     return settings["machineName"] or socket.gethostname().split(".")[0]
 
 
-def home_relative(path):
+def user_home(home):
+    """The home folder of the user of the machine, also when `HOME` is a folder of Hermes.
+
+    Hermes can give a profile its own `HOME` (`terminal.home_mode: profile`), and names the real one in
+    `HERMES_REAL_HOME` (`hermes_constants.py`, `apply_subprocess_home_env`). Each caller of the pinned message
+    must get the same folder, else the text changes with the caller."""
+    for found in (os.environ.get("HERMES_REAL_HOME"), os.environ.get("HOME")):
+        if found and not (Path(found).name == "home" and Path(found).is_relative_to(home)):
+            return found
+    return pwd.getpwuid(os.getuid()).pw_dir
+
+
+def home_relative(home, path):
     """The path with `~` for the home folder of the user."""
-    path, home = str(path), os.path.expanduser("~").rstrip("/")
-    if home and (path == home or path.startswith(home + "/")):
-        return "~" + path[len(home):]
+    path, base = str(path), user_home(home).rstrip("/")
+    if base and (path == base or path.startswith(base + "/")):
+        return "~" + path[len(base):]
     return path
 
 
@@ -2587,7 +2600,7 @@ def guide_facts(home, settings, entry):
     shown = settings["discord"]["showPlace"]
     return {"profile": settings["pmProfile"],
             "machine": machine_name(settings) if shown else None,
-            "folder": home_relative(entry.get("path")) if shown else None,
+            "folder": home_relative(home, entry.get("path")) if shown else None,
             "version": commit_name(home, applied) if applied else None,
             "waits": commit_name(home, checkout) if applied and checkout and checkout != applied else None,
             "restart": restart_due(home),
@@ -2801,6 +2814,9 @@ def describe_project(home, slug, force=False, only_changed=False):
         # project keeps one: without a new text, no run asks Discord again.
         if guide and out["message"] != "failed":
             guide = dict(guide, hash=mark)
+        elif not guide and out["message"] == "failed" and entry.get("discordGuide"):
+            # The message is gone, and the new post failed. Without the key, no `update --tell` would try again.
+            guide = {"message": None, "topic": None}
         entry = keep(guide)
         if out["topic"] != "failed":
             for record in left:

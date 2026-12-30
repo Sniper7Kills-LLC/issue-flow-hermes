@@ -703,7 +703,7 @@ shows:
 - a version that is on the machine and not in use yet, and a restart of the gateway that is needed;
 - the time when the message was written.
 
-`projects.py update --tell` edits the message when one of these changes. The machine is the host name up to its first dot.
+`projects.py update --tell` edits the message when one of these changes. A new time alone is no change. The machine is the host name up to its first dot.
 The setting `machineName` gives it another name. When the members of a channel must not see the machine and the folder, set
 `discord.showPlace` to `false`. Set each one with `projects.py settings set --key <key> --value <value>`. Then run
 `discord describe --all`.
