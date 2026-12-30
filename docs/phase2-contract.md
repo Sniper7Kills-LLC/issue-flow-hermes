@@ -7884,7 +7884,7 @@ version of issue-flow is in use.
 
 It does what `update` does (12.67). Then it posts one message in the Discord channel of each project that belongs to this
 machine and has a channel. It does so for three results only. Section 12.165 adds one message for a long wait, which goes to one
-channel only. `<new>` is the commit with 7 characters. Since section
+channel only. Since 12.170, a channel that another project has taken gets no post. `<new>` is the commit with 7 characters. Since section
 12.146 it is `v<version> (<commit>)` when the version can be read.
 
 `applied` with `restart` true (the text of 12.72):
@@ -7907,7 +7907,8 @@ issue-flow <new> is on this machine and not in use. Some files can be new alread
 - A registry that cannot be read at the first look gives no result (12.67), so nothing is posted.
 
 **The request** is `POST /channels/<id>/messages` with this body. The empty list `parse` makes Discord ignore each mention
-in the text. The bot needs the permissions View Channel and Send Messages.
+in the text. The bot needs the permissions View Channel and Send Messages. Since 12.170, `GET /channels/<id>` comes directly
+before each post.
 
 ```
 {"content": "<text>", "allowed_mentions": {"parse": []}}
@@ -7937,10 +7938,12 @@ write one, and `install.sh` does not read one.
   post that Discord took. So a run that is killed between two posts does not lose a channel.
 - A text can come twice in two rare cases: Discord took the post but its answer did not arrive, or two runs post at the same
   time.
-- Two projects with the same channel give one post.
+- Two projects with the same channel give one post. Since 12.170, a topic that names one of them does not stop it.
+- A channel that another project has taken counts as told (12.170).
 - An `update` without `--tell` posts nothing and keeps both keys as they are.
 
-**A channel that fails** does not stop the others. It is not in `told`, and it gets the text at the next run. After `applied`,
+**A channel that fails** does not stop the others. It is not in `told`, and it gets the text at the next run. Since 12.170, a
+read of the channel that Discord refuses or does not answer is such a failure. After `applied`,
 the next run is mostly `current`, which has no text. So `current` and `waiting` post the restart text of the
 version in use again, but only to the channels in `toTell`. With no such channel they post nothing, apart from the text of
 section 12.165, which has its own mark `told` in `waitingSince`. A project that is
@@ -8220,7 +8223,7 @@ the machine, and that a version waits as long as a card runs at each look. One s
 |---|---|
 | 1. Install | The one line, what it makes, the page, one restart. This run does not look for running cards |
 | 2. From an install by hand | The same line. What stays, what is replaced, which `SOUL.md` does not count as edited, and `--force-soul` with what it overwrites |
-| 3. What happens then | The daily look at `main`, the hourly look for a new version, which reads the boards only when there is one, a skill that is dropped, no restart, and the three places where it is visible, with 12.72. Only the hourly look posts in a channel (`update --tell`, 12.69). A version that waits is tried each 10 seconds, and a wait of more than 12 hours gives one message (12.165) |
+| 3. What happens then | The daily look at `main`, the hourly look for a new version, which reads the boards only when there is one, a skill that is dropped, no restart, and the three places where it is visible, with 12.72. Only the hourly look posts in a channel (`update --tell`, 12.69). Since 12.170, the README says for these messages that they come from the plugin while a gateway runs. A version that waits is tried each 10 seconds, and a wait of more than 12 hours gives one message (12.165) |
 | 4. What is never done by itself | The cases of 12.63, point 4, the four open points of 12.71, one of them with the rules of 12.73 and 12.74, the three of 12.75, a board that is gone (12.72), and the refusal by Hermes itself, each with the step of the operator. Where an open point is visible and when it goes. What `./install.sh` of another clone does |
 | 5. Stop | The pin to the commit in use, `auto-update off` and `on` with the effect, and the uninstall in two lines |
 | 6. Go back | The line, its limit, and what to do for an older commit |
@@ -19613,9 +19616,11 @@ Measured on one machine over 13 hours, from `task_runs` of its boards: 5 moments
 - `at` is the time of the first `waiting` of this commit. It stays through each later `waiting` of the same commit, also with
   another card or another board. Another commit starts again. So does a key that is not whole.
 - When a commit has waited for more than 12 hours, `update --tell` posts one message for this commit. It goes to the channel of the
-  project whose card the look found. When two projects have this board, the first one with a channel gets it.
+  project whose card the look found. When two projects have this board, the first one with a channel gets it. Since 12.170, a
+  channel that another project has taken gets no post, and that counts as told.
 - No other channel gets it, because a channel must not see the board of another project (12.80), and nobody there can act.
 - `told` is true after the post. A post that fails is in `notTold` (12.68), `told` stays false, and the next run tries again.
+  Since 12.170, the same holds for a read of the channel that fails.
 - Without a channel, only the page shows the wait, as before.
 
 Since 12.166, the last sentence of this text is another one:
@@ -19940,7 +19945,8 @@ is a new message, too.
 
 Point 3 of *Status reporting* has the rule for each place of the skill of the PM and of its references: a milestone
 without an act of the operator is a state (`discord status`). Where one of them says that the PM notifies the operator, the
-operator must act, so it is a question (`discord ask`), once for each thing that waits.
+operator must act, so it is a question (`discord ask`), once for each thing that waits. Section 12.170 adds to point 3 the
+rule for a command that fails, the settings of the machine and the order of the question and its comment.
 
 | Text | Kind | How it is posted |
 |---|---|---|
@@ -20218,7 +20224,8 @@ does, the command ends with exit code 1, writes nothing and stores nothing:
 projects.py: the channel of <slug> says that it belongs to another project; nothing was written there. Give <slug> another channel, or run: projects.py discord describe --slug <slug> --force
 ```
 
-A topic of this project, a topic of a person and no topic do not stop them. A refused read ends with exit code 1:
+A topic of this project, a topic of a person and no topic do not stop them. Since 12.170, the notices of `update --tell` look,
+too. A refused read ends with exit code 1:
 
 ```
 projects.py: the status message of <slug> was not written: the bot needs the right View Channel
@@ -20288,6 +20295,8 @@ Point 3 of *Status reporting* has these sentences:
 
 > Write the id of the message that the command prints into the comment on the issue that holds the question, as the line `asked in the channel: <id>`. A comment with this line means that the question was asked. After `discord answered`, the answer on the issue is the trace, as before.
 
+Section 12.170 adds sentences after these ones: ask first, then post the comment.
+
 > `<machine>` is the setting `machineName` of `projects.py settings get`, or else the host name up to its first dot. When `discord.showPlace` is `false`, the line is `From the PM of <project>`.
 
 `references/operator-machines.md` has this sentence for the limit of a pause:
@@ -20312,6 +20321,8 @@ Point 3 of *Status reporting* has these sentences:
   `set --discord-channel none` takes it out.
 - 12.167: a target machine of a transfer with a version before 0.3.0 drops `discordStatus` and `discordQuestions`. So the next state
   is a new message there.
+- 12.168, added by 12.170: until the gateway restarts after the update, the hand-off form of the version before makes a channel
+  for each new project also with the box for the channels off, as the add form does for "None".
 
 #### Tests
 
@@ -20329,3 +20340,84 @@ No test talks to the real Discord.
 - `tests/test_update_command.py`, `SmallLook`: the test of a whole watch compares the value of the result.
 - `tests/test_handoff.py`, `OtherMachine`: the whole warning of a hand-off with `--machine`.
 - `tests/test_skill_texts.py`, `JoinsOfTheBatchTest`: the sentences of the skill, of the reference and of the README.
+
+### 12.170 The notices look whose channel it is, and next steps for a failed question
+
+Issue #413. This section changes 12.68, 12.165, 12.167, 12.169 and one row of the table of 12.70. Each place names it, or has the
+new text. It changes `scripts/projects.py`, the skill of the PM and `README.md`.
+
+**Readers:** the members of one project channel, and each user of this repository; must not see: in a channel, the board or a
+text of a project that does not have this channel; in the repository, a name of a machine, a person, a customer, a channel or a
+project of the owner in a line that this section adds.
+
+**Cause.** 12.169 stops `discord status`, `ask`, `answered` and the first message in a channel that another project has taken.
+The two notices of `update --tell` did not look. So the message after 12 hours could name the board of one project in the channel
+of another one. Some texts for the PM and for a user left a case without a next step.
+
+#### The look before a notice
+
+`update --tell` reads the channel (`GET /channels/<channel>`) directly before each post. This holds for the texts of 12.68
+(restart, `stopped`, `failed`) and for the message after 12 hours (12.165). The topic names another project by the rule of 12.93.
+A topic of this project, a topic of a person and no topic do not stop the post.
+
+A channel that another project has taken:
+
+- It gets no post.
+- It counts as told. For 12.68 it is in `told`. For 12.165, `told` of `waitingSince` is true.
+- It is not in `notTold`, and no later run tries it for the same message.
+
+When two or more projects of this machine have one channel, a topic that names one of them does not stop the texts of 12.68.
+The message after 12 hours is for the project whose card runs. So only a topic that names this project, or no project, lets it
+through.
+
+When Discord refuses the read, or does not answer, that is a failure of this channel, as a failed post is. Nothing is posted
+there, the next run tries the channel again, and the other channels get their text. The object in `notTold` is one of these:
+
+```
+{"slug": "<slug>", "error": "the channel was not read: the bot needs the right View Channel"}
+{"slug": "<slug>", "error": "the channel was not read: <status>"}
+```
+
+The first one is for HTTP 403. `<status>` is another HTTP status, or the class of the error when no answer comes.
+
+#### The skill of the PM
+
+Point 3 of *Status reporting* has these sentences. On the settings of the machine:
+
+> Run each command of `projects.py` without `HERMES_HOME`, as `(unset HERMES_HOME; python3 ~/.hermes/issue-flow/projects.py <command>)`. This rule holds for `settings get`, too, also for a project without a channel. With `HERMES_HOME` of a profile, the command reads the settings of the profile and not the ones of the machine.
+
+On a command that fails, for a project with a channel:
+
+> When `discord status`, `ask` or `answered` fails, name the failure in the digest. A question stays on the issue and in the digest. The next session asks it again, because no line `asked in the channel: <id>` is there. Never run `discord describe --force` because of the refusal. Which project has the channel is a decision of the operator.
+
+On the line of a question that was asked, after the sentences of 12.169:
+
+> Ask first, and then post the comment with the question and this line. When the comment is there already, post a second comment with the line `asked in the channel: <id>, for <URL of the comment>`. A question without an issue has its line in your block of the status issue, beside the question.
+
+#### README
+
+"Go back" has these sentences after the one on a later look:
+
+> For a version before 0.3.0, restart the gateway, or run `projects.py update` again when no card runs. The loaded plugin calls an option that the older version does not know.
+
+The list of the places that show a version says that the messages of the Discord channels come from the plugin while a gateway
+runs, and no longer "from the hourly look". It also says that a channel whose topic names another project gets no message.
+
+#### Named limits
+
+- A channel that counts as told gets no post of this message, also when its topic changes later. The next message is tried.
+- The topic can change between the read and the post.
+
+#### Tests
+
+No test talks to the real Discord.
+
+- `tests/test_update_command.py`, `UpdateTell`: the three texts of 12.68 with a taken and a free channel and a second run, two
+  projects with one channel, a read that is refused with 403 and 500 and the next run, and no answer.
+- `tests/test_update_command.py`, `LongWait`: a taken channel and the next run, the three topics that do not stop the post, and
+  a refused read and the next run.
+- The other classes of `tests/test_update_command.py` assert that the read of the channel comes directly before each post.
+- `tests/test_skill_texts.py`, `LookFirstTest`: the sentences of the skill and of "Go back". `ChannelStatusTest`: the whole
+  point 3.
+
+The tests of this section fail on the code and the texts before it.
