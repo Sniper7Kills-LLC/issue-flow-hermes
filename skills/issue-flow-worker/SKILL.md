@@ -19,7 +19,10 @@ could not finish this issue (see **Escalation** below).
 All tracker calls resolve through [references/forge.md](references/forge.md), using
 the `forge` block your brief carries. **Every `references/` and `scripts/` path in this file
 is relative to `${HERMES_SKILL_DIR}`**, the absolute path of this skill's directory. Open
-`references/forge.md` as `${HERMES_SKILL_DIR}/references/forge.md`.
+`references/forge.md` as `${HERMES_SKILL_DIR}/references/forge.md`. Do not read `forge.md`
+whole, because it is long. Search it with `search_files` for the name of the operation, for
+example `forge.pr.create`. Then read only the section that has it with `read_file`, and follow
+its links. On Gitea, also read its sections *Capability gaps* and *Safety*.
 
 All run state lives on the forge and on your Kanban card. Nothing is stored in memory. You
 have no memory tool. A run knows only what the card context and the forge tell it.
@@ -795,11 +798,17 @@ of these is true. They are things you can actually notice about your own run:
 
 - You have pushed three fix rounds against the same failing check.
 - You are re-reading files you already read to remember what you did.
-- A single tool result came back larger than a few hundred lines and you need another.
+- Two tool results came back larger than a few hundred lines each, and the next step needs
+  another one. Your card, your runbook and its references do not count.
 - You received the budget notice. When a cap is set on `agent.max_turns`, Hermes gives you
   one notice near 90% of it. With no cap there is no notice, and the other triggers apply.
-- Your local test suite has been run green once and the remaining work is a fresh phase
-  of the issue rather than a finish of the current one.
+- Every slice of your plan is pushed, your local test suite is green, and what is left is a
+  long phase of its own, such as a browser suite. One slice of several is no phase: go on
+  with the next one.
+
+**A young run goes on.** In the first 20 minutes of a run, only the first trigger and the
+budget notice count. Run `date` in one of your first commands, and again before you
+checkpoint.
 
 As a rough scale for the same budget: a long issue runs somewhere around 120 tool calls
 before it is worth handing off. Treat that as an estimate, not a counter to track — you

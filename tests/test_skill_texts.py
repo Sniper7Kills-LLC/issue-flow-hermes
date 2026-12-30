@@ -274,7 +274,7 @@ class CriteriaListTest(TextCase):
             "repository gets no file of the plan.",
         ])
 
-    def test_the_list_has_its_eleven_points_with_a_bad_and_a_good_example(self):
+    def test_the_list_has_its_thirteen_points_with_a_bad_and_a_good_example(self):
         text = read("issue-flow-pm/references/criteria.md")
         points = re.split(r"\n(?=\d+\. )", text)[1:]
         self.assertEqual([re.match(r"(\d+)\. \*\*(.+?)\*\*", flat(p)).groups() for p in points], [
@@ -291,6 +291,8 @@ class CriteriaListTest(TextCase):
             ("10", "A criterion on many texts names the cases of a table, or a rule that a script can "
                    "count."),
             ("11", "A criterion is one line."),
+            ("12", "A criterion on data that can change between two reads names its condition."),
+            ("13", "A criterion on a place in a page compares two places in the same browser."),
         ])
         for point in points:
             with self.subTest(point=point[:40]):
@@ -305,6 +307,19 @@ class CriteriaListTest(TextCase):
             "not a list of what is forbidden.",
             "The number of criteria in the brief equals the number in the issue.",
         ])
+
+    def test_points_12_and_13_give_the_condition_of_the_data_and_the_two_places(self):
+        text = read("issue-flow-pm/references/criteria.md")
+        self.assertEqual(flat(between(text, "12. ", "## ")).strip(), (
+            "12. **A criterion on data that can change between two reads names its condition.** Examples "
+            "are a list in pages, a search index and a copy. Without the condition, a check changes the "
+            "data between the reads, and correct code fails. - Bad: `GET /messages` gives each message "
+            "one time over all its pages. - Good: `GET /messages` gives each message one time over all "
+            "its pages, for a folder that does not change between the first and the last page. "
+            "13. **A criterion on a place in a page compares two places in the same browser.** A number "
+            "of pixels from one machine is wrong on a machine with other fonts. - Bad: The label begins "
+            "412 pixels from the left edge. - Good: The label and the title of its column have the same "
+            "left edge, and a test reads both places in one browser."))
 
     def test_each_place_that_writes_or_checks_criteria_names_the_list(self):
         skill = read("issue-flow-pm/SKILL.md")
@@ -6552,7 +6567,7 @@ class RefusedFormTest(TextCase):
 
     def test_point_11_says_that_a_criterion_is_one_line(self):
         text = read("issue-flow-pm/references/criteria.md")
-        self.assertEqual(flat(between(text, "11. ", "## ")).strip(), (
+        self.assertEqual(flat(between(text, "11. ", "12. ")).strip(), (
             "11. **A criterion is one line.** A list below it can get lost on the way into the check "
             "brief. When it needs a list, write the items into the line, or make a criterion of each "
             "item. - Bad: The export has these columns: (and three lines below it) - Good: The "
@@ -6937,6 +6952,40 @@ class ConflictBriefTest(TextCase):
         self.assertEqual(len(run("git show -s --format=%P HEAD").split()), 2)
         self.assertEqual(run("git show -s --format=%B HEAD").strip(),
                          "Merge origin/dev into fix/7-conflict-dev [skip ci]")
+
+
+class WorkerStopsTooEarlyTest(TextCase):
+    """The worker does not read `forge.md` whole, and a young run goes on (12.164)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-worker/SKILL.md")
+
+    def test_the_paragraph_on_forge_md_says_to_search_it(self):
+        paragraph = between(self.skill, "All tracker calls resolve through", "\n")
+        self.assertIn(
+            "`references/forge.md` as `${HERMES_SKILL_DIR}/references/forge.md`. Do not read `forge.md` "
+            "whole, because it is long. Search it with `search_files` for the name of the operation, for "
+            "example `forge.pr.create`. Then read only the section that has it with `read_file`, and follow "
+            "its links. On Gitea, also read its sections *Capability gaps* and *Safety*.",
+            flat(paragraph))
+        self.assertTrue(flat(paragraph).strip().endswith("*Capability gaps* and *Safety*."))
+
+    def test_the_turn_budget_has_its_triggers_and_the_rule_for_a_young_run(self):
+        section = between(self.skill, "## Turn budget", "## ")
+        self.assertEqual(flat(between(section, "- ", "As a rough scale")).strip(), (
+            "- You have pushed three fix rounds against the same failing check. "
+            "- You are re-reading files you already read to remember what you did. "
+            "- Two tool results came back larger than a few hundred lines each, and the next step needs "
+            "another one. Your card, your runbook and its references do not count. "
+            "- You received the budget notice. When a cap is set on `agent.max_turns`, Hermes gives you "
+            "one notice near 90% of it. With no cap there is no notice, and the other triggers apply. "
+            "- Every slice of your plan is pushed, your local test suite is green, and what is left is a "
+            "long phase of its own, such as a browser suite. One slice of several is no phase: go on with "
+            "the next one. "
+            "**A young run goes on.** In the first 20 minutes of a run, only the first trigger and the "
+            "budget notice count. Run `date` in one of your first commands, and again before you "
+            "checkpoint."))
 
 
 if __name__ == "__main__":
