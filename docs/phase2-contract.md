@@ -19148,8 +19148,7 @@ or a project of the owner. The new text has none of them.
 
   > (its title begins with `Revert` or `Reapply`, or `git show -s --format=%B <commit>` has a line that begins with `This reverts commit`, or a line `Reverts <owner>/<repo>#<number>`)
 
-  Each one of the three is enough. Section 12.162 added the third one, and a sentence on a title that only looks like a
-  revert.
+  Each of the two lines is enough. A title alone is a reason to read the commit (behaviour 2 of section 12.162).
 
 - B. Phase 0 step 7, the point on the toolchain, directly after the sentence that ends with "`go1.26.0` for `1.26`.":
 
