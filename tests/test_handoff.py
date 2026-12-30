@@ -1517,6 +1517,8 @@ class OtherMachine(WriteBase):
         discord.channels[NewChannels.GUILD] = [{"id": category, "name": "Acme", "type": 4},
                                               {"id": channel, "name": "inventory-api", "type": 0, "parent_id": category}]
         discord.topics[channel] = "gadgets (globex): the PM of this project answers here."
+        # The other project takes the channel after the look before the binding (12.171).
+        discord.script[("GET", f"/channels/{channel}")] = [(200, {"id": channel, "topic": None}, {})]
         (self.home / "gateway-connections.json").write_text(json.dumps({"version": 2, "connections": [
             {"id": "spare-box", "kind": "ssh", "label": "Spare box", "host": "10.0.0.3", "user": "builder",
              "remoteHermesPath": str(projects_tests.FIX / "hermes")}]}))

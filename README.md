@@ -252,7 +252,8 @@ copy. After it, the updates keep each `SOUL.md` current that you do not edit.
 3. The gateway is never restarted by an update. When the Python files of the Projects page, of the
    oversight plugin or of the enabled plugin for the Discord channels changed, the message says
    `a plugin of issue-flow still runs the old version.` That is so until you restart the gateway.
-   Before a restart of the gateway, look that projects.py version names no version that waits. When one waits, run projects.py update first and wait for its end.
+   Before a restart of the gateway, look that projects.py version names no version that waits. When one waits,
+   run projects.py update first and wait for its end.
 
 You see it at four places:
 

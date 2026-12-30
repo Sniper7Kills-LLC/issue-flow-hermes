@@ -10931,7 +10931,7 @@ tried. A limit of Discord (429) is not waited for, and no call is made again.
 |---|---|---|
 | `the topic of the channel of <slug> was not set: the bot needs the right Manage Channels` | 403 for the write of the topic | 0 |
 | `the message of <slug> was not pinned: the bot needs the right Pin Messages` | 403 for the pin | 1 |
-| `the topic of the channel of <slug> was not set: <status or class>` | Another failure of the write. Since 12.171, each failure of the read, also 403, and then no other step is tried | 1 |
+| `the topic of the channel of <slug> was not set: <status or class>` | Another failure of the write. Since 12.171, also each failure of the read, with 403. Then no other step is tried | 1 |
 | `the message of <slug> was not posted: <status or class>` | A failure of the read, the post or the edit | 1 |
 | `the message of <slug> was not pinned: <status or class>` | Another failure of the pin | 1 |
 
@@ -12338,7 +12338,7 @@ the channel of <slug> says that it belongs to another project; nothing was writt
 ```
 
 - The binding stays, and `discordGuide` of the entry stays as it was. `discord describe` ends with exit code 0.
-  `--all` goes on with the next project.
+  `--all` goes on with the next project. Since 12.171, `add` and `idea hand-off` do not bind a found channel of this kind.
 - A message of `discordLeft` in this channel is still unpinned (12.88). This machine posted it, so it takes a name out of
   the channel. Its record loses the topic, because another text is there now.
 
@@ -12346,7 +12346,7 @@ With `--force`, the topic, the message and the pin are written as before.
 
 A topic of the form with the project `<slug>` counts as one of this script, also with another name of the client. The new
 topic replaces it, also when the entry does not have it. A topic without the form is a topic of a person: it stays with
-the warning of 12.84, and the message is posted. When the topic cannot be read, nothing changes against 12.84.
+the warning of 12.84, and the message is posted. When the topic cannot be read, 12.84 holds. Since 12.171, no step writes then.
 
 **Limit.** An empty topic or a topic of a person does not say to whom the channel belongs. A bot without Manage Channels
 writes no topic, so its channels have no such sign.
@@ -20001,7 +20001,8 @@ channel fails on this machine and the project then goes to that machine. `set` i
 **Tests.** None talks to the real Discord.
 
 - `tests/test_projects.py`, class `StatusAndQuestions`: whole requests and outputs of the three commands, two runs at the
-  same time, the cut, the mentions, each refusal without a request, the right that each 403 names, and `set` to none or
+  same time, the cut, the mentions, each refusal without a request, the right that each 403 names (since 12.171, a 403 for an
+  edit names none), and `set` to none or
   to another channel.
 - `tests/test_transfer.py`: the target takes both keys.
 - `tests/test_handoff.py`: the whole warning for a machine that cannot bind a channel, and for a channel that fails on
@@ -20189,7 +20190,8 @@ Read in Hermes at commit `d8778557d325ba4ad5c7da02ec9717c7e7b72e66`:
 - The page of the version before can still make a channel for "None" (12.169, "Named limits").
 - A repeated `add` of the same slug is refused as before. When the first message of an `add` was refused, no command posts it again.
 - The bot reads the earlier messages only with the right Read Message History. Without it, a message whose id was lost can come twice.
-- A channel that was taken can belong to another project on the machine `M`, and only `M` knows that. Then the transfer stops with the
+- A found channel can belong to another project on the machine `M` without a topic that says so. Since 12.171, a topic that
+  names another project stops the binding here. Without such a topic, only `M` knows it. Then the transfer stops with the
   text of `add`. Run `projects.py set --slug <slug> --discord-channel none` here, and then the same hand-off again.
 - Not run live at the time of writing: a new channel on a real Discord server, and a hand-off to a real second machine.
 
@@ -20435,7 +20437,8 @@ The tests of this section fail on the code and the texts before it.
 
 ### 12.171 Look before the binding, and a message of another bot
 
-Issue #418. This section changes 12.68, 12.84, 12.166, 12.167, 12.168 and 12.170. Each place names it, or has the new text. It
+Issue #418. This section changes 12.68, 12.84, 12.93, 12.166, 12.167, 12.168 and 12.170. Each place names it, or has the new
+text. The sentences in 12.68 name 12.170. It
 changes `scripts/projects.py`, `README.md`, the reference `operator-machines.md` of the PM and `plugin.yaml`.
 
 **Readers:** the members of one project channel, and each user of this repository; must not see: in a channel, a text, the
@@ -20467,7 +20470,7 @@ The second one is for HTTP 403. The reason is a failure of the channel, as in 12
 
 - In the default case, the project is added without a channel, with the warning of 12.168 and this reason. No route, no
   prompt, no free response and nothing in the channel is written.
-- With `--discord-create`, the command stops with exit code 1 and `projects.py: <reason>`. It leaves no entry.
+- With `--discord-create`, the command stops with exit code 1. The line starts with `projects.py: <reason>`. It leaves no entry.
 
 #### A failed read of the topic
 
@@ -20520,8 +20523,8 @@ The top `plugin.yaml` has `0.3.1`.
 
 - The topic can change between the look and the binding.
 - The command does not read the author of a message. So each 403 for an edit counts as a message of another bot.
-- After a failed read at `add` or `set`, the channel has no pinned message, and `update --tell` does not try again for an
-  entry without `discordGuide`. `discord describe` writes it.
+- After a failed read at `add`, or at `set --discord-channel` with a new channel, the channel has no pinned message.
+  `update --tell` does not try again for an entry without `discordGuide`. `discord describe` writes it.
 - Not run live: an edit of a message of another bot on a real Discord server.
 
 #### Tests
