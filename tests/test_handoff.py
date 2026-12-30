@@ -1476,6 +1476,13 @@ class OtherMachine(WriteBase):
             handedOver=[self.handed(NAMES[0], "thebeast")]))
         self.assertEqual((discord.posts(), discord.messages), ([], {}))
 
+    def test_a_channel_that_fails_here_names_the_machine_that_takes_the_project(self):
+        discord = self.fake_discord()
+        discord.script[("POST", f"/guilds/{NewChannels.GUILD}/channels")] = [(403, {"message": "no"}, {})]
+        self.assertEqual(self.ok(*self.CHANNELS_TO), self.channel_output(
+            NewChannels.MISSING_THERE.format(NewChannels.NO_RIGHT), handedOver=[self.handed(NAMES[0], "thebeast")]))
+        self.assertEqual(discord.messages, {})
+
     def test_a_config_there_that_cannot_be_edited_is_a_reason_before_anything_is_made(self):
         discord = self.fake_discord()
         (self.box / "config.yaml").write_text("discord: {require_mention: false}\n")

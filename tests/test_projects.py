@@ -4468,6 +4468,35 @@ class StatusAndQuestions(DiscordBase):
                          self.fails("discord", "answered", "--slug", "widgets", "--message", self.ID,
                                     "--file", self.file("A.")))
 
+    def refused(self, method, path, *command):
+        """The whole error of a command whose one call `method path` gets a 403."""
+        self.discord.script[(method, path)] = [(403, {"message": "no"}, {})]
+        return self.fails("discord", *command, "--slug", "widgets", "--file", self.file("Batch 2 runs."))
+
+    def test_a_refused_read_of_the_status_names_the_right_to_read(self):
+        self.status("Batch 1 runs.")
+        self.discord.requests.clear()
+        self.assertEqual("projects.py: the status message of widgets was not written: "
+                         "the bot needs the right Read Message History\n",
+                         self.refused("GET", f"{self.POSTS}/{self.ID}", "status"))
+        self.assertEqual([("GET", f"{self.POSTS}/{self.ID}", None)], self.discord.calls())
+
+    def test_a_refused_write_of_the_status_names_the_right_to_send(self):
+        line = ("projects.py: the status message of widgets was not written: "
+                "the bot needs the right View Channel and Send Messages\n")
+        self.assertEqual(line, self.refused("POST", self.POSTS, "status"))
+        self.status("Batch 1 runs.")
+        self.assertEqual(line, self.refused("PATCH", f"{self.POSTS}/{self.ID}", "status"))
+
+    def test_a_refused_call_of_answered_names_the_right_of_this_call(self):
+        self.ask("Which region?")
+        for method, right in (("GET", "Read Message History"), ("PATCH", "View Channel and Send Messages")):
+            with self.subTest(method=method):
+                self.assertEqual(
+                    f"projects.py: the question of widgets was not marked as answered: the bot needs the right {right}\n",
+                    self.refused(method, f"{self.POSTS}/{self.ID}", "answered", "--message", self.ID))
+        self.assertEqual([self.ID], self.entry()["discordQuestions"])
+
     def test_set_to_no_channel_takes_both_keys_out(self):
         self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD)
         repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")

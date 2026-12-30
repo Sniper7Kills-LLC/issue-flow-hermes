@@ -2962,12 +2962,14 @@ def cmd_discord_status(home, args):
         where = f"/channels/{entry['discordChannel']}/messages"
         message_id, found, state = entry.get("discordStatus"), None, "unchanged"
         discord_token()                         # before any call
+        right = "View Channel and Send Messages"
         try:
             if message_id:
                 try:
                     found = discord_request("GET", f"{where}/{message_id}", step=True)
                 except DiscordRefused as error:
                     if error.status != 404:     # it can be there, so no second one is posted
+                        right = "Read Message History"
                         raise
             if found is None:
                 message_id = str(discord_request("POST", where, body, step=True)["id"])
@@ -2978,7 +2980,7 @@ def cmd_discord_status(home, args):
                 state = "edited"
         except DiscordRefused as error:
             raise ProjectsError(f"the status message of {args.slug} was not written: "
-                                f"{refused_right(error, 'View Channel and Send Messages')}")
+                                f"{refused_right(error, right)}")
     return {"slug": args.slug, "message": message_id, "status": state}
 
 
@@ -3025,15 +3027,17 @@ def cmd_discord_answered(home, args):
             raise ProjectsError(f"{args.slug} has no open question with the id {args.message}")
         where = f"/channels/{entry['discordChannel']}/messages/{args.message}"
         discord_token()
+        right = "Read Message History"
         try:
             question = discord_request("GET", where, step=True)["content"]
             # A run that ended after the edit left the id in the entry. The answer is not put there twice.
             if not question.startswith(head):
                 content = head + cut_at_line(question, GUIDE_MESSAGE_MAX - discord_length(head))
+                right = "View Channel and Send Messages"
                 discord_request("PATCH", where, {"content": content, "allowed_mentions": {"parse": []}}, step=True)
         except DiscordRefused as error:
             raise ProjectsError(f"the question of {args.slug} was not marked as answered: "
-                                f"{refused_right(error, 'View Channel and Read Message History')}")
+                                f"{refused_right(error, right)}")
         store_in_entry(home, args.slug, "discordQuestions", [q for q in questions if q != args.message])
     return {"slug": args.slug, "message": args.message}
 
@@ -4486,7 +4490,10 @@ def finish_add(home, data, settings, slug, client, path, board, channel, notify,
             entry.update(discordChannel=None, notifyTarget=given)
             write_local_file(path, board, given)
     if refused:
-        warnings.append(NO_CHANNEL.format(slug=slug, reason=refused))
+        # A project with `sendTo` leaves this machine, and then `set` is refused here (contract 12.167).
+        machine = (more or {}).get("sendTo")
+        text = NO_CHANNEL_THERE if machine else NO_CHANNEL
+        warnings.append(text.format(slug=slug, reason=refused, machine=machine))
     elif new_channel:
         entry["discordFirst"] = None        # a run that stops before the post leaves this for the next hand-off
     data["projects"].append(entry)

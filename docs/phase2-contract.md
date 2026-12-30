@@ -19788,7 +19788,8 @@ A quiet board is not enough while a card runs on another one, and the watch has 
 #### The posts of `projects.py`
 
 One bot account speaks for several roles. So a post outside the channel of a project says who wrote it. These are all the
-messages that `projects.py` posts:
+messages that `projects.py` posts. Since 12.167, it also posts and edits the status message and the questions in the
+channel of a project, with the text of their file (the table of 12.167).
 
 | Post | Channel | Line that says who wrote it |
 |---|---|---|
@@ -19836,7 +19837,7 @@ No test posts to the real Discord.
 
 ### 12.167 One status message that is edited, and a new post only for a question
 
-Issue #401. This section changes 10.1, 12.23, 12.68, 12.84, 12.162, 12.164 and 12.168. Each place names it, or has the new text. It
+Issue #401. This section changes 10.1, 12.23, 12.68, 12.84, 12.162, 12.164, 12.166 and 12.168. Each place names it, or has the new text. It
 changes `scripts/projects.py`, the skill of the PM, its references `operator-machines.md`, `batching.md` and
 `issue-worker.md`, and `README.md`.
 
@@ -19912,8 +19913,10 @@ projects.py: the question of <slug> was not posted: <status, class or missing ri
 projects.py: the question of <slug> was not marked as answered: <status, class or missing right>
 ```
 
-A missing right is `the bot needs the right View Channel and Send Messages`, for `answered`
-`the bot needs the right View Channel and Read Message History`.
+A missing right is the next one. It is the right that the refused call needs.
+
+- A read of a message, in `status` and in `answered`: `the bot needs the right Read Message History`.
+- A post or an edit: `the bot needs the right View Channel and Send Messages`.
 
 A project that leaves its channel (12.84, "The channel is left") loses `discordStatus` and `discordQuestions`. A transfer
 takes them to the target (12.23).
@@ -19956,7 +19959,8 @@ conflict with the slug `conflict-<dev>-2`. The reference `operator-machines.md` 
 
 **Rests of the sections before.** A comment in `tests/test_readonly_guard.py` no longer says that each command of its
 class runs in the foreground. 12.164 says that it does not change the SOUL of the worker. The warning of a hand-off with
-`--machine` for a machine that cannot bind a channel names that machine (12.168).
+`--machine` for a machine that cannot bind a channel names that machine (12.168). The warning names it also when the
+channel fails on this machine and the project then goes to that machine. `set` is refused here after the transfer.
 
 **Limits.**
 
@@ -19971,9 +19975,11 @@ class runs in the foreground. 12.164 says that it does not change the SOUL of th
 **Tests.** None talks to the real Discord.
 
 - `tests/test_projects.py`, class `StatusAndQuestions`: whole requests and outputs of the three commands, two runs at the
-  same time, the cut, the mentions, each refusal without a request, and `set` to none or to another channel.
+  same time, the cut, the mentions, each refusal without a request, the right that each 403 names, and `set` to none or
+  to another channel.
 - `tests/test_transfer.py`: the target takes both keys.
-- `tests/test_handoff.py`: the whole warning for a machine that cannot bind a channel.
+- `tests/test_handoff.py`: the whole warning for a machine that cannot bind a channel, and for a channel that fails on
+  this machine.
 - `tests/test_skill_texts.py`: the whole point 3, the sentences of the places in the table, the conflict brief with a
   second conflict, the sentence of `operator-machines.md` and the sentences of the README.
 
@@ -20024,7 +20030,9 @@ project of the owner. The new message has only the name of the project and the n
 
   The reasons include a missing bot token, a missing PM profile, a missing right of the bot, a channel that another project has, and
   a `config.yaml` that cannot be changed. The entry and the local file then have no channel, and `config.yaml` is as it was. A
-  category or a channel that was made before the failure stays. A category stays in the client, too.
+  category or a channel that was made before the failure stays. A category stays in the client, too. With `--machine M`, a
+  channel that fails on this machine gives the warning that names `M` (below), because the project then goes to `M`
+  (section 12.167).
 - With `--discord-create`, a failure stops the command as before.
 - With `--machine M`, the command asks `M` with the step `inspect` whether it can bind a channel. The request has `"channel": true`,
   and the answer has `noChannel`: the reason, or `null`. When there is a reason, no channel is made, and the reason of the warning
