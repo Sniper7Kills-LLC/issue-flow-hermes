@@ -19631,6 +19631,9 @@ issue-flow <new> is here and not in use yet: the card <id> on the board <board> 
 issue-flow <new> is here and not in use yet: the board <board> cannot be read. It comes into use at the next quiet moment.
 ```
 
+Since 12.169, `update --tell` has a third message for `waiting`, for another run of `install.sh`. This `waiting` is not stored,
+so it starts no wait and sets no `at`.
+
 `version` in the top `plugin.yaml` is `0.3.0`. No other version changes.
 
 **Why these numbers.** 10 seconds, because the shortest measured moment had 9 and the read costs almost nothing. 12 hours, because
@@ -19736,10 +19739,10 @@ Read in the source of Hermes at commit `d8778557d3`. None of it was run.
 | Setting | Default | Meaning |
 |---|---|---|
 | `machineName` | `null` | The name of this machine in the texts: a line of at most 64 characters. `null`: the host name up to its first dot. |
-| `discord.showPlace` | `true` | With `false`, the lines **Machine** and **Folder** are not there, and `idea notify` names no machine. |
+| `discord.showPlace` | `true` | With `false`, the lines **Machine** and **Folder** are not there, and `idea notify` names no machine. Since 12.169, the line of the PM with `hermes send` names none, too. |
 
 `settings set` changes both, and `--value null` resets one. `discord describe --all` brings a change into the channels, and
-so does the next `update --tell`. The settings page of the plugin does not show them. It does not change them when it saves.
+so does the next `update --tell` that writes pinned messages (below, changed by 12.169). The settings page of the plugin does not show them. It does not change them when it saves.
 
 #### When the message is written
 
@@ -19748,7 +19751,8 @@ so does the next `update --tell`. The settings page of the plugin does not show 
   machine, in the message of the source.
 - `update --tell` writes it at its end, for each project of this machine that has a channel and a `discordGuide`. It also does
   so after an update that failed. A watch of 12.165 that ends without a new run does the same. After an uninstall (12.72),
-  and after a try that meets another run of `install.sh`, it writes none (12.169).
+  none of them writes it (12.169). A try that meets another run of `install.sh` writes none. A watch that ends by its time
+  after such a try still writes it, as before (12.169).
 - `idea hand-off` writes it for each project that it describes (12.168, named here by 12.169).
 - A change of any line but **Written** is a change. A run without a change makes no write, and **Written** keeps its time.
   The same message is edited, and no second one is posted.
@@ -19922,11 +19926,12 @@ A missing right is the next one. It is the right that the refused call needs.
 
 - A read of a message, in `status` and in `answered`: `the bot needs the right Read Message History`.
 - A post or an edit: `the bot needs the right View Channel and Send Messages`.
+- The read of the topic, since 12.169: `the bot needs the right View Channel`.
 
 Since 12.169, each of the three commands reads the topic of the channel first, and stops for the channel of another project.
 
 A project that leaves its channel (12.84, "The channel is left") loses `discordStatus` and `discordQuestions`. A transfer
-takes them to the target (12.23).
+takes them to the target (12.23). A target with a version before 0.3.0 drops them (12.169, "Named limits").
 
 #### The posts into a channel, with their kind
 
@@ -20080,7 +20085,8 @@ of the page (12.169 names the two differences):
 | A spec that waits for the approval, and no `.issue-flow.json` | `The spec is approved.` or `Revise the spec: <what>` |
 | Each other case | `Work the issues.` |
 
-In the third case, the line is ``To start, write here: `The spec is approved.` or `Revise the spec: <what>` ``.
+In the third case, the line is ``To start, write here: `The spec is approved.` or `Revise the spec: <what>` ``. Since 12.169, it
+starts with `To start, name me here and write: ` when `discord.freeResponse` is `false`.
 
 - The entry keeps the id of the message as `discordFirst`. It is `null` from the write of the entry until the message is posted. The
   next hand-off posts the message for an entry with `null`, and none for an entry with an id. So a run that stopped in between makes
@@ -20228,8 +20234,9 @@ Another status than 403 stands in place of `the bot needs the right View Channel
 each try of a watch (12.165), this stop is no result:
 
 - `update.json` keeps its content.
-- No channel gets a message, and no pinned message is written.
-- A watch goes on.
+- No channel gets a message.
+- The try writes no pinned message.
+- A watch goes on. When it ends by its time after such a try, it still writes the pinned messages (12.166).
 
 The output of one `update --tell` without a watch has exit code 0:
 
@@ -20314,6 +20321,11 @@ No test talks to the real Discord.
   and without a topic, and a refused read of the topic.
 - `tests/test_projects.py`, `NewChannel`: the whole first message with `discord.freeResponse` `false`, with and without the line on
   the restart, and the whole warning for a 403.
-- `tests/test_update_command.py`, `LockedInstaller`, `Uninstalled` with `update --tell`, and `PinnedMessageOfAWatch`.
+- `tests/test_update_command.py`, `LockedInstaller`: one run and a watch with a fake `install.sh` that has a lock, and
+  `update` by hand.
+- `tests/test_update_command.py`, `LockedRealInstaller`: `update --tell` with the real `install.sh`, while the test holds the
+  lock on `.install.lock`.
+- `tests/test_update_command.py`, `PinnedMessage`: `update --tell` after an uninstall makes no request to Discord.
+- `tests/test_update_command.py`, `SmallLook`: the test of a whole watch compares the value of the result.
 - `tests/test_handoff.py`, `OtherMachine`: the whole warning of a hand-off with `--machine`.
 - `tests/test_skill_texts.py`, `JoinsOfTheBatchTest`: the sentences of the skill, of the reference and of the README.

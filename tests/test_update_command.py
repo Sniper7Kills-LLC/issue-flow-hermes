@@ -2,14 +2,16 @@
 
 Each test has a temporary Hermes home with a real Git checkout at `plugins/issue-flow`. Its `install.sh` is a fake
 that keeps the interface of section 12.65. The fake `hermes` of tests/fixtures/projects/ gives the boards.
-No test runs the real installer.
+No test runs the real installer, but `LockedRealInstaller`: it stops at its lock, before its first write.
 """
 
 import datetime
+import fcntl
 import importlib.util
 import json
 import os
 import re
+import shutil
 import socket
 import sqlite3
 import string
@@ -1568,6 +1570,40 @@ class LockedInstaller(WatchBase):
         self.assertEqual({"state": "stopped", "applied": OLD, "checkout": self.commit, "restart": False,
                           "message": message, "open": []}, out)
         self.assertEqual("stopped", self.stored()["state"])
+
+
+class LockedRealInstaller(TellBase):
+    """Contract 12.169: the real `install.sh` of the checkout stops at its real lock, in the home of the test."""
+
+    def make_checkout(self):
+        super().make_checkout()
+        root = SCRIPT.parent.parent         # install.sh asks for its sources before it takes the lock
+        for name in self.git("ls-files", "-co", "--exclude-standard", cwd=root).splitlines():
+            if (root / name).is_file():
+                (self.checkout / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(root / name, self.checkout / name)
+        self.git("add", "-A", cwd=self.checkout)
+        self.git("commit", "-q", "-m", "the whole repository", cwd=self.checkout)
+        self.commit = self.git("rev-parse", "HEAD", cwd=self.checkout).strip()
+        version = (root / "plugin.yaml").read_text(encoding="utf-8").splitlines()[1].split('"')[1]
+        self.new = f"issue-flow v{version} ({self.commit[:7]})"
+
+    def test_the_held_lock_of_install_sh_is_no_result_for_update_tell(self):
+        self.apply(OLD)
+        self.write("update.json", {"version": 1, "state": "current", "message": "x", "open": []})
+        before = (self.flow / "update.json").read_bytes()
+        lock = self.flow / ".install.lock"
+        lock.mkdir()
+        held = os.open(lock, os.O_RDONLY)
+        self.addCleanup(os.close, held)
+        fcntl.flock(held, fcntl.LOCK_EX)
+        self.assertEqual(
+            {"state": "waiting", "applied": OLD, "checkout": self.commit, "restart": False, "open": [],
+             "message": f"{self.new} is on this machine and waits: another run of install.sh is at work. It comes "
+                        "into use at the next quiet moment."},
+            self.ok("update", "--tell"))
+        self.assertEqual(before, (self.flow / "update.json").read_bytes())
+        self.assertEqual([], self.discord.requests)
 
 
 class SmallLook(WatchBase):

@@ -1489,9 +1489,12 @@ class OtherMachine(WriteBase):
         discord.channels[NewChannels.GUILD] = [{"id": category, "name": "Acme", "type": 4},
                                               {"id": channel, "name": "inventory-api", "type": 0, "parent_id": category}]
         discord.topics[channel] = "gadgets (globex): the PM of this project answers here."
-        out = self.ok(*self.CHANNELS_TO)
+        (self.home / "gateway-connections.json").write_text(json.dumps({"version": 2, "connections": [
+            {"id": "spare-box", "kind": "ssh", "label": "Spare box", "host": "10.0.0.3", "user": "builder",
+             "remoteHermesPath": str(projects_tests.FIX / "hermes")}]}))
+        out = self.ok(*WriteBase.CHANNELS, "--only", "inventory-api", "--machine", "spare-box")
         line = ("the channel of inventory-api says that it belongs to another project; nothing was written there. Give "
-                "inventory-api another channel on machine 'thebeast', or run there: projects.py discord describe "
+                "inventory-api another channel on machine 'spare-box', or run there: projects.py discord describe "
                 "--slug inventory-api --force")
         self.assertEqual([f"inventory-api: target: {line}"],
                          [text for text in out["warnings"] if "another project" in text])
