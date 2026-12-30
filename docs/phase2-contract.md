@@ -19223,3 +19223,7 @@ comment of the PM asks for it. No operator has to allow it. No message of a scri
 - The whole point "Rework run", with the sentence D, is equal to its expected text.
 
 `python3 -m unittest tests.test_upstream_sync` passes.
+
+### 12.161 Three rests of the audit: a background value in the guard, the message of a base merge, a revert with another title
+
+Reserved for issue #388. Not built yet.
