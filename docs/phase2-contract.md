@@ -19943,7 +19943,7 @@ operator must act, so it is a question (`discord ask`), once for each thing that
 | Skill of the PM, a pull request of a member or of a batch that waits for a review; also in `references/session-config.md` | question | `discord ask` |
 | Skill of the PM, a parked question, and `references/issue-worker.md`, the verdict `needs-feedback` | question | `discord ask` |
 | `references/session-config.md`: `notifyTarget`, the target of this line | notice | `hermes send` |
-| The pinned message (12.84, 12.166) | state | `discord describe`, its own message |
+| The pinned message (12.84, 12.166) | state | its own message, written by `discord describe` and `update --tell` |
 | The first message of a new project (12.168) | question | its own post, `discordFirst` |
 | A version that waits for more than 12 hours (12.165) | notice | a new message of `update --tell` |
 | Restart, `stopped` and `failed` (12.68, 12.80) | notice | a new message of `update --tell` |
