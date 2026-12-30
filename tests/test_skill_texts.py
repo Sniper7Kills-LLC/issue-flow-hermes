@@ -3625,12 +3625,15 @@ class SecurityScanWordsTest(TextCase):
         self.assert_rules(after, ["A tag is never moved and never deleted."])
 
     def test_the_hand_off_document_covers_a_promotion_that_got_no_tag(self):
-        """Contract 12.148."""
+        """Contracts 12.148 and 12.158."""
         text = (ROOT / "docs" / "HANDOFF.md").read_text(encoding="utf-8")
-        self.assert_rules(between(text, "## Before each promotion into `main`", "\n## "), [
-            "Exit 1 also comes when the version has no tag and another commit on `main` has it already (contract "
-            "section 12.148). Then tag that commit as described below, or raise `version` in the same way.",
-        ])
+        before = between(text, "## Before each promotion into `main`", "\n## ")
+        self.assertEqual(flat(before.strip().split("\n\n")[-1]).strip(), (
+            "It must exit with 0. With exit 1, the version is the tag of another commit. A member of the next batch "
+            "then raises `version` in the top `plugin.yaml` first. Exit 1 also comes when the version has no tag and "
+            "another commit on `main` has it already (contract section 12.148). Then tag that commit as described "
+            "below, and make its release. Then raise `version` in the same way (contract section 12.158). With exit "
+            "2, the command has no answer, and the promotion waits until it has one."))
         after = between(text, "## After each promotion into `main`", "\n## ")
         # The paragraph stands directly after the block of commands.
         following = re.split(r"^```bash\n.*?^```\n", after, flags=re.M | re.S)[1].strip().split("\n\n")[0]
@@ -5204,6 +5207,24 @@ class MergedHotfixTest(TextCase):
         self.assertCountEqual(commits, [squash, repair])
         self.assertEqual(self.files(repo, self.promote(repo)), self.ALL)
 
+    def test_a_revert_can_have_a_title_that_begins_with_reapply(self):
+        """Contract 12.159: the title or the message tells that a commit is a revert.
+
+        Git writes a title with `Reapply` from version 2.43 on.
+        """
+        look = "git show -s --format=%B <commit>"
+        self.assertIn(f"`{look}`", flat(self.promotion))
+        with tempfile.TemporaryDirectory(prefix="reapply-") as tmp:
+            self.run_text(tmp, "git init -q -b dev . && git commit -q --allow-empty -m base "
+                               "&& echo work > work.txt && git add . && git commit -q -m work", {})
+            for title in ('Revert "work"', 'Reapply "work"', 'Revert "Reapply "work""', 'Reapply "Reapply "work""'):
+                with self.subTest(title):
+                    reverted = self.run_text(tmp, "git rev-parse HEAD", {})
+                    self.run_text(tmp, "git revert --no-edit HEAD", {})
+                    self.assertEqual(self.run_text(tmp, "git show -s --format=%s HEAD", {}), title)
+                    self.assertIn(f"This reverts commit {reverted}.",
+                                  self.run_text(tmp, look, {"commit": "HEAD"}).split("\n"))
+
     def test_the_check_prints_the_revert_until_the_steps_for_the_merged_hotfix_are_done(self):
         repo, names = self.merged_hotfix("echo fix > fix.txt")
         revert = names["commit of the revert"]
@@ -5290,7 +5311,9 @@ class MergedHotfixTest(TextCase):
             "request, and again directly before the merge (point 6). No line: go on. When a case changes dev while dev "
             "is on hold, end the hold first, with the comment of point 4. The next head gets a new review. "
             f"{self.REVERT_FIRST} For each line, take the case that fits:",
-            "- **The commit is a revert** → promote nothing. The merge would remove the reverted work from live, with "
+            "- **The commit is a revert** (its title begins with `Revert` or `Reapply`, or "
+            "`git show -s --format=%B <commit>` has a line that begins with `This reverts commit`) → promote "
+            "nothing. The merge would remove the reverted work from live, with "
             "no message. First do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again) "
             "for all printed reverts together, and then run the check again. The printed commit can be one of the "
             "head branch of the revert pull request. That section says which commit you use.",
@@ -5434,7 +5457,8 @@ class MergedHotfixTest(TextCase):
     LOOK = ("**Look again directly before the merge.** Someone can revert more work on live while the branch is built. "
             "This holds for each pull request into dev whose branch has live, with dev and live as two branches. Run "
             f"`{LOOK_FETCH}`. Then `{LOOK_BASE}` prints the newest commits of live that the branch has: one, and "
-            f"sometimes more. Then `{LOOK_LOG}` prints what the merge brings from live. Each command must exit 0. Until it does, do not "
+            f"sometimes more. Then `{LOOK_LOG}` prints what the merge brings from live. A printed commit is a revert when the test in "
+            "*Promotion to live* point 1b says so. A title alone does not show it. Each command must exit 0. Until it does, do not "
             "merge. **For each work that a printed revert takes out, this branch has step 2 below, or the operator said "
             "that the work does not come back.** Until this is true, do not merge. Decide each open work as above. When "
             "it comes back, this branch gets step 2 for it, and the issue of this branch gets the criterion. This holds "
@@ -6489,7 +6513,9 @@ class ToolchainPinTest(TextCase):
             "test does not prove the one of CI. Run the tests with the pinned version when this "
             "machine can: for Go, write `GOTOOLCHAIN=go<version>` in front of the test command. "
             "A pin of two numbers gets `.0` at its end: `go1.26.0` for `1.26`. "
-            "Otherwise, name the version that ran in each check brief and on the batch pull request. "
+            "When a tool has more than one pin, use the one of the module whose tests run. "
+            "When this machine cannot, name the version that ran in each check brief and on the batch "
+            "pull request. "
             "When the script printed no digest, compare the versions yourself: `go.mod`, `.nvmrc`, "
             "`.node-version` and `.python-version` against the ones of this machine."))
 
@@ -6550,8 +6576,9 @@ class RefusedFormTest(TextCase):
             "itself, and no card runs until the update is done. Start no card, and queue none again. "
             "The update also waits for this session. So write the next commands into your "
             "`flow:status` block, and end the session. The next session queues the card again, as "
-            "after a restart of the machine (Phase 0 step 12). With an operator at the keyboard, "
-            "tell him so, and end your turn."))
+            "after a restart of the machine (Phase 0 step 12). For a verify card and for a card of "
+            "`cards.py review-card`, the next session archives the card and runs the same command "
+            "again. With an operator at the keyboard, tell him so, and end your turn."))
 
 
 class BackgroundTmpdirTest(TextCase):
@@ -6780,6 +6807,89 @@ class ReadmeLastVersionsTest(TextCase):
             "| `README.md`, \"Development\" |",
             "| `docs/HANDOFF.md`, title and first paragraph |",
         ])
+
+
+class WorkerMergesBaseTest(TextCase):
+    """A worker merges its base into its own branch, and never a pull request (12.160)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.skill = read("issue-flow-worker/SKILL.md")
+        cls.soul = (ROOT / "profiles" / "if-worker" / "SOUL.md").read_text(encoding="utf-8")
+
+    def test_the_soul_forbids_a_merge_of_a_pull_request_only(self):
+        lines = self.soul.splitlines()
+        self.assertIn(
+            "- You never merge a pull request, and you never close an issue. A `git merge` of your base into "
+            "your own branch is allowed: your runbook says when.", lines)
+        self.assertNotIn("- You never merge, and you never close an issue.", lines)
+
+    def test_the_introduction_names_the_pull_request(self):
+        text = flat(self.skill)
+        self.assertIn(
+            "An orchestrator (the \"PM\") created the card; you do **not** orchestrate, triage, schedule, "
+            "merge a pull request, or touch any other issue.", text)
+        self.assertNotIn("triage, schedule, merge, or touch any other issue", text)
+
+    def test_the_hard_limits_have_both_points_on_a_merge(self):
+        section = between(self.skill, "## Hard limits", "## ")
+        points = [flat(p).strip() for p in re.split(r"\n(?=- )", section)]
+        self.assertEqual([p for p in points if re.match(r"- \*\*[^*]*\b[Mm]erge\b", p)], [
+            "- **Never merge a pull request.** Never push to base/dev/live or any integration branch directly. "
+            "Never force-push a shared branch. You stop at `ready-to-merge`; merging the pull request is the "
+            "PM's gate.",
+            "- **A merge into your own branch is your work.** When your brief or a comment of the PM asks for "
+            "it, run `git merge` in your worktree. It brings your base, or another branch that the brief or "
+            "the comment names, into your own branch. With `ci: skip`, name the message yourself: "
+            "`git merge -m \"Merge <branch> into <your branch> [skip ci]\" <branch>`. After a conflict, "
+            "`git commit --no-edit` keeps this message. Resolve the conflicts, commit and push. No operator has "
+            "to allow it. When both sides changed the same logic in two ways, return `needs-feedback`.",
+        ])
+        self.assertNotIn("**Never merge.**", self.skill)
+
+    def test_a_rework_run_merges_the_base_for_a_conflict(self):
+        point = between(self.skill, "- **Rework run.**", "- **Repair round")
+        self.assertEqual(
+            flat(point).strip(),
+            "- **Rework run.** The newest prior attempt ended with `outcome: ready-to-merge` in its "
+            "metadata, and the newest comment holds the PM's findings: an unevidenced or unmet criterion, a "
+            "missed practice, a review comment, a conflict. Do the **First action**. Fix exactly what the "
+            "comment names. For a conflict, merge the base into your branch (**Hard limits**). Do not "
+            "re-point the branch. Push. Run the steps that the fix touches again (3, 4, 5). Return a new "
+            "verdict that carries the whole contract, with every criterion in `criteria`. The comment is "
+            "authoritative, as a PM message always was.")
+
+    # Contract 12.161: without a message of its own, git makes a merge commit that can start CI.
+    def merge_with_the_command_of_the_skill(self, conflict):
+        """Run the command of the skill in a new repository. Return the parents and the message of the head."""
+        command = re.search(r"`(git merge -m [^`]*)`", flat(self.skill)).group(1)
+        command = command.replace("<your branch>", "work").replace("<branch>", "base")
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        # The settings of the machine can change the message or ask for a signature.
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+        def run(text, code=0):
+            result = subprocess.run(["bash", "-c", text], cwd=temp.name, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+            return result.stdout
+
+        run("git init -q -b base && git config user.name test && git config user.email test@example.invalid "
+            "&& echo start > a && git add a && git commit -q -m start && git switch -q -c work")
+        run(f"echo work > {'a' if conflict else 'w'} && git add . && git commit -q -m work && git switch -q base")
+        run("echo base > a && git commit -q -a -m base && git switch -q work")
+        run(command, code=1 if conflict else 0)
+        if conflict:
+            run("echo both > a && git add a && git commit -q --no-edit")
+        parents = run("git show -s --format=%P HEAD").split()
+        return parents, run("git show -s --format=%B HEAD")
+
+    def test_the_command_makes_a_merge_commit_that_skips_ci(self):
+        for conflict in (False, True):
+            with self.subTest(conflict=conflict):
+                parents, message = self.merge_with_the_command_of_the_skill(conflict)
+                self.assertEqual(len(parents), 2)
+                self.assertEqual(message.splitlines()[0], "Merge base into work [skip ci]")
 
 
 if __name__ == "__main__":

@@ -93,14 +93,14 @@ class ReleaseCheck(unittest.TestCase):
         self.git("push", "-q", "--force", "origin", f"{commit}:refs/heads/main")
 
     def test_main_with_the_same_version_and_no_tag_is_refused(self):
-        """Contract 12.148."""
+        """Contracts 12.148 and 12.158."""
         self.push_main(self.first)
         self.commit('version: "0.1.0"')
         for remote in ("origin", str(self.remote)):
             with self.subTest(remote=remote):
                 self.check("--remote", remote, code=1,
                            stderr=f"release_check.py: main ({self.first[:7]}) has v0.1.0 and no tag; "
-                                  "tag that commit, or raise \"version\" in plugin.yaml\n")
+                                  "tag that commit, then raise \"version\" in plugin.yaml\n")
 
     def test_the_commit_of_main_and_a_raised_version_pass(self):
         """Contract 12.148."""

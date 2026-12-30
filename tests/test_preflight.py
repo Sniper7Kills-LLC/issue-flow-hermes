@@ -277,6 +277,14 @@ class PreflightTest(unittest.TestCase):
                         git(self.project, "rm", "-q", "--cached", "--", name)
                     (self.project / name).unlink()
 
+    def test_leaves_out_a_file_below_testdata_or_vendor(self):
+        go_mod = "module x\n\ngo 1.26.0\n"
+        self.pins({"testdata/go.mod": go_mod, "a/testdata/b/go.mod": go_mod, "vendor/x/go.mod": go_mod})
+        env = self.fakes(go=self.go("1.27.5"))
+        self.assertEqual(self.toolchain_lines(env), [])
+        self.pins({"testdata2/go.mod": "module y\n\ngo 1.25.0\n"})
+        self.assertEqual(self.toolchain_lines(env), [self.PREFIX + "go 1.27.5 (testdata2/go.mod: 1.25.0)"])
+
     def test_the_toolchain_line_of_go_mod_wins_and_one_pair_is_named_once(self):
         self.pins({
             "a/go.mod": "module a\n\ngo 1.26.0\n\ntoolchain go1.26.3 // the one of CI\n",
