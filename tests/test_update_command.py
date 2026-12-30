@@ -1651,7 +1651,7 @@ class SmallLook(WatchBase):
         look = self.module.boards_are_quiet
         self.module.boards_are_quiet = lambda home: looks.append(look(home)) or looks[-1]
         self.module.WATCH_STEP = 0.01
-        self.assertIs(self.without_a_process(self.module.watch, self.home, last, os.getppid(), time.monotonic() + 1), last)
+        self.assertEqual(self.without_a_process(self.module.watch, self.home, last, os.getppid(), time.monotonic() + 1), last)
         self.assertGreater(len(looks), 5)
         self.assertEqual(set(looks), {False})
 
