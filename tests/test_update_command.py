@@ -10,18 +10,22 @@ import importlib.util
 import json
 import os
 import re
+import socket
 import sqlite3
 import string
 import subprocess
 import sys
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 try:
-    from tests.test_projects import SCRIPT, TOKEN, Base, FakeDiscord, insert_cards, make_board_file
+    from tests.test_projects import (SCRIPT, TOKEN, Base, FakeDiscord, guide_mark, guide_message, insert_cards,
+                                     make_board_file, timeless)
 except ImportError:
-    from test_projects import SCRIPT, TOKEN, Base, FakeDiscord, insert_cards, make_board_file
+    from test_projects import (SCRIPT, TOKEN, Base, FakeDiscord, guide_mark, guide_message, insert_cards,
+                               make_board_file, timeless)
 
 # FAKE_INSTALL_MODE: ok (default), restart, silent, killed, or `<exit code> <text for stderr>`.
 # In that text, @LOOK@ is the path of the `--before-write` file.
@@ -1179,7 +1183,7 @@ class LongWait(TellBase):
     def text(self, board, new=None):
         return (f"{new or self.new} has waited on this machine for more than 12 hours, because a card runs on the board "
                 f"{board} each time. The version before stays in use. To bring the new one into use, start no card on "
-                "this board for two minutes.")
+                "this machine for ten minutes.")
 
     def waited(self, **how):
         """Store that the commit of the checkout has waited for this time. Return the stored time."""
@@ -1599,6 +1603,171 @@ class SmallLook(WatchBase):
 
     def test_the_time_between_two_looks(self):
         self.assertEqual(self.module.WATCH_STEP, 10)
+
+
+class PinnedMessage(TellBase):
+    """Contract 12.166: `update --tell` writes the pinned message of each project whose text has changed."""
+
+    GUILD = "3" * 18
+    ADDRESS = "https://github.com/acme/{}/issues"
+
+    def setUp(self):
+        super().setUp()
+        self.ok("settings", "set", "--key", "discord.guildId", "--value", self.GUILD, "--key", "machineName",
+                "--value", "box")
+        for name, channel in (("one", self.A), ("two", self.B)):
+            (self.tmp / name).mkdir()
+        self.projects(self.one(path=str(self.tmp / "one")), self.two(path=str(self.tmp / "two")))
+
+    def describe(self):
+        """The first description, which makes the `discordGuide` of both entries."""
+        self.ok("discord", "describe", "--all")
+        self.discord.requests.clear()
+
+    def message(self, slug, **who):
+        case = "named"                  # the channels are in no list of the config of this home
+        return guide_message(case, project=slug, address=None,
+                             **dict({"head": slug, "folder": str(self.tmp / slug)}, **who))
+
+    def entries_by_slug(self):
+        return {entry["slug"]: entry for entry in self.entries()}
+
+    def contents(self):
+        return {m["channel"]: timeless(m["content"]) for m in self.discord.messages.values()
+                if m["content"].startswith("**Who answers here**")}      # and not the notices of 12.68
+
+    def message_id(self, slug):
+        return self.entries_by_slug()[slug]["discordGuide"]["message"]
+
+    def test_without_a_change_there_is_no_request_at_all(self):
+        self.apply(self.commit)
+        self.describe()
+        before = (self.flow / "projects.json").read_bytes()
+        out = self.ok("update", "--tell")
+        self.assertEqual({"state": "current", "applied": self.commit, "checkout": self.commit, "restart": False,
+                          "message": f"{self.new} is in use.", "open": []}, out)
+        self.assertEqual([], self.discord.requests)
+        self.assertEqual(before, (self.flow / "projects.json").read_bytes())
+
+    def test_a_new_version_that_came_into_use_edits_the_message(self):
+        self.apply(OLD)
+        self.describe()
+        old = f"issue-flow {OLD[:7]}"
+        self.assertEqual({self.A: self.message("one", version=old, waits=self.new),
+                          self.B: self.message("two", version=old, waits=self.new)}, self.contents())
+        ids = list(self.discord.messages)
+        out = self.ok("update", "--tell")
+        self.assertEqual(("applied", None), (out["state"], out.get("notDescribed")))
+        self.assertEqual({self.A: self.message("one", version=self.new), self.B: self.message("two", version=self.new)},
+                         self.contents())
+        self.assertEqual(ids, list(self.discord.messages))
+        writes = [(r["method"], r["path"]) for r in self.discord.requests if r["method"] != "GET"]
+        self.assertEqual([("PATCH", f"/channels/{channel}/messages/{self.message_id(slug)}")
+                          for slug, channel in (("one", self.A), ("two", self.B))], writes)
+        self.assertEqual(guide_mark(self.message("one", version=self.new)),
+                         self.entries_by_slug()["one"]["discordGuide"]["hash"])
+        self.discord.requests.clear()
+        self.ok("update", "--tell")
+        self.assertEqual([], self.discord.requests)
+
+    def test_a_project_of_another_machine_and_one_without_a_guide_get_no_request(self):
+        self.apply(self.commit)
+        self.describe()
+        entries = self.entries()
+        del entries[1]["discordGuide"]
+        entries[0]["owner"] = "laptop"
+        self.projects(*entries)
+        self.ok("settings", "set", "--key", "machineName", "--value", "other")
+        self.ok("update", "--tell")
+        self.assertEqual([], self.discord.requests)
+
+    def test_an_older_gateway_gives_the_line_about_the_restart(self):
+        self.apply(OLD)
+        self.describe()
+        ticks = int(Path("/proc/self/stat").read_bytes().rsplit(b")", 1)[1].split()[19])
+        (self.home / "gateway.pid").write_text(json.dumps({"pid": os.getpid(), "start_time": ticks}))
+        self.ok("update", "--tell", env={"FAKE_INSTALL_MODE": "restart"})
+        self.assertEqual(self.message("one", version=self.new, restart=True), self.contents()[self.A])
+
+    def fails_in_discord(self, status, **env):
+        """`update --tell` with a Discord that does not take the message. Its state and exit code stay."""
+        self.apply(self.commit)
+        self.describe()
+        self.ok("settings", "set", "--key", "machineName", "--value", "other")
+        ids = {slug: self.message_id(slug) for slug in ("one", "two")}
+        if status == 500:
+            for slug, channel in (("one", self.A), ("two", self.B)):
+                for method, path in (("GET", f"/channels/{channel}"),
+                                     ("GET", f"/channels/{channel}/messages/{ids[slug]}"),
+                                     ("PUT", f"/channels/{channel}/messages/pins/{ids[slug]}")):
+                    self.discord.script[(method, path)] = [(500, {"message": "broken"}, None)]
+        r = self.cli("update", "--tell", env=env)
+        errors = [{"slug": slug, "error": "; ".join(f"{text}: {status}" for text in (
+            f"the topic of the channel of {slug} was not set", f"the message of {slug} was not posted",
+            f"the message of {slug} was not pinned"))} for slug in ("one", "two")]
+        self.assertEqual((0, ""), (r.returncode, r.stderr))
+        self.assertEqual({"state": "current", "applied": self.commit, "checkout": self.commit, "restart": False,
+                          "message": f"{self.new} is in use.", "open": [], "notDescribed": errors},
+                         json.loads(r.stdout))
+        self.assertEqual("current", self.stored()["state"])
+        self.assertNotIn("hash", self.entries_by_slug()["one"]["discordGuide"])
+        self.assertNotIn(TOKEN, r.stdout)
+        # The next run tries again.
+        out = self.ok("update", "--tell")
+        self.assertNotIn("notDescribed", out)
+        self.assertEqual(self.message("one", version=self.new, machine="other"), self.contents()[self.A])
+
+    def test_a_discord_that_answers_500_stops_no_update(self):
+        self.fails_in_discord(500)
+
+    def test_a_discord_that_does_not_answer_stops_no_update(self):
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            url = f"http://127.0.0.1:{free.getsockname()[1]}"      # nothing listens there after this block
+        self.fails_in_discord("URLError", ISSUE_FLOW_DISCORD_API=url)
+
+    def test_without_a_token_only_a_changed_message_is_named(self):
+        self.apply(self.commit)
+        self.describe()
+        out = self.ok("update", "--tell", env={"DISCORD_BOT_TOKEN": ""})
+        self.assertNotIn("notDescribed", out)
+        self.ok("settings", "set", "--key", "machineName", "--value", "other")
+        out = self.ok("update", "--tell", env={"DISCORD_BOT_TOKEN": ""})
+        self.assertEqual([{"slug": "one", "error": self.NO_TOKEN}, {"slug": "two", "error": self.NO_TOKEN}],
+                         out["notDescribed"])
+
+    def test_a_failed_update_still_writes_the_message(self):
+        self.apply(OLD)
+        self.describe()
+        self.ok("settings", "set", "--key", "machineName", "--value", "other")
+        r = self.cli("update", "--tell", env={"FAKE_INSTALL_MODE": "1 why"})
+        self.assertEqual((1, ""), (r.returncode, r.stdout))
+        self.assertEqual(self.message("one", version=f"issue-flow {OLD[:7]}", waits=self.new, machine="other"),
+                         self.contents()[self.A])
+
+    def test_without_tell_no_message_is_written(self):
+        self.apply(OLD)
+        self.describe()
+        self.ok("update")
+        self.assertEqual([], self.discord.requests)
+
+
+class PinnedMessageOfAWatch(WatchBase):
+    """Contract 12.166: a watch that ends without a new run writes the pinned message, too."""
+
+    def test_another_run_brought_the_version_into_use(self):
+        self.ok("settings", "set", "--key", "discord.guildId", "--value", "3" * 18)
+        (self.tmp / "one").mkdir()
+        self.projects(self.one(path=str(self.tmp / "one")))
+        self.apply(OLD)
+        self.ok("discord", "describe", "--all")
+        self.cards(one="t_1")
+        process = self.start()
+        self.until_waiting("t_1")
+        self.assertIn("**Waits:**", next(iter(self.discord.messages.values()))["content"])
+        self.apply(self.commit)
+        self.assertEqual(self.waiting() | {"applied": OLD}, self.ended(process))
+        self.assertNotIn("**Waits:**", next(iter(self.discord.messages.values()))["content"])
 
 
 class Version(UpdateBase):

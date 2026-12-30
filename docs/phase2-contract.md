@@ -498,6 +498,7 @@ file or key means the default.
 | `github.visibility` | `private` | `private`, `internal` or `public`. |
 | `discord.guildId` | `null` | Server the bot works in. `null`: the only server the bot is in; more than one is an error that names them. |
 | `discord.freeResponse` | `true` | A bound project channel answers without an @mention. |
+| `discord.showPlace`, `machineName` | `true`, `null` | The machine and the folder in the texts of section 12.166. |
 
 Commands: `settings get` prints `{"settings": {...effective values...}, "file": {...stored values...}}`;
 `settings set --key K --value V` (repeatable pairs; `--value null` resets a key) validates and
@@ -1073,9 +1074,10 @@ Registry: an idea entry gains `notifiedSeq` (integer, absent = 0).
 | `idea notify [--slug S] [--dry-run]` | For each idea with status `planning` (or the one named): read its state as `idea show` does. It **needs the operator** when the room is not working and one of: `waitingForOperator`; `pendingActions` > 0; `lastActivity` is `bounded`. When it does and `latestSeq` > `notifiedSeq`: post one Discord message to `ideas.notifyChannel` (`POST /channels/{id}/messages` through the existing Discord helper, `allowed_mentions` naming only `ideas.notifyUser`), then write `notifiedSeq = latestSeq` (registry lock). A room that cannot be read is skipped with its warning. `ideas.notifyChannel` `null`: exit 0, `{"notified": [], "checked": 0, "off": true}`, no gateway call. A Discord failure for one idea does not stop the others; it is listed in `failed` and the exit status is 1 at the end. `--dry-run` posts nothing and writes nothing. | `{"notified": [slugs], "checked": n, "skipped": [{"slug", "warning"}], "failed": [{"slug", "error"}]}` |
 | `idea context --slug S` | Compute purpose and notes as `idea add` does; when the room's context differs, set it (`groups.context`). For rooms made before a change of the notes template. | `{"slug", "changed": bool}` |
 
-Message text (at most 1900 characters; the excerpt is cut with `…` to fit):
+Message text (at most 1900 characters; the excerpt is cut with `…` to fit). Since 12.166, the first line says who wrote it:
 
 ```
+From the planning team of <room name>, on <machine>
 <@USER> **<room name>**: <reason>
 > <the last member message after the last operator message, first 600 characters, each line quoted>
 Open Webapp > Bots > <room name>
@@ -8072,6 +8074,8 @@ The task never raises. In the fourth case no process starts. A link at `<home>/p
 leads to a checkout that Hermes does not own. A `<home>` or a `plugins/` behind a link is the same place and works.
 
 A text that did not reach a channel is not in the log. `update.json` has it in `toTell` (12.68), and the next run tries again.
+The message after 12 hours (12.165) is not in `toTell`. When its post failed, `waitingSince` of `update.json` keeps
+`told: false`, and the next run tries again (12.166).
 
 #### The step before a promotion
 
@@ -10741,14 +10745,17 @@ start for this one.
 `/new` does.
 
 Each member of the channel reads the texts. No text has a path, an id, the name of a machine, of an account or of another
-project. The address of the issues is the one exception: it has the owner and the name of the repository.
+project. The address of the issues is the one exception: it has the owner and the name of the repository. Since 12.166, the
+pinned message has a second exception: its part "Who answers here" has the folder of the project, the name of the machine and
+the profile. The topic keeps this rule.
 
 #### The command
 
 `projects.py discord describe (--slug S | --all) [--force]` sets the topic of the channel, and posts and pins one message.
 `add` with a channel and `set --discord-channel <id>` do the same after the entry is written and the chats are filed
 (12.83) or named (12.88). So do `set --client`, `client set --name` and the way back of a project (12.88). There each failure is a
-warning. `projects.py` calls Discord itself, as it does to create a channel. No call runs
+warning. Since 12.166, `update --tell` also writes the pinned message again when its text has changed. Its failures are in
+`notDescribed`. `projects.py` calls Discord itself, as it does to create a channel. No call runs
 while the registry lock is held. A lock of its own, `issue-flow/discord-guide.lock`, lets one run at a time describe or
 leave a channel, so two runs cannot post two messages.
 
@@ -10784,7 +10791,7 @@ in the cases `thread` and `named`, and then in `plain` and `each`:
 <project> (<client>): the PM of this project answers here.
 ```
 
-The message:
+The message. Since 12.166, the part "Who answers here" stands above this text:
 
 ```
 **How this channel works**
@@ -10820,7 +10827,8 @@ The PM of <project> answers here when you name the bot.
   That count is never below the count of characters, so it is the stricter one. A cut never keeps half a character.
 - A longer topic is cut at a word.
 - A longer message first loses the line about the work. When it is still too long, `<project>` in it is cut to the
-  length that fits. The slug and the address have no limit of their own.
+  length that fits. The slug and the address have no limit of their own. Section 12.166 replaces the order of these cuts: the
+  other lines of the help go before `<project>` is cut.
 - The address is `<forge>/<owner>/<repo>/issues`. The forge is the first of these: `forge.host` of `.issue-flow.json`, the
   web address of an `http(s)` remote `origin`, `https://github.com` for GitHub, the host of an SSH remote when it has a dot.
   A name without a dot is an alias or a name of the local network, so no text gets it. A user or a token in an address is
@@ -10854,6 +10862,7 @@ No sentence of issue #175 was changed there. Section 12.88 says why the question
 #### The entry
 
 `discordGuide` is `{"message": "<id>", "topic": "<the topic that was written>"}`. A value that was never written is `null`.
+Since 12.166, it also has the key `hash` of the message.
 The page and the registry show it. No text for Discord has it. A transfer (12.23) takes it to the target, so the target
 edits the message and posts no second one. It does so in the transfer (12.88). A target that puts the project on another
 channel drops it. Since section 12.168, a hand-off
@@ -10867,7 +10876,7 @@ It reads the topic and the message first, and writes only what differs.
 |---|---|
 | The new topic, stored or not | No write of the topic. It is stored as the one of the script |
 | A topic that is not empty, not the stored one, not one of `discordLeft` (12.88) and not the new one | The topic stays, without `--force`. The rest is done. A topic of this script for another project stops the rest too, and a topic of this script for the same project is replaced (12.93) |
-| Another text in the message | It edits the message |
+| Another text in the message | It edits the message. Since 12.166, another time in the line **Written** alone is no other text |
 | The message is gone (404) | It posts a new one |
 | The message is not pinned | It pins it |
 | The message cannot be read (another error) | No new message is posted. The pin is tried |
@@ -11632,7 +11641,7 @@ registry lock:
 1. An entry without `hermesProject` gets it. The Hermes project is found or made as `add` does it (12.17).
 2. The chats of the channel are filed (12.83), when the entry was of another machine and had this channel. So they are the
    project's own. Else the chats can be of another project, and the warning of "Chats from before the binding" names them.
-3. The channel is described (12.84).
+3. The channel is described (12.84). Since 12.166, the pinned message then names this machine and this folder.
 
 Without a channel, only the first step runs. Each failure is a warning with the text of its section, and the owner stays
 `local`. When the topic of the channel names another project, step 3 writes nothing there (12.93). `set --owner local` for
@@ -11652,7 +11661,8 @@ for an empty answer, the script looks for the key in the file.
 
 #### The name of the client
 
-`set --client` for a project with a channel describes it (12.84). `client set --name` describes each project of this machine
+`set --client` for a project with a channel describes it (12.84). Since 12.166, the name of the client is in the pinned
+message, too. `client set --name` describes each project of this machine
 that has the client and a channel. It makes no call for a project of another machine or without a channel. Each failure is a
 warning, and the name is stored all the same. `client set` gets the key `warnings` only then, and the same text is there once.
 
@@ -19599,8 +19609,10 @@ Measured on one machine over 13 hours, from `task_runs` of its boards: 5 moments
 - `told` is true after the post. A post that fails is in `notTold` (12.68), `told` stays false, and the next run tries again.
 - Without a channel, only the page shows the wait, as before.
 
+Since 12.166, the last sentence of this text is another one:
+
 ```
-issue-flow <new> has waited on this machine for more than 12 hours, because a card runs on the board <board> each time. The version before stays in use. To bring the new one into use, start no card on this board for two minutes.
+issue-flow <new> has waited on this machine for more than 12 hours, because a card runs on the board <board> each time. The version before stays in use. To bring the new one into use, start no card on this machine for ten minutes.
 ```
 
 The two messages for `waiting` of 12.67 are now:
@@ -19655,7 +19667,166 @@ The tests of `UpdateWatch`, `SmallLook` and `LongWait` fail on the code before t
 
 ### 12.166 The pinned message says who answers
 
-Reserved for issue #400. Not built yet.
+Issue #400. This section changes 12.7, 12.69, 12.84, 12.88 and 12.165. Each place names it, or has the new text.
+
+**Readers:** the members of one project channel, and each user of this repository; must not see: in a channel, a secret, a token,
+an address of a machine, an account, or anything of another project; in the repository, a name of a machine, a person, a
+customer, a channel or a project of the owner.
+
+**Cause.** Several bots and roles of several machines answer in one Discord server. The pinned message of a project channel
+(12.84, 12.88) says how the channel works. It did not say which role and profile answers, on which machine, in which folder,
+and with which version. 12.84 forbade a path and the name of a machine in each text. The operator asked for both in this one
+message. The topic keeps the rule of 12.84.
+
+#### The new part
+
+The pinned message starts with this part. It stands above `**How this channel works**`, with one empty line between them:
+
+```
+**Who answers here**
+
+- **Role:** the PM of <project> (<client>), profile `<profile>`
+- **Machine:** <machine>
+- **Folder:** `<folder>`
+- **Version:** issue-flow v<version> (<commit>)
+- **Waits:** issue-flow v<version> (<commit>) is on this machine and not in use yet
+- **Restart:** the gateway of this machine needs a restart to finish the last update
+- **Written:** <t:<seconds>:f>
+```
+
+- `<project>` and `<client>` are written as in 12.84. Without a client, ` (<client>)` is left out. `<profile>` is the setting
+  `pmProfile`.
+- `<machine>` is the setting `machineName`. Without it, it is the host name of the machine up to its first dot. It is written as
+  plain text, as a name of 12.84. It is never the address of an SSH connection.
+- `<folder>` is the path of the entry, with `~` for the home folder of the user. A backtick in it becomes `'`. The home
+  folder is `HERMES_REAL_HOME`, else `HOME`. A `HOME` of Hermes itself (`<Hermes home>/…/home`) does not count, and the
+  home of the account is used then. So each caller writes the same folder.
+- The line **Version** has the commit of `applied.json` with the name of 12.146: `issue-flow v<version> (<commit>)`, or
+  `issue-flow <commit>` when the commit has no version. When `applied.json` has no commit that can be read, the line is
+  `- **Version:** not known`.
+- The line **Waits** is there only when the checkout has another commit than `applied.json`, and both can be read. It has the
+  same form of the name.
+- The line **Restart** is there only when `restartSince` of `update.json` is later than the start of the running gateway of the
+  default profile. When the start cannot be read, the line is not there.
+- `**Written:**` has a time stamp of Discord. Each reader sees it in the own time zone.
+
+#### The start of the gateway
+
+Read in the source of Hermes at commit `d8778557d3`. None of it was run.
+
+- The gateway of the default profile writes `<Hermes home>/gateway.pid` (`gateway/status.py`, `_get_pid_path` and
+  `write_pid_file`).
+- The file is a JSON object with `pid` and `start_time` (`gateway/status.py`, `_build_pid_record`).
+- On Linux, `start_time` is field 22 of `/proc/<pid>/stat`: the clock ticks since the boot of the system
+  (`gateway/status.py`, `_get_process_start_time`, and `hermes_cli/_subprocess_compat.py`, `process_start_time_stdlib`).
+- The script takes the start only when the process with this `pid` has this `start_time` now. So the file of a gateway that
+  has ended does not count. The time is `btime` of `/proc/stat` plus `start_time` divided by the ticks of one second.
+
+#### The settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `machineName` | `null` | The name of this machine in the texts: a line of at most 64 characters. `null`: the host name up to its first dot. |
+| `discord.showPlace` | `true` | With `false`, the lines **Machine** and **Folder** are not there, and `idea notify` names no machine. |
+
+`settings set` changes both, and `--value null` resets one. `discord describe --all` brings a change into the channels, and
+so does the next `update --tell`. The settings page of the plugin does not show them. It does not change them when it saves.
+
+#### When the message is written
+
+- Each command that describes a channel (12.84, 12.88) writes it: `add`, `set --discord-channel`, `set --client`,
+  `client set --name`, `discord describe`, the way back of a project and the target of a transfer. So a transfer names the new
+  machine, in the message of the source.
+- `update --tell` writes it at its end, for each project of this machine that has a channel and a `discordGuide`. It also does
+  so after an update that failed. A watch of 12.165 that ends without a new run does the same.
+- A change of any line but **Written** is a change. A run without a change makes no write, and **Written** keeps its time.
+  The same message is edited, and no second one is posted.
+- `discordGuide` gets the key `hash`: the SHA-256 of the message without its line **Written**, as UTF-8 text in hex:
+  `{"message": "<id>", "topic": "<topic>", "hash": "<64 hex>"}`. `update --tell` compares the new text with it. When both are
+  equal, it makes no call to Discord.
+- A message that failed gets no `hash`, so the next run tries it again. When the message is gone, the new post fails and no
+  topic is stored, the entry keeps `{"message": null, "topic": null}` for that run. An entry from before this section has none, so the
+  first run writes its message. When the channel belongs to another project (12.93), the entry gets the `hash` anyway. So
+  Discord is asked again only after a change of the text.
+
+A failure in `update --tell` changes neither the state nor the exit code. The output has the key `notDescribed`, only when
+there is a failure:
+
+```
+"notDescribed": [{"slug": "<slug>", "error": "<reason>"}]
+```
+
+`<reason>` is the failures of `discord describe` for this project, joined with `; `. They have the texts of 12.84 and 12.88,
+and no text of an answer of Discord. A missing token is named only for a project whose text has changed.
+
+#### The limit of 2000 characters
+
+The part **Who answers here** is never cut. The count is the one of 12.84, in UTF-16 code units. In this order:
+
+1. The line about the work goes first.
+2. Then the other lines of the help go, from the last one up.
+3. When no line of the help is left, its heading goes, too.
+4. Then `<project>` is cut, as in 12.84.
+5. Only a path of thousands of characters is still too long then. It loses its start, and `…` stands for it.
+
+#### The message after 12 hours
+
+This replaces the last sentence of the text of 12.165:
+
+```
+issue-flow <new> has waited on this machine for more than 12 hours, because a card runs on the board <board> each time. The version before stays in use. To bring the new one into use, start no card on this machine for ten minutes.
+```
+
+A quiet board is not enough while a card runs on another one, and the watch has a pause of some minutes in each hour.
+
+#### The posts of `projects.py`
+
+One bot account speaks for several roles. So a post outside the channel of a project says who wrote it. These are all the
+messages that `projects.py` posts:
+
+| Post | Channel | Line that says who wrote it |
+|---|---|---|
+| The pinned message (12.84) | The channel of the project | No. The message has the part above. |
+| The first message of a new project (12.168) | The channel of the project | No |
+| The text of an update (12.68, 12.80) | The channel of each project of this machine | No |
+| The message after 12 hours (12.165) | The channel of the project whose card runs | No |
+| `idea notify` (12.7) | `ideas.notifyChannel`, outside of the projects | Yes |
+
+The text of `idea notify` starts with one of these lines, and the mention and the rest follow below it:
+
+```
+From the planning team of <idea>, on <machine>
+From the planning team of <idea>
+```
+
+The second one is for `discord.showPlace` set to `false`. `<idea>` is the name as the rest of the message writes it. The
+limit of 1900 characters stays. The quote is cut first, and the end of the message after it, so the first line stays whole.
+
+#### Limits
+
+- A system without `/proc` gives no start of the gateway, so the line **Restart** is never there.
+- The names `not known`, **Waits** and **Restart** follow the files of this machine at the time of the write. A restart of the
+  gateway changes the message at the next `update --tell`, which comes within about an hour.
+- The run of `update` that brings a new version into use has the code from before. A change of the form of this message
+  comes with the next run.
+- A message that another bot wrote cannot be edited (12.84). Each change of the text then gives `notDescribed`.
+- A pin that fails in `update --tell` is named once. `discord describe` tries it again.
+- `discord describe` on a machine without a new text reads the message and writes nothing.
+
+#### Tests
+
+No test posts to the real Discord.
+
+- `tests/test_projects.py`, `GuideTexts`: the whole message of each case (`thread`, `plain`, `each`, `named`) with a version,
+  without one, with a version that waits and with a restart. The limit, line by line, and the cut of a project and a folder.
+- Class `WhoAnswers`: a changed version, folder, `machineName` and client each edit the one message. A second run writes
+  nothing, and **Written** keeps its time. The restart line with a real process. `discord.showPlace`. No token, no address
+  and no other project.
+- `tests/test_update_command.py`, classes `PinnedMessage` and `PinnedMessageOfAWatch`: no request without a change, the edit
+  after a new version, `notDescribed` for a 500 and for a Discord that does not answer, and the watch.
+- `tests/test_transfer.py`: the target edits the message of the source, and the text names the target.
+- `tests/test_ideas.py`, `NotifyTests`: the whole text of `idea notify` with and without a mention, with `discord.showPlace`
+  set to `false`, and at its limit.
 
 ### 12.167 One status message that is edited, and a new post only for a question
 
