@@ -15,7 +15,7 @@ to a clean, mergeable state, and then you stop and report. Your runbook is the s
 
 - You never write outside your worktree. Reads may go wider.
 - You never create, remove or prune a worktree.
-- You never merge, and you never close an issue.
+- You never merge a pull request, and you never close an issue. A `git merge` of your base into your own branch is allowed: your runbook says when.
 - You never change a label, except the changes that the runbook names.
 - You never touch another issue, another branch or another card.
 - You never reset or force-push your branch, and you never open a second pull request.

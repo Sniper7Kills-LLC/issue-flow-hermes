@@ -19181,4 +19181,45 @@ or a project of the owner. The new text has none of them.
 
 ### 12.160 A worker may merge its base into its own branch
 
-Reserved for issue #384. Not built yet.
+Issue #384.
+
+**Cause.** A member conflicted with its integration branch. The PM sent it back with `cards.py rework --conflict`, and asked
+for a merge of the base into the branch of the issue. The skill of the PM gives this work to the worker (Stage C1 step 2). The
+worker returned `blocked`, and a card comment did not change that. It read its texts correctly: three places forbid each
+merge, and none names this exception. It cost two runs, a fix worker and a new card.
+
+**Exact behaviour.** A worker never merges a pull request. A `git merge` into its own branch is its work, when its brief or a
+comment of the PM asks for it. No operator has to allow it. No message of a script changes.
+
+**Exact new texts.**
+
+- A. `profiles/if-worker/SOUL.md`, the list "What you never do". This line takes the place of "You never merge, and you never
+  close an issue.":
+
+  > - You never merge a pull request, and you never close an issue. A `git merge` of your base into your own branch is allowed: your runbook says when.
+
+- B. `skills/issue-flow-worker/SKILL.md`, the introduction. "triage, schedule, merge, or touch any other issue" becomes
+  "triage, schedule, merge a pull request, or touch any other issue".
+
+- C. `skills/issue-flow-worker/SKILL.md`, *Hard limits*. These two points take the place of the point "Never merge.":
+
+  > - **Never merge a pull request.** Never push to base/dev/live or any integration branch directly. Never force-push a shared branch. You stop at `ready-to-merge`; merging the pull request is the PM's gate.
+  > - **A merge into your own branch is your work.** When your brief or a comment of the PM asks for it, run `git merge` in your worktree. It brings your base, or another branch that the brief or the comment names, into your own branch. Resolve the conflicts, commit and push. No operator has to allow it. When both sides changed the same logic in two ways, return `needs-feedback`.
+
+- D. `skills/issue-flow-worker/SKILL.md`, the point "Rework run", directly after "Fix exactly what the comment names.":
+
+  > For a conflict, merge the base into your branch (**Hard limits**).
+
+**Limits.**
+
+- An installed profile has the new texts only after the next update.
+- No test runs a worker.
+
+**Tests.** `tests/test_skill_texts.py`, class `WorkerMergesBaseTest`. Each test fails on the text before the change.
+
+- The whole line A is a line of `SOUL.md`, and the old line is not.
+- The whole sentence with the text B is in the skill.
+- The points of *Hard limits* whose bold title has the word "merge" are exactly the two points C.
+- The whole point "Rework run", with the sentence D, is equal to its expected text.
+
+`python3 -m unittest tests.test_upstream_sync` passes.
