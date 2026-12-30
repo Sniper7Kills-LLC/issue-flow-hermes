@@ -7053,8 +7053,9 @@ class ChannelStatusTest(TextCase):
             "(`discord ask`), once for each thing that waits. "
             "When `discord status`, `ask` or `answered` fails, name the failure in the digest. A question stays on the "
             "issue and in the digest. The next session asks it again, because no line `asked in the channel: <id>` is "
-            "there. Never run `discord describe --force` because of the refusal. Which project has the channel is a "
-            "decision of the operator. "
+            "there. When `answered` fails, the answer stays on the issue, and the next session runs the same "
+            "`discord answered` again. Never run `discord describe --force` because of the refusal. Which project has "
+            "the channel is a decision of the operator. "
             "Without a channel in the registry, send a one-liner with `hermes send --to <target> \"<text>\"` from a "
             "`terminal` call. Its text starts with the line `From the PM of <project>, on <machine>`, because one "
             "bot account speaks for several roles. `<machine>` is the setting `machineName` of `projects.py settings "
@@ -7163,8 +7164,9 @@ class LookFirstTest(TextCase):
         self.assert_rules(read("issue-flow-pm/SKILL.md"), [
             "When `discord status`, `ask` or `answered` fails, name the failure in the digest. A question stays on "
             "the issue and in the digest. The next session asks it again, because no line "
-            "`asked in the channel: <id>` is there. Never run `discord describe --force` because of the refusal. "
-            "Which project has the channel is a decision of the operator.",
+            "`asked in the channel: <id>` is there. When `answered` fails, the answer stays on the issue, and the "
+            "next session runs the same `discord answered` again. Never run `discord describe --force` because of "
+            "the refusal. Which project has the channel is a decision of the operator.",
         ])
 
     def test_the_skill_says_where_the_line_of_an_asked_question_goes(self):

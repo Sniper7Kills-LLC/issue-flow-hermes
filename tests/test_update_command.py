@@ -874,7 +874,11 @@ class TellBase(UpdateCommandBase):
 
         `looks` is the channels that were read, when they are not the ones of the posts."""
         out = self.ok("update", "--tell", env=env)
-        self.assertEqual((out["state"], out.get("notTold")), (state, not_told))
+        self.assertEqual(out["state"], state)
+        if not_told is None:
+            self.assertNotIn("notTold", out)
+        else:
+            self.assertEqual(out["notTold"], not_told)
         self.assertEqual(self.posted(), list(posts))
         self.assertEqual(self.looks, [channel for channel, _ in posts] if looks is None else looks)
         self.assert_told(told, to_tell)

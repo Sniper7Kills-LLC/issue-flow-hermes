@@ -20389,7 +20389,7 @@ Point 3 of *Status reporting* has these sentences. On the settings of the machin
 
 On a command that fails, for a project with a channel:
 
-> When `discord status`, `ask` or `answered` fails, name the failure in the digest. A question stays on the issue and in the digest. The next session asks it again, because no line `asked in the channel: <id>` is there. Never run `discord describe --force` because of the refusal. Which project has the channel is a decision of the operator.
+> When `discord status`, `ask` or `answered` fails, name the failure in the digest. A question stays on the issue and in the digest. The next session asks it again, because no line `asked in the channel: <id>` is there. When `answered` fails, the answer stays on the issue, and the next session runs the same `discord answered` again. Never run `discord describe --force` because of the refusal. Which project has the channel is a decision of the operator.
 
 On the line of a question that was asked, after the sentences of 12.169:
 
