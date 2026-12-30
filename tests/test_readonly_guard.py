@@ -1038,6 +1038,48 @@ class BackgroundCall(ShellCase):
         command = 'export TMPDIR=%s && echo x > "$TMPDIR/a"' % self.card
         self.assertIsNone(self.call(command, background=True))
 
+    # Contract 12.162: each of these commands ends with `&` and runs in the foreground.
+    def link_in_the_card(self):
+        """Put a link that leads out of the scratch directory in the directory of the card.
+
+        The directory in the scratch root becomes a real one, so only the foreground reading refuses `THROUGH`."""
+        old = self.scratch / "copy" / "node_modules"
+        old.unlink()
+        old.mkdir()
+        (self.card / "copy").mkdir()
+        (self.card / "copy" / "node_modules").symlink_to(self.work)
+
+    def card_refusal(self):
+        return "redirection >: " + OUTSIDE % (self.work / "a")
+
+    def test_refuses_a_write_through_a_link_in_the_card_when_the_command_ends_with_an_ampersand(self):
+        self.link_in_the_card()
+        for end in ("; echo \\&", " # a comment &", " &"):
+            with self.subTest(end=end):
+                self.assertEqual(self.call(self.THROUGH + end), self.card_refusal())
+
+    def test_gives_the_message_of_the_foreground_when_both_readings_refuse(self):
+        (self.card / "copy").mkdir()
+        (self.card / "copy" / "node_modules").symlink_to(self.work)
+        self.assertEqual(self.call(self.THROUGH, background=True), self.old_value_refusal())
+        self.assertEqual(self.call(self.THROUGH + " &"), self.card_refusal())
+
+    def test_reads_a_call_that_background_or_timeout_starts_only_in_the_background(self):
+        self.link_in_the_card()
+        for tool_input in ({"background": True}, {"timeout": 601}):
+            with self.subTest(**tool_input):
+                self.assertIsNone(self.call(self.THROUGH + " &", **tool_input))
+
+    def test_permits_a_write_below_the_card_when_the_command_sets_tmpdir_and_ends_with_an_ampersand(self):
+        below = self.card / "below"
+        below.mkdir()
+        self.assertIsNone(self.call('export TMPDIR=%s && echo x > "$TMPDIR/a" &' % below))
+
+    def test_refuses_the_write_with_a_timeout_as_a_text_of_many_digits(self):
+        for digits in (309, 4300):
+            with self.subTest(digits=digits):
+                self.assertEqual(self.call(self.THROUGH, timeout="9" * digits), self.old_value_refusal())
+
     def test_takes_the_limit_from_the_environment(self):
         self.env["TERMINAL_MAX_FOREGROUND_TIMEOUT"] = "900"
         self.assertIsNone(self.call(self.THROUGH, timeout=601))

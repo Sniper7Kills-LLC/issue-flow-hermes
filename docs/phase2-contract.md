@@ -3231,7 +3231,7 @@ script. The changed files:
 
 | File | What it says now |
 |---|---|
-| `skills/issue-flow-pm/references/criteria.md` (new) | The eight points below, each with a bad and a good example. 12.60 adds point 9. 12.81 adds the fixture to point 1 |
+| `skills/issue-flow-pm/references/criteria.md` (new) | The eight points below, each with a bad and a good example. 12.60 adds point 9. 12.81 adds the fixture to point 1. 12.164 adds points 12 and 13 |
 | `skills/issue-flow-pm/SKILL.md` | Stage A step 2 and Stage B step 3 name the list. Stage C1 steps 1b and 1c, the standalone gate, "Escalation to the strong tier" and the hard rule on tiers have the rules below |
 | `skills/issue-flow-pm/references/issue-worker.md` | "How the PM reacts to each verdict" says the same as Stage C1 |
 | `skills/spec-to-issues/SKILL.md` | Step 3 names the list. A criterion that breaks a point is the one exception to the verbatim quote |
@@ -3254,7 +3254,8 @@ script. The changed files:
 8. Two issues that cannot pass without each other are one member.
 
 Section 12.97 adds point 10: a criterion on many texts names the cases of a table, or a rule that a script can count.
-Section 12.150 adds point 11: a criterion is one line.
+Section 12.150 adds point 11: a criterion is one line. Section 12.164 adds point 12, on data that can change between two
+reads, and point 13, on a place in a page.
 
 The PM reads each criterion of a member against this list before the first launch. When a
 criterion breaks a point, the PM rewrites it in the issue body and posts a decision comment. The
@@ -6523,7 +6524,7 @@ the plugin version does not change.
    function at the base branch and quotes what is there.
 
 **Criteria** (`references/criteria.md`). Point 9: one criterion says who can read a published result,
-and what is not in it. It has one bad and one good example. No text of a skill names eight points. 12.97 adds point 10, and 12.150 adds point 11.
+and what is not in it. It has one bad and one good example. No text of a skill names eight points. 12.97 adds point 10, 12.150 adds point 11, and 12.164 adds points 12 and 13.
 
 **The merge of a batch** (Stage C2 step 5). The merge names the head that was tested. On GitHub the
 merge gets `--match-head-commit <sha>`. GitHub refuses it when the head is another commit. Then the PM
@@ -12938,7 +12939,7 @@ file.
   link to a new part has a target. The rules with a scan, a browser or an auditor have the case without it. For each
   leftover, the text that holds now, and the old text is gone. This section has one row for each rule and each leftover.
   The steps of rule 6 stand in the order of the walk, and each place that the walk found has its new sentence.
-- `CriteriaListTest`: the ten points, and since section 12.150 the eleven points. No text of a skill names eight or nine points.
+- `CriteriaListTest`: the ten points, since section 12.150 the eleven points, and since section 12.164 the thirteen points. No text of a skill names eight or nine points.
 - `RunRulesTest`: the rule on `docs/specs/program/` stands in the new part of Stage C2.
 - `PmRunRulesTest`: the trigger of a complete batch comes after the quick tests.
 
@@ -18987,12 +18988,12 @@ Issue #369.
 1. `hooks/readonly-guard.py`: a `terminal` call goes into the background when one of these is true:
    - `background` in its input is true (section 12.161 says which values are true);
    - `timeout` in its input is a number above the limit. The limit is `TERMINAL_MAX_FOREGROUND_TIMEOUT` of the environment
-     when that is a whole number, else 600;
-   - the command, without the space at its end, ends with `&` and not with `&&`.
+     when that is a whole number, else 600.
 
    For such a call, the value of `$TMPDIR` is the one of the environment, as before 12.149. A value that the command itself
    sets counts as in 12.149. Each other call keeps the rule of 12.149. Since section 12.159, the guard also reads a text value
-   of `background` and of `timeout`, as Hermes does.
+   of `background` and of `timeout`, as Hermes does. A command that ends with `&` and not with `&&` can run in the background
+   or in the foreground. Section 12.162 says how the guard judges such a call.
 
 **Texts and places.** No message of the guard changes.
 
@@ -19013,10 +19014,10 @@ Issue #369.
 
 **Limits.**
 
-- The guard is a net against mistakes, and no sandbox. It reads only these three ways into the background. It does not read
-  a `&` in the middle of a command, or one with a comment behind it.
-- The rule on `&` reads only the last character. A foreground command that ends with `&` in a comment or as `\&` counts as
-  a background call, too.
+- The guard is a net against mistakes, and no sandbox. It reads only these ways into the background, and the `&` at the end
+  of a command. It does not read a `&` in the middle of a command, or one with a comment behind it.
+- The rule on `&` reads only the last character. A foreground command can end with `&` in a comment or as `\&`. Since
+  section 12.162, the guard judges such a call as a foreground call and as a background call.
 - Before Go 1.21, a name with two numbers such as `go1.20` is a toolchain. The sentence on `.0` does not say that.
 - The runbooks name the limit 600. A machine with another `TERMINAL_MAX_FOREGROUND_TIMEOUT` has another limit.
 - An installed profile has the new texts only after the next update.
@@ -19133,8 +19134,9 @@ or a project of the owner. The new text has none of them.
 **Behaviour.**
 
 1. `in_background` of `hooks/readonly-guard.py` reads a text as Hermes does. For `background`, section 12.161 has the rule: each
-   text except the empty one and `false` counts as true. For `timeout`, a text that is a finite number counts as this number.
-   Examples are `900`, ` 900 `, `900.0` and `9e2`. Each other text of `timeout` makes no background call.
+   text except the empty one and `false` counts as true. For `timeout`, a text that Python reads with `int` counts as this
+   whole number (section 12.162). Each other text that is a finite number counts as this number. Examples are `900`, ` 900 `,
+   `900.0` and `9e2`. Each other text of `timeout` makes no background call.
 2. Section 12.149 names the two cases of cause 2 in its limits. The guard does not change for them. A refusal there brings back
    the refusals that 12.149 removes.
 3. `preflight.py` leaves out a file with a pin when `testdata` or `vendor` is a folder of its path.
@@ -19145,9 +19147,9 @@ or a project of the owner. The new text has none of them.
 - A. *Promotion to live* point 1b, in the case "The commit is a revert", directly after the bold words and before the arrow, in
   brackets:
 
-  > (its title begins with `Revert` or `Reapply`, or `git show -s --format=%B <commit>` has a line that begins with `This reverts commit`)
+  > (its title begins with `Revert` or `Reapply`, or `git show -s --format=%B <commit>` has a line that begins with `This reverts commit`, or a line `Reverts <owner>/<repo>#<number>`)
 
-  Each one of the two is enough.
+  Each of the two lines is enough. A title alone is a reason to read the commit (behaviour 2 of section 12.162).
 
 - B. Phase 0 step 7, the point on the toolchain, directly after the sentence that ends with "`go1.26.0` for `1.26`.":
 
@@ -19158,7 +19160,8 @@ or a project of the owner. The new text has none of them.
 - Git writes `Reapply` only for the revert of a commit whose title begins with `Revert "` and not with `Revert "Revert "`. A
   chain of reverts in git 2.98.0 has the titles `Revert "work"`, `Reapply "work"`, `Revert "Reapply "work""` and
   `Reapply "Reapply "work""`. Each message has the line `This reverts commit`.
-- A person can change the title and the message of a revert. The text A does not find such a commit.
+- A person can change the title and the message of a revert. The text A does not find such a commit when the message loses
+  both lines.
 - For `timeout`, the schema has a whole number. Hermes keeps a text such as `600.5` as it is. The guard counts it as a number
   all the same.
 - The rule of the folders holds for each file with a pin, not only for `go.mod`.
@@ -19198,7 +19201,9 @@ comment of the PM asks for it. No operator has to allow it. No message of a scri
 - A. `profiles/if-worker/SOUL.md`, the list "What you never do". This line takes the place of "You never merge, and you never
   close an issue.":
 
-  > - You never merge a pull request, and you never close an issue. A `git merge` of your base into your own branch is allowed: your runbook says when.
+  > - You never merge a pull request, and you never close an issue. A `git merge` of your base, or of a branch that your brief or a comment of the PM names, into your own branch is allowed: your runbook says when.
+
+  Section 12.163 adds the words on a branch that the brief or a comment of the PM names.
 
 - B. `skills/issue-flow-worker/SKILL.md`, the introduction. "triage, schedule, merge, or touch any other issue" becomes
   "triage, schedule, merge a pull request, or touch any other issue".
@@ -19294,3 +19299,207 @@ commit `d8778557d3`.
   - `MergedHotfixTest` has the whole paragraph with the text B.
 
 `python3 -m unittest tests.test_upstream_sync` passes.
+
+### 12.162 The findings of the review of v0.2.1: two forms of a revert, the merge of the conflict brief, two rare calls in the guard
+
+Issue #393, from the findings 1, 2, 4 and 5 of the review of #392. This section extends 12.157 and 12.159. It changes
+`hooks/readonly-guard.py`, SKILL.md of the PM, the top `plugin.yaml` and the tests that assert them.
+
+**Readers:** each user of these skills and of this repository; must not see: a name of a machine, a person, a customer, a channel
+or a project of the owner. The new text has none of them.
+
+**Causes.**
+
+1. **One kind of revert counts as other work.** The test of *Promotion to live* point 1b needed a title that begins with
+   `Revert` or `Reapply`, or the line `This reverts commit`. The revert button of GitHub writes
+   `Reverts <owner>/<repo>#<number>` into the text of the pull request. When a person changes only the title, and a squash
+   takes this text, the test did not find the revert. Then the merge takes the work out of dev.
+2. **A title can look like a revert.** `Revert to the blue header` begins with `Revert`, and takes no earlier commit out. The
+   promotion then waits, and the operator gets a question about work that nobody reverted.
+3. **The conflict brief gives a merge without `[skip ci]`.** Stage C2 step 4 of the PM had `git merge --no-ff <remote>/<dev>`
+   in a brief with `ci: skip`. Without a conflict in a file, git makes the commit with its own message.
+4. **The guard reads two rare calls in another way than Hermes.**
+   - A command can end with `&` and still run in the foreground, for example `echo x; echo \&`, or a command with a comment
+     that ends with `&`. The guard took each such command for a background call. It then judged `$TMPDIR` as the scratch root
+     and not as the directory of the card. So it permitted a write through a link in the directory of the card.
+   - A `timeout` as a text of more than 308 digits is infinite for `float`, and the guard counted it as no number. Hermes
+     reads it with `int`, and starts the command in the background.
+
+**Behaviour.**
+
+1. A commit is a revert also when its message has a line `Reverts <owner>/<repo>#<number>`.
+2. When only the title says that a commit is a revert, the PM reads the commit first. A commit that takes no earlier commit
+   out is no revert. The case "Each other commit" holds for it.
+3. The merge in the brief of the conflict fix names its message, and the message has `[skip ci]`.
+4. `hooks/readonly-guard.py`:
+   - A command can end with `&` and not with `&&`, without the space at its end. When neither `background` nor `timeout`
+     starts such a call in the background, the guard judges it twice: once as a foreground call and once as a background
+     call. It refuses the call when one of the two is refused, with the message of that one. When both are refused, it gives
+     the message of the foreground call.
+   - `timeout` as a text that Python reads with `int` counts as this whole number, also when it has more than 308 digits. For
+     each other text, the rule of 12.159 holds.
+   - Each other call and each message stays as it is.
+5. `version` in the top `plugin.yaml` is `0.2.2`, because `0.2.1` belongs to the promotion #392. No other version changes.
+
+**Exact new texts** in `skills/issue-flow-pm/SKILL.md`. No message of the guard changes.
+
+- A. *Promotion to live* point 1b, the case "The commit is a revert". The brackets directly after the bold words are:
+
+  > (its title begins with `Revert` or `Reapply`, or `git show -s --format=%B <commit>` has a line that begins with `This reverts commit`, or a line `Reverts <owner>/<repo>#<number>`)
+
+- B. The same case, directly after the sentence "The merge would remove the reverted work from live, with no message.":
+
+  > When only the title says so, read the commit first: one that takes no earlier commit out is no revert, and the last case holds for it.
+
+- C. Stage C2 step 4, in the `plan:` part of the brief of the conflict fix. This command takes the place of
+  `git merge --no-ff <remote>/<dev>`:
+
+  > `git merge --no-ff -m "Merge <remote>/<dev> into fix/<tracking issue>-conflict-<dev> [skip ci]" <remote>/<dev>`
+
+**Limits.**
+
+- The title test stays wide: it takes `Revert` without a quotation mark. A narrow test can miss a revert that a person wrote,
+  and that loses work. A wide one costs one look at a commit.
+- The line `Reverts <owner>/<repo>#<number>` is found only when the message of the commit has it. A squash that takes another
+  text loses it.
+- A command that ends with a real `&` is now also judged as a foreground call. So the guard refuses a write through a link in
+  the directory of the card, also when the command runs in the background.
+- `int` of Python reads at most 4300 digits by default. A longer text is infinite for `float` and counts as no number.
+- An installed profile has the new code and texts only after the next update.
+- No test starts a background command, and no test runs a PM.
+
+Verified against: `tools/arg_coercion.py` (`_coerce_number`) of Hermes, commit `d8778557d3`.
+
+**Tests.**
+
+- `tests/test_readonly_guard.py`, class `BackgroundCall`:
+  - A link in the directory of the card leads out of the scratch directory. The write through it is refused when the command
+    ends with `; echo \&`, with a comment that ends with `&`, and with ` &`.
+  - When both readings refuse, the message is the one of the foreground call.
+  - With `background` true or `timeout` 601, a command that ends with ` &` is judged only as a background call.
+  - A write to a real directory below the directory of the card is permitted when the command sets `TMPDIR` to that directory
+    and ends with ` &`.
+  - The write through the old link in the scratch root is refused with `timeout` as a text of 309 digits `9` and of 4300
+    digits `9`. The test of section 12.157 shows the same refusal for a command that ends with ` &`.
+
+  The tests for `; echo \&`, for the comment and for the two long numbers fail on the guard before this section.
+- `tests/test_skill_texts.py`:
+  - `MergedHotfixTest` has the whole case "The commit is a revert", with the texts A and B.
+  - `ConflictBriefTest` has the whole `plan:` part of the brief, with the text C.
+  - `ConflictBriefTest` runs the command of text C with git in a temporary directory, without a conflict. The head has two
+    parents, and its message has `[skip ci]`.
+
+`python3 -m unittest tests.test_upstream_sync tests.test_planning_guard tests.test_release_check` passes.
+
+### 12.163 The SOUL of the worker permits the same merges as its runbook
+
+Issue #394, from finding 3 of the review of #392. This section extends 12.160. It changes `profiles/if-worker/SOUL.md` and the
+test that asserts it. It is text only. No script, no plugin and no skill changes, and no version changes.
+
+**Readers:** each user of these skills and of this repository; must not see: a name of a machine, a person, a customer, a channel
+or a project of the owner. The new text has none of them.
+
+**Cause.** Section 12.160 permits a worker to merge into its own branch, but the two texts of the worker did not permit the
+same. `SOUL.md` permitted a merge of the base only. SKILL.md of the worker, *Hard limits*, also permits another branch that the
+brief or the comment names. Two flows of the PM need this:
+
+- The conflict fix of a batch merges dev, and its base is the integration branch (Stage C2 step 4).
+- A hotfix after a revert merges the branch that has the revert (`references/deploy.md`, "Land the reverted work again").
+
+A worker that reads `SOUL.md` strictly can return `blocked` in these flows.
+
+**Exact behaviour.** `SOUL.md` permits the same merges as the runbook: a `git merge` of the base, or of a branch that the brief
+or a comment of the PM names, into the branch of the worker. A worker still never merges a pull request. No message of a script
+changes.
+
+**Exact new text.** `profiles/if-worker/SOUL.md`, the list "What you never do". This line takes the place of line A of 12.160:
+
+> - You never merge a pull request, and you never close an issue. A `git merge` of your base, or of a branch that your brief or a comment of the PM names, into your own branch is allowed: your runbook says when.
+
+**Limits.**
+
+- Hermes protects `SOUL.md`. The operator approves a change of this file, and the session of a person makes it. A worker does
+  not write to it.
+- An installed profile has the new line only after the next update.
+- No test runs a worker.
+
+**Tests.** `tests/test_skill_texts.py`, class `WorkerMergesBaseTest`. The whole new line is a line of `SOUL.md`. The line A of
+12.160 before this section is not, and the older line "You never merge, and you never close an issue." is not. The test fails on
+the file before this section.
+
+`python3 -m unittest tests.test_upstream_sync` passes.
+
+### 12.164 A worker stops too early, and two rules for criteria
+
+Issue #397. This section extends 12.29. It changes `skills/issue-flow-worker/SKILL.md`,
+`skills/issue-flow-pm/references/criteria.md` and `tests/test_skill_texts.py`. It is text only. No script and no plugin
+changes, and no version changes.
+
+**Readers:** each user of these skills and of this repository; must not see: a name of a machine, a person, a customer, a channel
+or a project of the owner. The new text has none of them.
+
+**Causes.**
+
+1. **A worker stops too early.** The section *Turn budget* of the worker says that a long issue has about 120 tool calls
+   before a hand-off. Two of its triggers fire much earlier when a model takes them literally:
+   - "A single tool result came back larger than a few hundred lines and you need another." The runbook itself makes such a
+     result: `references/forge.md` has more than 50,000 characters.
+   - "Your local test suite has been run green once and the remaining work is a fresh phase of the issue." Each slice of a
+     plan ends like this.
+
+   Measured over three days: 56 of 111 runs of one model that wrote a file ended with `checkpoint`, after 24 calls and
+   9 minutes (median). No run of the two other models on the same runbook did. One issue with a list of nine points got one
+   run for nearly each point. Each stop costs a new start of the worker and a turn of the PM. About half of these runs also
+   read `references/forge.md` whole, for one or two commands. The text then stays in the context of the run.
+2. **A criterion without its condition fails correct code.** A route gave a list in pages. Its criterion said that each entry
+   comes one time. One of the two checkers moved an entry between two pages, and let one search index lag behind the other.
+   Then an entry came twice. No code can exclude that, and it cost a second pair of checks. `criteria.md` had the rule
+   "Write the condition of the rule into the criterion" only for a change of an issue, and with another example.
+3. **A test compared a place in a page with a number of pixels from one machine.** It failed on another machine, which has
+   other fonts.
+
+**Behaviour, with the exact texts and their places.** The line breaks of each text are free.
+
+1. `skills/issue-flow-worker/SKILL.md`, the paragraph "All tracker calls resolve through", directly after the sentence that
+   ends with `${HERMES_SKILL_DIR}/references/forge.md`:
+
+   > Do not read `forge.md` whole, because it is long. Search it with `search_files` for the name of the operation, for example `forge.pr.create`. Then read only the section that has it with `read_file`, and follow its links. On Gitea, also read its sections *Capability gaps* and *Safety*.
+
+2. The same file, *Turn budget*. The third trigger of the list is:
+
+   > - Two tool results came back larger than a few hundred lines each, and the next step needs another one. Your card, your runbook and its references do not count.
+
+3. The same list. The last trigger is:
+
+   > - Every slice of your plan is pushed, your local test suite is green, and what is left is a long phase of its own, such as a browser suite. One slice of several is no phase: go on with the next one.
+
+4. The same section, a new paragraph directly after the list and before "As a rough scale":
+
+   > **A young run goes on.** In the first 20 minutes of a run, only the first trigger and the budget notice count. Run `date` in one of your first commands, and again before you checkpoint.
+
+5. `skills/issue-flow-pm/references/criteria.md`, two new points at the end of the numbered list:
+
+   > 12. **A criterion on data that can change between two reads names its condition.** Examples are a list in pages, a search index and a copy. Without the condition, a check changes the data between the reads, and correct code fails.
+   >    - Bad: `GET /messages` gives each message one time over all its pages.
+   >    - Good: `GET /messages` gives each message one time over all its pages, for a folder that does not change between the first and the last page.
+   > 13. **A criterion on a place in a page compares two places in the same browser.** A number of pixels from one machine is wrong on a machine with other fonts.
+   >    - Bad: The label begins 412 pixels from the left edge.
+   >    - Good: The label and the title of its column have the same left edge, and a test reads both places in one browser.
+
+**Limits.**
+
+- The floor of behaviour 4 is a time and not a number of calls, because a worker cannot count its calls and can read the
+  clock.
+- `references/forge.md`, the limit of three checkpoints in the skill of the PM and the SOUL of the worker do not change.
+- An installed profile has the new texts only after the next update.
+- No test runs a worker or a PM.
+
+**Tests.** All of them are in `tests/test_skill_texts.py`.
+
+- `WorkerStopsTooEarlyTest` asserts the whole text of behaviour 1 at its place. It asserts the whole list of triggers with
+  the paragraph of behaviour 4, and so the texts 2 and 3.
+- `CriteriaListTest` asserts 13 points, each with a bad and a good example, and the whole points 12 and 13.
+- The test of the whole point 11 now ends its text at point 12.
+
+The tests of `WorkerStopsTooEarlyTest`, the test of the 13 points and the test of the points 12 and 13 fail on the texts
+before this section.

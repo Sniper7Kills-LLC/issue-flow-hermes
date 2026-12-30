@@ -57,6 +57,17 @@ again before the first launch (SKILL.md, Stage B step 3).
     it needs a list, write the items into the line, or make a criterion of each item.
    - Bad: The export has these columns: (and three lines below it)
    - Good: The export has the columns `id`, `name` and `total`, in this order.
+12. **A criterion on data that can change between two reads names its condition.** Examples are
+    a list in pages, a search index and a copy. Without the condition, a check changes the data
+    between the reads, and correct code fails.
+   - Bad: `GET /messages` gives each message one time over all its pages.
+   - Good: `GET /messages` gives each message one time over all its pages, for a folder that
+     does not change between the first and the last page.
+13. **A criterion on a place in a page compares two places in the same browser.** A number of
+    pixels from one machine is wrong on a machine with other fonts.
+   - Bad: The label begins 412 pixels from the left edge.
+   - Good: The label and the title of its column have the same left edge, and a test reads
+     both places in one browser.
 
 ## An issue about a thing with states
 
