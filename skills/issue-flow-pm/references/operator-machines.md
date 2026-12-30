@@ -10,7 +10,9 @@ of the operator. With no operator, a question in this file is parked and never a
    its profile. The command then says `There is no tracked install.` This line runs it in a subshell:
    `(unset HERMES_HOME; python3 ~/.hermes/issue-flow/projects.py version)`.
 2. The version in the checkout and the version in use are two things. Hermes moves the checkout. The
-   hourly look brings it into use when no card runs. `projects.py update` of the checkout does the same
+   hourly task brings it into use when no card runs. When a card runs, the version waits. While a
+   gateway runs, the version that waits is tried each 10 seconds, so it comes into use at the first
+   quiet moment. `projects.py update` of the checkout does the same
    by hand. Before you explain a message, read "Install and stay current" in the README of that version.
 3. For a machine that you cannot reach, write a short block to paste.
    - Name the machine.

@@ -1394,10 +1394,11 @@ File a `type:spec-update` issue when the **documented behaviour** anywhere under
    `python3 ${HERMES_SKILL_DIR}/scripts/cards.py launch --fix --issue <tracking issue> --slug conflict-<dev> --base <remote>/<integration-branch> --brief-file <file>`
    (with `--tier` as for any worker). The rule of step 3 on the slug holds here, too: a later fix for another
    conflict gets the next free slug, `conflict-<dev>-2`. The brief names the branch with the same slug.
+   In the brief, `<fix slug>` is that slug: `conflict-<dev>`, or `conflict-<dev>-2` for a second conflict.
 
    ```
    issue:        #<tracking issue> — <batch title>
-   branch:       fix/<tracking issue>-conflict-<dev>
+   branch:       fix/<tracking issue>-<fix slug>
    base:         <remote>/<integration-branch>
    ci:           skip
    batch:        batch #<tracking issue>
@@ -1407,7 +1408,7 @@ File a `type:spec-update` issue when the **documented behaviour** anywhere under
    forge:        <the run configuration's forge block>
    plan:         Merge <remote>/<dev> into this branch with a merge commit
                  (`git fetch <remote> <dev>`, then
-                 `git merge --no-ff -m "Merge <remote>/<dev> into fix/<tracking issue>-conflict-<dev> [skip ci]" <remote>/<dev>`).
+                 `git merge --no-ff -m "Merge <remote>/<dev> into fix/<tracking issue>-<fix slug> [skip ci]" <remote>/<dev>`).
                  Resolve only the conflicting hunks. Keep the additions of both sides.
                  Change nothing else. Push, and open a draft PR into <integration-branch>.
                  Criteria (report each one in `criteria`):
@@ -1697,10 +1698,27 @@ activity:
    trail. Never touch another operator's status issue.
    Add one line to the digest: `harness: hermes <version>`, with the version from
    `hermes --version`. A PM of another harness that reads the digest skips the line.
-3. **Push notification** for milestones only (batch merged, deploy verified/failed,
-   input needed, loop stopped): send a one-liner with `hermes send --to <target> "<text>"` from a
-   `terminal` call. The target is `notifyTarget` in `.issue-flow.hermes.local.json` (for example `discord` for the home channel, or a channel of this project). No `notifyTarget`, or the command fails: skip silently — the other
-   two channels carry it.
+3. **The channel of the project.** With a channel for this project in the registry, use these
+   commands. Write each text to a file first. Run each command without `HERMES_HOME`, as
+   `(unset HERMES_HOME; python3 ~/.hermes/issue-flow/projects.py <command>)`. `<slug>` is the
+   slug of this project in `projects.py list`.
+   - **A state** goes into the one status message of the channel, at each milestone:
+     `discord status --slug <slug> --file <file>`. Put what waits for the operator under a
+     line `**Waits for you**`, with no empty line inside that part. An edit notifies nobody.
+   - **A question for the operator** is a new message with a thread:
+     `discord ask --slug <slug> --file <file>`. Its first line names the question.
+     `--mention <user id>` notifies one person. Keep the id of the message that the command
+     prints.
+   - **After the answer**, mark the question:
+     `discord answered --slug <slug> --message <id> --file <file>`. The file holds the answer.
+
+   Without a channel in the registry, send a one-liner with `hermes send --to <target> "<text>"`
+   from a `terminal` call. Its text starts with the line `From the PM of <project>, on <machine>`,
+   because one bot account speaks for several roles. `<machine>` is the name that the pinned
+   message of a channel gives this machine, or else the host name. The target is `notifyTarget`
+   in `.issue-flow.hermes.local.json` (for example `discord` for the home channel). No
+   `notifyTarget`, or a command fails: skip it silently — the other two ways to report carry
+   the text.
 
 Between milestones, stay quiet. Never let reporting block scheduling.
 

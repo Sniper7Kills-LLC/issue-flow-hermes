@@ -6950,7 +6950,7 @@ class ConflictBriefTest(TextCase):
     def test_the_plan_of_the_brief_names_the_message_of_the_merge(self):
         self.assertEqual(flat(self.plan).strip(), (
             "plan: Merge <remote>/<dev> into this branch with a merge commit (`git fetch <remote> <dev>`, then "
-            "`git merge --no-ff -m \"Merge <remote>/<dev> into fix/<tracking issue>-conflict-<dev> [skip ci]\" "
+            "`git merge --no-ff -m \"Merge <remote>/<dev> into fix/<tracking issue>-<fix slug> [skip ci]\" "
             "<remote>/<dev>`). Resolve only the conflicting hunks. Keep the additions of both sides. Change "
             "nothing else. Push, and open a draft PR into <integration-branch>. Criteria (report each one in "
             "`criteria`): 1. `git merge-base --is-ancestor <remote>/<dev> HEAD` exits 0. 2. No conflict markers "
@@ -6958,8 +6958,14 @@ class ConflictBriefTest(TextCase):
             "batch. 4. The full suite passes."))
 
     def test_the_command_of_the_brief_makes_a_merge_commit_that_skips_ci(self):
+        # A second conflict has a slug of its own, and the message names its branch, too (12.167).
+        for slug in ("conflict-dev", "conflict-dev-2"):
+            with self.subTest(slug=slug):
+                self.merge_with_the_command(slug)
+
+    def merge_with_the_command(self, slug):
         command = re.search(r"`(git merge [^`]*)`", flat(self.plan)).group(1)
-        for name, value in (("<remote>", "origin"), ("<dev>", "dev"), ("<tracking issue>", "7")):
+        for name, value in (("<remote>", "origin"), ("<dev>", "dev"), ("<tracking issue>", "7"), ("<fix slug>", slug)):
             command = command.replace(name, value)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -6973,14 +6979,14 @@ class ConflictBriefTest(TextCase):
 
         # The two branches change different files, so git has no conflict and makes the commit itself.
         run("git init -q -b dev && git config user.name test && git config user.email test@example.invalid "
-            "&& echo start > a && git add a && git commit -q -m start && git switch -q -c fix/7-conflict-dev "
+            "&& echo start > a && git add a && git commit -q -m start && git switch -q -c fix/7-" + slug + " "
             "&& echo work > w && git add w && git commit -q -m work && git switch -q dev "
             "&& echo dev > d && git add d && git commit -q -m dev && git update-ref refs/remotes/origin/dev dev "
-            "&& git switch -q fix/7-conflict-dev")
+            "&& git switch -q fix/7-" + slug)
         run(command)
         self.assertEqual(len(run("git show -s --format=%P HEAD").split()), 2)
         self.assertEqual(run("git show -s --format=%B HEAD").strip(),
-                         "Merge origin/dev into fix/7-conflict-dev [skip ci]")
+                         f"Merge origin/dev into fix/7-{slug} [skip ci]")
 
 
 class WorkerStopsTooEarlyTest(TextCase):
@@ -7015,6 +7021,48 @@ class WorkerStopsTooEarlyTest(TextCase):
             "**A young run goes on.** In the first 20 minutes of a run, only the first trigger and the "
             "budget notice count. Run `date` in one of your first commands, and again before you "
             "checkpoint."))
+
+
+class ChannelStatusTest(TextCase):
+    """One status message and one message for each question (12.167)."""
+
+    def test_point_3_of_the_status_reports_has_the_three_commands(self):
+        section = between(read("issue-flow-pm/SKILL.md"), "### Status reporting", "### ")
+        self.assertEqual(flat(between(section, "3. **", "Between milestones")).strip(), (
+            "3. **The channel of the project.** With a channel for this project in the registry, use these commands. "
+            "Write each text to a file first. Run each command without `HERMES_HOME`, as `(unset HERMES_HOME; python3 "
+            "~/.hermes/issue-flow/projects.py <command>)`. `<slug>` is the slug of this project in `projects.py "
+            "list`. "
+            "- **A state** goes into the one status message of the channel, at each milestone: `discord status "
+            "--slug <slug> --file <file>`. Put what waits for the operator under a line `**Waits for you**`, with no "
+            "empty line inside that part. An edit notifies nobody. "
+            "- **A question for the operator** is a new message with a thread: `discord ask --slug <slug> --file "
+            "<file>`. Its first line names the question. `--mention <user id>` notifies one person. Keep the id of "
+            "the message that the command prints. "
+            "- **After the answer**, mark the question: `discord answered --slug <slug> --message <id> --file "
+            "<file>`. The file holds the answer. "
+            "Without a channel in the registry, send a one-liner with `hermes send --to <target> \"<text>\"` from a "
+            "`terminal` call. Its text starts with the line `From the PM of <project>, on <machine>`, because one "
+            "bot account speaks for several roles. `<machine>` is the name that the pinned message of a channel "
+            "gives this machine, or else the host name. The target is `notifyTarget` in "
+            "`.issue-flow.hermes.local.json` (for example `discord` for the home channel). No `notifyTarget`, or a "
+            "command fails: skip it silently — the other two ways to report carry the text."))
+
+    def test_the_machine_reference_names_the_watch(self):
+        text = read("issue-flow-pm/references/operator-machines.md")
+        self.assert_rules(text, [
+            "When a card runs, the version waits. While a gateway runs, the version that waits is tried each 10 "
+            "seconds, so it comes into use at the first quiet moment.",
+        ])
+        self.assertNotIn("The hourly look brings it into use when no card runs.", flat(text))
+
+    def test_the_readme_has_the_status_message_and_the_question(self):
+        self.assert_rules((ROOT / "README.md").read_text(encoding="utf-8"), [
+            "The PM keeps the state of a project in one status message of its channel, and edits that message. "
+            "A question for you is a new message with a thread, because an edit notifies nobody. "
+            "After your answer the PM marks the question as answered. "
+            "For the thread the bot needs **Create Public Threads** in the channel.",
+        ])
 
 
 if __name__ == "__main__":

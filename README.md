@@ -694,6 +694,10 @@ client and the PM. They also post and pin one message that says how to start a s
 the issues are. For this the bot needs **Manage Channels** and **Pin Messages** in the channel. A topic that a person wrote
 stays. Run `describe --all` as above after each change of a Discord setting, too.
 
+The PM keeps the state of a project in one status message of its channel, and edits that message. A question for you is a
+new message with a thread, because an edit notifies nobody. After your answer the PM marks the question as answered. For
+the thread the bot needs **Create Public Threads** in the channel.
+
 #### What to do after a project is added
 
 ![The next step for a project](docs/images/projects-next-step.png)
