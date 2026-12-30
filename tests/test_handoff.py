@@ -1483,6 +1483,20 @@ class OtherMachine(WriteBase):
             NewChannels.MISSING_THERE.format(NewChannels.NO_RIGHT), handedOver=[self.handed(NAMES[0], "thebeast")]))
         self.assertEqual(discord.messages, {})
 
+    def test_the_warning_of_a_channel_of_another_project_names_the_machine(self):
+        discord = self.fake_discord()
+        category, channel = projects_tests.CAT_A, projects_tests.CH_1
+        discord.channels[NewChannels.GUILD] = [{"id": category, "name": "Acme", "type": 4},
+                                              {"id": channel, "name": "inventory-api", "type": 0, "parent_id": category}]
+        discord.topics[channel] = "gadgets (globex): the PM of this project answers here."
+        out = self.ok(*self.CHANNELS_TO)
+        line = ("the channel of inventory-api says that it belongs to another project; nothing was written there. Give "
+                "inventory-api another channel on machine 'thebeast', or run there: projects.py discord describe "
+                "--slug inventory-api --force")
+        self.assertEqual([f"inventory-api: target: {line}"],
+                         [text for text in out["warnings"] if "another project" in text])
+        self.assertEqual({}, discord.messages)
+
     def test_a_config_there_that_cannot_be_edited_is_a_reason_before_anything_is_made(self):
         discord = self.fake_discord()
         (self.box / "config.yaml").write_text("discord: {require_mention: false}\n")

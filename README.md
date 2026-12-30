@@ -253,7 +253,7 @@ copy. After it, the updates keep each `SOUL.md` current that you do not edit.
    oversight plugin or of the enabled plugin for the Discord channels changed, the message says
    `a plugin of issue-flow still runs the old version.` That is so until you restart the gateway.
 
-You see it at three places:
+You see it at four places:
 
 - The foot of the Projects page says which version is in use, and why a new one waits. A notice says when
   a restart is needed, when an update stopped or failed, or when a point needs a person.
@@ -262,6 +262,8 @@ You see it at three places:
   runs each time, the channel of the project with this card gets one message. The channels of the other projects
   get none. A point that needs a person gives no message. `projects.py update` by hand (points 6 and 7) prints
   its result and posts nothing.
+- The pinned message of each project channel shows the version in use, a version that waits and a restart that
+  is needed. The plugin edits this message.
 - This command says which commit is in use, and whether `main` is ahead:
 
 ```bash
@@ -727,6 +729,12 @@ the text to give the PM, in the project's Discord channel or in a PM session
 | A specification that is not approved | Review it: see [Review a specification](#review-a-specification) |
 | An approved specification, no `.issue-flow.json` | `issue-flow-pm`: the first run asks its configuration questions |
 | Configured | Nothing. The row shows the card counts |
+
+The first message of a new channel names a step, too. It differs from the page in two cases:
+
+- For a project that is configured, the channel says `Work the issues.` and the page shows no step.
+- For a repository with code and without a specification, the page names the skill and the channel says
+  `Plan this project.`
 
 #### Review a specification
 

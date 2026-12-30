@@ -2435,6 +2435,9 @@ GUIDE_MENTIONS = {
 GUIDE_STAYS = "the topic of the channel of {} was written by a person and stays; --force replaces it"
 GUIDE_ANOTHER = ("the channel of {0} says that it belongs to another project; nothing was written there. Give {0} another "
                  "channel, or run: projects.py discord describe --slug {0} --force")
+# For a project that machine {1} owns: this machine refuses `set` and `discord describe` for it (contract 12.169).
+GUIDE_ANOTHER_THERE = ("the channel of {0} says that it belongs to another project; nothing was written there. Give {0} "
+                       "another channel on machine '{1}', or run there: projects.py discord describe --slug {0} --force")
 # The sentences of a topic. `guide_texts` writes them, and `GUIDE_TOPIC_OF` knows a topic of this script by them.
 GUIDE_ANSWERS = ": the PM of this project answers here."
 GUIDE_ASK = " Name the bot and write your question to start a thread."
@@ -2836,6 +2839,8 @@ def describe_changed(home):
     """Write each pinned message of this machine whose text has changed (contract 12.166).
 
     Returns `notDescribed`: [{"slug", "error"}]. Nothing here stops an update."""
+    if is_uninstalled(home):        # an uninstalled machine says nothing more (contract 12.72)
+        return []
     try:
         data = load_registry(home)
     except ProjectsError:           # `tell_channels` names it when it has a text to post
@@ -2954,6 +2959,29 @@ def refused_right(error, right):
     return f"the bot needs the right {right}" if error.status == 403 else str(error.status)
 
 
+def channel_is_taken(home, entry):
+    """Whether the topic of the channel says that it belongs to another project (contract 12.93).
+
+    The topic of the entry and a topic that is left from an earlier binding do not count. Raises DiscordRefused."""
+    channel = entry["discordChannel"]
+    topic = discord_request("GET", f"/channels/{channel}", step=True).get("topic") or ""
+    known = [(entry.get("discordGuide") or {}).get("topic"),
+             *(record.get("topic") for record in left_records(load_registry(home)) if record["channel"] == channel)]
+    script = GUIDE_TOPIC_OF.fullmatch(topic)
+    return bool(script) and script.group(1) != guide_name(entry["slug"]) and topic not in known
+
+
+def refuse_taken_channel(home, entry, failed):
+    """Stop a command before its first write into the channel of another project. `failed` starts the line of a
+    read that Discord refused."""
+    try:
+        taken = channel_is_taken(home, entry)
+    except DiscordRefused as error:
+        raise ProjectsError(f"{failed}: {refused_right(error, 'View Channel')}")
+    if taken:
+        raise ProjectsError(GUIDE_ANOTHER.format(entry["slug"]))
+
+
 def cmd_discord_status(home, args):
     message = status_message(file_text(args, "state"))
     body = {"content": message, "allowed_mentions": {"parse": []}}
@@ -2962,6 +2990,7 @@ def cmd_discord_status(home, args):
         where = f"/channels/{entry['discordChannel']}/messages"
         message_id, found, state = entry.get("discordStatus"), None, "unchanged"
         discord_token()                         # before any call
+        refuse_taken_channel(home, entry, f"the status message of {args.slug} was not written")
         right = "View Channel and Send Messages"
         try:
             if message_id:
@@ -2998,6 +3027,7 @@ def cmd_discord_ask(home, args):
         entry = channel_project(home, args.slug)
         where = f"/channels/{entry['discordChannel']}/messages"
         discord_token()
+        refuse_taken_channel(home, entry, f"the question of {args.slug} was not posted")
         try:
             made = str(discord_request("POST", where, {"content": content, "allowed_mentions": mentions},
                                        step=True)["id"])
@@ -3027,6 +3057,7 @@ def cmd_discord_answered(home, args):
             raise ProjectsError(f"{args.slug} has no open question with the id {args.message}")
         where = f"/channels/{entry['discordChannel']}/messages/{args.message}"
         discord_token()
+        refuse_taken_channel(home, entry, f"the question of {args.slug} was not marked as answered")
         right = "Read Message History"
         try:
             question = discord_request("GET", where, step=True)["content"]
@@ -3046,7 +3077,7 @@ def cmd_discord_answered(home, args):
 
 FIRST_MESSAGE = ("**This project starts here.** I am the PM of {project}. Its questions and its build updates come into "
                  "this channel, and into no other one.\n"
-                 "To start, write here: {step}")
+                 "To start, {say}: {step}")
 FIRST_RESTART = "\nI answer after the next restart of the gateway of this machine."
 NO_CHANNEL = ("{slug} has no Discord channel: {reason}. Add one later: projects.py set --slug {slug} "
               "--discord-channel <channel id>")
@@ -3058,7 +3089,9 @@ NO_CHANNEL_THERE = ("{slug} has no Discord channel: {reason}. Add one later on m
 def next_steps(entry):
     """What a person writes to the PM next: one text, or the two choices for a spec that waits.
 
-    The rule is `nextStepKind` of the Projects page (desktop/plugin.js).
+    The rule follows `nextStepKind` of the Projects page (desktop/plugin.js), with two differences. For a project
+    that is configured, this gives `Work the issues.` and the page shows no step. For a repository with code and
+    without a spec, the page names the skill and this gives `Plan this project.`
     """
     state = project_state(entry)
     if state["planning"] and state["planning"]["stage"] != "approved":
@@ -3086,17 +3119,26 @@ def post_first(home, slug, restart, again):
         if not waits_for_first(entry):          # another run was faster
             return [], entry
         channel = entry["discordChannel"]
-        text = FIRST_MESSAGE.format(project=guide_name(slug), step=" or ".join(f"`{step}`" for step in next_steps(entry)))
+        right = "View Channel"
         try:
-            script = GUIDE_TOPIC_OF.fullmatch(discord_request("GET", f"/channels/{channel}", step=True).get("topic") or "")
-            if script and script.group(1) != guide_name(slug):      # maybe a project of another client
-                return [GUIDE_ANOTHER.format(slug)], entry
+            if channel_is_taken(home, entry):       # maybe a project of another client
+                machine = owner_of(entry)
+                return [GUIDE_ANOTHER.format(slug) if machine == "local" else
+                        GUIDE_ANOTHER_THERE.format(slug, machine)], entry
+            settings = load_settings(home)[1]
+            # The channel of a project of another machine is bound there. Only the setting here is known.
+            named = (guide_case(home, settings, channel) == "named" if owner_of(entry) == "local"
+                     else not settings["discord"]["freeResponse"])
+            text = FIRST_MESSAGE.format(project=guide_name(slug), say="name me here and write" if named else
+                                        "write here", step=" or ".join(f"`{step}`" for step in next_steps(entry)))
+            right = "Read Message History"
             there = discord_request("GET", f"/channels/{channel}/messages?limit=100", step=True) if again else []
+            right = "View Channel and Send Messages"
             made = next((m for m in there if m["content"].startswith(text.split("\n")[0])), None) or discord_request(
                 "POST", f"/channels/{channel}/messages",
                 {"content": text + (FIRST_RESTART if restart else ""), "allowed_mentions": {"parse": []}}, step=True)
         except DiscordRefused as error:
-            return [f"the first message of {slug} was not posted: {error.status}"], entry
+            return [f"the first message of {slug} was not posted: {refused_right(error, right)}"], entry
         except ProjectsError as error:          # no token
             return [str(error)], entry
         with registry_lock(home):
@@ -8375,7 +8417,9 @@ def hand_off(home, args):
 
     def send(name, slug):
         warnings, restart = send_project(home, slug, send_to)
-        out["warnings"] += [f"{name}: {text}" for text in warnings]
+        # The target says the line for its own shell. The reader of this output is here (contract 12.169).
+        here, there = GUIDE_ANOTHER.format(slug), GUIDE_ANOTHER_THERE.format(slug, send_to)
+        out["warnings"] += [f"{name}: {text.replace(here, there)}" for text in warnings]
         out["moved"].append(name)
         return restart
 
@@ -8454,6 +8498,9 @@ def hand_off(home, args):
 PLUGIN = "issue-flow"        # the folder below plugins/, and the name in the two files of Hermes
 INSTALL_STOP = "install.sh: stopped, nothing was changed: "     # exit 3 of `install.sh --update` (contract 12.65)
 INSTALL_RESTART = "Restart the gateway: "                       # in its last line on stdout
+INSTALL_AT_WORK = "another run of install.sh is at work"        # its stop for a held lock
+WAITS_FOR_INSTALL = ("issue-flow {} is on this machine and waits: " + INSTALL_AT_WORK
+                     + ". It comes into use at the next quiet moment.")
 INSTALL_LINE_MAX = 1000      # a stop can name each profile
 IN_USE = "issue-flow {} is in use."
 CARD_RUNS = ("issue-flow {} is here and not in use yet: the card {} on the board {} is running. "
@@ -8886,7 +8933,7 @@ def cmd_update(home, args):
 def update_once(home, tell):
     """One try to bring the checkout into use. With `tell`, its messages for the channels and the pinned messages."""
     try:
-        out = bring_into_use(home)
+        out = bring_into_use(home, tell)
     except UpdateFailure as error:
         missed = {}
         if tell:
@@ -8895,7 +8942,8 @@ def update_once(home, tell):
             raise PartialFailure(str(error), missed)
         raise
     busy = out.pop("busy", None)
-    if not tell:
+    # A try that met another run of install.sh is no result: that run tells what it did (contract 12.169).
+    if out.pop("noResult", False) or not tell:
         return out
     not_told = tell_channels(home, out["state"], out["checkout"], out["applied"], out["restart"])
     if busy:
@@ -8916,7 +8964,7 @@ def described_at_the_end(home, last):
         return last
     out = {key: value for key, value in last.items() if key != "notDescribed"}
     out.update(missed_channels([], describe_changed(home)))
-    return last if out == last else out
+    return out
 
 
 def board_is_gone(home, board):
@@ -8957,7 +9005,8 @@ def watch_is_over(home, commit, parent, end):
 def watch(home, last, parent, end):
     """Look for a quiet moment until `end`, and bring the version into use then (contract 12.165).
 
-    `last` is the result `waiting` of the first try. Returns the result of the last try."""
+    `last` is the result `waiting` of the first try. Returns the result of the last try. When the watch ends without
+    a new try, the last result can get or lose `notDescribed` (`described_at_the_end`)."""
     # In a card, these two make Hermes take the board of the card for each board. The looks of `update` drop them, too.
     for name in ("HERMES_KANBAN_DB", "HERMES_KANBAN_TASK"):
         os.environ.pop(name, None)
@@ -8995,8 +9044,10 @@ def update_again(home):
     raise PartialFailure(reason, out) if out else ProjectsError(reason)
 
 
-def bring_into_use(home):
-    """The output of `update`. A failure raises UpdateFailure."""
+def bring_into_use(home, tell):
+    """The output of `update`. A failure raises UpdateFailure.
+
+    With `tell`, a try that meets another run of install.sh stores nothing and gives `noResult`."""
     commit, folder = checkout_commit(home), tracked_folder(home)
     if is_uninstalled(home):
         return update_result(home, "off", commit, UNINSTALLED)
@@ -9018,6 +9069,11 @@ def bring_into_use(home):
     stop = next((line for line in reversed(stderr.splitlines()) if line.startswith(INSTALL_STOP)), None)
     if done.returncode == 3 and busy:
         return waiting_result(home, commit, busy, failed)
+    # A run by hand shows the stop to its operator. A run of the task must not tell the channels about it.
+    if tell and done.returncode == 3 and stop == INSTALL_STOP + INSTALL_AT_WORK:
+        return {"state": "waiting", "applied": applied_commit(home), "checkout": commit, "restart": False,
+                "message": WAITS_FOR_INSTALL.format(commit_name(home, commit)), "open": each_once(failed),
+                "noResult": True}
     if done.returncode == 3 and stop:
         reason = remote_reason(stop[len(INSTALL_STOP):], None, INSTALL_LINE_MAX)
         message = f"issue-flow {commit_name(home, commit)} is here and not in use: {reason}."

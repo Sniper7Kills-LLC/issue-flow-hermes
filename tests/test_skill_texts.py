@@ -7101,5 +7101,40 @@ class ChannelStatusTest(TextCase):
         ])
 
 
+class JoinsOfTheBatchTest(TextCase):
+    """Contract 12.169: the sentences that join the members of batch #404."""
+
+    def test_the_skill_keeps_the_id_of_a_question_on_the_issue(self):
+        self.assert_rules(read("issue-flow-pm/SKILL.md"), [
+            "Write the id of the message that the command prints into the comment on the issue that holds the question, "
+            "as the line `asked in the channel: <id>`. A comment with this line means that the question was asked. "
+            "After `discord answered`, the answer on the issue is the trace, as before.",
+        ])
+
+    def test_the_skill_says_which_name_the_line_of_hermes_send_gives_the_machine(self):
+        self.assert_rules(read("issue-flow-pm/SKILL.md"), [
+            "`<machine>` is the setting `machineName` of `projects.py settings get`, or else the host name up to its "
+            "first dot. When `discord.showPlace` is `false`, the line is `From the PM of <project>`.",
+        ])
+
+    def test_the_limit_of_a_pause_names_the_watch(self):
+        text = read("issue-flow-pm/references/operator-machines.md")
+        self.assert_rules(text, [
+            "The limit is longer than ten minutes, because the watch looks each 10 seconds and has a pause of some "
+            "minutes in each hour.",
+        ])
+        self.assertNotIn("longer than one hourly look", flat(text))
+
+    def test_the_readme_has_the_pinned_message_and_the_two_differences_of_the_next_step(self):
+        self.assert_rules((ROOT / "README.md").read_text(encoding="utf-8"), [
+            "You see it at four places:",
+            "The pinned message of each project channel shows the version in use, a version that waits and a restart "
+            "that is needed.",
+            "For a project that is configured, the channel says `Work the issues.` and the page shows no step.",
+            "For a repository with code and without a specification, the page names the skill and the channel says "
+            "`Plan this project.`",
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()

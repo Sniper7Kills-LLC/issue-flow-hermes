@@ -1516,6 +1516,60 @@ class UpdateWatch(WatchBase):
         self.assertEqual((self.calls(), (self.flow / "update.json").exists()), ([], False))
 
 
+class LockedInstaller(WatchBase):
+    """Contract 12.169: a try that meets another run of `install.sh` is no result."""
+
+    WAITS = ("{} is on this machine and waits: another run of install.sh is at work. It comes into use at the next "
+             "quiet moment.")
+
+    def setUp(self):
+        super().setUp()
+        # The fake takes the lock as the real install.sh does. The test holds it with the folder.
+        self.lock, self.tries = self.tmp / "lock", self.tmp / "tries"
+        hold = (f"echo run >> '{self.tries}'\nif [ -d '{self.lock}' ]; then\n"
+                f"  echo '{STOPPED}another run of install.sh is at work' >&2\n  exit 3\nfi\n")
+        self.commit_file("install.sh", INSTALL.replace("mode=${FAKE_INSTALL_MODE:-ok}\n",
+                                                       hold + "mode=${FAKE_INSTALL_MODE:-ok}\n"))
+        self.lock.mkdir()
+        self.apply(OLD)
+
+    def waits(self):
+        return {"state": "waiting", "applied": OLD, "checkout": self.commit, "restart": False,
+                "message": self.WAITS.format(self.new), "open": []}
+
+    def count(self):
+        return len(self.tries.read_text().splitlines()) if self.tries.exists() else 0
+
+    def test_the_real_install_sh_says_this_line(self):
+        self.assertIn('stop "another run of install.sh is at work"',
+                      (SCRIPT.parent.parent / "install.sh").read_text(encoding="utf-8"))
+
+    def test_one_run_of_update_tell_is_no_result(self):
+        self.write("update.json", {"version": 1, "state": "current", "message": "x", "open": []})
+        before = (self.flow / "update.json").read_bytes()
+        self.assertEqual(self.waits(), self.ok("update", "--tell"))
+        self.assertEqual(before, (self.flow / "update.json").read_bytes())
+        self.assertEqual([], self.discord.requests)
+
+    def test_a_watch_goes_on_and_brings_the_version_into_use_when_the_lock_is_free(self):
+        process = self.start()
+        self.until(lambda: self.count() >= 3)
+        self.assertIsNone(process.poll())
+        self.assertEqual([], self.discord.requests)
+        self.assertFalse((self.flow / "update.json").exists())
+        self.lock.rmdir()
+        self.assertEqual(self.ended(process), self.in_use())
+        self.assert_stored("applied", f"{self.new} is in use.", None, self.commit)
+        self.assertEqual([], self.discord.requests)
+
+    def test_update_by_hand_says_stopped(self):
+        out = self.ok("update")
+        message = f"{self.new} is here and not in use: another run of install.sh is at work."
+        self.assertEqual({"state": "stopped", "applied": OLD, "checkout": self.commit, "restart": False,
+                          "message": message, "open": []}, out)
+        self.assertEqual("stopped", self.stored()["state"])
+
+
 class SmallLook(WatchBase):
     """A small look reads only files (contract 12.165)."""
 
@@ -1749,6 +1803,15 @@ class PinnedMessage(TellBase):
         self.apply(OLD)
         self.describe()
         self.ok("update")
+        self.assertEqual([], self.discord.requests)
+
+    def test_after_an_uninstall_no_pinned_message_is_read_or_written(self):
+        self.apply(self.commit)
+        self.describe()
+        self.ok("settings", "set", "--key", "machineName", "--value", "other")     # the message has another text now
+        self.write("applied.json", {"version": 1, "commit": None, "uninstalled": True})
+        out = self.ok("update", "--tell")
+        self.assertEqual(("off", None), (out["state"], out.get("notDescribed")))
         self.assertEqual([], self.discord.requests)
 
 
