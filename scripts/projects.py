@@ -8835,7 +8835,8 @@ def same_names(home, text):
 
 def tell_channels(home, state, commit, applied=None, restart=False):
     """Post the text of this result in the channel of each project of this machine that has not got it yet
-    (contract 12.68). Returns `notTold`: [{"slug", "error"}].
+    (contract 12.68). Returns `notTold`: [{"slug", "error"}]. A channel that another project has taken gets no post
+    and counts as told (contract 12.170).
 
     `current` and `waiting` have no text of their own. They only send the restart text of the version in use to the
     channels that a run before could not reach, because no `applied` follows for that version."""
@@ -8857,26 +8858,26 @@ def tell_channels(home, state, commit, applied=None, restart=False):
     if state in TELL_NOT_IN_USE:
         text = TELL_NOT_IN_USE[state].format(commit_name(home, commit) if commit else "(unknown commit)")
     done = told["channels"] if same_notice(told["message"], text) else []
-    slugs = {}          # channel: the first project that has it
+    channels = {}       # channel: the projects of this machine that have it
     for entry in data["projects"]:
         channel = entry.get("discordChannel")
         if (owner_of(entry) == "local" and isinstance(channel, str) and CHANNEL.fullmatch(channel)
                 and channel not in done and (not again or channel in to_tell["channels"])):
-            slugs.setdefault(channel, entry.get("slug"))
+            channels.setdefault(channel, []).append(entry)
     # Each step is stored at once, so a run that is killed between two posts neither loses a channel nor posts twice.
-    waiting = list(slugs)
+    waiting = list(channels)
     save_told(path, told, {"message": text, "channels": waiting})
-    if not slugs:
+    if not channels:
         return []
     try:
         discord_token()
     except ProjectsError as error:
         return [{"slug": None, "error": str(error)}]
     not_told = []
-    for channel, slug in slugs.items():
-        error = post_notice(channel, text)
+    for channel, entries in channels.items():
+        error = look_and_post(home, entries, text)
         if error:
-            not_told.append({"slug": slug, "error": error})
+            not_told.append({"slug": entries[0].get("slug"), "error": error})
             continue
         done = [*done, channel]
         waiting.remove(channel)
@@ -8893,6 +8894,22 @@ def post_notice(channel, text):
     return None
 
 
+def look_and_post(home, entries, text):
+    """Post a text of `update --tell` in the channel of `entries`, after a look whose channel it is (contract 12.170).
+
+    `entries` are the projects that the text is for, all with one channel. A channel whose topic names one of them is
+    not taken. Returns None after a post and for a taken channel, else the reason. The next run can then try again.
+    """
+    try:
+        if all(channel_is_taken(home, entry) for entry in entries):
+            return None
+    except DiscordRefused as error:
+        return f"the channel was not read: {refused_right(error, 'View Channel')}"
+    except ProjectsError as error:      # no token, or a registry that cannot be read
+        return str(error)
+    return post_notice(entries[0]["discordChannel"], text)
+
+
 def tell_long_wait(home, commit, busy):
     """Post once for a commit that it waited too long, only in the channel of the project whose card runs (contract
     12.165). Returns `notTold`. Nothing is posted for a board that cannot be read: the text would not be true."""
@@ -8907,7 +8924,7 @@ def tell_long_wait(home, commit, busy):
             break
     else:
         return []
-    error = post_notice(channel, TELL_LONG_WAIT.format(commit_name(home, commit), busy["board"]))
+    error = look_and_post(home, [entry], TELL_LONG_WAIT.format(commit_name(home, commit), busy["board"]))
     if error:
         return [{"slug": entry.get("slug"), "error": error}]
     stored = read_quiet(path)

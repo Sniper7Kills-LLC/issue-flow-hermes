@@ -847,23 +847,40 @@ class TellBase(UpdateCommandBase):
         return f"{new or self.new} is on this machine and not in use. {end} The Projects page has the reason."
 
     def posted(self):
-        """The posts since the last call: (channel, text). Each request is checked as a whole."""
-        out = []
+        """The posts since the last call: (channel, text). Each request is checked as a whole.
+
+        A post comes directly after the read of its channel (contract 12.170). `looks` gets the channels that were read."""
+        out, self.looks, looked = [], [], None
         for request in self.discord.requests:
             channel = request["path"].split("/")[2]
+            got = {key: request[key] for key in ("method", "path", "auth", "body")}
+            if request["method"] == "GET":
+                self.assertEqual(got, {"method": "GET", "path": f"/channels/{channel}", "auth": "Bot " + TOKEN,
+                                       "body": None})
+                self.looks.append(channel)
+                looked = channel
+                continue
             text = request["body"]["content"]
-            self.assertEqual({key: request[key] for key in ("method", "path", "auth", "body")},
-                             {"method": "POST", "path": f"/channels/{channel}/messages", "auth": "Bot " + TOKEN,
-                              "body": {"content": text, "allowed_mentions": {"parse": []}}})
+            self.assertEqual(got, {"method": "POST", "path": f"/channels/{channel}/messages", "auth": "Bot " + TOKEN,
+                                   "body": {"content": text, "allowed_mentions": {"parse": []}}})
+            self.assertEqual(looked, channel)
+            looked = None
             out.append((channel, text))
         self.discord.requests.clear()
         return out
 
-    def tells(self, state, *posts, not_told=None, told=None, to_tell=None, **env):
-        """`update --tell` exits with 0. The posts, `notTold`, `told` and `toTell`, each as a whole."""
+    def tells(self, state, *posts, not_told=None, told=None, to_tell=None, looks=None, **env):
+        """`update --tell` exits with 0. The posts, `notTold`, `told` and `toTell`, each as a whole.
+
+        `looks` is the channels that were read, when they are not the ones of the posts."""
         out = self.ok("update", "--tell", env=env)
-        self.assertEqual((out["state"], out.get("notTold")), (state, not_told))
+        self.assertEqual(out["state"], state)
+        if not_told is None:
+            self.assertNotIn("notTold", out)
+        else:
+            self.assertEqual(out["notTold"], not_told)
         self.assertEqual(self.posted(), list(posts))
+        self.assertEqual(self.looks, [channel for channel, _ in posts] if looks is None else looks)
         self.assert_told(told, to_tell)
         return out
 
@@ -874,6 +891,12 @@ class TellBase(UpdateCommandBase):
         self.assertEqual(self.stored()["state"], "failed")
         self.assertEqual(self.posted(), list(posts))
         self.assert_told(told, to_tell)
+
+    OTHER_TOPIC = "gadgets (globex): the PM of this project answers here."
+    OWN_TOPICS = ("one (acme): the PM of this project answers here.", "Our own words", None)
+
+    def refuse_read(self, channel, status, times=1):
+        self.discord.script[("GET", f"/channels/{channel}")] = [(status, {"message": "no"}, None)] * times
 
     def assert_told(self, told, to_tell=None):
         stored = self.stored()
@@ -1128,6 +1151,55 @@ class UpdateTell(TellBase):
                    not_told=[{"slug": "one", "error": "Discord answered HTTP 500: broken"}], FAKE_INSTALL_MODE="restart")
         self.tells("current", (self.A, self.restart), told={"message": self.restart, "channels": [self.A]})
 
+    def test_a_channel_of_another_project_gets_no_message_and_counts_as_told(self):
+        """Contract 12.170. The channel A is taken and the channel B is free."""
+        self.discord.topics[self.A] = self.OTHER_TOPIC
+        for state, text, mode in (("applied", self.restart, "restart"),
+                                  ("stopped", self.not_in_use(self.STAYS), f"3 {STOPPED}why"),
+                                  ("failed", self.not_in_use(self.SOME), "1 why")):
+            with self.subTest(state):
+                self.apply(None)
+                self.write("update.json", "{}")
+                told = {"message": text, "channels": [self.A, self.B]}
+                if state == "failed":
+                    self.fails_and_tells((self.B, text), told=told, FAKE_INSTALL_MODE=mode)
+                    self.assertEqual(self.looks, [self.A, self.B])
+                    self.fails_and_tells(told=told, FAKE_INSTALL_MODE=mode)
+                else:
+                    self.tells(state, (self.B, text), looks=[self.A, self.B], told=told, FAKE_INSTALL_MODE=mode)
+                    self.tells("current" if state == "applied" else state, told=told, FAKE_INSTALL_MODE=mode)
+                self.assertEqual(self.looks, [])
+
+    def test_a_channel_that_two_projects_have_is_not_taken_from_the_second_one(self):
+        self.projects(self.one(), self.two(discordChannel=self.A))
+        self.discord.topics[self.A] = "two: the PM of this project answers here."
+        self.tells("applied", (self.A, self.restart), looks=[self.A, self.A],
+                   told={"message": self.restart, "channels": [self.A]}, FAKE_INSTALL_MODE="restart")
+
+    def test_a_refused_read_is_a_failure_of_this_channel_and_the_next_run_tries_it_again(self):
+        for status, reason in ((403, "the bot needs the right View Channel"), (500, "500")):
+            with self.subTest(status):
+                self.apply(None)
+                self.write("update.json", "{}")
+                self.refuse_read(self.A, status)
+                self.tells("applied", (self.B, self.restart), looks=[self.A, self.B],
+                           not_told=[{"slug": "one", "error": f"the channel was not read: {reason}"}],
+                           told={"message": self.restart, "channels": [self.B]},
+                           to_tell={"message": self.restart, "channels": [self.A]}, FAKE_INSTALL_MODE="restart")
+                both = {"message": self.restart, "channels": [self.B, self.A]}
+                self.tells("current", (self.A, self.restart), told=both)
+                self.tells("current", told=both)
+
+    def test_no_answer_to_the_read_is_a_failure_of_this_channel(self):
+        module = load_projects()
+        with socket.socket() as closed:
+            closed.bind(("127.0.0.1", 0))
+            url = f"http://127.0.0.1:{closed.getsockname()[1]}"
+        with mock.patch.dict(os.environ, {"DISCORD_BOT_TOKEN": TOKEN, "ISSUE_FLOW_DISCORD_API": url}):
+            not_told = module.tell_channels(self.home, "stopped", self.commit)
+        self.assertEqual(not_told, [{"slug": slug, "error": "the channel was not read: URLError"}
+                                    for slug in ("one", "two")])
+
     def test_no_token(self):
         del self.env["DISCORD_BOT_TOKEN"]
         to_tell = {"message": self.restart, "channels": [self.A, self.B]}
@@ -1206,6 +1278,40 @@ class LongWait(TellBase):
                 self.tells("waiting", (channel, self.text(f"if-{name}")))
                 self.assert_since(at, True)
                 self.tells("waiting")
+                self.assert_since(at, True)
+
+    def waits_long(self):
+        self.write("update.json", "{}")
+        self.cards(one="t_1")
+        self.tells("waiting")
+        return self.waited(hours=13)
+
+    def test_a_channel_of_another_project_gets_nothing_and_counts_as_told(self):
+        """Contract 12.170. The next run makes no request for the same commit."""
+        self.discord.topics[self.A] = self.OTHER_TOPIC
+        at = self.waits_long()
+        self.tells("waiting", looks=[self.A])
+        self.assert_since(at, True)
+        self.tells("waiting")
+        self.assert_since(at, True)
+
+    def test_a_topic_of_this_project_of_a_person_or_none_does_not_stop_it(self):
+        for topic in self.OWN_TOPICS:
+            with self.subTest(topic):
+                self.discord.topics[self.A] = topic
+                at = self.waits_long()
+                self.tells("waiting", (self.A, self.text("if-one")))
+                self.assert_since(at, True)
+
+    def test_a_refused_read_is_tried_again_at_the_next_run(self):
+        for status, reason in ((403, "the bot needs the right View Channel"), (500, "500")):
+            with self.subTest(status):
+                at = self.waits_long()
+                self.refuse_read(self.A, status)
+                self.tells("waiting", looks=[self.A],
+                           not_told=[{"slug": "one", "error": f"the channel was not read: {reason}"}])
+                self.assert_since(at, False)
+                self.tells("waiting", (self.A, self.text("if-one")))
                 self.assert_since(at, True)
 
     def test_another_commit_gets_its_own_message(self):

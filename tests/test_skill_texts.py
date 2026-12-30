@@ -3773,7 +3773,7 @@ class ReadmeInstallTest(TextCase):
             "3. What happens then": [
                 "About once an hour, the plugin looks whether a new version is in the checkout. Only then it reads the "
                 "boards of this machine's projects and looks for running cards.",
-                "The Discord channel of each project of this machine gets a message from the hourly look",
+                "The Discord channel of each project of this machine gets a message from the plugin while a gateway runs",
                 "`projects.py update` by hand (points 6 and 7) prints its result and posts nothing.",
                 "When the new version drops a skill, the update removes it from the profile. A skill of your own, with a "
                 "name that issue-flow does not use, is never touched.",
@@ -7030,9 +7030,11 @@ class ChannelStatusTest(TextCase):
         section = between(read("issue-flow-pm/SKILL.md"), "### Status reporting", "### ")
         self.assertEqual(flat(between(section, "3. **", "Between milestones")).strip(), (
             "3. **The channel of the project.** With a channel for this project in the registry, use these commands. "
-            "Write each text to a file first. Run each command without `HERMES_HOME`, as `(unset HERMES_HOME; python3 "
-            "~/.hermes/issue-flow/projects.py <command>)`. `<slug>` is the slug of this project in `projects.py "
-            "list`. "
+            "Write each text to a file first. Run each command of `projects.py` without `HERMES_HOME`, as `(unset "
+            "HERMES_HOME; python3 ~/.hermes/issue-flow/projects.py <command>)`. This rule holds for `settings get`, "
+            "too, also for a project without a channel. With `HERMES_HOME` of a profile, the command reads the "
+            "settings of the profile and not the ones of the machine. `<slug>` is the slug of this project in "
+            "`projects.py list`. "
             "- **A state** goes into the one status message of the channel, at each milestone: `discord status "
             "--slug <slug> --file <file>`. Put what waits for the operator under a line `**Waits for you**`, with no "
             "empty line inside that part. An edit notifies nobody. "
@@ -7040,12 +7042,20 @@ class ChannelStatusTest(TextCase):
             "<file>`. Its first line names the question. `--mention <user id>` notifies one person. Write the id of "
             "the message that the command prints into the comment on the issue that holds the question, as the line "
             "`asked in the channel: <id>`. A comment with this line means that the question was asked. After "
-            "`discord answered`, the answer on the issue is the trace, as before. "
+            "`discord answered`, the answer on the issue is the trace, as before. Ask first, and then post the "
+            "comment with the question and this line. When the comment is there already, post a second comment with "
+            "the line `asked in the channel: <id>, for <URL of the comment>`. A question without an issue has its "
+            "line in your block of the status issue, beside the question. "
             "- **After the answer**, mark the question: `discord answered --slug <slug> --message <id> --file "
             "<file>`. The file holds the answer. "
             "A milestone without an act of the operator is a state (`discord status`). Where this skill or a "
             "reference says that the PM notifies the operator, the operator must act, so it is a question "
             "(`discord ask`), once for each thing that waits. "
+            "When `discord status`, `ask` or `answered` fails, name the failure in the digest. A question stays on the "
+            "issue and in the digest. The next session asks it again, because no line `asked in the channel: <id>` is "
+            "there. When `answered` fails, the answer stays on the issue, and the next session runs the same "
+            "`discord answered` again. Never run `discord describe --force` because of the refusal. Which project has "
+            "the channel is a decision of the operator. "
             "Without a channel in the registry, send a one-liner with `hermes send --to <target> \"<text>\"` from a "
             "`terminal` call. Its text starts with the line `From the PM of <project>, on <machine>`, because one "
             "bot account speaks for several roles. `<machine>` is the setting `machineName` of `projects.py settings "
@@ -7136,6 +7146,41 @@ class JoinsOfTheBatchTest(TextCase):
             "For a project that is configured, the channel says `Work the issues.` and the page shows no step.",
             "For a repository with code and without a specification, the page names the skill and the channel says "
             "`Plan this project.`",
+        ])
+
+
+class LookFirstTest(TextCase):
+    """Contract 12.170: the next steps for a command of a channel, and two texts of the README."""
+
+    def test_the_skill_runs_each_command_without_the_home_of_a_profile(self):
+        self.assert_rules(read("issue-flow-pm/SKILL.md"), [
+            "Run each command of `projects.py` without `HERMES_HOME`, as "
+            "`(unset HERMES_HOME; python3 ~/.hermes/issue-flow/projects.py <command>)`. This rule holds for "
+            "`settings get`, too, also for a project without a channel. With `HERMES_HOME` of a profile, the command "
+            "reads the settings of the profile and not the ones of the machine.",
+        ])
+
+    def test_the_skill_says_what_to_do_when_a_command_of_a_channel_fails(self):
+        self.assert_rules(read("issue-flow-pm/SKILL.md"), [
+            "When `discord status`, `ask` or `answered` fails, name the failure in the digest. A question stays on "
+            "the issue and in the digest. The next session asks it again, because no line "
+            "`asked in the channel: <id>` is there. When `answered` fails, the answer stays on the issue, and the "
+            "next session runs the same `discord answered` again. Never run `discord describe --force` because of "
+            "the refusal. Which project has the channel is a decision of the operator.",
+        ])
+
+    def test_the_skill_says_where_the_line_of_an_asked_question_goes(self):
+        self.assert_rules(read("issue-flow-pm/SKILL.md"), [
+            "Ask first, and then post the comment with the question and this line. When the comment is there already, "
+            "post a second comment with the line `asked in the channel: <id>, for <URL of the comment>`. A question "
+            "without an issue has its line in your block of the status issue, beside the question.",
+        ])
+
+    def test_the_readme_says_how_a_version_before_0_3_0_comes_into_use(self):
+        self.assert_rules((ROOT / "README.md").read_text(encoding="utf-8"), [
+            "When a card runs, the version comes into use at a later look. For a version before 0.3.0, restart the "
+            "gateway, or run `projects.py update` again when no card runs. The loaded plugin calls an option that "
+            "the older version does not know.",
         ])
 
 
