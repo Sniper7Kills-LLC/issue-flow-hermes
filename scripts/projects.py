@@ -2736,6 +2736,10 @@ def write_guide(channel, slug, topic, message, stored, force, keep, left=()):
         right = step == "PATCH" and error.status == 403
         refused(f"the topic of the channel of {slug} was not set", error,
                 "Manage Channels" if right else None, fails=not right)
+        if step is None:
+            # Without the topic, nobody knows whose channel it is. So no step writes there (contract 12.171).
+            out["message"] = "kept"
+            return out, failed, stored or None
 
     body = {"content": message, "allowed_mentions": {"parse": []}}
     found, unknown = None, False
@@ -2820,8 +2824,10 @@ def describe_project(home, slug, force=False, only_changed=False):
         out, failed, guide = write_guide(channel, slug, topic, message, entry.get("discordGuide") or {}, force, keep,
                                          [record["topic"] for record in left if record.get("topic")])
         # A message that failed keeps no mark, so the next `update --tell` tries it again. The channel of another
-        # project keeps one: without a new text, no run asks Discord again.
-        if guide and out["message"] != "failed":
+        # project keeps one: without a new text, no run asks Discord again. After a failed read of the topic, the
+        # value stays as it is (contract 12.171).
+        unread = out["topic"] == "failed" and out["message"] == "kept"
+        if guide and out["message"] != "failed" and not unread:
             guide = dict(guide, hash=mark)
         elif not guide and out["message"] == "failed" and entry.get("discordGuide"):
             # The message is gone, and the new post failed. Without the key, no `update --tell` would try again.

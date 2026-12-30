@@ -3828,6 +3828,31 @@ class Guide(DiscordBase):
         self.assertEqual([("PUT", f"{self.POSTS}/pins/{self.ID}")], self.writes())
         self.assertEqual(self.ID, self.guide()["message"])
 
+    # -- a read of the topic that fails stops the three steps (contract 12.171) --
+    def test_a_failed_read_of_the_topic_writes_nothing(self):
+        for status in (500, 403):
+            with self.subTest(status=status):
+                self.setUp()
+                self.bound()
+                self.ok("settings", "set", "--key", "machineName", "--value", "other")   # the message has another text
+                topic, content, guide = self.discord.topics[CHANNEL], self.sent(), self.guide()
+                self.discord.messages[self.ID]["pinned"] = False
+                self.refuse("GET", self.CH, status)
+                error = f"the topic of the channel of widgets was not set: {status}"
+                self.part(error, self.result("failed", "kept", False, [error]))
+                self.assertEqual([("GET", self.CH, None)], self.discord.calls())
+                self.assertEqual((topic, content, False), (self.discord.topics[CHANNEL], self.sent(),
+                                                           self.discord.messages[self.ID]["pinned"]))
+                self.assertEqual(guide, self.guide())       # the old mark, so the next `update --tell` tries again
+
+    def test_a_refused_write_of_the_topic_lets_the_message_through(self):
+        self.bound()
+        self.ok("settings", "set", "--key", "machineName", "--value", "other")
+        self.discord.topics[CHANNEL] = ""
+        self.refuse("PATCH", self.CH)
+        self.assertEqual(self.result("failed", "edited", warnings=[self.NO_TOPIC_RIGHT]), self.describe())
+        self.assertEqual(self.message(machine="other"), self.sent())
+
     # -- the topic of a person --
     def test_the_topic_of_a_person_stays_without_force(self):
         self.bound()
@@ -3904,13 +3929,11 @@ class Guide(DiscordBase):
     def test_a_discord_that_does_not_answer(self):
         self.bound()
         self.discord.stop()
-        errors = ["the topic of the channel of widgets was not set: URLError",
-                  "the message of widgets was not posted: URLError",
-                  "the message of widgets was not pinned: URLError"]
-        self.part("; ".join(errors), self.result("failed", "failed", False, errors))
-        self.assertEqual({"message": self.ID, "topic": self.TOPIC}, self.guide())
+        error = "the topic of the channel of widgets was not set: URLError"
+        self.part(error, self.result("failed", "kept", False, [error]))
+        self.assertEqual(self.stored(), self.guide())       # nothing was written, so the value stays
         out = self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL)
-        self.assertEqual(errors, out["warnings"])
+        self.assertEqual([error], out["warnings"])
 
     def test_without_a_token_the_binding_is_written(self):
         self.env.pop("DISCORD_BOT_TOKEN")
@@ -4844,6 +4867,8 @@ class NewChannel(DiscordBase):
     def test_the_channel_of_another_project_gets_no_message(self):
         self.seed_channels()
         self.discord.topics[CH_2] = "gadgets (globex): the PM of this project answers here."
+        # The other project takes the channel after the look before the binding (12.171).
+        self.discord.script[self.LOOK[:2]] = [(200, {"id": CH_2, "topic": None}, {})]
         out = self.ok(*self.args)
         self.assertEqual([Guide.ANOTHER], out["warnings"])
         self.assertEqual({}, self.discord.messages)
