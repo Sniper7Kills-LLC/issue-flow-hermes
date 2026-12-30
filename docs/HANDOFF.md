@@ -253,7 +253,7 @@ this version on both machines and before the first transfer (README, section "Tw
 
 ## The unattended run on thebeast (2026-12-25)
 
-One PM session worked the backlog of this repository. The contract sections 12.20 to 12.159 are built.
+One PM session worked the backlog of this repository. The contract sections 12.20 to 12.160 are built.
 
 | Batch | Contract |
 |---|---|
@@ -286,6 +286,7 @@ One PM session worked the backlog of this repository. The contract sections 12.2
 | #351 the findings of the PM runs: the read-only guard and the shell of a card, a refused form, a background command, `Gateway draining`, and a toolchain that differs from its pin | 12.149 to 12.153, and 12.157 |
 | #367 the findings of the review of `v0.1.0`: reverts on live, a release that got no tag, the version in the messages of `install.sh`, and `version` 0.2.0 | 12.148, 12.154 to 12.156 |
 | #379 three next steps: a drained review card, a promotion without a tag, and a toolchain that cannot run; the findings of the review of `v0.2.0`, and `version` 0.2.1 | 12.158, 12.159 |
+| #385 a worker may merge its base into its own branch | 12.160 |
 
 On 2026-12-25, the Projects plugin was version 0.7.0, the plugin `issue-flow` at the top was 0.1.0, and the oversight plugin was 0.1.0 and not enabled. The `plugin.yaml` of each plugin has its present version.
 
