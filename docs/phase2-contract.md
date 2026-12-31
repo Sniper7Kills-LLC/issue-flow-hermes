@@ -3302,6 +3302,8 @@ form changes, and the demand stays. Another demand is a product question.
    - The change adds a storage prefix or a resource: does the role of the function have the right
      for it?
 
+   Since 12.176, there is a third question, on a condition in a transaction.
+
 So a failed check leads to these steps, in this order. Before each step, the PM asks whether a new check of the same
 commit is enough (12.87). When it is enough, the PM runs that check. Then it takes none of the steps. At the second and
 the third return of a member, section 12.97 can have one more step before the next one:
@@ -16734,7 +16736,9 @@ No text of the port on the merges of an unattended run, on `prAuthority` or on `
 - `skills/issue-flow-pm/SKILL.md`, Stage C1 step 1c: `**The `notes` of a verdict name an existing test that the branch deletes,
   skips or weakens, and no criterion requires that edit** → treat the edit as an `unmet` criterion, also when every criterion has
   the status `met`. It is no side note. An edit that follows from a criterion is no fault.` The next point starts with `**Every
-  criterion `met`, and no such edit**`. "Standalone/hotfix" says: `The rule of step 1c on weakened tests holds here, too.`
+  criterion `met`, and no such edit**`. Since 12.176, it starts with ``**Every criterion `met`, no such edit and no such red run**``.
+  "Standalone/hotfix" says: `The rule of step 1c on weakened tests holds here, too.` Since 12.176, it says: `The rules of step 1c
+  on weakened tests and on a red run hold here, too.`
 - The same step 1c, before the brief of the checker: `**When you ruled that a limit in an existing test can be wider (*Unattended
   run* point 4), write that ruling into the issue as a criterion before the check.** Without that criterion, the checker gives
   `unmet` to the edit. A ruling after the verdict of the worker is no gap in the list of step 1b.`
@@ -17493,7 +17497,8 @@ the proposal and the issue say that the new file must also hold the default rule
 #### 6. The evidence of the checker
 
 **Exact text** of `skills/issue-flow-checker/SKILL.md`, "Procedure", at `unclear`: `When a refused command prevents the check, the
-evidence names the exact command.` The rule that names the command in `notes` stays.
+evidence names the exact command.` The rule that names the command in `notes` stays. Since 12.176, one more sentence follows the
+exact text, on a red run without a cause.
 
 #### 7. The pin and the other texts
 
@@ -20989,3 +20994,74 @@ No test talks to the real Discord.
 - `tests/test_projects.py`, `NewChannel`: `discord create-channel --name Widgets` with the topic of `widgets` and of `gadgets`.
 - `tests/test_storybook.py`: the story and the text of the README.
 - `tests/test_skill_texts.py`, `RulesOfThePmRunsTest`: the two texts of the skills.
+
+### 12.176 A red run needs a cause, and one command at a time in a worktree
+
+Issue #438. This section changes 12.29 (the questions for the check brief), 12.128 (the point after the point on a weakened
+test, and the sentence of "Standalone/hotfix") and 12.136 (the point `unclear` of the checker). Each place names it.
+
+#### Cause
+
+The PM run of lettermill on 2026-12-31 had two findings.
+
+1. A checker started the test suite with its build. 18 seconds later, it started the browser run in the same worktree. The
+   build replaced the files that the browser run read. 4 browser tests failed. The checker ran them only once. Its verdict had
+   each criterion as `met`, and only its `notes` said "UI not green". So the PM could merge on a red run that nobody explained.
+2. A plan put a condition on a shared item into a transaction. Each other write to that item could then fail, and the writers
+   did not try again. No question for the check brief named this case (lettermill #1364).
+
+#### Behaviour
+
+Each text stands word for word at its place. Line breaks may differ.
+
+**1. `skills/issue-flow-checker/SKILL.md`**, "Procedure", step 2, directly after "A test that fails again does.":
+
+> **Run one command at a time that writes into the worktree.** A test suite, a build and a browser run write there. Start the next one when the one before it has ended. Two of them at the same time can change the files of each other, and then correct code fails.
+
+> **A red run needs a cause before your verdict.** Run the failed tests again, alone, with no other command of yours in the worktree. When they pass, they change no status, and the evidence reports both runs. When they fail again and belong to a criterion, that criterion is `unmet`. When they fail again and you cannot tell which criterion they belong to, each criterion that the change delivers code for is `unclear`. The evidence has the command and the last lines of its output. A failure that your brief calls known changes no status.
+
+In step 6, at the end of the point `unclear`:
+
+> A red run without a cause makes a criterion `unclear`, too (step 2).
+
+**2. `skills/issue-flow-pm/SKILL.md`**, Stage C1 step 1c, a point of its own directly after the point on the `notes` that name a
+weakened test:
+
+> - **The `testsRun` or the `notes` of a verdict name a red run, its failed tests did not pass alone after it, and no criterion has the status `unmet` or `unclear` for it** → do not merge on this verdict. Run the failed tests yourself at the same commit, alone, in a detached worktree. When they pass, write both results on the issue, and go on. When they fail at the base, too, the base is red. When they fail only at this commit, treat each criterion that they belong to as `unmet`. A failure that the check brief calls known does not count.
+
+The next point begins with:
+
+> **Every criterion `met`, no such edit and no such red run**
+
+In "Standalone/hotfix", the sentence on weakened tests of 12.128 is now:
+
+> The rules of step 1c on weakened tests and on a red run hold here, too.
+
+**3. `skills/issue-flow-worker/SKILL.md`**, "Runbook" step 5, a point of its own directly after the point `ci: skip`:
+
+> - **Run one command at a time that writes into the worktree.** A test suite, a build and a browser run write there. This also holds for a run of a child. Start the next one when the one before it has ended.
+
+**4. `skills/issue-flow-pm/SKILL.md`**, Stage C1 step 1c, a third point under "Questions for the check brief, when they fit.":
+
+> - The change puts a condition on a shared item into a transaction: which other writers of that item fail then, and do they try again?
+
+#### Named limits
+
+- No script enforces these rules.
+- The rules hold in one worktree. Two checks can still run at the same time in two worktrees.
+- A red run whose failed tests passed alone after it does not stop the PM. The verdict is enough there.
+- A fix pull request of a batch has no checker card. There, only the rule of the worker on one command at a time holds.
+- No version changes: `0.3.2` is not released.
+
+#### Tests
+
+`tests/test_skill_texts.py`, `RedRunTest`:
+
+- Text 1: the two paragraphs are the last two of step 2, after "A test that fails again does.".
+- The sentence of step 6 ends the point `unclear`.
+- Text 2: it is the whole point directly after the point on a weakened test. The next point has the new start.
+- Text 3: it is the whole point directly after the point `ci: skip`.
+- Text 4: it is the third and last point of the questions.
+
+`WeakenedTestsTest` (12.128) asserts the new start of the point after the point on a weakened test, and the new sentence of
+"Standalone/hotfix".
