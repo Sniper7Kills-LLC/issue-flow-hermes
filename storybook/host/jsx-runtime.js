@@ -4,5 +4,5 @@ import * as runtime from 'react/jsx-runtime'
 import { note } from './drawn.js'
 
 export const Fragment = runtime.Fragment
-export const jsx = (type, props, key) => runtime.jsx(note(type), props, key)
-export const jsxs = (type, props, key) => runtime.jsxs(note(type), props, key)
+export const jsx = (type, props, key) => runtime.jsx(note('desktop', type), props, key)
+export const jsxs = (type, props, key) => runtime.jsxs(note('desktop', type), props, key)

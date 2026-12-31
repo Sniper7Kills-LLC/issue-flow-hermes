@@ -7,13 +7,14 @@ export const viewsOf = (map, id) =>
 const oneLine = text => String(text).trim().split('\n')[0]
 
 // `asked`: each address that the story asked for. `base`: the address of the static build. A `data:` or `blob:` address asks nobody.
-// `drawn`: the names of the views that are on the page at the end of the story.
+// `drawn`: the views that are on the screen at the end of the story, a list of [page, view] as `views`.
 export function faultsOf({ id, errors, asked, base, drawn, views }) {
+  const isDrawn = (page, view) => drawn.some(([ownPage, ownView]) => ownPage === page && ownView === view)
   const foreign = asked.filter(address => !address.startsWith(base) && !/^(data|blob|about):/.test(address))
   return [
     ...errors.map(error => `${id}: the story fails: ${oneLine(error)}`),
     ...[...new Set(foreign)].map(address => `${id}: the story asks for something outside of the static build: ${address}`),
-    ...views.filter(([, view]) => !drawn.includes(view)).map(([page, view]) => `${id}: the view ${view} of the ${page} page is not drawn`)
+    ...views.filter(([page, view]) => !isDrawn(page, view)).map(([page, view]) => `${id}: the view ${view} of the ${page} page is not drawn`)
   ]
 }
 

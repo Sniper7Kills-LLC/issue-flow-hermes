@@ -20650,8 +20650,9 @@ story in a new page. It ends with exit code 1 when there is a fault, and writes 
 - The first line is for a story that throws, a `play` function that fails, and a story that does not end within 30 seconds.
 - The second line is for another host, and for an address of `127.0.0.1` outside of the sub-path. A request to another host does
   not go out.
-- The third line is for a view that `views.json` gives to the story. The stand-in notes the name of each function that is on
-  the page. A function that gives `null` draws nothing, so it is not noted.
+- The third line is for a view that `views.json` gives to the story. The stand-in of each page notes the page and the name of
+  each function that is on the screen. The check compares both, because the two pages have views with the same name, such as
+  `AddForm`. A function that gives `null` draws nothing, so it is not noted.
 
 Without the variable or without a static build, the check writes one of these lines and ends with exit code 1:
 
@@ -20666,7 +20667,7 @@ There is no static build. Run npm run build first.
 - The check in a browser is no part of the Python tests, and nothing starts it by itself.
 - The note of a drawn view does not say whether CSS hides it. The desktop page keeps the parts of its other tabs and hides them.
   So the person who writes an entry of `views.json` looks at the story.
-- The names of the drawn views of the desktop page are noted in the static build only, and not under `npm run storybook`. Only
+- The drawn views of the desktop page are noted in the static build only, and not under `npm run storybook`. Only
   the check reads them.
 - The check compares no pictures.
 - The sample answers have the forms of `plugin_api.py` by hand. No test compares the two.
@@ -20680,8 +20681,8 @@ There is no static build. Run npm run build first.
 - `Stories`: the titles, the id of a story, the table of the states, the long name and the sample data.
 - `Folder`: the commands and the exact versions, the telemetry, the number and the size of the files, the two files that ship,
   and the README.
-- `BrowserCheck`: the lines of `npm run check`, with the rules in `storybook/faults.mjs` and without a browser. Without `node`,
-  the class is skipped.
+- `BrowserCheck`: the lines of `npm run check`, with the rules in `storybook/faults.mjs` and without a browser. One test has a
+  view that only the other page draws. Without `node`, the class is skipped.
 - `tests/test_install.py`, `test_plugin_is_replaced_whole_and_stray_files_go`: it compares the whole folder of the installed
   plugin with `plugins/issue-flow-projects/`. So no file of `storybook/` is in it.
 

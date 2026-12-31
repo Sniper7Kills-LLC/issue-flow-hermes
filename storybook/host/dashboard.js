@@ -9,7 +9,7 @@ import { note } from './drawn.js'
 
 function Dashboard({ answers }) {
   useState(() => startBackend(answers)) // before the first request of the page
-  return createElement('div', { className: 'host host-dashboard' }, createElement(note(registered.get('issue-flow-projects'))))
+  return createElement('div', { className: 'host host-dashboard' }, createElement(note('dashboard', registered.get('issue-flow-projects'))))
 }
 
 // The `render` of a story. `parameters.answers` differ from the normal ones.

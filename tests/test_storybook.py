@@ -226,7 +226,7 @@ class BrowserCheck(unittest.TestCase):
     MAP = {"desktop": {"Page": "pages-desktop--one", "Field": "blocks-desktop--form"}, "dashboard": {"Field": "blocks-dashboard--form"}}
 
     def run_check(self, **seen):
-        story = {"id": "pages-desktop--one", "errors": [], "asked": [self.BASE + "iframe.html"], "base": self.BASE, "drawn": ["Page"], **seen}
+        story = {"id": "pages-desktop--one", "errors": [], "asked": [self.BASE + "iframe.html"], "base": self.BASE, "drawn": [["desktop", "Page"]], **seen}
         ids = ["pages-desktop--one", "blocks-desktop--form", "blocks-dashboard--form"]
         done = subprocess.run(["node", str(DRIVER)], input=json.dumps({"map": self.MAP, "ids": ids, "story": story}),
                               capture_output=True, text=True, timeout=60)
@@ -238,8 +238,17 @@ class BrowserCheck(unittest.TestCase):
         self.assertEqual(self.run_check(asked=asked), {"faults": [], "missing": []})
 
     def test_a_view_that_is_not_drawn_names_the_story(self):
-        self.assertEqual(self.run_check(drawn=["Field"])["faults"],
+        self.assertEqual(self.run_check(drawn=[["desktop", "Field"]])["faults"],
                          ["pages-desktop--one: the view Page of the desktop page is not drawn"])
+
+    def test_a_view_of_the_other_page_with_the_same_name_does_not_count(self):
+        story = "blocks-desktop--add-project"
+        self.MAP = {"desktop": {"AddForm": story}, "dashboard": {"AddForm": story}}
+        self.assertEqual(self.run_check(id=story, drawn=[["desktop", "AddForm"]])["faults"],
+                         ["blocks-desktop--add-project: the view AddForm of the dashboard page is not drawn"])
+        self.assertEqual(self.run_check(id=story, drawn=[["dashboard", "AddForm"]])["faults"],
+                         ["blocks-desktop--add-project: the view AddForm of the desktop page is not drawn"])
+        self.assertEqual(self.run_check(id=story, drawn=[["dashboard", "AddForm"], ["desktop", "AddForm"]])["faults"], [])
 
     def test_a_request_to_another_place_names_the_story(self):
         asked = [self.BASE + "iframe.html", "https://fonts.example/a.woff2", "https://fonts.example/a.woff2", "http://127.0.0.1:4000/logo.svg"]

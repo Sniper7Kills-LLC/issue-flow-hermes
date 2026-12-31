@@ -11,7 +11,7 @@ const PREFIX = '/api/plugins/issue-flow-projects'
 const plain = (tag, name) => ({ className = '', ...props }) => React.createElement(tag, { ...props, className: (name + ' ' + className).trim() })
 
 window.__HERMES_PLUGIN_SDK__ = {
-  React: { ...React, createElement: (type, ...rest) => React.createElement(note(type), ...rest) },
+  React: { ...React, createElement: (type, ...rest) => React.createElement(note('dashboard', type), ...rest) },
   hooks: { useState: React.useState, useEffect: React.useEffect, useCallback: React.useCallback },
   components: {
     Card: plain('section', 'host-card'),
