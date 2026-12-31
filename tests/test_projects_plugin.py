@@ -1891,6 +1891,48 @@ class DashboardOwner(unittest.TestCase):
         self.assertEqual(out["steps"], [[], [], []])
         self.assertEqual(out["tables"], [{"rows": [self.shown("widgets")], "lines": []}])
 
+    # The steps of an add of `shelf-labels` in the form (contract 12.175). The header and the form have a button `Add project`.
+    def add_steps(self, *warnings):
+        answer = {"warnings": list(warnings)} if warnings else {}
+        return [{"click": "Add project"},
+                {"fill": {"ifp-client": "acme", "ifp-slug": "shelf-labels", "ifp-path": "/src/shelf-labels"}},
+                {"click": "Add project", "answer": answer}]
+
+    REMOVE = staticmethod(lambda *warnings: [
+        {"click": "Remove"},
+        {"click": "Confirm remove", "answer": {"removed": "widgets", "warnings": list(warnings)} if warnings
+         else {"removed": "widgets"}}])
+
+    def test_the_page_shows_each_warning_of_an_add_until_refresh(self):
+        """Contract 12.175."""
+        lines = ["shelf-labels: the first one", "shelf-labels: the second one"]
+        out = self.show(self.row("widgets"), steps=[*self.add_steps("the first one", "the second one"),
+                                                    {"click": "Refresh"}])
+        added = out["after"][2]
+        self.assertEqual((added["lines"], added["form"]), (lines, False))
+        self.assertIn("/projects?cards=true", added["asked"])      # the list has loaded again
+        self.assertEqual(out["after"][3]["lines"], [])
+
+    def test_the_page_shows_no_line_for_an_add_without_a_warning(self):
+        out = self.show(self.row("widgets"), steps=self.add_steps())
+        self.assertEqual((out["after"][2]["lines"], out["after"][2]["form"]), ([], False))
+
+    def test_the_page_shows_each_warning_of_a_remove_until_the_next_write_or_refresh(self):
+        """Contract 12.175."""
+        lines = ["widgets: the first one", "widgets: the second one"]
+        removed = self.REMOVE("the first one", "the second one")
+        out = self.show(self.row("widgets"), steps=removed)
+        self.assertEqual(out["after"][1]["lines"], lines)
+        self.assertIn("/projects?cards=true", out["after"][1]["asked"])
+        for name, more, at, left in (("Refresh", [{"click": "Refresh"}], 2, []),
+                                     ("the next add", self.add_steps(), 4, []),
+                                     ("the next remove", self.REMOVE(), 3, [])):
+            with self.subTest(name):
+                out = self.show(self.row("widgets"), steps=[*removed, *more])
+                self.assertEqual(out["after"][at]["lines"], left)
+        out = self.show(self.row("widgets"), steps=self.REMOVE())
+        self.assertEqual(out["after"][1]["lines"], [])
+
     def shown(self, slug, name=None, counts="ready 2", actions="Edit channel Usage Remove", buttons=None):
         return {"cells": [name or slug + " Runs on this machine", f"github acme/{slug} /src/{slug}", "if-" + slug, counts, "-", actions],
                 "buttons": self.BUTTONS if buttons is None else buttons}
