@@ -2192,14 +2192,16 @@ object stops the command before any write. Then the function does these steps in
 3. The registry. It stores `owner`. `discordChannel` and `notifyTarget` stay in the entry. With another
    machine, the entry can get `discordIgnored`. That key is stored before step 1 (section 12.88).
 
-After these steps, `set --owner local` does the ones of section 12.88 for a project that comes back: the Hermes
-project, the chats and the description of the channel. Each failure there is a warning.
+After these steps, `set --owner local` does the ones of sections 12.88 and 12.177 for a project that comes back: the
+comments `Back:` on the cards, the Hermes project, the chats and the description of the channel. Each failure there is a
+warning.
 
 The function writes the owner last. After a failure the old owner stays, and the same command
 completes the change. The same owner again gives the same end state and exit 0.
 
 The output is that of `set`. `gateway` is there when the route changed, also when the command
-removed it, or when the list of the ignored channels changed (section 12.88). For another machine without a saved SSH
+removed it, or when the list of the ignored channels changed (section 12.88). `commentedBack` is there when a card got
+the comment `Back:` (section 12.177). For another machine without a saved SSH
 machine of that id, `warnings` has this
 text, and the owner is stored all the same:
 
@@ -2579,13 +2581,16 @@ the state of the move on the calling machine before each step (section 12.91).
    - With an entry it makes the clone and the board again when they are missing. It runs `git fetch
      origin` in the clone. It takes the client, the channel and the notify target of the source,
      because an old entry can name an old channel. Then it does the steps of `set --owner local`.
-     When an earlier transfer was complete, the target keeps its own three values. Then it gives the entry its
-     `hermesProject`, files the chats of the channel or names them, and describes the channel (section 12.88).
+     When an earlier transfer was complete, the target keeps its own three values. Then each open card with a `Moved:`
+     comment gets the comment `Back:` (section 12.177). After the comments, it gives the entry its `hermesProject`, files
+     the chats of the channel or names them, and describes the channel (section 12.88).
    - A clone that is there already gets `git fetch origin` in both cases.
+   - Without an entry, the comments `Back:` come after the steps of `add` (section 12.177).
 4. **`release`**, on the source. It refuses cards that can start again, with the texts of step 1: a
    card can have started since, and `kanban.review_dispatch` can have changed. It comments on each
    card that is not `done` or `archived`. A card
-   that has the comment gets no second one. Then it does the steps of `set --owner M`. It writes
+   whose newest mark is this comment gets no second one (section 12.177). Then it does the steps of `set --owner M`.
+   It writes
    the owner last, so the owner marks the end of the transfer. From then on, the source ignores the channel
    (section 12.88). The comment is:
 
@@ -2597,7 +2602,7 @@ Moved: this project now runs on machine 'thebeast'. This card stays here as a re
 
 ```
 {"slug", "from", "to", "pushed": ["issue/5-x"],
- "target": {"path", "board", "created": {...}}, "commented": ["t_a"],
+ "target": {"path", "board", "created": {...}}, "commented": ["t_a"], "commentedBack": [],
  "left": {"dirty": [{"worktree", "count": 1, "files": ["..."]}], "detached": [{"worktree", "commit"}],
           "cards": ["t_a"]},
  "replaces": [{"field", "old", "new"}],
@@ -2608,6 +2613,7 @@ Moved: this project now runs on machine 'thebeast'. This card stays here as a re
 - `created` is that of `add`. For a target with an entry it is `{"clone": bool, "board": bool}`.
 - `commented` holds the cards that got the comment in this run. `left.cards` holds every card of
   the source board that is not `done` or `archived`.
+- `commentedBack` holds the cards of the target that got the comment `Back:` in this run (section 12.177).
 - `dirty` holds the modified and untracked files that no ignore rule covers, for the main checkout
   and each worktree. `left.dirty[].count` gives the full number for each one (12.100).
   `left.dirty[].files` gives at most 50 names for each one.
@@ -2660,7 +2666,7 @@ projects.py: step take failed on the target machine: <reason>; run the same comm
 projects.py: step release failed on the source machine: <reason>; run the same command again to continue
 ```
 
-The warnings of this section, next to those of `add` and `set` and the ones of sections 12.91 and 12.109:
+The warnings of this section, next to those of `add` and `set` and the ones of sections 12.91, 12.109 and 12.177:
 
 ```
 source: <worktree> has 51 changed files; the list holds the first 50
@@ -3301,6 +3307,8 @@ form changes, and the demand stays. Another demand is a product question.
      condition in the write?
    - The change adds a storage prefix or a resource: does the role of the function have the right
      for it?
+
+   Since 12.176, there is a third question, on a condition in a transaction.
 
 So a failed check leads to these steps, in this order. Before each step, the PM asks whether a new check of the same
 commit is enough (12.87). When it is enough, the PM runs that check. Then it takes none of the steps. At the second and
@@ -11649,15 +11657,16 @@ channel without a project, the warnings are in the key `warnings` beside `projec
 #### A project that comes back
 
 A transfer to a machine that has an entry, and `set --owner local`, do these steps after the entry is written, outside of the
-registry lock:
+registry lock. Since 12.177, they first comment `Back:` on each open card with a `Moved:` comment, also without a
+channel.
 
 1. An entry without `hermesProject` gets it. The Hermes project is found or made as `add` does it (12.17).
 2. The chats of the channel are filed (12.83), when the entry was of another machine and had this channel. So they are the
    project's own. Else the chats can be of another project, and the warning of "Chats from before the binding" names them.
 3. The channel is described (12.84). Since 12.166, the pinned message then names this machine and this folder.
 
-Without a channel, only the first step runs. Each failure is a warning with the text of its section, and the owner stays
-`local`. When the topic of the channel names another project, step 3 writes nothing there (12.93). `set --owner local` for
+Without a channel, only the comments of 12.177 and the first step run. Each failure is a warning with the text of its
+section, and the owner stays `local`. When the topic of the channel names another project, step 3 writes nothing there (12.93). `set --owner local` for
 a project of this machine does the steps again, and so does a second run of a transfer.
 The second run files no chat: a run before it can have added the entry, and then the channel is new on this machine.
 
@@ -16734,7 +16743,9 @@ No text of the port on the merges of an unattended run, on `prAuthority` or on `
 - `skills/issue-flow-pm/SKILL.md`, Stage C1 step 1c: `**The `notes` of a verdict name an existing test that the branch deletes,
   skips or weakens, and no criterion requires that edit** → treat the edit as an `unmet` criterion, also when every criterion has
   the status `met`. It is no side note. An edit that follows from a criterion is no fault.` The next point starts with `**Every
-  criterion `met`, and no such edit**`. "Standalone/hotfix" says: `The rule of step 1c on weakened tests holds here, too.`
+  criterion `met`, and no such edit**`. Since 12.176, it starts with ``**Every criterion `met`, no such edit and no such red run**``.
+  "Standalone/hotfix" says: `The rule of step 1c on weakened tests holds here, too.` Since 12.176, it says: `The rules of step 1c
+  on weakened tests and on a red run hold here, too.`
 - The same step 1c, before the brief of the checker: `**When you ruled that a limit in an existing test can be wider (*Unattended
   run* point 4), write that ruling into the issue as a criterion before the check.** Without that criterion, the checker gives
   `unmet` to the edit. A ruling after the verdict of the worker is no gap in the list of step 1b.`
@@ -17493,7 +17504,8 @@ the proposal and the issue say that the new file must also hold the default rule
 #### 6. The evidence of the checker
 
 **Exact text** of `skills/issue-flow-checker/SKILL.md`, "Procedure", at `unclear`: `When a refused command prevents the check, the
-evidence names the exact command.` The rule that names the command in `notes` stays.
+evidence names the exact command.` The rule that names the command in `notes` stays. Since 12.176, one more sentence follows the
+exact text, on a red test run without a cause.
 
 #### 7. The pin and the other texts
 
@@ -20989,3 +21001,173 @@ No test talks to the real Discord.
 - `tests/test_projects.py`, `NewChannel`: `discord create-channel --name Widgets` with the topic of `widgets` and of `gadgets`.
 - `tests/test_storybook.py`: the story and the text of the README.
 - `tests/test_skill_texts.py`, `RulesOfThePmRunsTest`: the two texts of the skills.
+
+### 12.176 A red run needs a cause, and one command at a time in a worktree
+
+Issue #438. This section changes 12.29 (the questions for the check brief), 12.128 (the point after the point on a weakened
+test, and the sentence of "Standalone/hotfix") and 12.136 (the point `unclear` of the checker). Each place names it.
+
+#### Cause
+
+The PM run of lettermill on 2026-12-31 had two findings.
+
+1. A checker started the test suite with its build. 18 seconds later, it started the browser run in the same worktree. The
+   build replaced the files that the browser run read. 4 browser tests failed. The checker ran them only once. Its verdict had
+   each criterion as `met`, and only its `notes` said "UI not green". So the PM could merge on a red run that nobody explained.
+2. A plan put a condition on a shared item into a transaction. Each other write to that item could then fail, and the writers
+   did not try again. No question for the check brief named this case (lettermill #1364).
+3. The batch review of #439 found three gaps in the first texts of the checker and the PM. A red base cost the worker a
+   repair round. A failure that belonged to no criterion gave the PM no next step. "Red run" did not say whether a failed
+   build counts, or what holds for a test with a time limit.
+
+#### Behaviour
+
+Each text stands word for word at its place. Line breaks may differ.
+
+**1. `skills/issue-flow-checker/SKILL.md`**, "Procedure", step 2, directly after "A test that fails again does.":
+
+> **Run one command at a time that writes into the worktree.** A test suite, a build and a browser run write there. Start the next one when the one before it has ended. Two of them at the same time can change the files of each other, and then correct code fails.
+
+> **A red test run needs a cause before your verdict.** Run the failed tests again, alone, with no other command of yours in the worktree. When they pass, they change no status, and the evidence reports both runs. When they fail again and belong to a criterion, that criterion is `unmet`. When they fail again and you cannot tell which criterion they belong to, each criterion that the change delivers code for is `unclear`. This also holds for a test with a time limit. The evidence has the command and the last lines of its output. A failure that your brief calls known changes no status. For a failed build, step 3 decides.
+
+In step 6, at the end of the point `unclear`:
+
+> A red test run without a cause makes a criterion `unclear`, too (step 2).
+
+**2. `skills/issue-flow-pm/SKILL.md`**, Stage C1 step 1c, one point with four points below it, directly after the point on the
+`notes` that name a weakened test:
+
+> - **A verdict names a red test run, and its failed tests did not pass alone after it** → find the cause before you do a point below, whatever status the criteria have. Run the failed tests yourself, alone, in a detached worktree at the same commit. When they fail there, run them at the base, too. A failure that the check brief calls known does not count, and a failed build is not meant here.
+>   - **They pass at this commit:** write both results on the issue. The red run stops nothing. When a criterion is `unmet` or `unclear` only because of it, check the same commit again, with your output in the brief.
+>   - **They fail at the base, too:** the base is red (*What a failed check leads to* below). Start no repair round for them.
+>   - **They fail only at this commit:** each criterion that they belong to is `unmet`. When you cannot tell which one that is, it is each criterion that the change delivers code for.
+>   - **The base does not have the test:** it fails only at this commit.
+
+The next point begins with:
+
+> **Every criterion `met`, no such edit and no such red run**
+
+In "Standalone/hotfix", the sentence on weakened tests of 12.128 is now:
+
+> The rules of step 1c on weakened tests and on a red run hold here, too.
+
+**3. `skills/issue-flow-worker/SKILL.md`**, "Runbook" step 5, a point of its own directly after the point `ci: skip`:
+
+> - **Run one command at a time that writes into the worktree.** A test suite, a build and a browser run write there. This also holds for a run of a child. Start the next one when the one before it has ended.
+
+**4. `skills/issue-flow-pm/SKILL.md`**, Stage C1 step 1c, a third point under "Questions for the check brief, when they fit.":
+
+> - The change puts a condition on a shared item into a transaction: which other writers of that item fail then, and do they try again?
+
+#### Named limits
+
+- No script enforces these rules.
+- The rules hold in one worktree. Two checks can still run at the same time in two worktrees.
+- A red test run whose failed tests passed alone after it does not stop the PM. The verdict is enough there.
+- A fix pull request of a batch has no checker card. There, only the rule of the worker on one command at a time holds.
+- No version changes: `0.3.2` is not released.
+
+#### Tests
+
+`tests/test_skill_texts.py`, `RedRunTest`:
+
+- Text 1: the two paragraphs are the last two of step 2, after "A test that fails again does.".
+- The sentence of step 6 ends the point `unclear`.
+- Text 2: it is the whole point directly after the point on a weakened test, with its four points below it. The next point
+  has the new start.
+- Text 3: it is the whole point directly after the point `ci: skip`.
+- Text 4: it is the third and last point of the questions.
+
+`WeakenedTestsTest` (12.128) asserts the new start of the point after the point on a weakened test, and the new sentence of
+"Standalone/hotfix".
+
+### 12.177 A card says that its project came back
+
+Issue #437. This section changes 12.23 (the steps `take` and `release`, and the output) and 12.88 (a project that comes
+back). Each place names it. It changes `scripts/projects.py` and `README.md`. No plugin changes.
+
+**Readers:** a PM or a worker on the board of the project, the operator on the board, and the caller of `transfer` and
+`set`; must not see: in a new text, anything beyond card ids, the name of the board and the reason of a failed command.
+
+**Cause** (the first real move between two machines).
+
+1. The step `release` writes `Moved: ... do not run it.` on each open card. When the project came back to that machine,
+   nothing was written on the card. So it still said not to run it, and the project ran there again.
+2. The step `release` left out a card that had this text anywhere in its comments. So a second move to the same machine
+   after a return wrote nothing. This was read from the code, not tried.
+
+#### Behaviour
+
+The two comments. `<machine>` is the new owner:
+
+```
+Moved: this project now runs on machine '<machine>'. This card stays here as a record; do not run it.
+Back: this project runs on this machine again. The comment "Moved: ..." above no longer holds.
+```
+
+An open card is a card that is not `done` or `archived`. The newest mark of a card is its newest comment that is one of
+these two texts, for any machine. Other comments do not count. `hermes kanban show --json` gives the comments with the
+oldest one first.
+
+| Newest mark of an open card | The project comes to this machine | `release` to machine M |
+|---|---|---|
+| none | no comment | `Moved:` for M |
+| `Moved:` for M | `Back:` | no comment |
+| `Moved:` for another machine | `Back:` | `Moved:` for M |
+| `Back:` | no comment | `Moved:` for M |
+
+A card in `done` or `archived` gets no comment in each case. No comment is deleted.
+
+- "The project comes to this machine" is the step `take` of a move, with and without an entry on the target, and
+  `set --owner local`. `set --owner local` for a project that this machine owns does it, too. So it repairs a card
+  whose comment failed, and the cards of a project that came back before this section.
+- The `Back:` comments come after the entry is written, outside of the registry lock, and before the Hermes project and
+  the Discord steps of 12.88. A Discord step that fails does not stop them.
+- For a target without an entry, the comments come after the steps of `add`. An error in these steps stops the step
+  before the comments, and the next run writes them.
+- A `Back:` comment that fails is a warning, and the rest goes on. The other cards get their comment, the move ends
+  `done`, and the owner stays `local`.
+- A `Moved:` comment that fails stops the step `release`, as before.
+
+#### Warnings
+
+One for a card whose comments cannot be read or written, and one for a board whose cards cannot be listed. In the output
+of a transfer, each one starts with `target: `.
+
+```
+card <id> did not get the comment that the project is back: <reason>
+the cards of board <board> did not get the comment that the project is back: <reason>
+```
+
+#### Output
+
+- A transfer has the key `commentedBack` directly after `commented`: the cards that got the `Back:` comment in this run,
+  else `[]`. A target with an older `projects.py` gives no such key, and then it is `[]`, too.
+- `set` has `commentedBack` only when a card got the comment.
+- The output of `--dry-run` does not change.
+
+#### Named limits
+
+- Only the cards of the board of the entry, on the machine that gets the project, get `Back:`. The board of the machine
+  that gives the project away gets only what the table says.
+- `set --owner <machine>` writes no comment.
+- A target with an older `projects.py` writes no `Back:` comment. After its update, `set --owner local` there repairs
+  the cards.
+- The Projects page does not show `commentedBack`.
+- `hermes kanban` orders comments by their second. Two marks of one second can come in either order.
+
+#### Tests
+
+`tests/test_transfer.py`, `SaysBack`, with the fake `hermes` and two temporary homes:
+
+- A move there, back and there again, and the second run of the way back.
+- Each row of the table, for the way back and for `release`, and the cards in `done` and `archived`.
+- A target without an entry and with a board of an earlier entry.
+- `set --owner local` for an entry of another machine and of this one, with and without a channel.
+- A card whose comments cannot be read or written, and a board that cannot be listed: the warnings, the owner and the
+  state of the move.
+- A target with an older `projects.py`.
+
+Two older tests changed for the new output and the new call: `tests/test_transfer.py`, `StepsOfTheOtherMachine` (`take`
+has `commentedBack`), and `tests/test_projects.py`, `FileChats` (`set --owner local` lists the board, also without a
+channel).

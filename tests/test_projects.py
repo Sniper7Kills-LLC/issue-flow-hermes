@@ -6219,7 +6219,11 @@ class FileChats(OwnerBase):
         entry = self.bound(discordChannel=None, owner="thebeast")
         self.assertEqual({"project": {**entry, "owner": "local", "hermesProject": "p_fake"}},
                          self.ok("set", "--slug", "widgets", "--owner", "local"))
-        self.assertEqual({"project"}, {c[0] for c in self.calls()})
+        calls = self.calls()
+        self.assertEqual({"project", "kanban"}, {c[0] for c in calls})
+        # Since 12.177, the way back reads the cards of the board, also without a channel.
+        self.assertEqual([["kanban", "--board", entry["board"], "list", "--json"]],
+                         [c for c in calls if c[0] == "kanban"])
 
 
 class WhoAnswers(DiscordBase):
