@@ -3680,10 +3680,12 @@ class SecurityScanWordsTest(TextCase):
 
 
 class BeforeARestartTest(TextCase):
-    """A restart can end a run of `install.sh`, so both places say what to look at first (12.171)."""
+    """A restart can end a run of `install.sh`, so both places say what to look at first (12.171, 12.174)."""
 
     RULE = ("Before a restart of the gateway, look that projects.py version names no version that waits. When one "
-            "waits, run projects.py update first and wait for its end.")
+            "waits, run projects.py update first and wait for its end. When update answers that the version still "
+            "waits, a card runs or a board cannot be read: let the card end, or repair the board, and run "
+            "projects.py update again.")
 
     def test_the_readme_has_the_rule_in_the_part_on_updates_and_the_restart(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -3692,6 +3694,22 @@ class BeforeARestartTest(TextCase):
 
     def test_the_reference_of_the_machines_has_the_rule(self):
         self.assert_rules(read("issue-flow-pm/references/operator-machines.md"), [self.RULE])
+
+
+class WarningsOfTheThreeCommandsTest(TextCase):
+    """A command that ends well can ask for an act by hand (12.174)."""
+
+    BEFORE = ("When `discord status`, `ask` or `answered` fails, name the failure in the digest.",
+              "Which project has the channel is a decision of the operator.")
+    RULE = ("When one of the three ends with exit code 0 and prints `warnings`, put each warning into the digest. A "
+            "warning that says `by hand` is an act of the operator: name it with the things that wait for him.")
+
+    def test_the_paragraph_stands_directly_after_the_one_on_a_failure(self):
+        section = between(read("issue-flow-pm/SKILL.md"), "### Status reporting", "## ")
+        parts = [flat(part).strip() for part in section.split("\n\n")]
+        place, = [n for n, part in enumerate(parts) if part.startswith(self.BEFORE[0])]
+        self.assertTrue(parts[place].endswith(self.BEFORE[1]), parts[place])
+        self.assertEqual(parts[place + 1], self.RULE)
 
 
 class ReadmeInstallTest(TextCase):
