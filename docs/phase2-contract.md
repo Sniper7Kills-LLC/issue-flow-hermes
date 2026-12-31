@@ -12343,7 +12343,8 @@ the channel of <slug> says that it belongs to another project; nothing was writt
 
 - The binding stays, and `discordGuide` of the entry stays as it was. `discord describe` ends with exit code 0.
   `--all` goes on with the next project. Since 12.171, `add` and `idea hand-off` do not bind a found channel of this kind.
-  Since 12.174, `discord create-channel` refuses a found channel of this kind.
+  Since 12.174, `discord create-channel` refuses a found channel of this kind. Since 12.175, it compares the slug as
+  `--name` and in the form of the channel.
 - A message of `discordLeft` in this channel is still unpinned (12.88). This machine posted it, so it takes a name out of
   the channel. Its record loses the topic, because another text is there now.
 
@@ -17062,7 +17063,7 @@ methods and count each `wait`.
 
 Not run live at the time of writing: a change of the host, or a closed page, in the real app during one of these requests.
 
-The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`, 12.140 to `0.15.1`, 12.144 to `0.15.2`, 12.168 to `0.16.0`, and 12.174 to `0.16.1`).
+The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`, 12.140 to `0.15.1`, 12.144 to `0.15.2`, 12.168 to `0.16.0`, 12.174 to `0.16.1`, and 12.175 to `0.16.2`).
 
 ### 12.131 Reverted work is not lost at the next promotion
 
@@ -17227,7 +17228,7 @@ list as newer than the add, the run of the driver fails, too. The last two cases
 
 Not run live at the time of writing: a project that is removed and added again from another window.
 
-The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json` (12.140 raises it to `0.15.1`, 12.144 to `0.15.2`, 12.168 to `0.16.0`, and 12.174 to `0.16.1`).
+The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json` (12.140 raises it to `0.15.1`, 12.144 to `0.15.2`, 12.168 to `0.16.0`, 12.174 to `0.16.1`, and 12.175 to `0.16.2`).
 
 ### 12.133 One next step for each case, and three rules for the PM
 
@@ -17930,7 +17931,7 @@ row.
 
 Not run live at the time of writing: a project that is removed and added again from another window.
 
-The plugin version is `0.15.1` in `plugin.yaml` and `dashboard/manifest.json` (12.144 raises it to `0.15.2`, 12.168 to `0.16.0`, and 12.174 to `0.16.1`).
+The plugin version is `0.15.1` in `plugin.yaml` and `dashboard/manifest.json` (12.144 raises it to `0.15.2`, 12.168 to `0.16.0`, 12.174 to `0.16.1`, and 12.175 to `0.16.2`).
 
 ### 12.141 A refused deploy check is read by one line for each deploy
 
@@ -18200,7 +18201,7 @@ these cases. `check_page_state` compares their names with this table. The cases 
 | `` a `wait` without a change of the host or profile shows its error, also after an earlier change `` | 3 |
 | `` the page stops to listen when the `wait` ends, with each result `` | 4 |
 
-The plugin version is `0.15.2` in `plugin.yaml` and `dashboard/manifest.json` (12.168 raises it to `0.16.0`, and 12.174 to `0.16.1`).
+The plugin version is `0.15.2` in `plugin.yaml` and `dashboard/manifest.json` (12.168 raises it to `0.16.0`, 12.174 to `0.16.1`, and 12.175 to `0.16.2`).
 
 ### 12.145 The README describes what the last versions brought
 
@@ -20161,7 +20162,7 @@ that was made in this run or that this run finished:
   `the one with the id <id>` in place of `#<name>`. When the gateway needs a restart, the line ends with
   ` The PM answers after a restart of the gateway there.`
 
-The plugin version is `0.16.0` in `plugin.yaml` and `dashboard/manifest.json` (12.174 raises it to `0.16.1`).
+The plugin version is `0.16.0` in `plugin.yaml` and `dashboard/manifest.json` (12.174 raises it to `0.16.1`, and 12.175 to `0.16.2`).
 
 #### Who does what after the hand-off
 
@@ -20533,7 +20534,7 @@ Since 12.174, the text has one more sentence on a version that still waits.
 
 #### Version
 
-The top `plugin.yaml` has `0.3.1`.
+The top `plugin.yaml` has `0.3.1` (12.175 raises it to `0.3.2`).
 
 #### Named limits
 
@@ -20689,7 +20690,8 @@ There is no static build. Run npm run build first.
 - `tests/test_storybook.py`, `Views`: each view of both pages has a story, and made-up page files give each of the three lines.
 - `Stories`: the titles, the id of a story, the table of the states, the long name and the sample data.
 - `Folder`: the commands and the exact versions, the telemetry, the number and the size of the files, the two files that ship,
-  and the README. Since 12.174, the tests that need the list of git are skipped in a folder without `.git`.
+  and the README. Since 12.174, the tests that need the list of git are skipped in a folder without `.git`. Section 12.175 adds
+  one story, one sentence of the README on the clone, and the tests of both.
 - `BrowserCheck`: the lines of `npm run check`, with the rules in `storybook/faults.mjs` and without a browser. One test has a
   view that only the other page draws. Without `node`, the class is skipped.
 - `tests/test_install.py`, `test_plugin_is_replaced_whole_and_stray_files_go`: it compares the whole folder of the installed
@@ -20716,7 +20718,9 @@ Each text stands word for word at its place. Line breaks may differ.
 
 **1. `skills/issue-flow-worker/SKILL.md`**, a point of its own directly after "A refused form is no refused effect.":
 
-> - **A commit message comes from a file.** Write it with `write_file` into your scratch directory. Then run `git commit -F <file>` in a call of its own. The policy reads the whole text of a call, also the words of a message. When it refuses this commit, too, never change the message to get it through: return `blocked` with the text of the refusal.
+> - **A commit message comes from a file.** Write it with `write_file` into your scratch directory. Then run `git commit -F <file>` in a call of its own. The policy reads the whole text of a call, also the words of a message. When it refuses this commit, too, never change the message to get it through: return `blocked` with the text of the refusal. A commit whose whole message this runbook, a reference or your brief gives keeps the command that stands there.
+
+The last sentence of this text is of 12.175.
 
 The commit of a base merge keeps its own command (`git commit --no-edit`). Two other commits of a worker keep their message
 in the command line, because a runbook gives the whole message there: the merge of 12.140, and the empty commit of a CI
@@ -20728,7 +20732,9 @@ trigger in `references/forge.md`.
 
 **3. `skills/issue-flow-pm/references/criteria.md`**, in "After a verdict", at the end of the part "The checker could not run something.":
 
-> **A note that asks for old data names the version that wrote it.** Only data of a version that ran in a deployment is old data. A record that only an unreleased version wrote is none, and a checker that takes one finds a fault that nobody can meet.
+> **A note that asks for old data names the version that wrote it.** Only data of a version that was released or ran in a deployment is old data. A record that only an unreleased version wrote is none, and a checker that takes one finds a fault that nobody can meet.
+
+The words `was released or` of this text are of 12.175.
 
 **4. `skills/issue-flow-pm/SKILL.md`**, *Unattended run* point 2, after the first sentence that names the refused forms:
 
@@ -20783,7 +20789,8 @@ the owner.
 
 When the command finds a channel and makes none, it looks at the topic with the check of 12.171, with `--name` as the slug. A
 new channel gets no look. What the command stores for the client stays stored. A channel without a topic, with a topic of a
-person, or with the topic of the project `<name>` is given back, as before. For the channel of another project, the command
+person, or with the topic of the project `<name>` is given back, as before. Since 12.175, the topic of the project `<name>` in
+the form of the channel counts, too. For the channel of another project, the command
 ends with exit code 1:
 
 ```
@@ -20809,7 +20816,7 @@ After a change of the channel that ended well, the two pages show each text of `
 - Web dashboard: the row shows one line `Warning: <text>` for each warning, in an element with `role="status"`. The next action
   of that row removes the lines.
 
-Without a warning, both pages show what they showed before.
+Without a warning, both pages show what they showed before. Section 12.175 has the warnings of the other writes.
 
 #### The tests of the Storybook without git
 
@@ -20831,11 +20838,12 @@ The tests of `tests/test_storybook.py` that need the list of git are skipped in 
 
 #### Version
 
-The plugin `issue-flow-projects` has `0.16.1` in `plugin.yaml` and in `dashboard/manifest.json`.
+The plugin `issue-flow-projects` has `0.16.1` in `plugin.yaml` and in `dashboard/manifest.json` (12.175 raises it to
+`0.16.2`, and the top `plugin.yaml` to `0.3.2`).
 
 #### Named limits
 
-- The look compares only the slug (12.93).
+- The look compares only the slug (12.93). Since 12.175, `discord create-channel` compares it in two forms.
 - `set` has no new check. A channel that a person names is linked.
 - The topic can change between the look and the link.
 - Not run live: the two pages in the real app.
@@ -20853,3 +20861,131 @@ No test talks to the real Discord.
 - `tests/test_projects_plugin.py`: the version.
 - `tests/test_storybook.py`: the three tests of `Folder` that need git.
 - `tests/test_skill_texts.py`, `WarningsOfTheThreeCommandsTest` and `BeforeARestartTest`: the two texts.
+
+### 12.175 Each page shows the warnings of each write
+
+Issue #433. This section changes 12.93 and 12.174 (the look of `discord create-channel`), 12.173 (two quoted texts), the
+README section of 12.172, and the version of the top `plugin.yaml` of 12.174 and of the plugin of 12.130, 12.132, 12.140,
+12.144, 12.168 and 12.174. Each place names it. It changes `scripts/projects.py`, both pages of the plugin
+`issue-flow-projects`, the Storybook, `README.md`, the runbook of the worker and the reference `criteria.md` of the PM.
+
+**Readers:** each user of this repository, and the person at the page; must not see: in a new line of the repository, a name of
+a machine, a person, a customer, a channel or a project of the owner.
+
+**Cause** (the review of `v0.3.1`).
+
+1. The web dashboard threw away the `warnings` of `add`. A project was added without a channel, and nobody was told there.
+   Three more answers can have `warnings` that no page showed: a removal (both pages) and a change of a client (desktop).
+2. The README did not say in which clone to run the Storybook. With a static build in the installed checkout, the security
+   scan of Hermes says `caution`, and an update without a person refuses that.
+3. `references/deploy.md` gives the worker of a hotfix a commit with `-m`, and the runbook of the worker asked each message
+   from a file.
+4. "Old data" in `criteria.md` named only a version that ran in a deployment. A library is released and never deployed.
+5. `discord create-channel --name Widgets` found the channel `widgets` of the project `widgets`, and said that it belongs to
+   another project.
+
+#### The writes of both pages
+
+This table has each write that a page can start. "Each other write" of the issue is each row with `no` in the third column.
+
+| Write | Page | The command can give `warnings` | Where the page shows them |
+|---|---|---|---|
+| Add a project (`add`) | desktop | yes | The box `Project <slug> was added.`, as before |
+| Add a project (`add`) | web dashboard | yes | A line below the card "Projects" (new) |
+| Change of the channel (`set --discord-channel`) | desktop | yes | The note of the row (12.174) |
+| Change of the channel (`set --discord-channel`) | web dashboard | yes | The lines of the row (12.174) |
+| Remove a project (`remove`) | desktop | yes | A notice above the list (new) |
+| Remove a project (`remove`) | web dashboard | yes | A line below the card "Projects" (new) |
+| Change of a client (`client set`) | desktop | yes, with a new name | The row of the client (new) |
+| Change of the owner (`set --owner`) | desktop | yes | The texts on the row of the new owner, as before (12.130) |
+| Hand-off of an idea, and its preview (`idea hand-off`) | desktop | yes | The panel of the hand-off, as before |
+| Move of a project, and its preview (`transfer`) | desktop | yes | The question and the report of the move, as before |
+| Add a client, remove a client (`client add`, `client remove`) | desktop | no | - |
+| Create a channel (`discord create-channel`) | desktop | no | - |
+| Save the settings (`settings set`) | desktop | no | - |
+| Answer a parked card (`parked answer`) | desktop | no | - |
+| Add and remove a comment of a spec (`spec comment`, `spec comment-remove`) | desktop | no | - |
+| Add and remove an idea (`idea add`, `idea remove`) | desktop | no | - |
+| Each other action of an idea (`idea questions --request`, `answer`, `plan`, `approve`, `amend`, `start`, `continue`, `restart`, `wake`, `members`) | desktop | no | - |
+
+The web dashboard has three writes: add, change of the channel and remove. A command that fails shows the warnings of the part
+that is done in its error (12.52), as before.
+
+#### Behaviour
+
+**Web dashboard, add and remove.** Below the card "Projects", the page shows one line for each warning, in an element with
+`role="status"`:
+
+```
+<slug>: <text>
+```
+
+After an add, the form is closed. The lines stay when the list loads again after the write. The next add, the next remove and
+`Refresh` take them away. Without `warnings`, no such element is there.
+
+**Desktop, remove.** The row is gone, so the list of the projects shows a notice above it, in an element with `role="status"`,
+with the button `Close`:
+
+```
+<slug> was removed. Warning: <text> Warning: <text>
+```
+
+Each warning has its own ` Warning: <text>`. Without a warning, there is no notice. The notice stays when the list loads
+again, and when the page is left and opened again. `Close` takes it away. A later removal of a project with the same slug
+replaces it, or takes it away.
+
+**Desktop, change of a client.** The row of the client shows, in an element with `role="status"`:
+
+```
+Client changed. Warning: <text>
+```
+
+The next action of that row removes it: `Edit`, `Save client`, `Cancel` or `Remove client`. Without a warning, the row shows
+what it showed before.
+
+**Storybook.** `Blocks/Dashboard` has the story `AddProjectWithoutAChannel`, with the id
+`blocks-dashboard--add-project-without-a-channel`. The answer of `add` has the warning of a project without a channel, and
+the `play` function looks for its line.
+
+**`discord create-channel`.** For the look of 12.174, the topic is of the same project when its slug is `--name` as typed, or
+`--name` in the form that Discord uses for the channel (small letters, and `-` for each other sign). The line of 12.174 for
+the channel of another project does not change. `add` and `idea hand-off` do not change.
+
+#### The texts
+
+`README.md`, section "Storybook", before the commands:
+
+> Use a clone of your own, never the checkout that Hermes installed. The security scan of Hermes reads each file there. With a build in it, an update without a person is refused.
+
+`skills/issue-flow-worker/SKILL.md`, at the end of the point "A commit message comes from a file.":
+
+> A commit whose whole message this runbook, a reference or your brief gives keeps the command that stands there.
+
+`skills/issue-flow-pm/references/criteria.md`, the second sentence of the paragraph on old data:
+
+> Only data of a version that was released or ran in a deployment is old data.
+
+#### Version
+
+The top `plugin.yaml` has `0.3.2`. The plugin `issue-flow-projects` has `0.16.2` in `plugin.yaml` and in
+`dashboard/manifest.json`.
+
+#### Named limits
+
+- The web dashboard keeps the lines only while the page is open. An add or a remove that fails takes away the older lines, too.
+- The desktop notice and the note of a client are kept for one host and profile while the app is open.
+- The look still compares only the slug (12.93).
+- Not run live: the two pages in the real app.
+
+#### Tests
+
+No test talks to the real Discord.
+
+- `tests/test_projects_plugin.py`, `DashboardOwner`: the lines of an add and of a removal, with and without warnings, and what
+  takes them away.
+- `tests/test_projects_plugin.py`, `DesktopHalf`: the notice of a removal, `Close`, and the note of a client, with and without
+  warnings.
+- `tests/test_projects_plugin.py`: the version.
+- `tests/test_projects.py`, `NewChannel`: `discord create-channel --name Widgets` with the topic of `widgets` and of `gadgets`.
+- `tests/test_storybook.py`: the story and the text of the README.
+- `tests/test_skill_texts.py`, `RulesOfThePmRunsTest`: the two texts of the skills.

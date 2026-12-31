@@ -7220,7 +7220,7 @@ class LookFirstTest(TextCase):
 
 
 class RulesOfThePmRunsTest(TextCase):
-    """Contract 12.173: four texts, each whole and at its place."""
+    """Contracts 12.173 and 12.175: four texts, each whole and at its place."""
 
     def block_after(self, text, start):
         """Return the block that follows the one block that begins with `start`."""
@@ -7235,7 +7235,8 @@ class RulesOfThePmRunsTest(TextCase):
             "- **A commit message comes from a file.** Write it with `write_file` into your scratch directory. "
             "Then run `git commit -F <file>` in a call of its own. The policy reads the whole text of a call, "
             "also the words of a message. When it refuses this commit, too, never change the message to get it "
-            "through: return `blocked` with the text of the refusal."))
+            "through: return `blocked` with the text of the refusal. A commit whose whole message this runbook, "
+            "a reference or your brief gives keeps the command that stands there."))
 
     def test_the_worker_runbook_gives_each_message_that_stands_in_a_command(self):
         # A new command with a message of the worker's own would pass around the rule of 12.173.
@@ -7254,9 +7255,9 @@ class RulesOfThePmRunsTest(TextCase):
         section = between(read("issue-flow-pm/references/criteria.md"), "## After a verdict", "## ")
         part = section[section.index("**The checker could not run something.**"):]
         self.assertEqual(blocks(part)[-1].strip(), (
-            "**A note that asks for old data names the version that wrote it.** Only data of a version that ran "
-            "in a deployment is old data. A record that only an unreleased version wrote is none, and a checker "
-            "that takes one finds a fault that nobody can meet."))
+            "**A note that asks for old data names the version that wrote it.** Only data of a version that was "
+            "released or ran in a deployment is old data. A record that only an unreleased version wrote is none, "
+            "and a checker that takes one finds a fault that nobody can meet."))
 
     def test_the_pm_does_not_call_execute_code_at_all(self):
         section = between(read("issue-flow-pm/SKILL.md"), "## Unattended run", "## ")
