@@ -180,6 +180,8 @@
     var u = useState(null), usage = u[0], setUsage = u[1];
     var forge = p.forge || {};
     var owner = otherOwner(p);
+    // The warnings of the last change of the channel, until the next action of this row (contract 12.174).
+    var w = useState([]), warnings = w[0], setWarnings = w[1];
 
     function done() { setBusy(false); setMode(""); setError(""); props.onChanged(); }
     function failed(err) { setBusy(false); setError(messageOf(err)); }
@@ -190,7 +192,7 @@
       setBusy(true);
       setError("");
       request("/projects/" + encodeURIComponent(p.slug), "PATCH", { discordChannel: value || null })
-        .then(done).catch(failed);
+        .then(function (out) { setWarnings((out && out.warnings) || []); done(); }).catch(failed);
     }
 
     function remove() {
@@ -229,9 +231,9 @@
     } else {
       actions = h("div", { className: "ifp-row" },
         h(C.Button, { type: "button", disabled: busy,
-                      onClick: function () { setChannel(p.discordChannel || ""); setMode("channel"); } }, "Edit channel"),
-        h(C.Button, { type: "button", disabled: busy, onClick: showUsage }, "Usage"),
-        h(C.Button, { type: "button", disabled: busy, onClick: function () { setArchive(false); setMode("remove"); } }, "Remove"));
+                      onClick: function () { setWarnings([]); setChannel(p.discordChannel || ""); setMode("channel"); } }, "Edit channel"),
+        h(C.Button, { type: "button", disabled: busy, onClick: function () { setWarnings([]); showUsage(); } }, "Usage"),
+        h(C.Button, { type: "button", disabled: busy, onClick: function () { setWarnings([]); setArchive(false); setMode("remove"); } }, "Remove"));
     }
 
     return h(React.Fragment, null,
@@ -245,9 +247,12 @@
         h("td", null, h(CardCounts, { cards: p.cards, owner: owner })),
         h("td", { className: "ifp-mono" }, text(p.discordChannel)),
         h("td", null, actions,
-          error ? h("div", { className: "ifp-error", role: "alert" }, error) : null)),
+          error ? h("div", { className: "ifp-error", role: "alert" }, error) : null,
+          warnings.map(function (warning, i) {
+            return h("div", { key: i, className: "text-sm", role: "status" }, "Warning: " + warning);
+          }))),
       usage && !owner ? h("tr", null, h("td", { colSpan: 6 },
-        h(UsagePanel, { slug: p.slug, report: usage, onClose: function () { setUsage(null); } }))) : null);
+        h(UsagePanel, { slug: p.slug, report: usage, onClose: function () { setWarnings([]); setUsage(null); } }))) : null);
   }
 
   function ClientTable(props) {

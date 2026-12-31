@@ -2412,6 +2412,11 @@ def cmd_discord_create_channel(home, args):
         out = ensure_discord_channel(data, load_settings(home)[1], args.name, args.category, args.client, args.topic)
         if json.dumps(data["clients"], sort_keys=True) != before:
             write_json_atomic(registry_path(home), data)
+        # The page links this channel next, so a found channel of another project stops here (contract 12.174).
+        # The look comes after the write above: what the run stored for the client stays stored.
+        if not out["created"]["channel"]:
+            look_before_binding(home, args.name, out["channel"],
+                                "; choose another channel, or make one with another name")
     return {"channel": out["channel"], "created": out["created"]}
 
 
@@ -2988,15 +2993,17 @@ def refuse_taken_channel(home, entry, failed):
         raise ProjectsError(GUIDE_ANOTHER.format(entry["slug"]))
 
 
-def look_before_binding(home, slug, channel):
-    """Stop a new binding to a found channel that another project has taken, or that cannot be read."""
+def look_before_binding(home, slug, channel, advice=""):
+    """Stop a new binding to a found channel that another project has taken, or that cannot be read.
+
+    `advice` ends the line of a taken channel."""
     name = channel["name"]
     try:
         taken = channel_is_taken(home, {"slug": slug, "discordChannel": channel["id"]})
     except DiscordRefused as error:
         raise ProjectsError(f"the channel {name} was not read: {refused_right(error, 'View Channel')}")
     if taken:
-        raise ProjectsError(f"the channel {name} says that it belongs to another project")
+        raise ProjectsError(f"the channel {name} says that it belongs to another project{advice}")
 
 
 def cmd_discord_status(home, args):

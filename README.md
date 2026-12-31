@@ -253,7 +253,8 @@ copy. After it, the updates keep each `SOUL.md` current that you do not edit.
    oversight plugin or of the enabled plugin for the Discord channels changed, the message says
    `a plugin of issue-flow still runs the old version.` That is so until you restart the gateway.
    Before a restart of the gateway, look that projects.py version names no version that waits. When one waits,
-   run projects.py update first and wait for its end.
+   run projects.py update first and wait for its end. When update answers that the version still waits, a card
+   runs or a board cannot be read: let the card end, or repair the board, and run projects.py update again.
 
 You see it at four places:
 

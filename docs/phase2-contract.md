@@ -536,7 +536,8 @@ tests (tests run a local `http.server` fake; no test reaches the network).
   use that client's `discordCategory`; when the client has none, create a category named as
   the client's `name` (type 4), and store its id on the client. Then create the text channel
   (type 0, `parent_id`). A name is lower-cased and reduced to `[a-z0-9-]`. An existing
-  channel of the same name under the same category is reused, not duplicated. HTTP 403
+  channel of the same name under the same category is reused, not duplicated. Since 12.174, the command refuses such a
+  channel when its topic names another project, or when the topic cannot be read. HTTP 403
   becomes: `the bot lacks the Manage Channels permission in this server`. Prints
   `{"channel": {"id","name","category"}, "created": {"category": bool, "channel": bool}}`.
 - `discord file-chats --slug S`: files the chats of the project's channel (section 12.83).
@@ -12342,6 +12343,7 @@ the channel of <slug> says that it belongs to another project; nothing was writt
 
 - The binding stays, and `discordGuide` of the entry stays as it was. `discord describe` ends with exit code 0.
   `--all` goes on with the next project. Since 12.171, `add` and `idea hand-off` do not bind a found channel of this kind.
+  Since 12.174, `discord create-channel` refuses a found channel of this kind.
 - A message of `discordLeft` in this channel is still unpinned (12.88). This machine posted it, so it takes a name out of
   the channel. Its record loses the topic, because another text is there now.
 
@@ -16332,7 +16334,8 @@ When the second request is refused because of the host or profile, the form says
 | `Create channel "<slug>"` | `POST /discord/channels` | `The window is connected to another host or profile now. The channel <name> was created, and it is not linked yet.` |
 
 `POST /discord/channels` can find a channel with this name in the category of the client. It then gives back that channel with
-`created.channel: false`. That channel can be linked already, so the sentence is:
+`created.channel: false`. Since 12.174, it refuses a found channel whose topic names another project, or whose topic it cannot
+read. A channel that it gives back can be linked already, so the sentence is:
 
 `The window is connected to another host or profile now. The channel <name> was there already, and this form linked nothing.`
 
@@ -17059,7 +17062,7 @@ methods and count each `wait`.
 
 Not run live at the time of writing: a change of the host, or a closed page, in the real app during one of these requests.
 
-The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`, 12.140 to `0.15.1`, 12.144 to `0.15.2`, and 12.168 to `0.16.0`).
+The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`, 12.140 to `0.15.1`, 12.144 to `0.15.2`, 12.168 to `0.16.0`, and 12.174 to `0.16.1`).
 
 ### 12.131 Reverted work is not lost at the next promotion
 
@@ -17224,7 +17227,7 @@ list as newer than the add, the run of the driver fails, too. The last two cases
 
 Not run live at the time of writing: a project that is removed and added again from another window.
 
-The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json` (12.140 raises it to `0.15.1`, 12.144 to `0.15.2`, and 12.168 to `0.16.0`).
+The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json` (12.140 raises it to `0.15.1`, 12.144 to `0.15.2`, 12.168 to `0.16.0`, and 12.174 to `0.16.1`).
 
 ### 12.133 One next step for each case, and three rules for the PM
 
@@ -17927,7 +17930,7 @@ row.
 
 Not run live at the time of writing: a project that is removed and added again from another window.
 
-The plugin version is `0.15.1` in `plugin.yaml` and `dashboard/manifest.json` (12.144 raises it to `0.15.2`, and 12.168 to `0.16.0`).
+The plugin version is `0.15.1` in `plugin.yaml` and `dashboard/manifest.json` (12.144 raises it to `0.15.2`, 12.168 to `0.16.0`, and 12.174 to `0.16.1`).
 
 ### 12.141 A refused deploy check is read by one line for each deploy
 
@@ -18197,7 +18200,7 @@ these cases. `check_page_state` compares their names with this table. The cases 
 | `` a `wait` without a change of the host or profile shows its error, also after an earlier change `` | 3 |
 | `` the page stops to listen when the `wait` ends, with each result `` | 4 |
 
-The plugin version is `0.15.2` in `plugin.yaml` and `dashboard/manifest.json` (12.168 raises it to `0.16.0`).
+The plugin version is `0.15.2` in `plugin.yaml` and `dashboard/manifest.json` (12.168 raises it to `0.16.0`, and 12.174 to `0.16.1`).
 
 ### 12.145 The README describes what the last versions brought
 
@@ -20158,7 +20161,7 @@ that was made in this run or that this run finished:
   `the one with the id <id>` in place of `#<name>`. When the gateway needs a restart, the line ends with
   ` The PM answers after a restart of the gateway there.`
 
-The plugin version is `0.16.0` in `plugin.yaml` and `dashboard/manifest.json`.
+The plugin version is `0.16.0` in `plugin.yaml` and `dashboard/manifest.json` (12.174 raises it to `0.16.1`).
 
 #### Who does what after the hand-off
 
@@ -20409,6 +20412,8 @@ On a command that fails, for a project with a channel:
 
 > When `discord status`, `ask` or `answered` fails, name the failure in the digest. A question stays on the issue and in the digest. The next session asks it again, because no line `asked in the channel: <id>` is there. When `answered` fails, the answer stays on the issue, and the next session runs the same `discord answered` again. Never run `discord describe --force` because of the refusal. Which project has the channel is a decision of the operator.
 
+Since 12.174, a paragraph on a command that ends well with warnings follows this one.
+
 On the line of a question that was asked, after the sentences of 12.169:
 
 > Ask first, and then post the comment with the question and this line. When the comment is there already, post a second comment with the line `asked in the channel: <id>, for <URL of the comment>`. A question without an issue has its line in your block of the status issue, beside the question.
@@ -20465,7 +20470,8 @@ customer, a channel or a project of the owner in a line that this section adds.
 
 `add` and `idea hand-off` can find a channel and not make it. Then they use the rule of 12.93 (`GET /channels/<channel>`)
 before the first write of the binding. A channel that this run made needs no look. A channel that a person names with
-`--discord-channel` is bound as before. The reason is one of these:
+`--discord-channel` is bound as before. Since 12.174, `discord create-channel` uses the same look for a channel that it
+found, and each page shows the warnings of `set`. The reason is one of these:
 
 ```
 the channel <name> says that it belongs to another project
@@ -20515,12 +20521,15 @@ message, and its edit gets 403:
   ```
 
 The output of each command has the warning in the list `warnings`. A 403 at the read of the message is an error as before.
+Since 12.174, the skill of the PM puts each warning into the digest.
 
 #### Before a restart
 
 `README.md` ("What happens then") and `references/operator-machines.md` have this text:
 
 > Before a restart of the gateway, look that projects.py version names no version that waits. When one waits, run projects.py update first and wait for its end.
+
+Since 12.174, the text has one more sentence on a version that still waits.
 
 #### Version
 
@@ -20680,7 +20689,7 @@ There is no static build. Run npm run build first.
 - `tests/test_storybook.py`, `Views`: each view of both pages has a story, and made-up page files give each of the three lines.
 - `Stories`: the titles, the id of a story, the table of the states, the long name and the sample data.
 - `Folder`: the commands and the exact versions, the telemetry, the number and the size of the files, the two files that ship,
-  and the README.
+  and the README. Since 12.174, the tests that need the list of git are skipped in a folder without `.git`.
 - `BrowserCheck`: the lines of `npm run check`, with the rules in `storybook/faults.mjs` and without a browser. One test has a
   view that only the other page draws. Without `node`, the class is skipped.
 - `tests/test_install.py`, `test_plugin_is_replaced_whole_and_stray_files_go`: it compares the whole folder of the installed
@@ -20738,3 +20747,109 @@ trigger in `references/forge.md`.
 - Text 3: it is the last paragraph of its part.
 - Text 4: it stands between the sentence of the refused forms and the next sentence of point 2.
 - The worker runbook has one `git commit` or `git merge` command with a message in the command line: the merge of 12.140.
+
+### 12.174 No page links the channel of another project by its name
+
+Issue #428. This section changes 12.93, 12.124, 12.171, 12.172, the command `discord create-channel` of the first sections,
+and the plugin version of 12.130, 12.132, 12.140, 12.144 and 12.168. Each place names it. It changes `scripts/projects.py`, both pages
+of the plugin `issue-flow-projects`, `tests/test_storybook.py`, `README.md`, the skill of the PM and its reference
+`operator-machines.md`.
+
+**Readers:** the members of one project channel, and each user of this repository; must not see: a text of a project that does
+not have this channel; in a new line of the repository, a name of a machine, a person, a customer, a channel or a project of
+the owner.
+
+**Cause** (the audit of `dev` before the promotion of `0.3.1`).
+
+1. `discord create-channel` also finds a channel by its name. Since 12.171, `add` leaves a project without a channel when the
+   found channel belongs to another project. The next click on `Create channel "<slug>"` found the same channel, and the page
+   linked it. After the next restart of the gateway, the PM of this project answered in the channel of the other project.
+   `set` gave a warning, and the pages did not show it.
+2. Three tests of `tests/test_storybook.py` need git. In a copy without `.git`, they ended with an error.
+3. `discord status` and `discord answered` can end with exit code 0 and a warning that asks for an act by hand. The skill of
+   the PM named only a command that fails.
+4. The text before a restart of the gateway had no next step for a version that still waits.
+
+#### The ways to link a channel
+
+| Way | What happens with a channel whose topic names another project |
+|---|---|
+| `add` (default and `--discord-create`), `idea hand-off` | Not linked (12.171) |
+| `discord create-channel`, also from the page | The command refuses |
+| `set --discord-channel <id>`, `add --discord-channel <id>`, and a choice in the list of the page | A person named the channel. It is linked with a warning (12.93). Each page shows the warning of `set` |
+| A transfer, and a change of the owner | The project had the channel already, as before |
+
+#### `discord create-channel`
+
+When the command finds a channel and makes none, it looks at the topic with the check of 12.171, with `--name` as the slug. A
+new channel gets no look. What the command stores for the client stays stored. A channel without a topic, with a topic of a
+person, or with the topic of the project `<name>` is given back, as before. For the channel of another project, the command
+ends with exit code 1:
+
+```
+projects.py: the channel <name> says that it belongs to another project; choose another channel, or make one with another name
+```
+
+When Discord refuses the read of the topic, or does not answer, it ends with exit code 1:
+
+```
+projects.py: the channel <name> was not read: <reason>
+```
+
+`<reason>` is `the bot needs the right View Channel` for HTTP 403, and else the status or the class of the error (12.171). The
+repair is in the script, so a page of an older version is safe, too. The desktop page shows the refusal in the form, and it
+sends no `PATCH`.
+
+#### The warnings of `set` on the pages
+
+After a change of the channel that ended well, the two pages show each text of `warnings` of the answer.
+
+- Desktop: the note of the row is `Channel changed. A new or removed Discord route applies after the gateway is restarted.`, and
+  behind it ` Warning: <text>` for each warning.
+- Web dashboard: the row shows one line `Warning: <text>` for each warning, in an element with `role="status"`. The next action
+  of that row removes the lines.
+
+Without a warning, both pages show what they showed before.
+
+#### The tests of the Storybook without git
+
+The tests of `tests/test_storybook.py` that need the list of git are skipped in a folder without `.git`, with the reason
+`no .git here: the files that git tracks are not known`. In a checkout and in a worktree they run.
+
+#### The skill of the PM
+
+`skills/issue-flow-pm/SKILL.md`, *Status reporting*, directly after the paragraph that begins with "When `discord status`,
+`ask` or `answered` fails":
+
+> When one of the three ends with exit code 0 and prints `warnings`, put each warning into the digest. A warning that says `by hand` is an act of the operator: name it with the things that wait for him.
+
+#### The text before a restart
+
+`README.md` ("What happens then") and `references/operator-machines.md` have this text in place of the one of 12.171:
+
+> Before a restart of the gateway, look that projects.py version names no version that waits. When one waits, run projects.py update first and wait for its end. When update answers that the version still waits, a card runs or a board cannot be read: let the card end, or repair the board, and run projects.py update again.
+
+#### Version
+
+The plugin `issue-flow-projects` has `0.16.1` in `plugin.yaml` and in `dashboard/manifest.json`.
+
+#### Named limits
+
+- The look compares only the slug (12.93).
+- `set` has no new check. A channel that a person names is linked.
+- The topic can change between the look and the link.
+- Not run live: the two pages in the real app.
+
+#### Tests
+
+No test talks to the real Discord.
+
+- `tests/test_projects.py`, `NewChannel`: `discord create-channel` with a found channel of another project; a read that gets
+  403, 500 and no answer; a found channel without a topic, with a topic of a person and of this project; a new channel; the
+  stored category; and `add` followed by `discord create-channel`.
+- `tests/test_projects_plugin.py`, `DesktopHalf`: the note of the row with two warnings, with one and with none, and a refused
+  `Create channel`.
+- `tests/test_projects_plugin.py`, `DashboardOwner`: the lines of the warnings, and each next action of the row.
+- `tests/test_projects_plugin.py`: the version.
+- `tests/test_storybook.py`: the three tests of `Folder` that need git.
+- `tests/test_skill_texts.py`, `WarningsOfTheThreeCommandsTest` and `BeforeARestartTest`: the two texts.

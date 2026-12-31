@@ -1733,6 +1733,10 @@ activity:
    `discord describe --force` because of the refusal. Which project has the channel is a
    decision of the operator.
 
+   When one of the three ends with exit code 0 and prints `warnings`, put each warning into the
+   digest. A warning that says `by hand` is an act of the operator: name it with the things that
+   wait for him.
+
    Without a channel in the registry, send a one-liner with `hermes send --to <target> "<text>"`
    from a `terminal` call. Its text starts with the line `From the PM of <project>, on <machine>`,
    because one bot account speaks for several roles. `<machine>` is the setting `machineName` of
