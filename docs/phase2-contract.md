@@ -2582,10 +2582,11 @@ the state of the move on the calling machine before each step (section 12.91).
      When an earlier transfer was complete, the target keeps its own three values. Then it gives the entry its
      `hermesProject`, files the chats of the channel or names them, and describes the channel (section 12.88).
    - A clone that is there already gets `git fetch origin` in both cases.
+   - In both cases, each open card with a `Moved:` comment then gets the comment `Back:` (section 12.177).
 4. **`release`**, on the source. It refuses cards that can start again, with the texts of step 1: a
    card can have started since, and `kanban.review_dispatch` can have changed. It comments on each
    card that is not `done` or `archived`. A card
-   that has the comment gets no second one. Then it does the steps of `set --owner M`. It writes
+   whose newest mark is this comment gets no second one (section 12.177). Then it does the steps of `set --owner M`. It writes
    the owner last, so the owner marks the end of the transfer. From then on, the source ignores the channel
    (section 12.88). The comment is:
 
@@ -2597,7 +2598,7 @@ Moved: this project now runs on machine 'thebeast'. This card stays here as a re
 
 ```
 {"slug", "from", "to", "pushed": ["issue/5-x"],
- "target": {"path", "board", "created": {...}}, "commented": ["t_a"],
+ "target": {"path", "board", "created": {...}}, "commented": ["t_a"], "commentedBack": [],
  "left": {"dirty": [{"worktree", "count": 1, "files": ["..."]}], "detached": [{"worktree", "commit"}],
           "cards": ["t_a"]},
  "replaces": [{"field", "old", "new"}],
@@ -2608,6 +2609,7 @@ Moved: this project now runs on machine 'thebeast'. This card stays here as a re
 - `created` is that of `add`. For a target with an entry it is `{"clone": bool, "board": bool}`.
 - `commented` holds the cards that got the comment in this run. `left.cards` holds every card of
   the source board that is not `done` or `archived`.
+- `commentedBack` holds the cards of the target that got the comment `Back:` in this run (section 12.177).
 - `dirty` holds the modified and untracked files that no ignore rule covers, for the main checkout
   and each worktree. `left.dirty[].count` gives the full number for each one (12.100).
   `left.dirty[].files` gives at most 50 names for each one.
@@ -11649,15 +11651,16 @@ channel without a project, the warnings are in the key `warnings` beside `projec
 #### A project that comes back
 
 A transfer to a machine that has an entry, and `set --owner local`, do these steps after the entry is written, outside of the
-registry lock:
+registry lock. Since 12.177, they first comment `Back:` on each open card with a `Moved:` comment, also without a
+channel.
 
 1. An entry without `hermesProject` gets it. The Hermes project is found or made as `add` does it (12.17).
 2. The chats of the channel are filed (12.83), when the entry was of another machine and had this channel. So they are the
    project's own. Else the chats can be of another project, and the warning of "Chats from before the binding" names them.
 3. The channel is described (12.84). Since 12.166, the pinned message then names this machine and this folder.
 
-Without a channel, only the first step runs. Each failure is a warning with the text of its section, and the owner stays
-`local`. When the topic of the channel names another project, step 3 writes nothing there (12.93). `set --owner local` for
+Without a channel, only the comments of 12.177 and the first step run. Each failure is a warning with the text of its
+section, and the owner stays `local`. When the topic of the channel names another project, step 3 writes nothing there (12.93). `set --owner local` for
 a project of this machine does the steps again, and so does a second run of a transfer.
 The second run files no chat: a run before it can have added the entry, and then the channel is new on this machine.
 
@@ -20989,3 +20992,88 @@ No test talks to the real Discord.
 - `tests/test_projects.py`, `NewChannel`: `discord create-channel --name Widgets` with the topic of `widgets` and of `gadgets`.
 - `tests/test_storybook.py`: the story and the text of the README.
 - `tests/test_skill_texts.py`, `RulesOfThePmRunsTest`: the two texts of the skills.
+
+### 12.177 A card says that its project came back
+
+Issue #437. This section changes 12.23 (the steps `take` and `release`, and the output) and 12.88 (a project that comes
+back). Each place names it. It changes `scripts/projects.py` and `README.md`. No plugin changes.
+
+**Readers:** a PM or a worker on the board of the project, the operator on the board, and the caller of `transfer` and
+`set`; must not see: in a new text, anything beyond card ids, the name of the board and the reason of a failed command.
+
+**Cause** (the first real move between two machines).
+
+1. The step `release` writes `Moved: ... do not run it.` on each open card. When the project came back to that machine,
+   nothing was written on the card. So it still said not to run it, and the project ran there again.
+2. The step `release` left out a card that had this text anywhere in its comments. So a second move to the same machine
+   after a return wrote nothing. This was read from the code, not tried.
+
+#### Behaviour
+
+The two comments. `<machine>` is the new owner:
+
+```
+Moved: this project now runs on machine '<machine>'. This card stays here as a record; do not run it.
+Back: this project runs on this machine again. The comment "Moved: ..." above no longer holds.
+```
+
+An open card is a card that is not `done` or `archived`. The newest mark of a card is its newest comment that is one of
+these two texts, for any machine. Other comments do not count. `hermes kanban show --json` gives the comments with the
+oldest one first.
+
+| Newest mark of an open card | The project comes to this machine | `release` to machine M |
+|---|---|---|
+| none | no comment | `Moved:` for M |
+| `Moved:` for M | `Back:` | no comment |
+| `Moved:` for another machine | `Back:` | `Moved:` for M |
+| `Back:` | no comment | `Moved:` for M |
+
+A card in `done` or `archived` gets no comment in each case. No comment is deleted.
+
+- "The project comes to this machine" is the step `take` of a move, with and without an entry on the target, and
+  `set --owner local`. `set --owner local` for a project that this machine owns does it, too. So it repairs a card
+  whose comment failed, and the cards of a project that came back before this section.
+- The `Back:` comments come after the entry is written, outside of the registry lock, and before the Hermes project and
+  the Discord steps of 12.88. A Discord step that fails does not stop them.
+- A `Back:` comment that fails is a warning, and the rest goes on. The other cards get their comment, the move ends
+  `done`, and the owner stays `local`.
+- A `Moved:` comment that fails stops the step `release`, as before.
+
+#### Warnings
+
+One for a card whose comments cannot be read or written, and one for a board whose cards cannot be listed. In the output
+of a transfer, each one starts with `target: `.
+
+```
+card <id> did not get the comment that the project is back: <reason>
+the cards of board <board> did not get the comment that the project is back: <reason>
+```
+
+#### Output
+
+- A transfer has the key `commentedBack` directly after `commented`: the cards that got the `Back:` comment in this run,
+  else `[]`. A target with an older `projects.py` gives no such key, and then it is `[]`, too.
+- `set` has `commentedBack` only when a card got the comment.
+- The output of `--dry-run` does not change.
+
+#### Named limits
+
+- Only the cards of the board of the entry, on the machine that gets the project, get `Back:`. The board of the machine
+  that gives the project away gets only what the table says.
+- `set --owner <machine>` writes no comment.
+- A target with an older `projects.py` writes no `Back:` comment. After its update, `set --owner local` there repairs
+  the cards.
+- The Projects page does not show `commentedBack`.
+- `hermes kanban` orders comments by their second. Two marks of one second can come in either order.
+
+#### Tests
+
+`tests/test_transfer.py`, `SaysBack`, with the fake `hermes` and two temporary homes:
+
+- A move there, back and there again, and the second run of the way back.
+- Each row of the table, for the way back and for `release`, and the cards in `done` and `archived`.
+- A target without an entry and with a board of an earlier entry.
+- `set --owner local` for an entry of another machine and of this one, with and without a channel.
+- A card whose comments cannot be read or written, and a board that cannot be listed: the warnings, the owner and the
+  state of the move.
+- A target with an older `projects.py`.
