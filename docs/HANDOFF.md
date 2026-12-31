@@ -253,7 +253,7 @@ this version on both machines and before the first transfer (README, section "Tw
 
 ## The unattended run on thebeast (2026-12-25)
 
-One PM session worked the backlog of this repository. The contract sections 12.20 to 12.177 are built.
+One PM session worked the backlog of this repository. The contract sections 12.20 to 12.178 are built.
 
 | Batch | Contract |
 |---|---|
@@ -296,6 +296,7 @@ One PM session worked the backlog of this repository. The contract sections 12.2
 | #429 the finding of the audit before `v0.3.1`: `Create channel` of the page looks whose channel it finds, and three small ones | 12.174 |
 | #434 the five findings of the review of `v0.3.1`: each page shows the warnings of each write, and `version` 0.3.2 | 12.175 |
 | #439 a red run of a checker needs a cause before its verdict, and a card says that its project came back | 12.176, 12.177 |
+| #445 the two findings of the audit before `v0.3.2`: a red test that the member must repair, and who repairs a red base | 12.178 |
 
 On 2026-12-25, the Projects plugin was version 0.7.0, the plugin `issue-flow` at the top was 0.1.0, and the oversight plugin was 0.1.0 and not enabled. The `plugin.yaml` of each plugin has its present version.
 
