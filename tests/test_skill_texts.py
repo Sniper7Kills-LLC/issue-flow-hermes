@@ -4671,14 +4671,14 @@ class WeakenedTestsTest(TextCase):
             "- **The `notes` of a verdict name an existing test that the branch deletes, skips or weakens, and no "
             "criterion requires that edit** → treat the edit as an `unmet` criterion, also when every criterion has the "
             "status `met`. It is no side note. An edit that follows from a criterion is no fault.")
-        self.assert_rules(step, [rule, "- **Every criterion `met`, and no such edit** → go on to step 2."])
+        self.assert_rules(step, [rule, "- **Every criterion `met`, no such edit and no such red run** → go on to step 2."])
         ruling = (
             "**When you ruled that a limit in an existing test can be wider (*Unattended run* point 4), write that ruling "
             "into the issue as a criterion before the check.** Without that criterion, the checker gives `unmet` to the "
             "edit. A ruling after the verdict of the worker is no gap in the list of step 1b.")
         self.assert_rules(step, [ruling])
         self.assertLess(step.index(ruling), step.index("Then write the checker's brief to a file"))
-        self.assertLess(step.index(rule), step.index("- **Every criterion `met`, and no such edit**"))
+        self.assertLess(step.index(rule), step.index("- **Every criterion `met`, no such edit and no such red run**"))
         self.assert_rules(between(skill, "  **Standalone/hotfix (`ci: run`)", "  **When this merge into dev"), [
             "The rule of step 1c on weakened tests holds here, too.",
         ])
@@ -7265,6 +7265,74 @@ class RulesOfThePmRunsTest(TextCase):
             "and a very long shell command. Do not call `execute_code` at all, also not with an empty program. "
             "Write a file with `write_file` or `patch`.",
         ])
+
+
+class RedRunTest(TextCase):
+    """Contract 12.176: a red run needs a cause, and one command at a time writes into a worktree."""
+
+    def blocks_from(self, text, start, count):
+        """Return the one block that begins with `start`, and the `count` blocks that follow it."""
+        found = [block.strip() for block in blocks(text)]
+        places = [i for i, block in enumerate(found) if block.startswith(start)]
+        self.assertEqual(len(places), 1, start)
+        return found[places[0]:places[0] + count + 1]
+
+    def test_the_checker_runs_one_command_at_a_time_and_needs_a_cause_for_a_red_run(self):
+        step = between(read("issue-flow-checker/SKILL.md"), "2. **Run the tests.**", "3. **Run the build.**")
+        found = [block.strip() for block in blocks(step)]
+        self.assertTrue(found[-3].endswith("alone does not contradict the criterion. A test that fails again does."))
+        self.assertEqual(found[-2:], [
+            "**Run one command at a time that writes into the worktree.** A test suite, a build and a browser run "
+            "write there. Start the next one when the one before it has ended. Two of them at the same time can change "
+            "the files of each other, and then correct code fails.",
+            "**A red run needs a cause before your verdict.** Run the failed tests again, alone, with no other command "
+            "of yours in the worktree. When they pass, they change no status, and the evidence reports both runs. When "
+            "they fail again and belong to a criterion, that criterion is `unmet`. When they fail again and you cannot "
+            "tell which criterion they belong to, each criterion that the change delivers code for is `unclear`. The "
+            "evidence has the command and the last lines of its output. A failure that your brief calls known changes "
+            "no status.",
+        ])
+
+    def test_the_checker_gives_unclear_to_a_red_run_without_a_cause(self):
+        step = between(read("issue-flow-checker/SKILL.md"), "6. **Give the status.**", "Evidence is concrete")
+        self.assertEqual(self.blocks_from(step, "- `unclear`:", 0), [
+            "- `unclear`: you cannot observe it from the worktree (it needs a deployed environment, a secret or a "
+            "service), or the criterion reads two ways. Say which. When a refused command prevents the check, the "
+            "evidence names the exact command. A red run without a cause makes a criterion `unclear`, too (step 2).",
+        ])
+
+    def test_the_gate_of_the_pm_does_not_merge_on_a_red_run_that_nobody_explained(self):
+        step = between(read("issue-flow-pm/SKILL.md"), "  1c. **Independent criteria check.**",
+                       "  2. **Conflict vs")
+        found = self.blocks_from(step, "- **The `notes` of a verdict name an existing test", 2)
+        self.assertEqual(found[1], (
+            "- **The `testsRun` or the `notes` of a verdict name a red run, and no criterion has the status `unmet` or "
+            "`unclear` for it** → do not merge on this verdict. Run the failed tests yourself at the same commit, "
+            "alone, in a detached worktree. When they pass, write both results on the issue, and go on. When they fail "
+            "at the base, too, the base is red. When they fail only at this commit, treat each criterion that they "
+            "belong to as `unmet`. A failure that the check brief calls known does not count."))
+        self.assertTrue(found[2].startswith(
+            "- **Every criterion `met`, no such edit and no such red run** → go on to step 2."), found[2])
+
+    def test_the_check_brief_has_the_question_on_a_condition_in_a_transaction(self):
+        step = between(read("issue-flow-pm/SKILL.md"), "  1c. **Independent criteria check.**",
+                       "  2. **Conflict vs")
+        found = self.blocks_from(step, "- **Questions for the check brief, when they fit.**", 4)
+        self.assertEqual(found[1:4], [
+            "- A decision rests on a read directly before a write: is the read consistent, and is there a condition "
+            "in the write?",
+            "- The change adds a storage prefix or a resource: does the role of the function have the right for it?",
+            "- The change puts a condition on a shared item into a transaction: which other writers of that item fail "
+            "then, and do they try again?",
+        ])
+        self.assertTrue(found[4].startswith("`cards.py check-verdict` removes the check worktree"), found[4])
+
+    def test_the_worker_runs_one_command_at_a_time_in_its_worktree(self):
+        step = between(read("issue-flow-worker/SKILL.md"), "5. **Verify.**", "## ")
+        found = self.blocks_from(step, "- `ci: skip` → run the **full local suite**", 1)
+        self.assertEqual(found[1], (
+            "- **Run one command at a time that writes into the worktree.** A test suite, a build and a browser run "
+            "write there. This also holds for a run of a child. Start the next one when the one before it has ended."))
 
 
 if __name__ == "__main__":
