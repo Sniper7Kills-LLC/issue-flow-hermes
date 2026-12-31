@@ -1,0 +1,9 @@
+{
+  "desktop": {
+    "Page": "pages-desktop--several-projects",
+    "Settings": "pages-desktop--settings"
+  },
+  "dashboard": {
+    "ProjectsPage": "pages-dashboard--several-projects"
+  }
+}
