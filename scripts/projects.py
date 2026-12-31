@@ -1554,13 +1554,13 @@ def name_earlier_chats(home, settings, out):
 
 
 def come_back(home, settings, out, own):
-    """Finish the way back of a project to this machine: its cards (contract 12.177), its Hermes project, its chats
-    and its channel (contract 12.88).
+    """Finish the way back of a project to this machine: its Hermes project, its chats and its channel (contract
+    12.88), and then its cards (contract 12.177).
 
     `own` says that the project had this channel here before, so the chats are its own. Else they are only named.
     Call it without a lock, after the entry is written. Each failure is a warning in `out`.
     """
-    entry = say_back(home, out)["project"]      # first: no later step can stop the comments
+    entry = out["project"]
     if not entry.get("hermesProject"):
         _, project, warning = hermes_project(home, settings, entry["slug"], entry["path"], entry["board"])
         add_warnings(out, [warning] if warning else [])
@@ -1574,9 +1574,10 @@ def come_back(home, settings, out, own):
                 out["project"] = entry
             except ProjectsError as error:
                 add_warnings(out, [str(error)])
-    if not entry.get("discordChannel"):
-        return out
-    return describe_bound(home, (file_bound_chats if own else name_earlier_chats)(home, settings, out))
+    if entry.get("discordChannel"):
+        describe_bound(home, (file_bound_chats if own else name_earlier_chats)(home, settings, out))
+    # The comments are last (contract 12.179): a board has many cards, and a caller can stop before the end.
+    return say_back(home, out)
 
 
 def local_cards(home, board, env=None):
@@ -4803,21 +4804,47 @@ def say_back(home, out):
     """Comment `BACK` on each open card whose newest mark is a `Moved:` comment, and return `out` (contract 12.177).
 
     Call it without a lock, after the entry is written. Each failure is a warning in `out`, so that the way back ends.
-    `out` gets `commentedBack` only when a card got the comment.
+    `out` gets `commentedBack` only when a card got the comment. A board that is archived or that belongs to another
+    folder gets no comment (contract 12.179).
     """
     board = out["project"]["board"]
     try:
         cards = open_cards(home, board)
     except ProjectsError as error:
         return add_warnings(out, [f"the cards of board {board} {NOT_SAID_BACK}: {error}"])
-    done, warnings = [], []
-    for card in cards:
+
+    def read(card):
+        """(whether the card needs the comment, the failure of its read or None)."""
         try:
-            if newest_mark(card_comments(home, board, card["id"])) not in (None, BACK):
+            return newest_mark(card_comments(home, board, card["id"])) not in (None, BACK), None
+        except ProjectsError as error:
+            return False, error
+
+    # Each read starts `hermes` once, so the reads run side by side. The writes stay one after the other.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=KANBAN_JOBS) as pool:
+        results = list(pool.map(read, cards))
+    refused = None
+    if any(needs for needs, _ in results):
+        try:
+            archived, folder = board_state(home, board, out["project"]["path"])
+            if archived:
+                refused = "the board is archived"
+            elif folder:
+                refused = f"the board belongs to another folder: {folder}"
+        except ProjectsError as error:
+            refused = str(error)
+    done, warnings = [], []
+    for card, (needs, failure) in zip(cards, results):
+        try:
+            if failure:
+                raise failure
+            if needs and not refused:
                 add_comment(home, board, card["id"], BACK)
                 done.append(card["id"])
         except ProjectsError as error:
             warnings.append(f"card {card['id']} {NOT_SAID_BACK}: {error}")
+    if refused:
+        warnings.append(f"the cards of board {board} {NOT_SAID_BACK}: {refused}")
     if done:
         out["commentedBack"] = done
     return add_warnings(out, warnings)
@@ -5111,13 +5138,19 @@ def step_push(home, request):
     return {"pushed": names}
 
 
+def board_state(home, board, path):
+    """(whether the board is archived, the other folder that it belongs to or None) for the folder `path`."""
+    meta = list_boards(home).get(board) or {}
+    return bool(meta.get("archived")), other_workdir(meta, path)
+
+
 def check_target_board(home, board, path):
     """Refuse a board that `ensure_board` would refuse. A transfer has no --board, so the text is another one."""
-    meta = list_boards(home).get(board) or {}
-    if meta.get("archived"):
+    archived, folder = board_state(home, board, path)
+    if archived:
         raise ProjectsError(f"the board {board!r} on the target is archived; restore or delete it there first")
-    if other_workdir(meta, path):
-        raise ProjectsError(f"the board {board!r} on the target belongs to another folder: {other_workdir(meta, path)}")
+    if folder:
+        raise ProjectsError(f"the board {board!r} on the target belongs to another folder: {folder}")
 
 
 def step_take(home, request):
