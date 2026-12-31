@@ -16737,7 +16737,8 @@ No text of the port on the merges of an unattended run, on `prAuthority` or on `
   skips or weakens, and no criterion requires that edit** → treat the edit as an `unmet` criterion, also when every criterion has
   the status `met`. It is no side note. An edit that follows from a criterion is no fault.` The next point starts with `**Every
   criterion `met`, and no such edit**`. Since 12.176, it starts with ``**Every criterion `met`, no such edit and no such red run**``.
-  "Standalone/hotfix" says: `The rule of step 1c on weakened tests holds here, too.`
+  "Standalone/hotfix" says: `The rule of step 1c on weakened tests holds here, too.` Since 12.176, it says: `The rules of step 1c
+  on weakened tests and on a red run hold here, too.`
 - The same step 1c, before the brief of the checker: `**When you ruled that a limit in an existing test can be wider (*Unattended
   run* point 4), write that ruling into the issue as a criterion before the check.** Without that criterion, the checker gives
   `unmet` to the edit. A ruling after the verdict of the worker is no gap in the list of step 1b.`
@@ -20997,7 +20998,7 @@ No test talks to the real Discord.
 ### 12.176 A red run needs a cause, and one command at a time in a worktree
 
 Issue #438. This section changes 12.29 (the questions for the check brief), 12.128 (the point after the point on a weakened
-test) and 12.136 (the point `unclear` of the checker). Each place names it.
+test, and the sentence of "Standalone/hotfix") and 12.136 (the point `unclear` of the checker). Each place names it.
 
 #### Cause
 
@@ -21026,11 +21027,15 @@ In step 6, at the end of the point `unclear`:
 **2. `skills/issue-flow-pm/SKILL.md`**, Stage C1 step 1c, a point of its own directly after the point on the `notes` that name a
 weakened test:
 
-> - **The `testsRun` or the `notes` of a verdict name a red run, and no criterion has the status `unmet` or `unclear` for it** → do not merge on this verdict. Run the failed tests yourself at the same commit, alone, in a detached worktree. When they pass, write both results on the issue, and go on. When they fail at the base, too, the base is red. When they fail only at this commit, treat each criterion that they belong to as `unmet`. A failure that the check brief calls known does not count.
+> - **The `testsRun` or the `notes` of a verdict name a red run, its failed tests did not pass alone after it, and no criterion has the status `unmet` or `unclear` for it** → do not merge on this verdict. Run the failed tests yourself at the same commit, alone, in a detached worktree. When they pass, write both results on the issue, and go on. When they fail at the base, too, the base is red. When they fail only at this commit, treat each criterion that they belong to as `unmet`. A failure that the check brief calls known does not count.
 
 The next point begins with:
 
 > **Every criterion `met`, no such edit and no such red run**
+
+In "Standalone/hotfix", the sentence on weakened tests of 12.128 is now:
+
+> The rules of step 1c on weakened tests and on a red run hold here, too.
 
 **3. `skills/issue-flow-worker/SKILL.md`**, "Runbook" step 5, a point of its own directly after the point `ci: skip`:
 
@@ -21044,7 +21049,7 @@ The next point begins with:
 
 - No script enforces these rules.
 - The rules hold in one worktree. Two checks can still run at the same time in two worktrees.
-- "Standalone/hotfix" does not name the new point of the PM. There, the rule of the checker holds.
+- A red run whose failed tests passed alone after it does not stop the PM. The verdict is enough there.
 - A fix pull request of a batch has no checker card. There, only the rule of the worker on one command at a time holds.
 - No version changes: `0.3.2` is not released.
 
@@ -21058,4 +21063,5 @@ The next point begins with:
 - Text 3: it is the whole point directly after the point `ci: skip`.
 - Text 4: it is the third and last point of the questions.
 
-`WeakenedTestsTest` (12.128) asserts the new start of the point after the point on a weakened test.
+`WeakenedTestsTest` (12.128) asserts the new start of the point after the point on a weakened test, and the new sentence of
+"Standalone/hotfix".

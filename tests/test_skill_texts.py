@@ -4680,7 +4680,7 @@ class WeakenedTestsTest(TextCase):
         self.assertLess(step.index(ruling), step.index("Then write the checker's brief to a file"))
         self.assertLess(step.index(rule), step.index("- **Every criterion `met`, no such edit and no such red run**"))
         self.assert_rules(between(skill, "  **Standalone/hotfix (`ci: run`)", "  **When this merge into dev"), [
-            "The rule of step 1c on weakened tests holds here, too.",
+            "The rules of step 1c on weakened tests and on a red run hold here, too.",
         ])
         self.assert_rules(read("issue-flow-pm/references/issue-worker.md"), [
             "when the `notes` of a verdict name an existing test that the branch deletes, skips or weakens, and no "
@@ -7306,9 +7306,10 @@ class RedRunTest(TextCase):
                        "  2. **Conflict vs")
         found = self.blocks_from(step, "- **The `notes` of a verdict name an existing test", 2)
         self.assertEqual(found[1], (
-            "- **The `testsRun` or the `notes` of a verdict name a red run, and no criterion has the status `unmet` or "
-            "`unclear` for it** → do not merge on this verdict. Run the failed tests yourself at the same commit, "
-            "alone, in a detached worktree. When they pass, write both results on the issue, and go on. When they fail "
+            "- **The `testsRun` or the `notes` of a verdict name a red run, its failed tests did not pass alone after "
+            "it, and no criterion has the status `unmet` or `unclear` for it** → do not merge on this verdict. Run the "
+            "failed tests yourself at the same commit, alone, in a detached worktree. When they pass, write both "
+            "results on the issue, and go on. When they fail "
             "at the base, too, the base is red. When they fail only at this commit, treat each criterion that they "
             "belong to as `unmet`. A failure that the check brief calls known does not count."))
         self.assertTrue(found[2].startswith(
