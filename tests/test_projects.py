@@ -3028,6 +3028,9 @@ class FakeDiscord:
                 queued = fake.script.get((method, self.path))
                 if queued:
                     status, payload, headers = queued.pop(0)
+                    if status is None:      # no answer: the connection ends before a byte of it
+                        self.close_connection = True
+                        return None
                     return self.answer(status, payload, headers)
                 if self.headers.get("Authorization") != "Bot " + TOKEN:
                     return self.answer(401, {"message": "401: Unauthorized", "code": 0})
@@ -4792,6 +4795,70 @@ class NewChannel(DiscordBase):
         self.discord.topics[CHANNEL] = self.OTHER_TOPIC
         out = self.ok(*self.args, "--discord-channel", CHANNEL)
         self.assertEqual((CHANNEL, True), (out["project"]["discordChannel"], out["created"]["route"]))
+
+    # -- the command behind `Create channel` of the page (contract 12.174) --
+    ADVICE = "; choose another channel, or make one with another name"
+
+    def found(self, topic=None):
+        """A channel `widgets` without a category, with this topic."""
+        self.discord.channels[GUILD] = [self.chan(CH_2, "widgets")]
+        if topic is not None:
+            self.discord.topics[CH_2] = topic
+
+    def test_create_channel_refuses_a_found_channel_of_another_project(self):
+        self.found(self.OTHER_TOPIC)
+        config = self.config_text()
+        self.assertEqual(f"projects.py: {self.TAKEN}{self.ADVICE}\n",
+                         self.fails("discord", "create-channel", "--name", "widgets"))
+        self.assertEqual([*self.FIND, self.LOOK], self.discord.calls())      # no channel is made
+        self.assertEqual(config, self.config_text())
+        self.assertFalse((self.home / "fake-config.json").exists())     # no route
+
+    def test_create_channel_stops_when_the_topic_of_a_found_channel_is_not_read(self):
+        for status, end in ((403, "the bot needs the right View Channel"), (500, "500"), (None, "RemoteDisconnected")):
+            with self.subTest(status=status):
+                self.setUp()
+                self.found()
+                self.refuse("GET", f"/channels/{CH_2}", status)
+                self.assertEqual(f"projects.py: the channel widgets was not read: {end}\n",
+                                 self.fails("discord", "create-channel", "--name", "widgets"))
+                self.assertEqual([*self.FIND, self.LOOK], self.discord.calls())
+
+    def test_create_channel_gives_back_a_found_channel_that_no_other_project_has(self):
+        for topic in (None, "Our own words", self.TOPIC):
+            with self.subTest(topic=topic):
+                self.setUp()
+                self.found(topic)
+                self.assertEqual({"channel": {"id": CH_2, "name": "widgets", "category": None},
+                                  "created": {"category": False, "channel": False}},
+                                 self.ok("discord", "create-channel", "--name", "widgets"))
+                self.assertEqual([*self.FIND, self.LOOK], self.discord.calls())
+
+    def test_create_channel_makes_a_new_channel_without_a_read_of_its_topic(self):
+        out = self.ok("discord", "create-channel", "--name", "widgets")
+        self.assertEqual({"category": False, "channel": True}, out["created"])
+        self.assertEqual([*self.FIND, ("POST", f"/guilds/{GUILD}/channels", {"name": "widgets", "type": 0})],
+                         self.discord.calls())
+
+    def test_the_category_of_the_client_stays_stored_when_the_channel_is_refused(self):
+        self.seed_channels()
+        self.seed_registry(clients=[{"slug": "acme", "name": "Acme", "githubOwner": None, "discordCategory": None,
+                                     "dataDir": None}])
+        self.discord.topics[CH_2] = self.OTHER_TOPIC
+        self.fails("discord", "create-channel", "--name", "widgets", "--client", "acme", text=self.TAKEN)
+        self.assertEqual(CAT_A, json.loads(self.registry.read_text())["clients"][0]["discordCategory"])
+
+    def test_add_and_then_create_channel_bind_nothing_to_the_channel_of_another_project(self):
+        self.seed_channels()
+        self.discord.topics[CH_2] = self.OTHER_TOPIC
+        self.assert_without_channel(self.TAKEN)
+        # `Create channel` of the page sends the slug and the client.
+        self.assertEqual(f"projects.py: {self.TAKEN}{self.ADVICE}\n",
+                         self.fails("discord", "create-channel", "--name", "widgets", "--client", "acme"))
+        self.assertIsNone(self.entries()[0]["discordChannel"])
+        self.assertEqual([], self.discord.posts())
+        self.assertEqual("", self.config_text())        # no channel prompt
+        self.assertFalse((self.home / "fake-config.json").exists())     # no route and no free response
 
     def test_no_discord(self):
         out = self.ok(*self.args, "--no-discord")
