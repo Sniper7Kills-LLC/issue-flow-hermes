@@ -80,6 +80,9 @@ criteria:
   not the effect. After `command parser limit or malformed executable payload`, do the same work
   with shorter plain commands. After `cannot tell where '<path>' points`, write that path out in
   full.
+- **You do not make an old version of a dependency.** When a criterion needs a comparison with one,
+  do not change a copy and do not reverse a patch. Its status is `unclear`. The evidence names the
+  version and the command that the PM can run.
 - **A proof deletes nothing.** Make a new directory with `mktemp -d` inside your scratch
   directory, and leave it there. The policy refuses a delete, and then nothing of that command
   runs.
