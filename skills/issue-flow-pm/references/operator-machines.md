@@ -53,6 +53,9 @@ back for a long time. An update never restarts the gateway.
    - Load this skill again before the next launch.
 4. Ask apart from the pause for a plugin that must be enabled. Ask apart for a restart of the gateway,
    too. Each of them is another decision.
+   Before a restart of the gateway, look that projects.py version names no version that waits. When one waits,
+   run projects.py update first and wait for its end. When update answers that the version still waits, a card
+   runs or a board cannot be read: let the card end, or repair the board, and run projects.py update again.
 5. Tell the operator that the limit is an instruction and no timer. Offer the watch below.
 
 ### A watch for a run that is stuck

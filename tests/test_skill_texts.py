@@ -3679,6 +3679,39 @@ class SecurityScanWordsTest(TextCase):
         ])
 
 
+class BeforeARestartTest(TextCase):
+    """A restart can end a run of `install.sh`, so both places say what to look at first (12.171, 12.174)."""
+
+    RULE = ("Before a restart of the gateway, look that projects.py version names no version that waits. When one "
+            "waits, run projects.py update first and wait for its end. When update answers that the version still "
+            "waits, a card runs or a board cannot be read: let the card end, or repair the board, and run "
+            "projects.py update again.")
+
+    def test_the_readme_has_the_rule_in_the_part_on_updates_and_the_restart(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        section = between(readme, "## Install and stay current\n", "## ")
+        self.assert_rules(between(section, "### 3. What happens then\n", "### "), [self.RULE])
+
+    def test_the_reference_of_the_machines_has_the_rule(self):
+        self.assert_rules(read("issue-flow-pm/references/operator-machines.md"), [self.RULE])
+
+
+class WarningsOfTheThreeCommandsTest(TextCase):
+    """A command that ends well can ask for an act by hand (12.174)."""
+
+    BEFORE = ("When `discord status`, `ask` or `answered` fails, name the failure in the digest.",
+              "Which project has the channel is a decision of the operator.")
+    RULE = ("When one of the three ends with exit code 0 and prints `warnings`, put each warning into the digest. A "
+            "warning that says `by hand` is an act of the operator: name it with the things that wait for him.")
+
+    def test_the_paragraph_stands_directly_after_the_one_on_a_failure(self):
+        section = between(read("issue-flow-pm/SKILL.md"), "### Status reporting", "### ")
+        parts = [flat(part).strip() for part in section.split("\n\n")]
+        place, = [n for n, part in enumerate(parts) if part.startswith(self.BEFORE[0])]
+        self.assertTrue(parts[place].endswith(self.BEFORE[1]), parts[place])
+        self.assertEqual(parts[place + 1], self.RULE)
+
+
 class ReadmeInstallTest(TextCase):
     """The README says how to install, stay current, stop and go back, with whole commands (12.70)."""
 
@@ -7056,6 +7089,8 @@ class ChannelStatusTest(TextCase):
             "there. When `answered` fails, the answer stays on the issue, and the next session runs the same "
             "`discord answered` again. Never run `discord describe --force` because of the refusal. Which project has "
             "the channel is a decision of the operator. "
+            "When one of the three ends with exit code 0 and prints `warnings`, put each warning into the digest. A "
+            "warning that says `by hand` is an act of the operator: name it with the things that wait for him. "
             "Without a channel in the registry, send a one-liner with `hermes send --to <target> \"<text>\"` from a "
             "`terminal` call. Its text starts with the line `From the PM of <project>, on <machine>`, because one "
             "bot account speaks for several roles. `<machine>` is the setting `machineName` of `projects.py settings "
@@ -7181,6 +7216,53 @@ class LookFirstTest(TextCase):
             "When a card runs, the version comes into use at a later look. For a version before 0.3.0, restart the "
             "gateway, or run `projects.py update` again when no card runs. The loaded plugin calls an option that "
             "the older version does not know.",
+        ])
+
+
+class RulesOfThePmRunsTest(TextCase):
+    """Contract 12.173: four texts, each whole and at its place."""
+
+    def block_after(self, text, start):
+        """Return the block that follows the one block that begins with `start`."""
+        found = blocks(text)
+        places = [i for i, block in enumerate(found) if block.strip().startswith(start)]
+        self.assertEqual(len(places), 1, start)
+        return found[places[0] + 1].strip()
+
+    def test_the_worker_takes_a_commit_message_from_a_file(self):
+        boundary = between(read("issue-flow-worker/SKILL.md"), "## Worktree boundary", "## ")
+        self.assertEqual(self.block_after(boundary, "- **A refused form is no refused effect.**"), (
+            "- **A commit message comes from a file.** Write it with `write_file` into your scratch directory. "
+            "Then run `git commit -F <file>` in a call of its own. The policy reads the whole text of a call, "
+            "also the words of a message. When it refuses this commit, too, never change the message to get it "
+            "through: return `blocked` with the text of the refusal."))
+
+    def test_the_worker_runbook_gives_each_message_that_stands_in_a_command(self):
+        # A new command with a message of the worker's own would pass around the rule of 12.173.
+        commands = re.findall(r"git (?:commit|merge|revert|tag)\b[^`\n]*?(?:\s-[a-zA-Z]*m\b|--message)[^`\n]*",
+                              read("issue-flow-worker/SKILL.md"))
+        self.assertEqual(commands, ['git merge -m "Merge <branch> into <your branch> [skip ci]" <branch>'])
+
+    def test_the_checker_makes_no_old_version_of_a_dependency(self):
+        limits = between(read("issue-flow-checker/SKILL.md"), "## Hard limits", "## ")
+        self.assertEqual(self.block_after(limits, "- **A refused command stays refused.**"), (
+            "- **You do not make an old version of a dependency.** When a criterion needs a comparison with one, "
+            "do not change a copy and do not reverse a patch. Its status is `unclear`. The evidence names the "
+            "version and the command that the PM can run."))
+
+    def test_a_note_on_old_data_names_the_version_that_wrote_it(self):
+        section = between(read("issue-flow-pm/references/criteria.md"), "## After a verdict", "## ")
+        part = section[section.index("**The checker could not run something.**"):]
+        self.assertEqual(blocks(part)[-1].strip(), (
+            "**A note that asks for old data names the version that wrote it.** Only data of a version that ran "
+            "in a deployment is old data. A record that only an unreleased version wrote is none, and a checker "
+            "that takes one finds a fault that nobody can meet."))
+
+    def test_the_pm_does_not_call_execute_code_at_all(self):
+        section = between(read("issue-flow-pm/SKILL.md"), "## Unattended run", "## ")
+        self.assert_rules(between(section, "2. ", "3. "), [
+            "and a very long shell command. Do not call `execute_code` at all, also not with an empty program. "
+            "Write a file with `write_file` or `patch`.",
         ])
 
 

@@ -1,0 +1,20 @@
+{
+  "name": "issue-flow-projects-storybook",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A Storybook for a review of the pages of plugins/issue-flow-projects. It is no part of the installed plugin.",
+  "type": "module",
+  "scripts": {
+    "storybook": "STORYBOOK_DISABLE_TELEMETRY=1 storybook dev --host 127.0.0.1 --port 6006 --no-version-updates --open",
+    "build": "STORYBOOK_DISABLE_TELEMETRY=1 storybook build --output-dir storybook-static",
+    "check": "node check.mjs"
+  },
+  "devDependencies": {
+    "@storybook/react-vite": "11.1.2",
+    "playwright-core": "1.66.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "storybook": "11.1.2",
+    "vite": "8.4.6"
+  }
+}

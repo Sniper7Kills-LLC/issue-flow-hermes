@@ -517,7 +517,38 @@ for (const [name, error] of Object.entries(failures)) {
   const [again] = findAll('input', x => x.props.placeholder === 'channel id')
   again.props.onChange({ target: { value: '987654321098765432' } }); render()
   await click('Use this id'); s.patch = summary(h, n + 1)
+  await reply(h, '/projects/gadgets', { project: REGISTRY[1] }) // a form with a running request stays for the next mount
   out.scenarios.channelFallback = s
+}
+{
+  // contract 12.174: the warnings of a change of the channel, and a refused `Create channel`
+  const h = await loaded(); const s = {}
+  const rowNotes = () => findAll('span', x => textOf(x).startsWith('Channel changed.')).map(textOf)
+  // The page reads the channel names again after a change, so more than one read can wait.
+  const edit = async () => {
+    await click('Edit channel', 0)
+    while (pending(h, '/discord/channels')) await reply(h, '/discord/channels', CHANNELS)
+  }
+  const use = async answer => {
+    await edit()
+    const [sel] = findAll('select', x => x.kids.some(o => textOf(o).includes('taken by')))
+    sel.props.onChange({ target: { value: '600000000000000003' } }); render()
+    await click('Use this channel'); await reply(h, '/projects/gadgets', answer)
+  }
+  await openProject('gadgets')
+  if (hasButton('Cancel')) await click('Cancel') // the form of an earlier case stays for the next mount of the page
+  await use({ project: REGISTRY[1], warnings: ['the first one', 'the second one'] }); s.two = rowNotes()
+  await use({ project: REGISTRY[1] }); s.none = rowNotes()
+  await edit(); await click('Create channel "gadgets"')
+  await reply(h, '/discord/channels', { channel: { id: '600000000000000004', name: 'gadgets', category: null }, created: { category: false, channel: true } })
+  await reply(h, '/projects/gadgets', { project: REGISTRY[1], warnings: ['the third one'] }); s.created = rowNotes()
+  await edit()
+  const n = h.calls.length
+  await click('Create channel "gadgets"')
+  await fail(h, '/discord/channels', new Error('500: {"detail":"projects.py: the channel gadgets says that it belongs to another project; choose another channel, or make one with another name"}'))
+  s.refusal = textOf(byId('ifp-channel-error-gadgets')).trim()
+  s.refusedCalls = summary(h, n).map(c => [c[0], c[1]])
+  out.scenarios.channelWarnings = s
 }
 {
   const h = await loaded(); const n = h.calls.length; const s = {}

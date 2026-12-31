@@ -252,6 +252,9 @@ copy. After it, the updates keep each `SOUL.md` current that you do not edit.
 3. The gateway is never restarted by an update. When the Python files of the Projects page, of the
    oversight plugin or of the enabled plugin for the Discord channels changed, the message says
    `a plugin of issue-flow still runs the old version.` That is so until you restart the gateway.
+   Before a restart of the gateway, look that projects.py version names no version that waits. When one waits,
+   run projects.py update first and wait for its end. When update answers that the version still waits, a card
+   runs or a board cannot be read: let the card end, or repair the board, and run projects.py update again.
 
 You see it at four places:
 
@@ -1141,6 +1144,27 @@ Documents:
 - [Hermes capabilities the design depends on](docs/hermes-capabilities.md)
 - [Platform spike](docs/spike-2026-12-01.md) and [exit test](docs/exit-test-2026-12-01.md)
 - [Handoff: dated records and the steps of a promotion](docs/HANDOFF.md)
+
+### Storybook
+
+The Storybook is for a review of the pages. It is no part of the installed plugin.
+It shows the desktop page and the page of the web dashboard with sample data, and it asks no gateway.
+It needs Node 22.12 or later. Run `npm ci` in `storybook/` first. Then run there:
+
+```bash
+npm run storybook   # opens it on 127.0.0.1
+npm run build       # writes the static build to storybook-static/
+STORYBOOK_CHROMIUM=/path/to/chromium npm run check   # opens each story of the build in Chromium
+```
+
+To add a story for a new view:
+
+1. Add an export to the file of its page in `storybook/stories/`. Its `play` function reaches the view with the clicks of a person.
+2. When the view needs another answer of the backend, name it in `parameters.answers`. The normal ones are in
+   `storybook/samples/answers.js`. Invent each name.
+3. Add the view and the id of the story to `storybook/views.json`. The id is `<title>--<name of the export>`, in small letters
+   with `-` between the words, for example `blocks-desktop--add-project`.
+4. Run `python3 -m unittest tests.test_storybook`, then `npm run build` and `npm run check`.
 
 ## License
 

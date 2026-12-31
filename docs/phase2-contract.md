@@ -21,6 +21,7 @@ skills/issue-flow-pm/scripts/          forge.py, cards.py, worktree.py, state_ca
                                        trusted_text.py (12.103)
 skills/issue-flow-worker/SKILL.md
 skills/issue-flow-checker/SKILL.md
+storybook/                             a review of the pages of the projects plugin, not installed (12.172)
 ```
 
 Rules for every script:
@@ -535,7 +536,8 @@ tests (tests run a local `http.server` fake; no test reaches the network).
   use that client's `discordCategory`; when the client has none, create a category named as
   the client's `name` (type 4), and store its id on the client. Then create the text channel
   (type 0, `parent_id`). A name is lower-cased and reduced to `[a-z0-9-]`. An existing
-  channel of the same name under the same category is reused, not duplicated. HTTP 403
+  channel of the same name under the same category is reused, not duplicated. Since 12.174, the command refuses such a
+  channel when its topic names another project, or when the topic cannot be read. HTTP 403
   becomes: `the bot lacks the Manage Channels permission in this server`. Prints
   `{"channel": {"id","name","category"}, "created": {"category": bool, "channel": bool}}`.
 - `discord file-chats --slug S`: files the chats of the project's channel (section 12.83).
@@ -3151,7 +3153,8 @@ the file that it names. A tracker comment or a card is never one. The five point
    for a second session of the same login: it ends by itself after 30 minutes.
 2. A refused command stays refused. A file is written with `write_file` or `patch`. Logic goes
    into a script file that a plain `bash <file>` or `python3 <file>` runs. The PM reports a
-   refusal with the file tool.
+   refusal with the file tool. Since section 12.173, the PM does not call `execute_code` at all,
+   also not with an empty program.
 3. `delegate_task` answers in the same turn, and its budget is small. The batch review comes
    first, then the cross-check of a batch with shared files. The PM does the rest itself.
 4. Who decides:
@@ -3188,6 +3191,7 @@ the file that it names. A tracker comment or a card is never one. The five point
   and names it in `notesForPM`. It returns `blocked` only when the issue needs the command. Since
   section 12.150, a refused form is no refused effect: after `command parser limit or malformed
   executable payload`, the worker does the same work with shorter plain commands or a script file.
+  Since section 12.173, a commit message of the worker's own comes from a file (`git commit -F <file>`).
 - A proof deletes nothing. It uses a new directory from `mktemp -d` and leaves it. The one
   exception is the `git rm` of the pre-patch check, which the same call restores from `HEAD`.
 - `execute_code` and inline interpreter code are refused. The worker edits with `patch` and
@@ -7884,7 +7888,8 @@ version of issue-flow is in use.
 
 It does what `update` does (12.67). Then it posts one message in the Discord channel of each project that belongs to this
 machine and has a channel. It does so for three results only. Section 12.165 adds one message for a long wait, which goes to one
-channel only. Since 12.170, a channel that another project has taken gets no post. `<new>` is the commit with 7 characters. Since section
+channel only, and since 12.170 not when another project has taken it. Since 12.170, a channel that another project has taken
+gets no post. `<new>` is the commit with 7 characters. Since section
 12.146 it is `v<version> (<commit>)` when the version can be read.
 
 `applied` with `restart` true (the text of 12.72):
@@ -7903,7 +7908,7 @@ issue-flow <new> is on this machine and not in use. Some files can be new alread
 - No text has a reason (12.80). Without a checkout there is no commit, and `<new>` is `(unknown commit)`.
 - `waiting`, `current`, `off` (12.72) and `applied` without a restart have no text. Their `message` is never posted, and
   neither are the open points of 12.72. One exception is a `waiting` of more than 12 hours: the channel of the project with
-  the busy board gets the text of section 12.165.
+  the busy board gets the text of section 12.165. Since 12.170, it does not get it when another project has taken it.
 - A registry that cannot be read at the first look gives no result (12.67), so nothing is posted.
 
 **The request** is `POST /channels/<id>/messages` with this body. The empty list `parse` makes Discord ignore each mention
@@ -10867,7 +10872,7 @@ No sentence of issue #175 was changed there. Section 12.88 says why the question
 #### The entry
 
 `discordGuide` is `{"message": "<id>", "topic": "<the topic that was written>"}`. A value that was never written is `null`.
-Since 12.166, it also has the key `hash` of the message.
+Since 12.166, it also has the key `hash` of the message. Since 12.171, a failed read of the topic leaves the value as it is.
 The page and the registry show it. No text for Discord has it. A transfer (12.23) takes it to the target, so the target
 edits the message and posts no second one. It does so in the transfer (12.88). A target that puts the project on another
 channel drops it. Since section 12.168, a hand-off
@@ -10875,7 +10880,8 @@ channel drops it. Since section 12.168, a hand-off
 
 #### A second run
 
-It reads the topic and the message first, and writes only what differs.
+It reads the topic and the message first, and writes only what differs. Since 12.171, a failed read of the topic stops the
+three steps: the topic, the message and the pin stay as they are.
 
 | What it finds | What it does |
 |---|---|
@@ -10905,7 +10911,7 @@ For one project, and for `--all` a list of it under `projects`:
 {"slug": "...", "topic": "written|unchanged|kept|failed", "message": "posted|edited|unchanged|kept|failed", "pinned": true, "warnings": []}
 ```
 
-`"message": "kept"` is only for a channel of another project (12.93).
+`"message": "kept"` is for a channel of another project (12.93) and, since 12.171, for a failed read of the topic.
 
 A step that did not work has `failed`, or `pinned: false`. A project of `--all` that stops before the first step has
 `failed` two times, `pinned: false` and the reason as its one warning. `--all` can also have `warnings` beside `projects`,
@@ -10922,13 +10928,14 @@ warning `the message of <slug> was not posted: 403`.
 
 #### When Discord refuses
 
-Each step is tried, and the binding stays. A limit of Discord (429) is not waited for, and no call is made again.
+Each step is tried, and the binding stays. Since 12.171, a failed read of the topic is an exception: then no other step is
+tried. A limit of Discord (429) is not waited for, and no call is made again.
 
 | Warning | When | `describe` exit code |
 |---|---|---|
 | `the topic of the channel of <slug> was not set: the bot needs the right Manage Channels` | 403 for the write of the topic | 0 |
 | `the message of <slug> was not pinned: the bot needs the right Pin Messages` | 403 for the pin | 1 |
-| `the topic of the channel of <slug> was not set: <status or class>` | Another failure of the read or the write | 1 |
+| `the topic of the channel of <slug> was not set: <status or class>` | Another failure of the write. Since 12.171, also each failure of the read, with 403. Then no other step is tried | 1 |
 | `the message of <slug> was not posted: <status or class>` | A failure of the read, the post or the edit | 1 |
 | `the message of <slug> was not pinned: <status or class>` | Another failure of the pin | 1 |
 
@@ -12335,7 +12342,8 @@ the channel of <slug> says that it belongs to another project; nothing was writt
 ```
 
 - The binding stays, and `discordGuide` of the entry stays as it was. `discord describe` ends with exit code 0.
-  `--all` goes on with the next project.
+  `--all` goes on with the next project. Since 12.171, `add` and `idea hand-off` do not bind a found channel of this kind.
+  Since 12.174, `discord create-channel` refuses a found channel of this kind.
 - A message of `discordLeft` in this channel is still unpinned (12.88). This machine posted it, so it takes a name out of
   the channel. Its record loses the topic, because another text is there now.
 
@@ -12343,7 +12351,7 @@ With `--force`, the topic, the message and the pin are written as before.
 
 A topic of the form with the project `<slug>` counts as one of this script, also with another name of the client. The new
 topic replaces it, also when the entry does not have it. A topic without the form is a topic of a person: it stays with
-the warning of 12.84, and the message is posted. When the topic cannot be read, nothing changes against 12.84.
+the warning of 12.84, and the message is posted. When the topic cannot be read, 12.84 holds. Since 12.171, no step writes then.
 
 **Limit.** An empty topic or a topic of a person does not say to whom the channel belongs. A bot without Manage Channels
 writes no topic, so its channels have no such sign.
@@ -16326,7 +16334,8 @@ When the second request is refused because of the host or profile, the form says
 | `Create channel "<slug>"` | `POST /discord/channels` | `The window is connected to another host or profile now. The channel <name> was created, and it is not linked yet.` |
 
 `POST /discord/channels` can find a channel with this name in the category of the client. It then gives back that channel with
-`created.channel: false`. That channel can be linked already, so the sentence is:
+`created.channel: false`. Since 12.174, it refuses a found channel whose topic names another project, or whose topic it cannot
+read. A channel that it gives back can be linked already, so the sentence is:
 
 `The window is connected to another host or profile now. The channel <name> was there already, and this form linked nothing.`
 
@@ -17053,7 +17062,7 @@ methods and count each `wait`.
 
 Not run live at the time of writing: a change of the host, or a closed page, in the real app during one of these requests.
 
-The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`, 12.140 to `0.15.1`, 12.144 to `0.15.2`, and 12.168 to `0.16.0`).
+The plugin version is `0.14.0` in `plugin.yaml` and `dashboard/manifest.json` (12.132 raises it to `0.15.0`, 12.140 to `0.15.1`, 12.144 to `0.15.2`, 12.168 to `0.16.0`, and 12.174 to `0.16.1`).
 
 ### 12.131 Reverted work is not lost at the next promotion
 
@@ -17218,7 +17227,7 @@ list as newer than the add, the run of the driver fails, too. The last two cases
 
 Not run live at the time of writing: a project that is removed and added again from another window.
 
-The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json` (12.140 raises it to `0.15.1`, 12.144 to `0.15.2`, and 12.168 to `0.16.0`).
+The plugin version is `0.15.0` in `plugin.yaml` and `dashboard/manifest.json` (12.140 raises it to `0.15.1`, 12.144 to `0.15.2`, 12.168 to `0.16.0`, and 12.174 to `0.16.1`).
 
 ### 12.133 One next step for each case, and three rules for the PM
 
@@ -17921,7 +17930,7 @@ row.
 
 Not run live at the time of writing: a project that is removed and added again from another window.
 
-The plugin version is `0.15.1` in `plugin.yaml` and `dashboard/manifest.json` (12.144 raises it to `0.15.2`, and 12.168 to `0.16.0`).
+The plugin version is `0.15.1` in `plugin.yaml` and `dashboard/manifest.json` (12.144 raises it to `0.15.2`, 12.168 to `0.16.0`, and 12.174 to `0.16.1`).
 
 ### 12.141 A refused deploy check is read by one line for each deploy
 
@@ -18191,7 +18200,7 @@ these cases. `check_page_state` compares their names with this table. The cases 
 | `` a `wait` without a change of the host or profile shows its error, also after an earlier change `` | 3 |
 | `` the page stops to listen when the `wait` ends, with each result `` | 4 |
 
-The plugin version is `0.15.2` in `plugin.yaml` and `dashboard/manifest.json` (12.168 raises it to `0.16.0`).
+The plugin version is `0.15.2` in `plugin.yaml` and `dashboard/manifest.json` (12.168 raises it to `0.16.0`, and 12.174 to `0.16.1`).
 
 ### 12.145 The README describes what the last versions brought
 
@@ -19766,7 +19775,8 @@ so does the next `update --tell` that writes pinned messages (below, changed by 
   `{"message": "<id>", "topic": "<topic>", "hash": "<64 hex>"}`. `update --tell` compares the new text with it. When both are
   equal, it makes no call to Discord.
 - A message that failed gets no `hash`, so the next run tries it again. When the message is gone, the new post fails and no
-  topic is stored, the entry keeps `{"message": null, "topic": null}` for that run. An entry from before this section has none, so the
+  topic is stored, the entry keeps `{"message": null, "topic": null}` for that run. Since 12.171, a failed read of the topic
+  stops the three steps, and `discordGuide` stays as it is. An entry from before this section has none, so the
   first run writes its message. When the channel belongs to another project (12.93), the entry gets the `hash` anyway. So
   Discord is asked again only after a change of the text.
 
@@ -19880,8 +19890,8 @@ empty, and no control character other than newline and tab. Nothing is deleted o
 1. **`discord status --slug <slug> --file <file>`** brings the text into the one status message of the channel. The first
    run posts it and stores its id in the entry as `discordStatus`. Each later run reads the message. It edits it, or makes
    no write when the text is the same. When the message is gone (404), it posts a new one, once. Another failure of the read
-   posts nothing, because the message can be there. The output is the next object. `status` is `posted`, `edited` or
-   `unchanged`.
+   posts nothing, because the message can be there. Since 12.171, it also posts a new one when the edit gets 403, and the
+   output then has a warning. The output is the next object. `status` is `posted`, `edited` or `unchanged`.
 
    ```
    {"slug": "<slug>", "message": "<id>", "status": "posted"}
@@ -19914,7 +19924,8 @@ empty, and no control character other than newline and tab. Nothing is deleted o
    that is not in the list is refused before any call. An answer over 1800 units is refused before any call. When answer and
    question are together over 2000 units, the question below is cut as a status message is, and the answer stays whole.
    When the message starts with this answer already, a run ended after the edit, and there is no second edit. The output is
-   `{"slug": "<slug>", "message": "<id>"}`.
+   `{"slug": "<slug>", "message": "<id>"}`. Since 12.171, an edit that gets 403 is no error: the id leaves the list, and the
+   output has a warning.
 
 The lines of a refusal or a failure, each with exit code 1:
 
@@ -19931,7 +19942,8 @@ projects.py: the question of <slug> was not marked as answered: <status, class o
 A missing right is the next one. It is the right that the refused call needs.
 
 - A read of a message, in `status` and in `answered`: `the bot needs the right Read Message History`.
-- A post or an edit: `the bot needs the right View Channel and Send Messages`.
+- A post or an edit: `the bot needs the right View Channel and Send Messages`. Since 12.171, a 403 for an edit in `status` or
+  `answered` gives no such line.
 - The read of the topic, since 12.169: `the bot needs the right View Channel`.
 
 Since 12.169, each of the three commands reads the topic of the channel first, and stops for the channel of another project.
@@ -19941,8 +19953,8 @@ takes them to the target (12.23). A target with a version before 0.3.0 drops the
 
 #### The posts into a channel, with their kind
 
-A **state** is edited, so it notifies nobody. A **question** is a new message. A **notice** that needs an act of a person
-is a new message, too.
+A **state** is edited, so it notifies nobody. Since 12.171, a state is a new message when the status message is of
+another bot. A **question** is a new message. A **notice** that needs an act of a person is a new message, too.
 
 Point 3 of *Status reporting* has the rule for each place of the skill of the PM and of its references: a milestone
 without an act of the operator is a state (`discord status`). Where one of them says that the PM notifies the operator, the
@@ -19984,18 +19996,22 @@ channel fails on this machine and the project then goes to that machine. `set` i
 
 **Limits.**
 
-- The status message stays at its place in the channel. A person who wants to see it scrolls up to it.
+- The status message stays at its place in the channel. A person who wants to see it scrolls up to it. Since 12.171, a new
+  status message follows one of another bot. The old one stays until a person deletes it.
 - When Discord took a post and its answer did not arrive, the id is not stored, and the next run posts a second message.
-- A refused call is not tried again, also after a rate limit. The next run does it.
-- The list `discordQuestions` keeps the id of a question that nobody marks. A question whose message is gone stays in the
-  list, too.
+- A refused call is not tried again in the same run, also after a rate limit. The next run does it. A thread that was not
+  made is not made later. Since 12.171, an edit that gets 403 is an exception. `discord status` posts a new message, and
+  the next run uses that one. `discord answered` takes the id out of `discordQuestions`, so no later run marks the question.
+- The list `discordQuestions` keeps the id of a question that nobody marks. Since 12.171, the id of a question of another
+  bot leaves the list without a mark. A question whose message is gone stays in the list, too.
 - Only the first part `**Waits for you**` goes to the top.
 - A forum channel is no target of these commands.
 
 **Tests.** None talks to the real Discord.
 
 - `tests/test_projects.py`, class `StatusAndQuestions`: whole requests and outputs of the three commands, two runs at the
-  same time, the cut, the mentions, each refusal without a request, the right that each 403 names, and `set` to none or
+  same time, the cut, the mentions, each refusal without a request, the right that each 403 names (since 12.171, a 403 for an
+  edit names none), and `set` to none or
   to another channel.
 - `tests/test_transfer.py`: the target takes both keys.
 - `tests/test_handoff.py`: the whole warning for a machine that cannot bind a channel, and for a channel that fails on
@@ -20034,7 +20050,8 @@ project of the owner. The new message has only the name of the project and the n
 
 - `add` without `--discord-channel`, `--discord-create` and `--no-discord` makes the channel as `--discord-create` does. So does
   `idea hand-off` without `--discord-create` and `--no-discord`. The name is the slug, below the category of the client. A channel of
-  this name that is there already is taken. `--discord-name` still needs `--discord-create`.
+  this name that is there already is taken. Since 12.171, it is not taken when its topic names another project, or when it
+  cannot be read. `--discord-name` still needs `--discord-create`.
 - `--no-discord` leaves the channel out. Two of the options together are refused before anything is made:
 
   ```
@@ -20049,7 +20066,8 @@ project of the owner. The new message has only the name of the project and the n
   ```
 
   The reasons include a missing bot token, a missing PM profile, a missing right of the bot, a channel that another project has, and
-  a `config.yaml` that cannot be changed. The entry and the local file then have no channel, and `config.yaml` is as it was. A
+  a `config.yaml` that cannot be changed. Since 12.171, they also include a found channel that another project has taken or
+  that cannot be read. The entry and the local file then have no channel, and `config.yaml` is as it was. A
   category or a channel that was made before the failure stays. A category stays in the client, too. With `--machine M`, a
   channel that fails on this machine gives the warning that names `M` (below), because the project then goes to `M`
   (section 12.167).
@@ -20073,7 +20091,8 @@ project of the owner. The new message has only the name of the project and the n
 
 #### The first message
 
-After the topic and the pinned message (12.84), one message goes into the channel that was made or taken for a new project:
+After the topic and the pinned message (12.84), one message goes into the channel that was made or taken for a new project.
+Since 12.171, a found channel of another project is not taken.
 
 ```
 **This project starts here.** I am the PM of <project>. Its questions and its build updates come into this channel, and into no other one.
@@ -20104,8 +20123,9 @@ starts with `To start, name me here and write: ` when `discord.freeResponse` is 
   target, and never a `null`.
 - The key leaves the entry with the channel, as `discordGuide` does.
 - A refused post is a warning: `the first message of <slug> was not posted: <HTTP status>`. A channel whose topic names another
-  project gets no message, with the warning of 12.93. Since 12.169, a 403 names the right in place of the status, and the
-  warning of a hand-off with `--machine` has another end.
+  project gets no message, with the warning of 12.93. Since 12.171, a found channel of this kind is not bound. Its warning
+  is then the one on a project without a channel, with the reason of 12.171. Since 12.169, a 403 names the right in place
+  of the status, and the warning of a hand-off with `--machine` has another end.
 - `--discord-channel` with a given id posts no first message, because people can use that channel already.
 
 #### Who has the project
@@ -20141,7 +20161,7 @@ that was made in this run or that this run finished:
   `the one with the id <id>` in place of `#<name>`. When the gateway needs a restart, the line ends with
   ` The PM answers after a restart of the gateway there.`
 
-The plugin version is `0.16.0` in `plugin.yaml` and `dashboard/manifest.json`.
+The plugin version is `0.16.0` in `plugin.yaml` and `dashboard/manifest.json` (12.174 raises it to `0.16.1`).
 
 #### Who does what after the hand-off
 
@@ -20180,7 +20200,8 @@ Read in Hermes at commit `d8778557d325ba4ad5c7da02ec9717c7e7b72e66`:
 - The page of the version before can still make a channel for "None" (12.169, "Named limits").
 - A repeated `add` of the same slug is refused as before. When the first message of an `add` was refused, no command posts it again.
 - The bot reads the earlier messages only with the right Read Message History. Without it, a message whose id was lost can come twice.
-- A channel that was taken can belong to another project on the machine `M`, and only `M` knows that. Then the transfer stops with the
+- A found channel can belong to another project on the machine `M` without a topic that says so. Since 12.171, a topic that
+  names another project stops the binding here. Without such a topic, only `M` knows it. Then the transfer stops with the
   text of `add`. Run `projects.py set --slug <slug> --discord-channel none` here, and then the same hand-off again.
 - Not run live at the time of writing: a new channel on a real Discord server, and a hand-off to a real second machine.
 
@@ -20391,6 +20412,8 @@ On a command that fails, for a project with a channel:
 
 > When `discord status`, `ask` or `answered` fails, name the failure in the digest. A question stays on the issue and in the digest. The next session asks it again, because no line `asked in the channel: <id>` is there. When `answered` fails, the answer stays on the issue, and the next session runs the same `discord answered` again. Never run `discord describe --force` because of the refusal. Which project has the channel is a decision of the operator.
 
+Since 12.174, a paragraph on a command that ends well with warnings follows this one.
+
 On the line of a question that was asked, after the sentences of 12.169:
 
 > Ask first, and then post the comment with the question and this line. When the comment is there already, post a second comment with the line `asked in the channel: <id>, for <URL of the comment>`. A question without an issue has its line in your block of the status issue, beside the question.
@@ -20408,6 +20431,7 @@ runs, and no longer "from the hourly look". It also says that a channel whose to
 
 - A channel that counts as told gets no post of this message, also when its topic changes later. The next message is tried.
 - The topic can change between the read and the post.
+- Added by 12.171: a post that Discord answers with 429 is sent again after the wait without a second look at the topic.
 
 #### Tests
 
@@ -20422,3 +20446,410 @@ No test talks to the real Discord.
   point 3.
 
 The tests of this section fail on the code and the texts before it.
+
+### 12.171 Look before the binding, and a message of another bot
+
+Issue #418. This section changes 12.68, 12.84, 12.93, 12.166, 12.167, 12.168 and 12.170. Each place names it, or has the new
+text. The sentences in 12.68 name 12.170. It
+changes `scripts/projects.py`, `README.md`, the reference `operator-machines.md` of the PM and `plugin.yaml`.
+
+**Readers:** the members of one project channel, and each user of this repository; must not see: in a channel, a text, the
+machine or the folder of a project that does not have this channel; in the repository, a name of a machine, a person, a
+customer, a channel or a project of the owner in a line that this section adds.
+
+**Cause** (the review of `v0.3.0`).
+
+1. A channel with the name of a new project was bound although its topic named another project. The check looked only at the
+   registry of this machine. The warning then said that nothing was written there.
+2. After a failed read of the topic, the pinned message could go into a channel that another project had taken.
+3. After a transfer to a machine with another bot, Discord refused each edit of the status message and of a question. The
+   command named a missing right, and the state never arrived.
+4. A restart of the gateway could end a run of `install.sh` that the watch of 12.165 had started.
+
+#### The look before a binding
+
+`add` and `idea hand-off` can find a channel and not make it. Then they use the rule of 12.93 (`GET /channels/<channel>`)
+before the first write of the binding. A channel that this run made needs no look. A channel that a person names with
+`--discord-channel` is bound as before. Since 12.174, `discord create-channel` uses the same look for a channel that it
+found, and each page shows the warnings of `set`. The reason is one of these:
+
+```
+the channel <name> says that it belongs to another project
+the channel <name> was not read: the bot needs the right View Channel
+the channel <name> was not read: <status or class>
+```
+
+The second one is for HTTP 403. The reason is a failure of the channel, as in 12.168:
+
+- In the default case, the project is added without a channel, with the warning of 12.168 and this reason. No route, no
+  prompt, no free response and nothing in the channel is written.
+- With `--discord-create`, the command stops with exit code 1. The line starts with `projects.py: <reason>`. It leaves no entry.
+
+#### A failed read of the topic
+
+When the read of the topic fails before the pinned message (`write_guide`), the topic, the message and the pin stay as they
+are. This holds for each status, also 403, and for no answer. The output of the project has `"topic": "failed"`,
+`"message": "kept"` and `"pinned": false`, and one warning:
+
+```
+the topic of the channel of <slug> was not set: <status or class>
+```
+
+`describe` ends with exit code 1, and `update --tell` names the project in `notDescribed`. `discordGuide` stays as it is, so
+the next `update --tell` with a new text tries again. A refused write of the topic (403, no Manage Channels) does not stop
+the message, as before.
+
+#### A message of another bot
+
+Only the author of a message may edit its content. The documentation of Discord says so in "Edit Message" of the Message
+resource: https://docs.discord.com/developers/resources/message#edit-message (read 2026-12-30). It answers another bot with
+HTTP 403, code 50005 ("JSON Error Codes" in https://docs.discord.com/developers/topics/opcodes-and-status-codes). The command reads the
+message, and its edit gets 403:
+
+- `discord status` posts a new status message, stores its id in `discordStatus` and prints `"status": "posted"`, with this
+  warning:
+
+  ```
+  the status message <id> is of another bot and stays in the channel; delete it by hand
+  ```
+
+  `<id>` is the old message. When the post fails too, the command fails with the text of 12.167, and the old id stays.
+- `discord answered` takes the id out of `discordQuestions` and ends with exit code 0, with this warning:
+
+  ```
+  the question <id> is of another bot and was not marked; the answer is on the issue
+  ```
+
+The output of each command has the warning in the list `warnings`. A 403 at the read of the message is an error as before.
+Since 12.174, the skill of the PM puts each warning into the digest.
+
+#### Before a restart
+
+`README.md` ("What happens then") and `references/operator-machines.md` have this text:
+
+> Before a restart of the gateway, look that projects.py version names no version that waits. When one waits, run projects.py update first and wait for its end.
+
+Since 12.174, the text has one more sentence on a version that still waits.
+
+#### Version
+
+The top `plugin.yaml` has `0.3.1`.
+
+#### Named limits
+
+- The topic can change between the look and the binding.
+- The command does not read the author of a message. So each 403 for an edit counts as a message of another bot.
+- After a failed read at `add`, or at `set --discord-channel` with a new channel, the channel has no pinned message.
+  `update --tell` does not try again for an entry without `discordGuide`. `discord describe` writes it.
+- Not run live: an edit of a message of another bot on a real Discord server.
+
+#### Tests
+
+No test talks to the real Discord.
+
+- `tests/test_projects.py`, `NewChannel`: a found channel of another project and a failed read, in the default case and with
+  `--discord-create`; a found channel with a topic of this project, of a person and without a topic; a named channel.
+- `tests/test_handoff.py`, `NewChannels`: a found channel of another project, of this project, of a person and without a
+  topic.
+- `tests/test_projects.py`, `Guide`: a read of the topic with 500, 403 and no answer; a refused write of the topic.
+- `tests/test_update_command.py`, `PinnedMessage`: `update --tell` with a read that gets 500, 403 and no answer.
+- `tests/test_projects.py`, `StatusAndQuestions`: an edit that gets 403, with all requests, the whole output and the stored
+  keys; a refused new post; a 403 at the read.
+- `tests/test_skill_texts.py`, `BeforeARestartTest`: the text before a restart at both places.
+
+### 12.172 A Storybook for the pages of the projects plugin
+
+Issue #422. This section adds the folder `storybook/`, `tests/test_storybook.py` and the section "Storybook" of `README.md`. It
+changes no file below `plugins/` and not `install.sh`. The layout in section 1 names the folder.
+
+**Readers:** each user of this repository; must not see: a real project, person, customer, host, channel or path.
+
+**Cause.** A person could review the pages of `plugins/issue-flow-projects` only on a running system. A state such as a failed
+read or a machine without an answer is hard to reach there. The tests read the pages without a browser, so they show no layout.
+
+#### The folder
+
+- All files are in `storybook/`. It has its own `package.json`, which is private, and its own `package-lock.json`. Each
+  dependency has an exact version. The framework is `@storybook/react-vite`, with the real `react` and `react-dom`.
+- `storybook/node_modules/` and `storybook/storybook-static/` are in `.gitignore`.
+- Git tracks at most 40 files there, and together at most 700 KB (700,000 bytes). Hermes scans the whole repository when it
+  installs the plugin, with limits of 400 files and 10 MB. No picture, no font and no built file goes into git.
+- `storybook/.storybook/storybook.lock` is a file that Storybook writes itself. It has a version and a date.
+
+#### The commands
+
+They run in `storybook/`, after `npm ci`:
+
+| Command | What it does |
+|---|---|
+| `npm run storybook` | Opens the Storybook on `127.0.0.1`, port 6006 |
+| `npm run build` | Writes the static build to `storybook-static/` |
+| `npm run check` | Opens each story of the static build in Chromium, and fails as "The check in a browser" says |
+
+- All addresses of the static build are relative, so it works below any sub-path. It asks no other host for anything.
+- The configuration has `core.disableTelemetry` and `core.disableWhatsNewNotifications`. `npm run storybook` has
+  `--no-version-updates`. Both commands of Storybook also run with `STORYBOOK_DISABLE_TELEMETRY=1`, because Storybook sends the
+  event `boot` before it reads the configuration.
+
+Read in the documentation of Storybook on 2026-12-30, for version 11.1:
+https://storybook.js.org/docs/api/main-config/main-config-core, https://storybook.js.org/docs/builders/vite,
+https://storybook.js.org/docs/writing-stories/play-function, https://storybook.js.org/docs/configure/telemetry and
+https://storybook.js.org/docs/api/cli-options.
+
+#### What a story loads
+
+- The files that ship, from their place: `desktop/plugin.js`, `dashboard/dist/index.js` and `dashboard/dist/style.css`.
+- Stand-ins for the host, in `storybook/host/`: a module for `@hermes/plugin-sdk` with the names that `plugin.js` imports, and
+  `window.__HERMES_PLUGIN_SDK__` with `window.__HERMES_PLUGINS__` for the dashboard. They draw plain controls. That is not the
+  look of Hermes.
+- A story mounts the desktop page through `register(ctx)`, and the dashboard page through `register(name, component)`. It reaches
+  a view with the clicks of a person, in its `play` function.
+- The normal answers of the backend are in `storybook/samples/answers.js`. A story names the answers that differ from them. Each
+  name there is invented. A host ends in `.test` or `.example`, a path starts with `/home/someone/`, and an id of Discord has one
+  digit repeated.
+
+#### The stories
+
+Each title starts with `Pages/` (a whole page), `Blocks/` (one part of a page, such as a form) or `Components/` (one small part).
+The page is always there. A story of `Blocks/` or `Components/` marks its part with a line around it, except a form that fills
+the page.
+
+| State | Desktop page | Dashboard page |
+|---|---|---|
+| No projects | `pages-desktop--no-projects` | `pages-dashboard--no-projects` |
+| Several projects: two clients, three projects | `pages-desktop--several-projects` | `pages-dashboard--several-projects` |
+| Loading: the first answer is not there | `pages-desktop--loading` | `pages-dashboard--loading` |
+| Error: the first read fails | `pages-desktop--read-fails` | `pages-dashboard--read-fails` |
+| A write fails: the form keeps the text and shows the error | `blocks-desktop--add-project-fails` | `blocks-dashboard--add-project-fails` |
+| The machine of the owner does not answer | `pages-desktop--machine-does-not-answer` | The page does not read it. `pages-dashboard--project-on-another-machine` shows the badge |
+| Parked cards | `pages-desktop--parked-cards`: `WILL`, `OPS` and `AIBOX` | The page has none. `pages-dashboard--blocked-cards` shows the counts by status with `blocked` |
+| Long names: 41 characters without a space | `pages-desktop--long-names` | `pages-dashboard--long-names` |
+
+The desktop page also has `pages-desktop--several-projects` (the tab Projects), `pages-desktop--ideas`, `pages-desktop--clients`,
+`pages-desktop--one-project`, `pages-desktop--one-idea` and `pages-desktop--settings`.
+
+#### The check without a browser
+
+`storybook/views.json` has one object for each page, `desktop` and `dashboard`. It maps the name of each view to the id of the
+story that shows it. A view is a function at the top level of a page file whose name begins with a capital letter: a line that
+matches `^function [A-Z]` in `desktop/plugin.js`, and `^  function [A-Z]` in `dashboard/dist/index.js`.
+
+`tests/test_storybook.py` needs no `node_modules` and no network. It fails with one of these lines for each fault. `<page>` is
+`desktop` or `dashboard`:
+
+```
+<page>: <view> has no story: add it to storybook/views.json
+<page>: <view> is in storybook/views.json and not in the page
+<page>: the story <id> of <view> does not exist
+```
+
+#### The check in a browser
+
+`npm run check` serves the static build below `/review/storybook/` on `127.0.0.1`. It uses `playwright-core` and downloads no
+browser. The variable `STORYBOOK_CHROMIUM` names the program. It opens the page around the stories (`index.html`) and then each
+story in a new page. It ends with exit code 1 when there is a fault, and writes one line for each:
+
+```
+<id>: the story fails: <the first line of the error>
+<id>: the story asks for something outside of the static build: <address>
+<id>: the view <view> of the <page> page is not drawn
+<id>: the story is in storybook/views.json and not in the static build
+```
+
+- The first line is for a story that throws, a `play` function that fails, and a story that does not end within 30 seconds.
+- The second line is for another host, and for an address of `127.0.0.1` outside of the sub-path. A request to another host does
+  not go out.
+- The third line is for a view that `views.json` gives to the story. The stand-in of each page notes the page and the name of
+  each function that is on the screen. The check compares both, because the two pages have views with the same name, such as
+  `AddForm`. A function that gives `null` draws nothing, so it is not noted.
+
+Without the variable or without a static build, the check writes one of these lines and ends with exit code 1:
+
+```
+STORYBOOK_CHROMIUM is not set. Set it to the path of a Chromium program.
+There is no static build. Run npm run build first.
+```
+
+#### Named limits
+
+- The Storybook does not show the look of Hermes. The stand-ins have their own colours and controls.
+- The check in a browser is no part of the Python tests, and nothing starts it by itself.
+- The note of a drawn view does not say whether CSS hides it. The desktop page keeps the parts of its other tabs and hides them.
+  So the person who writes an entry of `views.json` looks at the story.
+- The drawn views of the desktop page are noted in the static build only, and not under `npm run storybook`. Only
+  the check reads them.
+- The check compares no pictures.
+- The sample answers have the forms of `plugin_api.py` by hand. No test compares the two.
+- The desktop page asks its backend here through `ctx.rest`, and not through `host.request` (12.15).
+- The folder is in the checkout that Hermes updates, because that is the whole repository. Hermes offers to install Node
+  packages only for a `package.json` at the top of a plugin, so it installs none for this folder.
+
+#### Tests
+
+- `tests/test_storybook.py`, `Views`: each view of both pages has a story, and made-up page files give each of the three lines.
+- `Stories`: the titles, the id of a story, the table of the states, the long name and the sample data.
+- `Folder`: the commands and the exact versions, the telemetry, the number and the size of the files, the two files that ship,
+  and the README. Since 12.174, the tests that need the list of git are skipped in a folder without `.git`.
+- `BrowserCheck`: the lines of `npm run check`, with the rules in `storybook/faults.mjs` and without a browser. One test has a
+  view that only the other page draws. Without `node`, the class is skipped.
+- `tests/test_install.py`, `test_plugin_is_replaced_whole_and_stray_files_go`: it compares the whole folder of the installed
+  plugin with `plugins/issue-flow-projects/`. So no file of `storybook/` is in it.
+
+### 12.173 A commit message from a file, and three rules from the PM runs of 2026-12-30
+
+Issue #423. This section changes 12.48. Each place names it.
+
+#### Cause
+
+The PM runs of one machine wrote four findings on 2026-12-30. Each one cost a run or a check, and no runbook had the rule.
+
+1. A worker wrote `git commit -m` with a long message. The policy reads the whole text of a call, also the words of a
+   message, and refused it. The worker then changed the message until the commit passed. That is a way around a refusal.
+2. A checker needed the old version of a dependency. It compared with a changed copy, after its first way was refused.
+3. A check brief asked for "an old item without the new attributes". The checker took an item that only an unreleased
+   version had written, and marked correct code as `unmet`.
+4. A PM and two workers called `execute_code` with an empty program. It is refused each time.
+
+#### Behaviour
+
+Each text stands word for word at its place. Line breaks may differ.
+
+**1. `skills/issue-flow-worker/SKILL.md`**, a point of its own directly after "A refused form is no refused effect.":
+
+> - **A commit message comes from a file.** Write it with `write_file` into your scratch directory. Then run `git commit -F <file>` in a call of its own. The policy reads the whole text of a call, also the words of a message. When it refuses this commit, too, never change the message to get it through: return `blocked` with the text of the refusal.
+
+The commit of a base merge keeps its own command (`git commit --no-edit`). Two other commits of a worker keep their message
+in the command line, because a runbook gives the whole message there: the merge of 12.140, and the empty commit of a CI
+trigger in `references/forge.md`.
+
+**2. `skills/issue-flow-checker/SKILL.md`**, a point of its own directly after "A refused command stays refused.":
+
+> - **You do not make an old version of a dependency.** When a criterion needs a comparison with one, do not change a copy and do not reverse a patch. Its status is `unclear`. The evidence names the version and the command that the PM can run.
+
+**3. `skills/issue-flow-pm/references/criteria.md`**, in "After a verdict", at the end of the part "The checker could not run something.":
+
+> **A note that asks for old data names the version that wrote it.** Only data of a version that ran in a deployment is old data. A record that only an unreleased version wrote is none, and a checker that takes one finds a fault that nobody can meet.
+
+**4. `skills/issue-flow-pm/SKILL.md`**, *Unattended run* point 2, after the first sentence that names the refused forms:
+
+> Do not call `execute_code` at all, also not with an empty program.
+
+#### Named limits
+
+- No script enforces these rules.
+- The guards and the scripts do not change.
+
+#### Tests
+
+`tests/test_skill_texts.py`, `RulesOfThePmRunsTest`:
+
+- Texts 1 and 2: each is the whole point directly after the named point.
+- Text 3: it is the last paragraph of its part.
+- Text 4: it stands between the sentence of the refused forms and the next sentence of point 2.
+- The worker runbook has one `git commit` or `git merge` command with a message in the command line: the merge of 12.140.
+
+### 12.174 No page links the channel of another project by its name
+
+Issue #428. This section changes 12.93, 12.124, 12.171, 12.172, the command `discord create-channel` of the first sections,
+and the plugin version of 12.130, 12.132, 12.140, 12.144 and 12.168. Each place names it. It changes `scripts/projects.py`, both pages
+of the plugin `issue-flow-projects`, `tests/test_storybook.py`, `README.md`, the skill of the PM and its reference
+`operator-machines.md`.
+
+**Readers:** the members of one project channel, and each user of this repository; must not see: a text of a project that does
+not have this channel; in a new line of the repository, a name of a machine, a person, a customer, a channel or a project of
+the owner.
+
+**Cause** (the audit of `dev` before the promotion of `0.3.1`).
+
+1. `discord create-channel` also finds a channel by its name. Since 12.171, `add` leaves a project without a channel when the
+   found channel belongs to another project. The next click on `Create channel "<slug>"` found the same channel, and the page
+   linked it. After the next restart of the gateway, the PM of this project answered in the channel of the other project.
+   `set` gave a warning, and the pages did not show it.
+2. Three tests of `tests/test_storybook.py` need git. In a copy without `.git`, they ended with an error.
+3. `discord status` and `discord answered` can end with exit code 0 and a warning that asks for an act by hand. The skill of
+   the PM named only a command that fails.
+4. The text before a restart of the gateway had no next step for a version that still waits.
+
+#### The ways to link a channel
+
+| Way | What happens with a channel whose topic names another project |
+|---|---|
+| `add` (default and `--discord-create`), `idea hand-off` | Not linked (12.171) |
+| `discord create-channel`, also from the page | The command refuses |
+| `set --discord-channel <id>`, `add --discord-channel <id>`, and a choice in the list of the page | A person named the channel. It is linked with a warning (12.93). Each page shows the warning of `set` |
+| A transfer, and a change of the owner | The project had the channel already, as before |
+
+#### `discord create-channel`
+
+When the command finds a channel and makes none, it looks at the topic with the check of 12.171, with `--name` as the slug. A
+new channel gets no look. What the command stores for the client stays stored. A channel without a topic, with a topic of a
+person, or with the topic of the project `<name>` is given back, as before. For the channel of another project, the command
+ends with exit code 1:
+
+```
+projects.py: the channel <name> says that it belongs to another project; choose another channel, or make one with another name
+```
+
+When Discord refuses the read of the topic, or does not answer, it ends with exit code 1:
+
+```
+projects.py: the channel <name> was not read: <reason>
+```
+
+`<reason>` is `the bot needs the right View Channel` for HTTP 403, and else the status or the class of the error (12.171). The
+repair is in the script, so a page of an older version is safe, too. The desktop page shows the refusal in the form, and it
+sends no `PATCH`.
+
+#### The warnings of `set` on the pages
+
+After a change of the channel that ended well, the two pages show each text of `warnings` of the answer.
+
+- Desktop: the note of the row is `Channel changed. A new or removed Discord route applies after the gateway is restarted.`, and
+  behind it ` Warning: <text>` for each warning.
+- Web dashboard: the row shows one line `Warning: <text>` for each warning, in an element with `role="status"`. The next action
+  of that row removes the lines.
+
+Without a warning, both pages show what they showed before.
+
+#### The tests of the Storybook without git
+
+The tests of `tests/test_storybook.py` that need the list of git are skipped in a folder without `.git`, with the reason
+`no .git here: the files that git tracks are not known`. In a checkout and in a worktree they run.
+
+#### The skill of the PM
+
+`skills/issue-flow-pm/SKILL.md`, *Status reporting*, directly after the paragraph that begins with "When `discord status`,
+`ask` or `answered` fails":
+
+> When one of the three ends with exit code 0 and prints `warnings`, put each warning into the digest. A warning that says `by hand` is an act of the operator: name it with the things that wait for him.
+
+#### The text before a restart
+
+`README.md` ("What happens then") and `references/operator-machines.md` have this text in place of the one of 12.171:
+
+> Before a restart of the gateway, look that projects.py version names no version that waits. When one waits, run projects.py update first and wait for its end. When update answers that the version still waits, a card runs or a board cannot be read: let the card end, or repair the board, and run projects.py update again.
+
+#### Version
+
+The plugin `issue-flow-projects` has `0.16.1` in `plugin.yaml` and in `dashboard/manifest.json`.
+
+#### Named limits
+
+- The look compares only the slug (12.93).
+- `set` has no new check. A channel that a person names is linked.
+- The topic can change between the look and the link.
+- Not run live: the two pages in the real app.
+
+#### Tests
+
+No test talks to the real Discord.
+
+- `tests/test_projects.py`, `NewChannel`: `discord create-channel` with a found channel of another project; a read that gets
+  403, 500 and no answer; a found channel without a topic, with a topic of a person and of this project; a new channel; the
+  stored category; and `add` followed by `discord create-channel`.
+- `tests/test_projects_plugin.py`, `DesktopHalf`: the note of the row with two warnings, with one and with none, and a refused
+  `Create channel`.
+- `tests/test_projects_plugin.py`, `DashboardOwner`: the lines of the warnings, and each next action of the row.
+- `tests/test_projects_plugin.py`: the version.
+- `tests/test_storybook.py`: the three tests of `Folder` that need git.
+- `tests/test_skill_texts.py`, `WarningsOfTheThreeCommandsTest` and `BeforeARestartTest`: the two texts.
