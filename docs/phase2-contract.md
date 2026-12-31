@@ -2586,7 +2586,8 @@ the state of the move on the calling machine before each step (section 12.91).
 4. **`release`**, on the source. It refuses cards that can start again, with the texts of step 1: a
    card can have started since, and `kanban.review_dispatch` can have changed. It comments on each
    card that is not `done` or `archived`. A card
-   whose newest mark is this comment gets no second one (section 12.177). Then it does the steps of `set --owner M`. It writes
+   whose newest mark is this comment gets no second one (section 12.177). Then it does the steps of `set --owner M`.
+   It writes
    the owner last, so the owner marks the end of the transfer. From then on, the source ignores the channel
    (section 12.88). The comment is:
 
