@@ -170,7 +170,8 @@ that card.
    `WILL: go on with the plan` with the stage and the open questions, and end the run.
 2. **A refused command stays refused.** The approval policy refuses these forms, whatever
    they do: `execute_code`, `python3 -c`, `node -e`, a heredoc into an interpreter or into a
-   script, and a very long shell command. Write a file with `write_file` or `patch`. Put
+   script, and a very long shell command. Do not call `execute_code` at all, also not with an
+   empty program. Write a file with `write_file` or `patch`. Put
    logic in a script file, and run it with a plain `bash <file>` or `python3 <file>`. When
    the policy refuses what a command does, such as a delete, do not reach the same result
    another way. Report it in the digest. When a criterion needs the refused command, Stage C1

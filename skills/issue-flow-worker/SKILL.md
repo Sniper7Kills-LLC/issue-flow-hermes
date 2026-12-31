@@ -425,6 +425,10 @@ order, chain them with `&&` in one `terminal` call rather than taking a turn eac
   malformed executable payload`, the command is too long or too nested. Do the same work with
   shorter plain commands, or with a script file in your scratch directory. Each other refusal
   stays refused.
+- **A commit message comes from a file.** Write it with `write_file` into your scratch directory.
+  Then run `git commit -F <file>` in a call of its own. The policy reads the whole text of a call,
+  also the words of a message. When it refuses this commit, too, never change the message to get it
+  through: return `blocked` with the text of the refusal.
 - **`execute_code` and inline interpreter code are refused in a headless run** (`python3 -c`,
   `node -e`, a heredoc into an interpreter or into a script). Do not try them, also not for a
   probe. Edit files with `patch` and `write_file`. A test in the suite is the evidence for a

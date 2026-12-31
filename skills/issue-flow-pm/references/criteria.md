@@ -163,6 +163,10 @@ nothing to repair.
   the PM ran it.`
 - Add no opinion and no claim of the worker. The checker reads the output and gives the status.
 
+**A note that asks for old data names the version that wrote it.** Only data of a version that ran in
+a deployment is old data. A record that only an unreleased version wrote is none, and a checker that
+takes one finds a fault that nobody can meet.
+
 ## A proof that cannot run here
 
 The policy refuses a command to you, too, or nothing here can run it. The criterion stays `unclear`.
