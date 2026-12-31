@@ -2296,6 +2296,7 @@ class DesktopHalf(unittest.TestCase):
         self.check_actions()
         self.check_channel_editor()
         self.check_channel_warnings()
+        self.check_write_warnings()
         self.check_add_form()
         self.check_next_step()
         self.check_settings_page()
@@ -3270,6 +3271,20 @@ class DesktopHalf(unittest.TestCase):
         self.assertIn("3 runs, 9 requests, 100 input and 50 output tokens, estimated cost $0.50", usage["report"])
         self.assertIn("if-worker", usage["report"])
         self.assertFalse(usage["closed"])
+
+    def check_write_warnings(self):
+        """Contract 12.175: a removal and a change of a client show their warnings."""
+        s = self.sc["writeWarnings"]
+        self.assertEqual(s["two"], ["widgets was removed. Warning: the first one Warning: the second one"])
+        self.assertTrue(s["above"])
+        self.assertFalse(s["row"])
+        self.assertEqual(s["again"], s["two"])      # the page was left and opened again
+        self.assertEqual(s["closed"], [])
+        self.assertEqual(s["none"], [])
+        self.assertEqual((s["quiet"], s["after"]), ([], s["before"]))
+        self.assertEqual(s["changed"], ["Client changed. Warning: the third one"])
+        self.assertTrue(s["inRow"])
+        self.assertEqual((s["editing"], s["cancelled"]), ([], []))
 
     def check_channel_warnings(self):
         """Contract 12.174: the note of the row has each warning, and a refused `Create channel` stays in the form."""

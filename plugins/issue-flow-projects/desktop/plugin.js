@@ -221,7 +221,7 @@ const visitSource = (source, forced) => { if (forced || !isFresh(source)) readSo
 // `sent`: slug -> a move of `useMoves` whose request still waits for its answer (contract 12.124).
 // `added` and `named`: the result of the last add, and of the last choice of an owner for each project (contract 12.130).
 const newBox = () => ({ values: new Map(), draws: new Set() })
-const newKept = place => ({ place, drafts: newBox(), notes: newBox(), answered: newBox(), unsent: newBox(), added: newBox(), named: newBox(), sent: new Map(), project: null })
+const newKept = place => ({ place, drafts: newBox(), notes: newBox(), answered: newBox(), removed: newBox(), unsent: newBox(), added: newBox(), named: newBox(), sent: new Map(), project: null })
 
 const placeName = (connection, profile) => JSON.stringify([connection || '', profile || ''])
 
@@ -3155,14 +3155,22 @@ function LocalProject(props) {
     const done = await drafts.send(formOf(p, kind), SLOW_MS, async take => (answer = await request(take)))
     if (!done) return false
     setError('')
-    const warnings = (kind === 'channel' && answer?.warnings) || []
-    drafts.notes.set(place, message + warnings.map(text => ' Warning: ' + text).join(''))
+    const warned = (answer?.warnings || []).map(text => ' Warning: ' + text).join('')
+    // The row of a removed project is gone, so the list says the warnings of its removal (contract 12.175).
+    if (kind === 'remove') {
+      if (warned) drafts.removed.set(p.slug, { slug: p.slug, text: p.slug + ' was removed.' + warned })
+      else drafts.removed.drop(p.slug)
+    }
+    drafts.notes.set(place, message + (kind === 'channel' ? warned : ''))
     onChanged()
     return true
   }
   const remove = () => send('remove', '', () =>
     call('DELETE', '/projects/' + encodeURIComponent(p.slug) + (draft.archive ? '?archive_board=true' : ''), undefined, SLOW_MS)
-      .then(() => focus.leave(api.focusTab))) // the row goes away with the project
+      .then(answer => {
+        focus.leave(api.focusTab) // the row goes away with the project
+        return answer
+      }))
   function showUsage() {
     setBusy('usage')
     setError('')
@@ -3281,8 +3289,9 @@ function useDrafts(api, kept, list) {
   const rowOf = slug => list?.answer?.find(p => p.slug === slug)
   const values = useBySlug(kept?.drafts)
   // By `placeOf`: what a row says after a request, also when the row was away at that moment.
-  const notes = useBySlug(kept?.notes) // a channel was changed
+  const notes = useBySlug(kept?.notes) // a channel or a client was changed
   const answered = useBySlug(kept?.answered) // an answer was sent
+  const removed = useBySlug(kept?.removed) // by slug: what the list says after a removal with warnings (contract 12.175)
   const get = form => values.get(draftKey(form)) || (form.of === undefined
     ? values.all().find(d => d.of === undefined && d.owner === form.owner && d.card.id === form.card.id && isOf(d, { ...form, key: form.project })) : undefined)
   // Without a change, a refresh only supplies a missing key. The clone can change again before the next edit.
@@ -3339,7 +3348,7 @@ function useDrafts(api, kept, list) {
     return true
   }
   return {
-    get, keep, send, refusal, isHere, notes, answered,
+    get, keep, send, refusal, isHere, notes, answered, removed,
     ofProjects: () => values.all().filter(draft => draft.of === undefined),
     // A form whose request runs stays, so its end finds it.
     close: form => { if (!get(form)?.sending) drop(form) },
@@ -3608,6 +3617,10 @@ function ClientRow({ client, settings, categories, api, drafts, onChanged }) {
   const [removing, setRemoving] = useState(false)
   const [error, setError] = useState('')
   const busy = !!sending || removing
+  // What the last change of this client warned about, until the next action of this row (contract 12.175).
+  const note = drafts.notes.get(form.of)
+  const forget = () => drafts.notes.drop(form.of)
+  const noted = note ? h('div', { role: 'status', style: S.quiet }, note) : null
   const focus = useQuestionFocus(editing ? 'edit' : confirm ? 'remove' : '')
   const set = key => value => drafts.keep(form, { text: { ...f, [key]: value } })
   // The values of the registry that the page has shown. A value that no sentence named is not shown, so it is not here.
@@ -3618,12 +3631,14 @@ function ClientRow({ client, settings, categories, api, drafts, onChanged }) {
   const problemOf = key => (problem && problem.field === key ? problem.text : '')
   function edit() {
     const values = clientValues(c)
+    forget()
     setError('')
     drafts.keep(form, { text: values, opened: values, named: {}, others: [] })
   }
   // Another window can have changed the client since the form opened. So the page reads it first, sends only the changed
   // fields, and sends nothing while a changed field has a value that the operator has not seen (contract 12.101).
   async function save() {
+    forget()
     drafts.keep(form, { others: [] })
     const done = await drafts.send(form, QUICK_MS, async () => {
       const data = await call('GET', '/clients/full', undefined, QUICK_MS)
@@ -3642,7 +3657,11 @@ function ClientRow({ client, settings, categories, api, drafts, onChanged }) {
         return false
       }
       const body = Object.fromEntries(changed.map(([key]) => [key, f[key].trim() || null]))
-      await call('PATCH', '/clients/' + encodeURIComponent(c.slug), body, QUICK_MS)
+      const answer = await call('PATCH', '/clients/' + encodeURIComponent(c.slug), body, QUICK_MS)
+      // A new name writes the topics of the channels, and that can end with warnings. The note is stored here, so a
+      // page that comes later shows it, too.
+      const warned = (answer?.warnings || []).map(text => ' Warning: ' + text).join('')
+      if (warned) drafts.notes.set(form.of, 'Client changed.' + warned)
     })
     if (done) onChanged()
   }
@@ -3676,7 +3695,8 @@ function ClientRow({ client, settings, categories, api, drafts, onChanged }) {
         h(Field, { id: 'ifp-c-category-' + c.slug, label: 'Discord category id', value: f.discordCategory, onChange: set('discordCategory'), placeholder: 'made on first use', problem: problemOf('discordCategory'), disabled: busy }),
         h(Field, { id: 'ifp-c-dir-' + c.slug, label: 'Data directory', value: f.dataDir, onChange: set('dataDir'), placeholder: 'settings', disabled: busy })),
       ...others.map(text => h('div', { key: text, role: 'status', style: S.problem }, text)),
-      div(S.row, btn('Save client', save, busy || !changed.length || !!problem), sbtn('Cancel', () => drafts.close(form), busy)),
+      div(S.row, btn('Save client', save, busy || !changed.length || !!problem), sbtn('Cancel', () => { forget(); drafts.close(form) }, busy)),
+      noted,
       h(ErrorBox, { text: draft.error })
     )
   }
@@ -3693,8 +3713,9 @@ function ClientRow({ client, settings, categories, api, drafts, onChanged }) {
       : div(
           S.row,
           sbtn('Edit', edit, false, 'edit'),
-          c.projects > 0 ? span(S.quiet, 'In use: remove its projects first.') : dbtn('Remove client', () => setConfirm(true), busy, 'remove')
+          c.projects > 0 ? span(S.quiet, 'In use: remove its projects first.') : dbtn('Remove client', () => { forget(); setConfirm(true) }, busy, 'remove')
         ),
+    noted,
     h(ErrorBox, { text: error })
   )
 }
@@ -4512,6 +4533,8 @@ function ProjectsPage({ api }) {
       ...(projects && !current ? drafts.ofProjects().filter(d => canBeGone(d) && !projects.some(p => isOf(d, p))) : []).map(draft =>
         h('div', { key: 'gone:' + draftKey(draft), style: S.box }, span(S.quiet, draft.slug),
           h(GoneCard, { draft, another: projects.some(p => p.slug === draft.slug), close: () => drafts.close(draft) }))),
+      ...(current ? [] : drafts.removed.all()).map(({ slug, text }) => h('div', { key: 'removed:' + slug, style: S.row },
+        h('div', { role: 'status', style: S.quiet }, text), sbtn('Close', () => drafts.removed.drop(slug)))),
       ...names.map(client => h(ClientProjects, { key: client, client, navigation, projects: groups.get(client), loading: loading && list.at === null, channelNames: channelInfo.names, api, pmProfile,
         active: tab === 'projects', stamp: refreshes, moves, drafts, freshProject: added?.fresh ? addedRow : null, onChanged: load })),
       ...moves.answers.filter(r => !current && !r.ok && !r.unasked).map(r => h('div', { key: r.machine, style: S.quiet },
