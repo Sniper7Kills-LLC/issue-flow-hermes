@@ -7331,6 +7331,20 @@ class RedRunTest(TextCase):
                       "The base does not have the test"):
             self.assertIn(f"\n       - **{start}", step)
 
+    def test_the_point_on_a_red_base_says_who_makes_the_fix(self):
+        # Contract 12.178.
+        step = between(read("issue-flow-pm/SKILL.md"), "  1c. **Independent criteria check.**",
+                       "  2. **Conflict vs")
+        found = self.blocks_from(step, "- **Before round 3, look for a second issue", 2)
+        self.assertEqual(found[1], (
+            "- **A red base:** the fix of the base merges first. It does not wait for a member that calls what the "
+            "fix changes (step 4). Then each waiting member merges the new base. Its checks run at its new head. A "
+            "member that is in its checks does the same. When nobody works on the fix, start it now. For a batch, "
+            "launch a fix worker as Stage C2 step 3 says, with the slug `base-fix` and the failed tests in its "
+            "brief. Without a batch, create an issue with `type:hotfix`, `priority:high` and `status:ready`, and "
+            "launch its worker."))
+        self.assertTrue(found[2].startswith("- **Questions for the check brief, when they fit.**"), found[2])
+
     def test_the_check_brief_has_the_question_on_a_condition_in_a_transaction(self):
         step = between(read("issue-flow-pm/SKILL.md"), "  1c. **Independent criteria check.**",
                        "  2. **Conflict vs")
