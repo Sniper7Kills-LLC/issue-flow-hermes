@@ -7199,5 +7199,52 @@ class LookFirstTest(TextCase):
         ])
 
 
+class RulesOfThePmRunsTest(TextCase):
+    """Contract 12.173: four texts, each whole and at its place."""
+
+    def block_after(self, text, start):
+        """Return the block that follows the one block that begins with `start`."""
+        found = blocks(text)
+        places = [i for i, block in enumerate(found) if block.strip().startswith(start)]
+        self.assertEqual(len(places), 1, start)
+        return found[places[0] + 1].strip()
+
+    def test_the_worker_takes_a_commit_message_from_a_file(self):
+        boundary = between(read("issue-flow-worker/SKILL.md"), "## Worktree boundary", "## ")
+        self.assertEqual(self.block_after(boundary, "- **A refused form is no refused effect.**"), (
+            "- **A commit message comes from a file.** Write it with `write_file` into your scratch directory. "
+            "Then run `git commit -F <file>` in a call of its own. The policy reads the whole text of a call, "
+            "also the words of a message. When it refuses this commit, too, never change the message to get it "
+            "through: return `blocked` with the text of the refusal."))
+
+    def test_the_worker_runbook_gives_each_message_that_stands_in_a_command(self):
+        # A new command with a message of the worker's own would pass around the rule of 12.173.
+        commands = re.findall(r"git (?:commit|merge|revert|tag)\b[^`\n]*?(?:\s-[a-zA-Z]*m\b|--message)[^`\n]*",
+                              read("issue-flow-worker/SKILL.md"))
+        self.assertEqual(commands, ['git merge -m "Merge <branch> into <your branch> [skip ci]" <branch>'])
+
+    def test_the_checker_makes_no_old_version_of_a_dependency(self):
+        limits = between(read("issue-flow-checker/SKILL.md"), "## Hard limits", "## ")
+        self.assertEqual(self.block_after(limits, "- **A refused command stays refused.**"), (
+            "- **You do not make an old version of a dependency.** When a criterion needs a comparison with one, "
+            "do not change a copy and do not reverse a patch. Its status is `unclear`. The evidence names the "
+            "version and the command that the PM can run."))
+
+    def test_a_note_on_old_data_names_the_version_that_wrote_it(self):
+        section = between(read("issue-flow-pm/references/criteria.md"), "## After a verdict", "## ")
+        part = section[section.index("**The checker could not run something.**"):]
+        self.assertEqual(blocks(part)[-1].strip(), (
+            "**A note that asks for old data names the version that wrote it.** Only data of a version that ran "
+            "in a deployment is old data. A record that only an unreleased version wrote is none, and a checker "
+            "that takes one finds a fault that nobody can meet."))
+
+    def test_the_pm_does_not_call_execute_code_at_all(self):
+        section = between(read("issue-flow-pm/SKILL.md"), "## Unattended run", "## ")
+        self.assert_rules(between(section, "2. ", "3. "), [
+            "and a very long shell command. Do not call `execute_code` at all, also not with an empty program. "
+            "Write a file with `write_file` or `patch`.",
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()

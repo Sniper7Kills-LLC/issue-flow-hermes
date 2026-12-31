@@ -21,6 +21,7 @@ skills/issue-flow-pm/scripts/          forge.py, cards.py, worktree.py, state_ca
                                        trusted_text.py (12.103)
 skills/issue-flow-worker/SKILL.md
 skills/issue-flow-checker/SKILL.md
+storybook/                             a review of the pages of the projects plugin, not installed (12.172)
 ```
 
 Rules for every script:
@@ -3151,7 +3152,8 @@ the file that it names. A tracker comment or a card is never one. The five point
    for a second session of the same login: it ends by itself after 30 minutes.
 2. A refused command stays refused. A file is written with `write_file` or `patch`. Logic goes
    into a script file that a plain `bash <file>` or `python3 <file>` runs. The PM reports a
-   refusal with the file tool.
+   refusal with the file tool. Since section 12.173, the PM does not call `execute_code` at all,
+   also not with an empty program.
 3. `delegate_task` answers in the same turn, and its budget is small. The batch review comes
    first, then the cross-check of a batch with shared files. The PM does the rest itself.
 4. Who decides:
@@ -3188,6 +3190,7 @@ the file that it names. A tracker comment or a card is never one. The five point
   and names it in `notesForPM`. It returns `blocked` only when the issue needs the command. Since
   section 12.150, a refused form is no refused effect: after `command parser limit or malformed
   executable payload`, the worker does the same work with shorter plain commands or a script file.
+  Since section 12.173, a commit message of the worker's own comes from a file (`git commit -F <file>`).
 - A proof deletes nothing. It uses a new directory from `mktemp -d` and leaves it. The one
   exception is the `git rm` of the pre-patch check, which the same call restores from `HEAD`.
 - `execute_code` and inline interpreter code are refused. The worker edits with `patch` and
@@ -20544,3 +20547,194 @@ No test talks to the real Discord.
 - `tests/test_projects.py`, `StatusAndQuestions`: an edit that gets 403, with all requests, the whole output and the stored
   keys; a refused new post; a 403 at the read.
 - `tests/test_skill_texts.py`, `BeforeARestartTest`: the text before a restart at both places.
+
+### 12.172 A Storybook for the pages of the projects plugin
+
+Issue #422. This section adds the folder `storybook/`, `tests/test_storybook.py` and the section "Storybook" of `README.md`. It
+changes no file below `plugins/` and not `install.sh`. The layout in section 1 names the folder.
+
+**Readers:** each user of this repository; must not see: a real project, person, customer, host, channel or path.
+
+**Cause.** A person could review the pages of `plugins/issue-flow-projects` only on a running system. A state such as a failed
+read or a machine without an answer is hard to reach there. The tests read the pages without a browser, so they show no layout.
+
+#### The folder
+
+- All files are in `storybook/`. It has its own `package.json`, which is private, and its own `package-lock.json`. Each
+  dependency has an exact version. The framework is `@storybook/react-vite`, with the real `react` and `react-dom`.
+- `storybook/node_modules/` and `storybook/storybook-static/` are in `.gitignore`.
+- Git tracks at most 40 files there, and together at most 700 KB (700,000 bytes). Hermes scans the whole repository when it
+  installs the plugin, with limits of 400 files and 10 MB. No picture, no font and no built file goes into git.
+- `storybook/.storybook/storybook.lock` is a file that Storybook writes itself. It has a version and a date.
+
+#### The commands
+
+They run in `storybook/`, after `npm ci`:
+
+| Command | What it does |
+|---|---|
+| `npm run storybook` | Opens the Storybook on `127.0.0.1`, port 6006 |
+| `npm run build` | Writes the static build to `storybook-static/` |
+| `npm run check` | Opens each story of the static build in Chromium, and fails as "The check in a browser" says |
+
+- All addresses of the static build are relative, so it works below any sub-path. It asks no other host for anything.
+- The configuration has `core.disableTelemetry` and `core.disableWhatsNewNotifications`. `npm run storybook` has
+  `--no-version-updates`. Both commands of Storybook also run with `STORYBOOK_DISABLE_TELEMETRY=1`, because Storybook sends the
+  event `boot` before it reads the configuration.
+
+Read in the documentation of Storybook on 2026-12-30, for version 11.1:
+https://storybook.js.org/docs/api/main-config/main-config-core, https://storybook.js.org/docs/builders/vite,
+https://storybook.js.org/docs/writing-stories/play-function, https://storybook.js.org/docs/configure/telemetry and
+https://storybook.js.org/docs/api/cli-options.
+
+#### What a story loads
+
+- The files that ship, from their place: `desktop/plugin.js`, `dashboard/dist/index.js` and `dashboard/dist/style.css`.
+- Stand-ins for the host, in `storybook/host/`: a module for `@hermes/plugin-sdk` with the names that `plugin.js` imports, and
+  `window.__HERMES_PLUGIN_SDK__` with `window.__HERMES_PLUGINS__` for the dashboard. They draw plain controls. That is not the
+  look of Hermes.
+- A story mounts the desktop page through `register(ctx)`, and the dashboard page through `register(name, component)`. It reaches
+  a view with the clicks of a person, in its `play` function.
+- The normal answers of the backend are in `storybook/samples/answers.js`. A story names the answers that differ from them. Each
+  name there is invented. A host ends in `.test` or `.example`, a path starts with `/home/someone/`, and an id of Discord has one
+  digit repeated.
+
+#### The stories
+
+Each title starts with `Pages/` (a whole page), `Blocks/` (one part of a page, such as a form) or `Components/` (one small part).
+The page is always there. A story of `Blocks/` or `Components/` marks its part with a line around it, except a form that fills
+the page.
+
+| State | Desktop page | Dashboard page |
+|---|---|---|
+| No projects | `pages-desktop--no-projects` | `pages-dashboard--no-projects` |
+| Several projects: two clients, three projects | `pages-desktop--several-projects` | `pages-dashboard--several-projects` |
+| Loading: the first answer is not there | `pages-desktop--loading` | `pages-dashboard--loading` |
+| Error: the first read fails | `pages-desktop--read-fails` | `pages-dashboard--read-fails` |
+| A write fails: the form keeps the text and shows the error | `blocks-desktop--add-project-fails` | `blocks-dashboard--add-project-fails` |
+| The machine of the owner does not answer | `pages-desktop--machine-does-not-answer` | The page does not read it. `pages-dashboard--project-on-another-machine` shows the badge |
+| Parked cards | `pages-desktop--parked-cards`: `WILL`, `OPS` and `AIBOX` | The page has none. `pages-dashboard--blocked-cards` shows the counts by status with `blocked` |
+| Long names: 41 characters without a space | `pages-desktop--long-names` | `pages-dashboard--long-names` |
+
+The desktop page also has `pages-desktop--several-projects` (the tab Projects), `pages-desktop--ideas`, `pages-desktop--clients`,
+`pages-desktop--one-project`, `pages-desktop--one-idea` and `pages-desktop--settings`.
+
+#### The check without a browser
+
+`storybook/views.json` has one object for each page, `desktop` and `dashboard`. It maps the name of each view to the id of the
+story that shows it. A view is a function at the top level of a page file whose name begins with a capital letter: a line that
+matches `^function [A-Z]` in `desktop/plugin.js`, and `^  function [A-Z]` in `dashboard/dist/index.js`.
+
+`tests/test_storybook.py` needs no `node_modules` and no network. It fails with one of these lines for each fault. `<page>` is
+`desktop` or `dashboard`:
+
+```
+<page>: <view> has no story: add it to storybook/views.json
+<page>: <view> is in storybook/views.json and not in the page
+<page>: the story <id> of <view> does not exist
+```
+
+#### The check in a browser
+
+`npm run check` serves the static build below `/review/storybook/` on `127.0.0.1`. It uses `playwright-core` and downloads no
+browser. The variable `STORYBOOK_CHROMIUM` names the program. It opens the page around the stories (`index.html`) and then each
+story in a new page. It ends with exit code 1 when there is a fault, and writes one line for each:
+
+```
+<id>: the story fails: <the first line of the error>
+<id>: the story asks for something outside of the static build: <address>
+<id>: the view <view> of the <page> page is not drawn
+<id>: the story is in storybook/views.json and not in the static build
+```
+
+- The first line is for a story that throws, a `play` function that fails, and a story that does not end within 30 seconds.
+- The second line is for another host, and for an address of `127.0.0.1` outside of the sub-path. A request to another host does
+  not go out.
+- The third line is for a view that `views.json` gives to the story. The stand-in of each page notes the page and the name of
+  each function that is on the screen. The check compares both, because the two pages have views with the same name, such as
+  `AddForm`. A function that gives `null` draws nothing, so it is not noted.
+
+Without the variable or without a static build, the check writes one of these lines and ends with exit code 1:
+
+```
+STORYBOOK_CHROMIUM is not set. Set it to the path of a Chromium program.
+There is no static build. Run npm run build first.
+```
+
+#### Named limits
+
+- The Storybook does not show the look of Hermes. The stand-ins have their own colours and controls.
+- The check in a browser is no part of the Python tests, and nothing starts it by itself.
+- The note of a drawn view does not say whether CSS hides it. The desktop page keeps the parts of its other tabs and hides them.
+  So the person who writes an entry of `views.json` looks at the story.
+- The drawn views of the desktop page are noted in the static build only, and not under `npm run storybook`. Only
+  the check reads them.
+- The check compares no pictures.
+- The sample answers have the forms of `plugin_api.py` by hand. No test compares the two.
+- The desktop page asks its backend here through `ctx.rest`, and not through `host.request` (12.15).
+- The folder is in the checkout that Hermes updates, because that is the whole repository. Hermes offers to install Node
+  packages only for a `package.json` at the top of a plugin, so it installs none for this folder.
+
+#### Tests
+
+- `tests/test_storybook.py`, `Views`: each view of both pages has a story, and made-up page files give each of the three lines.
+- `Stories`: the titles, the id of a story, the table of the states, the long name and the sample data.
+- `Folder`: the commands and the exact versions, the telemetry, the number and the size of the files, the two files that ship,
+  and the README.
+- `BrowserCheck`: the lines of `npm run check`, with the rules in `storybook/faults.mjs` and without a browser. One test has a
+  view that only the other page draws. Without `node`, the class is skipped.
+- `tests/test_install.py`, `test_plugin_is_replaced_whole_and_stray_files_go`: it compares the whole folder of the installed
+  plugin with `plugins/issue-flow-projects/`. So no file of `storybook/` is in it.
+
+### 12.173 A commit message from a file, and three rules from the PM runs of 2026-12-30
+
+Issue #423. This section changes 12.48. Each place names it.
+
+#### Cause
+
+The PM runs of one machine wrote four findings on 2026-12-30. Each one cost a run or a check, and no runbook had the rule.
+
+1. A worker wrote `git commit -m` with a long message. The policy reads the whole text of a call, also the words of a
+   message, and refused it. The worker then changed the message until the commit passed. That is a way around a refusal.
+2. A checker needed the old version of a dependency. It compared with a changed copy, after its first way was refused.
+3. A check brief asked for "an old item without the new attributes". The checker took an item that only an unreleased
+   version had written, and marked correct code as `unmet`.
+4. A PM and two workers called `execute_code` with an empty program. It is refused each time.
+
+#### Behaviour
+
+Each text stands word for word at its place. Line breaks may differ.
+
+**1. `skills/issue-flow-worker/SKILL.md`**, a point of its own directly after "A refused form is no refused effect.":
+
+> - **A commit message comes from a file.** Write it with `write_file` into your scratch directory. Then run `git commit -F <file>` in a call of its own. The policy reads the whole text of a call, also the words of a message. When it refuses this commit, too, never change the message to get it through: return `blocked` with the text of the refusal.
+
+The commit of a base merge keeps its own command (`git commit --no-edit`). Two other commits of a worker keep their message
+in the command line, because a runbook gives the whole message there: the merge of 12.140, and the empty commit of a CI
+trigger in `references/forge.md`.
+
+**2. `skills/issue-flow-checker/SKILL.md`**, a point of its own directly after "A refused command stays refused.":
+
+> - **You do not make an old version of a dependency.** When a criterion needs a comparison with one, do not change a copy and do not reverse a patch. Its status is `unclear`. The evidence names the version and the command that the PM can run.
+
+**3. `skills/issue-flow-pm/references/criteria.md`**, in "After a verdict", at the end of the part "The checker could not run something.":
+
+> **A note that asks for old data names the version that wrote it.** Only data of a version that ran in a deployment is old data. A record that only an unreleased version wrote is none, and a checker that takes one finds a fault that nobody can meet.
+
+**4. `skills/issue-flow-pm/SKILL.md`**, *Unattended run* point 2, after the first sentence that names the refused forms:
+
+> Do not call `execute_code` at all, also not with an empty program.
+
+#### Named limits
+
+- No script enforces these rules.
+- The guards and the scripts do not change.
+
+#### Tests
+
+`tests/test_skill_texts.py`, `RulesOfThePmRunsTest`:
+
+- Texts 1 and 2: each is the whole point directly after the named point.
+- Text 3: it is the last paragraph of its part.
+- Text 4: it stands between the sentence of the refused forms and the next sentence of point 2.
+- The worker runbook has one `git commit` or `git merge` command with a message in the command line: the merge of 12.140.
