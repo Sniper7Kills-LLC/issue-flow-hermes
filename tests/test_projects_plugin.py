@@ -1783,8 +1783,8 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.16.1")
-        self.assertIn('\nversion: "0.16.1"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.16.2")
+        self.assertIn('\nversion: "0.16.2"\n', (PLUGIN / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
         m = self.manifest
@@ -1890,6 +1890,48 @@ class DashboardOwner(unittest.TestCase):
         out = self.show(self.row("widgets"), steps=change())
         self.assertEqual(out["steps"], [[], [], []])
         self.assertEqual(out["tables"], [{"rows": [self.shown("widgets")], "lines": []}])
+
+    # The steps of an add of `shelf-labels` in the form (contract 12.175). The header and the form have a button `Add project`.
+    def add_steps(self, *warnings):
+        answer = {"warnings": list(warnings)} if warnings else {}
+        return [{"click": "Add project"},
+                {"fill": {"ifp-client": "acme", "ifp-slug": "shelf-labels", "ifp-path": "/src/shelf-labels"}},
+                {"click": "Add project", "answer": answer}]
+
+    REMOVE = staticmethod(lambda *warnings: [
+        {"click": "Remove"},
+        {"click": "Confirm remove", "answer": {"removed": "widgets", "warnings": list(warnings)} if warnings
+         else {"removed": "widgets"}}])
+
+    def test_the_page_shows_each_warning_of_an_add_until_refresh(self):
+        """Contract 12.175."""
+        lines = ["shelf-labels: the first one", "shelf-labels: the second one"]
+        out = self.show(self.row("widgets"), steps=[*self.add_steps("the first one", "the second one"),
+                                                    {"click": "Refresh"}])
+        added = out["after"][2]
+        self.assertEqual((added["lines"], added["form"]), (lines, False))
+        self.assertIn("/projects?cards=true", added["asked"])      # the list has loaded again
+        self.assertEqual(out["after"][3]["lines"], [])
+
+    def test_the_page_shows_no_line_for_an_add_without_a_warning(self):
+        out = self.show(self.row("widgets"), steps=self.add_steps())
+        self.assertEqual((out["after"][2]["lines"], out["after"][2]["form"]), ([], False))
+
+    def test_the_page_shows_each_warning_of_a_remove_until_the_next_write_or_refresh(self):
+        """Contract 12.175."""
+        lines = ["widgets: the first one", "widgets: the second one"]
+        removed = self.REMOVE("the first one", "the second one")
+        out = self.show(self.row("widgets"), steps=removed)
+        self.assertEqual(out["after"][1]["lines"], lines)
+        self.assertIn("/projects?cards=true", out["after"][1]["asked"])
+        for name, more, at, left in (("Refresh", [{"click": "Refresh"}], 2, []),
+                                     ("the next add", self.add_steps(), 4, []),
+                                     ("the next remove", self.REMOVE(), 3, [])):
+            with self.subTest(name):
+                out = self.show(self.row("widgets"), steps=[*removed, *more])
+                self.assertEqual(out["after"][at]["lines"], left)
+        out = self.show(self.row("widgets"), steps=self.REMOVE())
+        self.assertEqual(out["after"][1]["lines"], [])
 
     def shown(self, slug, name=None, counts="ready 2", actions="Edit channel Usage Remove", buttons=None):
         return {"cells": [name or slug + " Runs on this machine", f"github acme/{slug} /src/{slug}", "if-" + slug, counts, "-", actions],
@@ -2254,6 +2296,7 @@ class DesktopHalf(unittest.TestCase):
         self.check_actions()
         self.check_channel_editor()
         self.check_channel_warnings()
+        self.check_write_warnings()
         self.check_add_form()
         self.check_next_step()
         self.check_settings_page()
@@ -3228,6 +3271,20 @@ class DesktopHalf(unittest.TestCase):
         self.assertIn("3 runs, 9 requests, 100 input and 50 output tokens, estimated cost $0.50", usage["report"])
         self.assertIn("if-worker", usage["report"])
         self.assertFalse(usage["closed"])
+
+    def check_write_warnings(self):
+        """Contract 12.175: a removal and a change of a client show their warnings."""
+        s = self.sc["writeWarnings"]
+        self.assertEqual(s["two"], ["widgets was removed. Warning: the first one Warning: the second one"])
+        self.assertTrue(s["above"])
+        self.assertFalse(s["row"])
+        self.assertEqual(s["again"], s["two"])      # the page was left and opened again
+        self.assertEqual(s["closed"], [])
+        self.assertEqual(s["none"], [])
+        self.assertEqual((s["quiet"], s["after"]), ([], s["before"]))
+        self.assertEqual(s["changed"], ["Client changed. Warning: the third one"])
+        self.assertTrue(s["inRow"])
+        self.assertEqual((s["editing"], s["cancelled"]), ([], []))
 
     def check_channel_warnings(self):
         """Contract 12.174: the note of the row has each warning, and a refused `Create channel` stays in the form."""

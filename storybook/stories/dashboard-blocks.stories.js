@@ -36,6 +36,19 @@ export const AddProjectFails = {
   }
 }
 
+// A project without a channel is added, and the page says it after the form is closed (contract 12.175).
+const NO_CHANNEL = 'shelf-labels has no Discord channel: the bot lacks the Manage Channels permission in this server. ' +
+  'Add one later: projects.py set --slug shelf-labels --discord-channel <channel id>'
+
+export const AddProjectWithoutAChannel = {
+  parameters: { answers: { 'POST /projects': { warnings: [NO_CHANNEL] } } },
+  play: async story => {
+    const form = (await fillProject(story)).closest('section')
+    await story.userEvent.click([...form.querySelectorAll('button')].find(button => button.textContent === 'Add project'))
+    mark(await sees(story, 'shelf-labels: ' + NO_CHANNEL))
+  }
+}
+
 export const Usage = {
   play: async story => {
     await click(story, 'Usage')

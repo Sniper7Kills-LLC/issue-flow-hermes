@@ -551,6 +551,44 @@ for (const [name, error] of Object.entries(failures)) {
   out.scenarios.channelWarnings = s
 }
 {
+  // contract 12.175: the warnings of a removal, and of a change of a client
+  const s = {}
+  const h = await loaded()
+  const notices = () => findAll('div', x => x.props.role === 'status' && textOf(x).includes(' was removed.')).map(textOf)
+  const without = slug => ({ projects: REGISTRY.filter(p => p.slug !== slug) })
+  const remove = async (slug, answer) => {
+    await openProject(slug)
+    if (hasButton('Cancel')) await click('Cancel') // the form of an earlier case stays for the next mount of the page
+    await click('Remove'); await click('Confirm remove'); await reply(h, '/projects/' + slug, answer)
+    await reply(h, '/projects?cards=true&open=true', without(slug))
+  }
+  await remove('widgets', { removed: 'widgets', warnings: ['the first one', 'the second one'] })
+  s.two = notices()
+  s.above = pageText().indexOf('widgets was removed.') < pageText().indexOf('gadgets')
+  s.row = !!projectButton('widgets')
+  remount(h); await settle(); s.again = notices()     // the list is fresh, so the new page asks for no list
+  await click('Close'); s.closed = notices()
+  await remove('gadgets', { removed: 'gadgets' })
+  s.none = notices()
+  await click('Clients')
+  const notes = () => findAll('div', x => x.props.role === 'status' && textOf(x).startsWith('Client changed.')).map(textOf)
+  const row = () => textOf(findAll('div', x => x.props.tabIndex === -1 && textOf(x).includes('acme') && textOf(x).includes('GitHub owner: '))[0])
+  const drain = async () => { while (pending(h, '/clients/full')) await reply(h, '/clients/full', { clients: CLIENTS }) }
+  const save = async (name, answer) => {
+    await drain() // the reload after an earlier write also reads the clients
+    await click('Edit', 0); await type('ifp-c-name-acme', name); await click('Save client')
+    await reply(h, '/clients/full', { clients: CLIENTS }); await reply(h, '/clients/acme', answer)
+    await drain()
+  }
+  s.before = row()
+  await save('Acme Inc', { client: CLIENTS[0] }); s.quiet = notes(); s.after = row()
+  await save('Acme Inc', { client: CLIENTS[0], warnings: ['the third one'] }); s.changed = notes()
+  s.inRow = row().includes('Client changed. Warning: the third one')
+  await click('Edit', 0); s.editing = notes()
+  await click('Cancel', 0); s.cancelled = notes()
+  out.scenarios.writeWarnings = s
+}
+{
   const h = await loaded(); const n = h.calls.length; const s = {}
   await openProject('widgets'); await click('Usage', 0)
   s.loading = pageText().includes('Loading usage'); s.call = summary(h, n)

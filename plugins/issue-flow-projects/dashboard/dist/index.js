@@ -82,9 +82,10 @@
       if (form.channel.trim()) body.discordChannel = form.channel.trim();
       setBusy(true);
       setError("");
-      request("/projects", "POST", body).then(function () {
+      props.onSend();
+      request("/projects", "POST", body).then(function (out) {
         setBusy(false);
-        props.onAdded();
+        props.onAdded(body.slug, out);
       }).catch(function (err) {
         setBusy(false);
         setError(messageOf(err));
@@ -198,8 +199,9 @@
     function remove() {
       setBusy(true);
       setError("");
+      props.onSend();
       request("/projects/" + encodeURIComponent(p.slug) + (archive ? "?archive_board=true" : ""), "DELETE")
-        .then(done).catch(failed);
+        .then(function (out) { props.onRemoved(p.slug, out); done(); }).catch(failed);
     }
 
     function showUsage() {
@@ -265,7 +267,8 @@
               return h("th", { key: i }, name);
             }))),
           h("tbody", null, props.projects.map(function (p) {
-            return h(ProjectRow, { key: p.slug, project: p, onChanged: props.onChanged });
+            return h(ProjectRow, { key: p.slug, project: p, onChanged: props.onChanged,
+                                   onSend: props.onSend, onRemoved: props.onRemoved });
           })))),
         props.hasMachine || props.projects.some(otherOwner)
           ? h("p", { className: "text-sm text-muted-foreground" },
@@ -301,6 +304,15 @@
     var ad = useState(false), adding = ad[0], setAdding = ad[1];
     var ve = useState(null), version = ve[0], setVersion = ve[1];     // GET /version, or null
     var ma = useState(false), hasMachine = ma[0], setHasMachine = ma[1];
+    // The lines of the warnings of the last add and remove (contract 12.175). The row of a removed project is gone, so
+    // the page keeps them. They stay when the list loads again, until the next add, the next remove or `Refresh`.
+    var li = useState([]), lines = li[0], setLines = li[1];
+
+    function clearLines() { setLines([]); }
+    function warned(slug, out) {
+      var more = ((out && out.warnings) || []).map(function (warning) { return slug + ": " + warning; });
+      setLines(function (old) { return old.concat(more); });
+    }
 
     var load = useCallback(function () {
       // Once for each load, never in a loop. An older backend answers 404: then the page shows nothing (contract 12.68).
@@ -336,24 +348,30 @@
         h(C.CardHeader, null, h(C.CardTitle, null, "Projects")),
         h(C.CardContent, null,
           h("div", { className: "ifp-row" },
-            h(C.Button, { type: "button", disabled: loading, onClick: load }, loading ? "Loading" : "Refresh"),
+            h(C.Button, { type: "button", disabled: loading, onClick: function () { clearLines(); load(); } },
+              loading ? "Loading" : "Refresh"),
             h(C.Button, { type: "button", onClick: function () { setAdding(!adding); } },
               adding ? "Hide the form" : "Add project"),
             h("span", { className: "text-sm text-muted-foreground" },
               "Registry, boards and Discord channels of issue-flow. Cards by status come from each board."),
           ),
           error ? h("div", { className: "ifp-error", role: "alert" }, error) : null)),
+      lines.map(function (line, i) {
+        return h("div", { key: "warning-" + i, className: "text-sm", role: "status" }, line);
+      }),
       noticesOf(version).map(function (notice) {
         return h("div", { key: notice, className: "ifp-panel", role: "status" }, notice);
       }),
-      adding ? h(AddForm, { onAdded: function () { setAdding(false); load(); },
+      adding ? h(AddForm, { onSend: clearLines,
+                            onAdded: function (slug, out) { warned(slug, out); setAdding(false); load(); },
                             onCancel: function () { setAdding(false); } }) : null,
       projects !== null && !clients.length
         ? h(C.Card, null, h(C.CardContent, null,
             h("p", { className: "text-sm text-muted-foreground" }, "No project yet. Use Add project.")))
         : null,
       clients.map(function (client) {
-        return h(ClientTable, { key: client, client: client, projects: groups[client], hasMachine: hasMachine, onChanged: load });
+        return h(ClientTable, { key: client, client: client, projects: groups[client], hasMachine: hasMachine, onChanged: load,
+                                onSend: clearLines, onRemoved: warned });
       }),
       footOf(version)
         ? h("p", { className: "text-sm text-muted-foreground" }, footOf(version)) : null);

@@ -2415,8 +2415,10 @@ def cmd_discord_create_channel(home, args):
         # The page links this channel next, so a found channel of another project stops here (contract 12.174).
         # The look comes after the write above: what the run stored for the client stays stored.
         if not out["created"]["channel"]:
+            # A topic holds the slug of its project. A person can type that slug in another form than the one of the
+            # channel, so both forms name the same project (contract 12.175).
             look_before_binding(home, args.name, out["channel"],
-                                "; choose another channel, or make one with another name")
+                                "; choose another channel, or make one with another name", also=out["channel"]["name"])
     return {"channel": out["channel"], "created": out["created"]}
 
 
@@ -2970,16 +2972,18 @@ def refused_right(error, right):
     return f"the bot needs the right {right}" if error.status == 403 else str(error.status)
 
 
-def channel_is_taken(home, entry):
+def channel_is_taken(home, entry, also=None):
     """Whether the topic of the channel says that it belongs to another project (contract 12.93).
 
-    The topic of the entry and a topic that is left from an earlier binding do not count. Raises DiscordRefused."""
+    The topic of the entry and a topic that is left from an earlier binding do not count. `also` is a second slug of
+    the same project (12.175). Raises DiscordRefused."""
     channel = entry["discordChannel"]
     topic = discord_request("GET", f"/channels/{channel}", step=True).get("topic") or ""
     known = [(entry.get("discordGuide") or {}).get("topic"),
              *(record.get("topic") for record in left_records(load_registry(home)) if record["channel"] == channel)]
     script = GUIDE_TOPIC_OF.fullmatch(topic)
-    return bool(script) and script.group(1) != guide_name(entry["slug"]) and topic not in known
+    own = {guide_name(slug) for slug in (entry["slug"], also) if slug}
+    return bool(script) and script.group(1) not in own and topic not in known
 
 
 def refuse_taken_channel(home, entry, failed):
@@ -2993,13 +2997,13 @@ def refuse_taken_channel(home, entry, failed):
         raise ProjectsError(GUIDE_ANOTHER.format(entry["slug"]))
 
 
-def look_before_binding(home, slug, channel, advice=""):
+def look_before_binding(home, slug, channel, advice="", also=None):
     """Stop a new binding to a found channel that another project has taken, or that cannot be read.
 
-    `advice` ends the line of a taken channel."""
+    `advice` ends the line of a taken channel. `also` is a second slug of the same project."""
     name = channel["name"]
     try:
-        taken = channel_is_taken(home, {"slug": slug, "discordChannel": channel["id"]})
+        taken = channel_is_taken(home, {"slug": slug, "discordChannel": channel["id"]}, also)
     except DiscordRefused as error:
         raise ProjectsError(f"the channel {name} was not read: {refused_right(error, 'View Channel')}")
     if taken:
