@@ -9,7 +9,7 @@ export const drawnViews = () => [...counts].filter(([, count]) => count > 0).map
 // The same view, with a note of its name while it is on the page. React compares the function of an element with the one
 // before, so each view has one noted function.
 export function note(view) {
-  if (typeof view !== 'function') return view
+  if (typeof view !== 'function' || !/^[A-Z]/.test(view.name)) return view
   if (!noted.has(view)) {
     const Noted = props => {
       const drawing = view(props)

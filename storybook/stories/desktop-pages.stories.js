@@ -36,8 +36,8 @@ export const ReadFails = {
   parameters: { answers: { 'GET /projects': refusal(502, 'projects.py: no answer within 60 seconds') } },
   play: async story => {
     await sees(story, 'No answer: Projects.')
-    await click(story, 'Reasons', 'group').catch(() => {})
-    await sees(story, 'Reasons')
+    await story.userEvent.click(await sees(story, 'Reasons'))
+    await sees(story, 'Projects: projects.py: no answer within 60 seconds')
   }
 }
 

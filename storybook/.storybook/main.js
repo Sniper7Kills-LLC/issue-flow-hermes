@@ -3,18 +3,17 @@ import { fileURLToPath } from 'node:url'
 const here = path => fileURLToPath(new URL(path, import.meta.url))
 const PLUGIN = here('../../plugins/issue-flow-projects/')
 
-// The page files import names that Hermes gives them. The names lead to the stand-ins, and only for these files.
-// The files are outside this folder, so `react` is looked up from here.
+// The desktop page imports names that Hermes gives it. They lead to the stand-ins, and only for the files of the plugin.
+// Storybook has an alias for `react/...`, so the second name can be a whole path here.
+const STAND_INS = [
+  [/^@hermes\/plugin-sdk$/, here('../host/plugin-sdk.js')],
+  [/(^|\/)react\/jsx-runtime$/, here('../host/jsx-runtime.js')]
+]
 const standIns = {
   name: 'stand-ins-of-the-host',
   enforce: 'pre',
-  resolveId(source, importer) {
-    if (!importer?.startsWith(PLUGIN)) return null
-    if (source === '@hermes/plugin-sdk') return here('../host/plugin-sdk.js')
-    if (source === 'react/jsx-runtime') return here('../host/jsx-runtime.js')
-    if (source === 'react') return this.resolve(source, here('../host/jsx-runtime.js'), { skipSelf: true })
-    return null
-  }
+  resolveId: (source, importer) =>
+    (importer?.startsWith(PLUGIN) && STAND_INS.find(([name]) => name.test(source))?.[1]) || null
 }
 
 export default {
