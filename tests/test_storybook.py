@@ -138,6 +138,7 @@ class Stories(unittest.TestCase):
 
     def test_each_story_is_found(self):
         # A story in another form would not be in `story_ids`, and the tests here would not see it.
+        self.assertEqual(len(story_files()), 6)
         for path in story_files():
             self.assertEqual(len(re.findall(r"^export (?!default)", read(path), re.M)), len(ids_in(read(path))), path.name)
 
