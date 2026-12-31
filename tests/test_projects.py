@@ -130,9 +130,11 @@ class Base(unittest.TestCase):
         self.assertEqual(len(r.stdout.splitlines()), 1, r.stdout)
         return json.loads(r.stdout)
 
-    def fails(self, *args, text=None, **kw):
+    def fails(self, *args, text=None, code=None, **kw):
         r = self.cli(*args, **kw)
         self.assertNotEqual(r.returncode, 0, r.stdout)
+        if code is not None:
+            self.assertEqual(r.returncode, code, r.stderr)
         self.assertEqual(r.stdout, "")
         self.assertEqual(len(r.stderr.splitlines()), 1, r.stderr)
         self.assertTrue(r.stderr.startswith("projects.py: "), r.stderr)
@@ -4809,7 +4811,7 @@ class NewChannel(DiscordBase):
         self.found(self.OTHER_TOPIC)
         config = self.config_text()
         self.assertEqual(f"projects.py: {self.TAKEN}{self.ADVICE}\n",
-                         self.fails("discord", "create-channel", "--name", "widgets"))
+                         self.fails("discord", "create-channel", "--name", "widgets", code=1))
         self.assertEqual([*self.FIND, self.LOOK], self.discord.calls())      # no channel is made
         self.assertEqual(config, self.config_text())
         self.assertFalse((self.home / "fake-config.json").exists())     # no route
@@ -4821,7 +4823,7 @@ class NewChannel(DiscordBase):
                 self.found()
                 self.refuse("GET", f"/channels/{CH_2}", status)
                 self.assertEqual(f"projects.py: the channel widgets was not read: {end}\n",
-                                 self.fails("discord", "create-channel", "--name", "widgets"))
+                                 self.fails("discord", "create-channel", "--name", "widgets", code=1))
                 self.assertEqual([*self.FIND, self.LOOK], self.discord.calls())
 
     def test_create_channel_gives_back_a_found_channel_that_no_other_project_has(self):

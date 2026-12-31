@@ -16334,7 +16334,8 @@ When the second request is refused because of the host or profile, the form says
 | `Create channel "<slug>"` | `POST /discord/channels` | `The window is connected to another host or profile now. The channel <name> was created, and it is not linked yet.` |
 
 `POST /discord/channels` can find a channel with this name in the category of the client. It then gives back that channel with
-`created.channel: false`. That channel can be linked already, so the sentence is:
+`created.channel: false`. Since 12.174, it refuses a found channel whose topic names another project, or whose topic it cannot
+read. A channel that it gives back can be linked already, so the sentence is:
 
 `The window is connected to another host or profile now. The channel <name> was there already, and this form linked nothing.`
 
@@ -20749,8 +20750,8 @@ trigger in `references/forge.md`.
 
 ### 12.174 No page links the channel of another project by its name
 
-Issue #428. This section changes 12.93, 12.171, 12.172, the command `discord create-channel` of the first sections, and the
-plugin version of 12.130, 12.132, 12.140, 12.144 and 12.168. Each place names it. It changes `scripts/projects.py`, both pages
+Issue #428. This section changes 12.93, 12.124, 12.171, 12.172, the command `discord create-channel` of the first sections,
+and the plugin version of 12.130, 12.132, 12.140, 12.144 and 12.168. Each place names it. It changes `scripts/projects.py`, both pages
 of the plugin `issue-flow-projects`, `tests/test_storybook.py`, `README.md`, the skill of the PM and its reference
 `operator-machines.md`.
 
