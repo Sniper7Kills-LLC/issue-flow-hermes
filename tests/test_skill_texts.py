@@ -7311,10 +7311,16 @@ class RedRunTest(TextCase):
             "- **A verdict names a red test run, and its failed tests did not pass alone after it** → find the cause "
             "before you do a point below, whatever status the criteria have. Run the failed tests yourself, alone, in "
             "a detached worktree at the same commit. When they fail there, run them at the base, too. A failure that "
-            "the check brief calls known does not count, and a failed build is not meant here.",
+            "the check brief calls known does not count, and a failed build is not meant here. "
+            # Contract 12.179.
+            "When a test fails with a time limit, run it once more in a moment with a low load, here and at the "
+            "base. Only that run counts.",
             "- **They pass at this commit:** write both results on the issue. The red run stops nothing. When a "
             "criterion is `unmet` or `unclear` only because of it, check the same commit again, with your output in "
-            "the brief.",
+            "the brief. "
+            # Contract 12.179.
+            "When the new check has the same red test again, the test is not stable. Create an issue for the test. "
+            "Then check once more, with this failure named as known in the brief.",
             # Since 12.178, a test that the member had to repair makes its criterion `unmet`.
             "- **They fail at the base, too:** when they test what a criterion of this member demands, that criterion "
             "is `unmet`, because the member had to repair it. Otherwise, the base is red (*What a failed check leads "
