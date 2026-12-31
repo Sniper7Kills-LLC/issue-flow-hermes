@@ -2187,7 +2187,7 @@ class StepsOfTheOtherMachine(MoveBase):
         if name == "release":
             return {"commented": OPEN, "gateway": GATEWAY, "warnings": [*warnings]}
         return {"target": {"path": str(self.repo), "board": "if-widgets", "created": {"clone": False, "board": False}},
-                "gateway": None, "warnings": [NO_TOKEN, *warnings]}
+                "commentedBack": [], "gateway": None, "warnings": [NO_TOKEN, *warnings]}
 
     def succeeds(self, name, *warnings):
         r = self.step(name)

@@ -21077,3 +21077,7 @@ the cards of board <board> did not get the comment that the project is back: <re
 - A card whose comments cannot be read or written, and a board that cannot be listed: the warnings, the owner and the
   state of the move.
 - A target with an older `projects.py`.
+
+Two older tests changed for the new output and the new call: `tests/test_transfer.py`, `StepsOfTheOtherMachine` (`take`
+has `commentedBack`), and `tests/test_projects.py`, `FileChats` (`set --owner local` lists the board, also without a
+channel).
