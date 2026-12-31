@@ -20664,6 +20664,8 @@ There is no static build. Run npm run build first.
 - The check in a browser is no part of the Python tests, and nothing starts it by itself.
 - The note of a drawn view does not say whether CSS hides it. The desktop page keeps the parts of its other tabs and hides them.
   So the person who writes an entry of `views.json` looks at the story.
+- The names of the drawn views of the desktop page are noted in the static build only, and not under `npm run storybook`. Only
+  the check reads them.
 - The check compares no pictures.
 - The sample answers have the forms of `plugin_api.py` by hand. No test compares the two.
 - The desktop page asks its backend here through `ctx.rest`, and not through `host.request` (12.15).
