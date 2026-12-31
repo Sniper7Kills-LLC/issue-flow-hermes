@@ -7285,12 +7285,13 @@ class RedRunTest(TextCase):
             "**Run one command at a time that writes into the worktree.** A test suite, a build and a browser run "
             "write there. Start the next one when the one before it has ended. Two of them at the same time can change "
             "the files of each other, and then correct code fails.",
-            "**A red run needs a cause before your verdict.** Run the failed tests again, alone, with no other command "
-            "of yours in the worktree. When they pass, they change no status, and the evidence reports both runs. When "
-            "they fail again and belong to a criterion, that criterion is `unmet`. When they fail again and you cannot "
-            "tell which criterion they belong to, each criterion that the change delivers code for is `unclear`. The "
-            "evidence has the command and the last lines of its output. A failure that your brief calls known changes "
-            "no status.",
+            "**A red test run needs a cause before your verdict.** Run the failed tests again, alone, with no other "
+            "command of yours in the worktree. When they pass, they change no status, and the evidence reports both "
+            "runs. When they fail again and belong to a criterion, that criterion is `unmet`. When they fail again and "
+            "you cannot tell which criterion they belong to, each criterion that the change delivers code for is "
+            "`unclear`. This also holds for a test with a time limit. The evidence has the command and the last lines "
+            "of its output. A failure that your brief calls known changes no status. For a failed build, step 3 "
+            "decides.",
         ])
 
     def test_the_checker_gives_unclear_to_a_red_run_without_a_cause(self):
@@ -7298,22 +7299,35 @@ class RedRunTest(TextCase):
         self.assertEqual(self.blocks_from(step, "- `unclear`:", 0), [
             "- `unclear`: you cannot observe it from the worktree (it needs a deployed environment, a secret or a "
             "service), or the criterion reads two ways. Say which. When a refused command prevents the check, the "
-            "evidence names the exact command. A red run without a cause makes a criterion `unclear`, too (step 2).",
+            "evidence names the exact command. A red test run without a cause makes a criterion `unclear`, too "
+            "(step 2).",
         ])
 
     def test_the_gate_of_the_pm_does_not_merge_on_a_red_run_that_nobody_explained(self):
         step = between(read("issue-flow-pm/SKILL.md"), "  1c. **Independent criteria check.**",
                        "  2. **Conflict vs")
-        found = self.blocks_from(step, "- **The `notes` of a verdict name an existing test", 2)
-        self.assertEqual(found[1], (
-            "- **The `testsRun` or the `notes` of a verdict name a red run, its failed tests did not pass alone after "
-            "it, and no criterion has the status `unmet` or `unclear` for it** → do not merge on this verdict. Run the "
-            "failed tests yourself at the same commit, alone, in a detached worktree. When they pass, write both "
-            "results on the issue, and go on. When they fail "
-            "at the base, too, the base is red. When they fail only at this commit, treat each criterion that they "
-            "belong to as `unmet`. A failure that the check brief calls known does not count."))
-        self.assertTrue(found[2].startswith(
-            "- **Every criterion `met`, no such edit and no such red run** → go on to step 2."), found[2])
+        found = self.blocks_from(step, "- **The `notes` of a verdict name an existing test", 6)
+        self.assertEqual(found[1:6], [
+            "- **A verdict names a red test run, and its failed tests did not pass alone after it** → find the cause "
+            "before you do a point below, whatever status the criteria have. Run the failed tests yourself, alone, in "
+            "a detached worktree at the same commit. When they fail there, run them at the base, too. A failure that "
+            "the check brief calls known does not count, and a failed build is not meant here.",
+            "- **They pass at this commit:** write both results on the issue. The red run stops nothing. When a "
+            "criterion is `unmet` or `unclear` only because of it, check the same commit again, with your output in "
+            "the brief.",
+            "- **They fail at the base, too:** the base is red (*What a failed check leads to* below). Start no repair "
+            "round for them.",
+            "- **They fail only at this commit:** each criterion that they belong to is `unmet`. When you cannot tell "
+            "which one that is, it is each criterion that the change delivers code for.",
+            "- **The base does not have the test:** it fails only at this commit.",
+        ])
+        self.assertTrue(found[6].startswith(
+            "- **Every criterion `met`, no such edit and no such red run** → go on to step 2."), found[6])
+        # The four points are below the point on a red test run, not beside it.
+        self.assertIn("\n     - **A verdict names a red test run", step)
+        for start in ("They pass at this commit", "They fail at the base", "They fail only at this commit",
+                      "The base does not have the test"):
+            self.assertIn(f"\n       - **{start}", step)
 
     def test_the_check_brief_has_the_question_on_a_condition_in_a_transaction(self):
         step = between(read("issue-flow-pm/SKILL.md"), "  1c. **Independent criteria check.**",

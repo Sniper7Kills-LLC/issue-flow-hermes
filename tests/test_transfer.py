@@ -630,7 +630,7 @@ class SaysBack(TransferBase):
         }
         return self.rows
 
-    def added(self, side, text, *cards):
+    def added(self, text, *cards):
         """The comments of `table` with `text` at the end of each of `cards`."""
         out = {card: [*bodies, *([text] if card in cards else [])] for card, (_, *bodies) in self.rows.items()}
         return {card: bodies for card, bodies in out.items() if bodies}
@@ -660,16 +660,16 @@ class SaysBack(TransferBase):
         self.marked(self.target, **self.table("laptop"))
         got = ("t_same", "t_then", "t_other", "t_last", "t_again")
         self.assertEqual(self.transfer()["commentedBack"], list(got))
-        self.assertEqual(self.comments(self.target), self.added(self.target, BACK, *got))
+        self.assertEqual(self.comments(self.target), self.added(BACK, *got))
         self.assertEqual(self.transfer()["commentedBack"], [])
-        self.assertEqual(self.comments(self.target), self.added(self.target, BACK, *got))
+        self.assertEqual(self.comments(self.target), self.added(BACK, *got))
 
     def test_the_step_release_follows_the_table(self):
         self.begin("to")
         self.marked(self.source, **self.table("thebeast"))
         got = ("t_none", "t_note", "t_other", "t_last", "t_back")
         self.assertEqual(self.transfer()["commented"], list(got))
-        self.assertEqual(self.comments(self.source), self.added(self.source, moved("thebeast"), *got))
+        self.assertEqual(self.comments(self.source), self.added(moved("thebeast"), *got))
 
     def test_a_target_without_an_entry_comments_the_board_of_an_earlier_entry(self):
         self.begin("from")
