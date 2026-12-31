@@ -45,5 +45,5 @@ export async function openIdea(story, name, control) {
 // Mark the part that a story of `Blocks/` or `Components/` is about, and scroll to it.
 export function mark(element) {
   element.classList.add('host-shown')
-  element.scrollIntoView({ block: 'center' })
+  element.scrollIntoView({ block: element.offsetHeight > window.innerHeight ? 'start' : 'center' })
 }
