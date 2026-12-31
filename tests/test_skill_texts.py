@@ -7315,8 +7315,10 @@ class RedRunTest(TextCase):
             "- **They pass at this commit:** write both results on the issue. The red run stops nothing. When a "
             "criterion is `unmet` or `unclear` only because of it, check the same commit again, with your output in "
             "the brief.",
-            "- **They fail at the base, too:** the base is red (*What a failed check leads to* below). Start no repair "
-            "round for them.",
+            # Since 12.178, a test that the member had to repair makes its criterion `unmet`.
+            "- **They fail at the base, too:** when they test what a criterion of this member demands, that criterion "
+            "is `unmet`, because the member had to repair it. Otherwise, the base is red (*What a failed check leads "
+            "to* below), and you start no repair round for them.",
             "- **They fail only at this commit:** each criterion that they belong to is `unmet`. When you cannot tell "
             "which one that is, it is each criterion that the change delivers code for.",
             "- **The base does not have the test:** it fails only at this commit.",
