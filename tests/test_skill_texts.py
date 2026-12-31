@@ -3705,7 +3705,7 @@ class WarningsOfTheThreeCommandsTest(TextCase):
             "warning that says `by hand` is an act of the operator: name it with the things that wait for him.")
 
     def test_the_paragraph_stands_directly_after_the_one_on_a_failure(self):
-        section = between(read("issue-flow-pm/SKILL.md"), "### Status reporting", "## ")
+        section = between(read("issue-flow-pm/SKILL.md"), "### Status reporting", "### ")
         parts = [flat(part).strip() for part in section.split("\n\n")]
         place, = [n for n, part in enumerate(parts) if part.startswith(self.BEFORE[0])]
         self.assertTrue(parts[place].endswith(self.BEFORE[1]), parts[place])
@@ -7089,6 +7089,8 @@ class ChannelStatusTest(TextCase):
             "there. When `answered` fails, the answer stays on the issue, and the next session runs the same "
             "`discord answered` again. Never run `discord describe --force` because of the refusal. Which project has "
             "the channel is a decision of the operator. "
+            "When one of the three ends with exit code 0 and prints `warnings`, put each warning into the digest. A "
+            "warning that says `by hand` is an act of the operator: name it with the things that wait for him. "
             "Without a channel in the registry, send a one-liner with `hermes send --to <target> \"<text>\"` from a "
             "`terminal` call. Its text starts with the line `From the PM of <project>, on <machine>`, because one "
             "bot account speaks for several roles. `<machine>` is the setting `machineName` of `projects.py settings "
