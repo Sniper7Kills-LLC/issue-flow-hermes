@@ -75,6 +75,11 @@ def story_ids():
     return [story for path in story_files() for story in ids_in(read(path))]
 
 
+NO_GIT = "no .git here: the files that git tracks are not known"
+# A worktree has a file `.git`, and a checkout has a folder.
+needs_git = unittest.skipUnless((ROOT / ".git").exists(), NO_GIT)
+
+
 def own_files():
     """The files that git tracks in storybook/."""
     out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--", "storybook"], check=True, capture_output=True, text=True)
@@ -180,6 +185,7 @@ class Folder(unittest.TestCase):
         config = read(STORYBOOK / ".storybook" / "main.js")
         self.assertIn("core: { disableTelemetry: true, disableWhatsNewNotifications: true, enableCrashReports: false },", config)
 
+    @needs_git
     def test_git_has_few_and_small_files_and_no_built_one(self):
         files = own_files()
         self.assertIn(STORYBOOK / "package-lock.json", files)
@@ -190,6 +196,7 @@ class Folder(unittest.TestCase):
         self.assertIn("storybook/node_modules/", ignored)
         self.assertIn("storybook/storybook-static/", ignored)
 
+    @needs_git
     def test_the_stories_load_the_two_files_that_ship(self):
         desktop, dashboard = read(STORYBOOK / "host" / "desktop.js"), read(STORYBOOK / "host" / "dashboard.js")
         self.assertIn("import plugin from '../../plugins/issue-flow-projects/desktop/plugin.js'\n", desktop)
@@ -202,6 +209,7 @@ class Folder(unittest.TestCase):
         for path in own_files():
             self.assertEqual([view for view in re.findall(r"function ([A-Z]\w*)", read(path)) if view in views], [], path.name)
 
+    @needs_git
     def test_the_installed_plugin_has_no_file_of_the_storybook(self):
         # tests/test_install.py, `test_plugin_is_replaced_whole_and_stray_files_go`, compares the whole installed folder with
         # plugins/issue-flow-projects/. So a file that is not there is not installed.
