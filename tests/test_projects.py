@@ -3828,6 +3828,31 @@ class Guide(DiscordBase):
         self.assertEqual([("PUT", f"{self.POSTS}/pins/{self.ID}")], self.writes())
         self.assertEqual(self.ID, self.guide()["message"])
 
+    # -- a read of the topic that fails stops the three steps (contract 12.171) --
+    def test_a_failed_read_of_the_topic_writes_nothing(self):
+        for status in (500, 403):
+            with self.subTest(status=status):
+                self.setUp()
+                self.bound()
+                self.ok("settings", "set", "--key", "machineName", "--value", "other")   # the message has another text
+                topic, content, guide = self.discord.topics[CHANNEL], self.sent(), self.guide()
+                self.discord.messages[self.ID]["pinned"] = False
+                self.refuse("GET", self.CH, status)
+                error = f"the topic of the channel of widgets was not set: {status}"
+                self.part(error, self.result("failed", "kept", False, [error]))
+                self.assertEqual([("GET", self.CH, None)], self.discord.calls())
+                self.assertEqual((topic, content, False), (self.discord.topics[CHANNEL], self.sent(),
+                                                           self.discord.messages[self.ID]["pinned"]))
+                self.assertEqual(guide, self.guide())       # the old mark, so the next `update --tell` tries again
+
+    def test_a_refused_write_of_the_topic_lets_the_message_through(self):
+        self.bound()
+        self.ok("settings", "set", "--key", "machineName", "--value", "other")
+        self.discord.topics[CHANNEL] = ""
+        self.refuse("PATCH", self.CH)
+        self.assertEqual(self.result("failed", "edited", warnings=[self.NO_TOPIC_RIGHT]), self.describe())
+        self.assertEqual(self.message(machine="other"), self.sent())
+
     # -- the topic of a person --
     def test_the_topic_of_a_person_stays_without_force(self):
         self.bound()
@@ -3904,13 +3929,11 @@ class Guide(DiscordBase):
     def test_a_discord_that_does_not_answer(self):
         self.bound()
         self.discord.stop()
-        errors = ["the topic of the channel of widgets was not set: URLError",
-                  "the message of widgets was not posted: URLError",
-                  "the message of widgets was not pinned: URLError"]
-        self.part("; ".join(errors), self.result("failed", "failed", False, errors))
-        self.assertEqual({"message": self.ID, "topic": self.TOPIC}, self.guide())
+        error = "the topic of the channel of widgets was not set: URLError"
+        self.part(error, self.result("failed", "kept", False, [error]))
+        self.assertEqual(self.stored(), self.guide())       # nothing was written, so the value stays
         out = self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL)
-        self.assertEqual(errors, out["warnings"])
+        self.assertEqual([error], out["warnings"])
 
     def test_without_a_token_the_binding_is_written(self):
         self.env.pop("DISCORD_BOT_TOKEN")
@@ -4489,17 +4512,71 @@ class StatusAndQuestions(DiscordBase):
         line = ("projects.py: the status message of widgets was not written: "
                 "the bot needs the right View Channel and Send Messages\n")
         self.assertEqual(line, self.refused("POST", self.POSTS, "status"))
-        self.status("Batch 1 runs.")
-        self.assertEqual(line, self.refused("PATCH", f"{self.POSTS}/{self.ID}", "status"))
+        self.assertNotIn("discordStatus", self.entry())
 
     def test_a_refused_call_of_answered_names_the_right_of_this_call(self):
         self.ask("Which region?")
-        for method, right in (("GET", "Read Message History"), ("PATCH", "View Channel and Send Messages")):
-            with self.subTest(method=method):
-                self.assertEqual(
-                    f"projects.py: the question of widgets was not marked as answered: the bot needs the right {right}\n",
-                    self.refused(method, f"{self.POSTS}/{self.ID}", "answered", "--message", self.ID))
+        self.assertEqual("projects.py: the question of widgets was not marked as answered: "
+                         "the bot needs the right Read Message History\n",
+                         self.refused("GET", f"{self.POSTS}/{self.ID}", "answered", "--message", self.ID))
         self.assertEqual([self.ID], self.entry()["discordQuestions"])
+
+    # -- a message of another bot (contract 12.171) --
+    def refuse_edit(self, message):
+        self.discord.script[("PATCH", f"{self.POSTS}/{message}")] = [
+            (403, {"message": "Cannot edit a message authored by another user", "code": 50005}, {})]
+
+    def test_a_status_message_of_another_bot_gets_a_new_one(self):
+        self.status("Batch 1 runs.")
+        self.discord.requests.clear()
+        self.refuse_edit(self.ID)
+        self.assertEqual({**self.out("posted", self.ID2), "warnings": [
+            f"the status message {self.ID} is of another bot and stays in the channel; delete it by hand"]},
+            self.status("Batch 2 runs."))
+        self.assertEqual([self.TOPIC_READ, ("GET", f"{self.POSTS}/{self.ID}", None),
+                          ("PATCH", f"{self.POSTS}/{self.ID}",
+                           {"content": "Batch 2 runs.", "allowed_mentions": self.QUIET}),
+                          self.post("Batch 2 runs.")], self.discord.calls())
+        self.assertEqual(self.ID2, self.entry()["discordStatus"])
+        self.assertEqual(["Batch 1 runs.", "Batch 2 runs."], [m["content"] for m in self.discord.messages.values()])
+
+    def test_a_new_status_message_that_is_refused_keeps_the_stored_id(self):
+        self.status("Batch 1 runs.")
+        self.refuse_edit(self.ID)
+        self.assertEqual("projects.py: the status message of widgets was not written: "
+                         "the bot needs the right View Channel and Send Messages\n",
+                         self.refused("POST", self.POSTS, "status"))
+        self.assertEqual(self.ID, self.entry()["discordStatus"])
+
+    def test_a_question_of_another_bot_leaves_the_list_and_is_not_marked(self):
+        self.ask("Which region?")
+        self.ask("Which name?")
+        self.discord.requests.clear()
+        self.refuse_edit(self.ID)
+        self.assertEqual({"slug": "widgets", "message": self.ID, "warnings": [
+            f"the question {self.ID} is of another bot and was not marked; the answer is on the issue"]},
+            self.answered(self.ID, "Region A."))
+        self.assertEqual([self.TOPIC_READ, ("GET", f"{self.POSTS}/{self.ID}", None),
+                          ("PATCH", f"{self.POSTS}/{self.ID}", {
+                              "content": "**Answered:** Region A.\n\nWhich region?",
+                              "allowed_mentions": self.QUIET})], self.discord.calls())
+        self.assertEqual([self.ID2], self.entry()["discordQuestions"])
+        self.assertEqual("Which region?", self.discord.messages[self.ID]["content"])
+
+    def test_a_403_at_the_read_of_a_message_stays_an_error(self):
+        self.status("Batch 1 runs.")
+        self.ask("Which region?")
+        for command, message, line in (
+                (("status",), self.ID, "the status message of widgets was not written"),
+                (("answered", "--message", self.ID2), self.ID2,
+                 "the question of widgets was not marked as answered")):
+            with self.subTest(command=command[0]):
+                self.discord.requests.clear()
+                before = self.entry()
+                self.assertEqual(f"projects.py: {line}: the bot needs the right Read Message History\n",
+                                 self.refused("GET", f"{self.POSTS}/{message}", *command))
+                self.assertEqual([self.TOPIC_READ, ("GET", f"{self.POSTS}/{message}", None)], self.discord.calls())
+                self.assertEqual(before, self.entry())
 
     def test_set_to_no_channel_takes_both_keys_out(self):
         self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD)
@@ -4658,7 +4735,63 @@ class NewChannel(DiscordBase):
         self.assertEqual({"project": entry, "created": made, "gateway": self.gateway,
                           "handedOver": self.handed_over(self.RESTART, channel=CH_2)}, out)
         self.assertEqual([entry], self.entries())
-        self.assertEqual([*self.FIND, *self.message_calls(CH_2, first)], timeless(self.discord.calls()))
+        self.assertEqual([*self.FIND, ("GET", f"/channels/{CH_2}", None), *self.message_calls(CH_2, first)],
+                         timeless(self.discord.calls()))
+
+    # -- the look before the binding (contract 12.171) --
+    OTHER_TOPIC = "gadgets (globex): the PM of this project answers here."
+    TAKEN = "the channel widgets says that it belongs to another project"
+    LOOK = ("GET", f"/channels/{CH_2}", None)
+
+    def test_a_found_channel_of_another_project_is_not_bound(self):
+        self.seed_channels()
+        self.discord.topics[CH_2] = self.OTHER_TOPIC
+        self.assert_without_channel(self.TAKEN)
+        self.assertEqual([*self.FIND, self.LOOK], self.discord.calls())      # no request that writes
+        self.assertEqual({}, self.fake_config())
+        self.assertFalse((self.home / "fake-config.json").exists())     # no route and no free response
+
+    def test_discord_create_stops_for_a_found_channel_of_another_project(self):
+        self.seed_channels()
+        self.discord.topics[CH_2] = self.OTHER_TOPIC
+        self.assertEqual(f"projects.py: {self.TAKEN}\n", self.fails(*self.args, "--discord-create"))
+        self.assertFalse(self.registry.exists())
+        self.assertEqual([*self.FIND, self.LOOK], self.discord.calls())
+        self.assertEqual("", self.config_text())
+        self.assertFalse((self.home / "fake-config.json").exists())
+
+    def test_a_failed_read_of_a_found_channel_is_a_failure_of_the_channel(self):
+        for status, end in ((403, "the bot needs the right View Channel"), (500, "500")):
+            with self.subTest(status=status):
+                self.setUp()
+                self.seed_channels()
+                self.refuse("GET", f"/channels/{CH_2}", status)
+                reason = f"the channel widgets was not read: {end}"
+                self.assert_without_channel(reason)
+                self.assertEqual([*self.FIND, self.LOOK], self.discord.calls())
+
+    def test_discord_create_stops_for_a_failed_read_of_a_found_channel(self):
+        self.seed_channels()
+        self.refuse("GET", f"/channels/{CH_2}", 500)
+        self.assertEqual("projects.py: the channel widgets was not read: 500\n",
+                         self.fails(*self.args, "--discord-create"))
+        self.assertFalse(self.registry.exists())
+        self.assertEqual([*self.FIND, self.LOOK], self.discord.calls())
+
+    def test_a_found_channel_of_this_project_or_of_a_person_is_bound(self):
+        for topic in (self.TOPIC, "Our own words"):
+            with self.subTest(topic=topic):
+                self.setUp()
+                self.seed_channels()
+                self.discord.topics[CH_2] = topic
+                out = self.ok(*self.args)
+                self.assertEqual((CH_2, True, True), (out["project"]["discordChannel"], out["created"]["route"],
+                                                      out["created"]["channelPrompt"]))
+
+    def test_a_named_channel_of_another_project_is_bound_as_before(self):
+        self.discord.topics[CHANNEL] = self.OTHER_TOPIC
+        out = self.ok(*self.args, "--discord-channel", CHANNEL)
+        self.assertEqual((CHANNEL, True), (out["project"]["discordChannel"], out["created"]["route"]))
 
     def test_no_discord(self):
         out = self.ok(*self.args, "--no-discord")
@@ -4788,6 +4921,8 @@ class NewChannel(DiscordBase):
     def test_the_channel_of_another_project_gets_no_message(self):
         self.seed_channels()
         self.discord.topics[CH_2] = "gadgets (globex): the PM of this project answers here."
+        # The other project takes the channel after the look before the binding (12.171).
+        self.discord.script[self.LOOK[:2]] = [(200, {"id": CH_2, "topic": None}, {})]
         out = self.ok(*self.args)
         self.assertEqual([Guide.ANOTHER], out["warnings"])
         self.assertEqual({}, self.discord.messages)
