@@ -1783,8 +1783,8 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.16.0")
-        self.assertIn('\nversion: "0.16.0"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.16.1")
+        self.assertIn('\nversion: "0.16.1"\n', (PLUGIN / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
         m = self.manifest
@@ -1867,13 +1867,29 @@ class DashboardOwner(unittest.TestCase):
                      "discordChannel": None, "forge": {"type": "github", "owner": "acme", "repo": slug},
                      "cards": {"ready": 2}}, **more)
 
-    def show(self, *projects, versions=(None,), usage=None, machines=()):
+    def show(self, *projects, versions=(None,), usage=None, machines=(), steps=()):
         driver = ROOT / "tests" / "fixtures" / "projects" / "dashboard" / "driver.js"
         r = subprocess.run(["node", str(driver), str(DASH / "dist" / "index.js"), json.dumps(projects),
-                            json.dumps(versions), json.dumps(usage), json.dumps(machines)],
+                            json.dumps(versions), json.dumps(usage), json.dumps(machines), json.dumps(steps)],
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
         return json.loads(r.stdout)
+
+    def test_the_row_shows_the_warnings_of_a_change_of_the_channel_until_its_next_action(self):
+        """Contract 12.174."""
+        def change(*warnings):
+            return [{"click": "Edit channel"}, {"type": "600000000000000003", "answer": {"warnings": list(warnings)}},
+                    {"click": "Save"}]
+
+        both = ["Warning: the first one", "Warning: the second one"]
+        for next_action in ("Edit channel", "Usage", "Remove"):
+            with self.subTest(next_action):
+                out = self.show(self.row("widgets"), usage={"board": "if-widgets", "total": {}, "byRole": {}},
+                                steps=[*change("the first one", "the second one"), {"click": next_action}])
+                self.assertEqual(out["steps"], [[], [], both, []])
+        out = self.show(self.row("widgets"), steps=change())
+        self.assertEqual(out["steps"], [[], [], []])
+        self.assertEqual(out["tables"], [{"rows": [self.shown("widgets")], "lines": []}])
 
     def shown(self, slug, name=None, counts="ready 2", actions="Edit channel Usage Remove", buttons=None):
         return {"cells": [name or slug + " Runs on this machine", f"github acme/{slug} /src/{slug}", "if-" + slug, counts, "-", actions],
@@ -2237,6 +2253,7 @@ class DesktopHalf(unittest.TestCase):
         self.check_errors()
         self.check_actions()
         self.check_channel_editor()
+        self.check_channel_warnings()
         self.check_add_form()
         self.check_next_step()
         self.check_settings_page()
@@ -3211,6 +3228,18 @@ class DesktopHalf(unittest.TestCase):
         self.assertIn("3 runs, 9 requests, 100 input and 50 output tokens, estimated cost $0.50", usage["report"])
         self.assertIn("if-worker", usage["report"])
         self.assertFalse(usage["closed"])
+
+    def check_channel_warnings(self):
+        """Contract 12.174: the note of the row has each warning, and a refused `Create channel` stays in the form."""
+        s = self.sc["channelWarnings"]
+        changed = "Channel changed. A new or removed Discord route applies after the gateway is restarted."
+        self.assertEqual(s["two"], [changed + " Warning: the first one Warning: the second one"])
+        self.assertEqual(s["none"], [changed])
+        self.assertEqual(s["created"], [changed + " Warning: the third one"])
+        self.assertEqual(s["refusal"], "projects.py: the channel gadgets says that it belongs to another project; "
+                                       "choose another channel, or make one with another name")
+        # No PATCH follows the refusal. The GET reads the channel names again, as after each `Create channel`.
+        self.assertEqual(s["refusedCalls"], [["POST", "/discord/channels"], ["GET", "/discord/channels"]])
 
     def check_channel_editor(self):
         c = self.sc["channel"]

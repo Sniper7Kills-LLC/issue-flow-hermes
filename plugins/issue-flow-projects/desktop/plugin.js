@@ -3149,11 +3149,14 @@ function LocalProject(props) {
   const session = wantsPm ? pm : null
 
   // `message`: what the row says when the request ended well. The result is true then.
+  // A change of the channel can end well with warnings, and only this note shows them (contract 12.174).
   async function send(kind, message, request) {
-    const done = await drafts.send(formOf(p, kind), SLOW_MS, request)
+    let answer
+    const done = await drafts.send(formOf(p, kind), SLOW_MS, async take => (answer = await request(take)))
     if (!done) return false
     setError('')
-    drafts.notes.set(place, message)
+    const warnings = (kind === 'channel' && answer?.warnings) || []
+    drafts.notes.set(place, message + warnings.map(text => ' Warning: ' + text).join(''))
     onChanged()
     return true
   }
