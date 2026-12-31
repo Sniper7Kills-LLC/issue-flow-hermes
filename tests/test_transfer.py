@@ -48,6 +48,11 @@ def moved(name):
     return f"Moved: this project now runs on machine '{name}'. This card stays here as a record; do not run it."
 
 
+BACK = 'Back: this project runs on this machine again. The comment "Moved: ..." above no longer holds.'
+NO_BACK = "did not get the comment that the project is back: "
+BOOM = f"{FIX / 'hermes'} kanban --board failed: boom"
+
+
 class TransferBase(Base):
     def setUp(self):
         super().setUp()
@@ -200,7 +205,8 @@ class TransferBase(Base):
         ends = ("local", "thebeast") if self.way == "to" else ("thebeast", "local")
         out = dict({"slug": "widgets", "from": ends[0], "to": ends[1], "pushed": ["issue/5-x"],
                     "target": {"path": str(self.copy), "board": "if-widgets", "created": self.created()},
-                    "commented": OPEN, "left": {"dirty": [], "detached": [], "cards": OPEN}, "replaces": [],
+                    "commented": OPEN, "commentedBack": [], "left": {"dirty": [], "detached": [], "cards": OPEN},
+                    "replaces": [],
                     "gateway": {"source": GATEWAY, "target": GATEWAY},
                     "warnings": [] if self.way == "to" else [UNSAVED]}, **changes)
         # No machine here has a token. So the target says that it did not describe the channel
@@ -596,6 +602,139 @@ class TransferFrom(TransferBase):
         self.assertEqual(json.loads((self.box.home / "fake-config.json").read_text()), IGNORES)
         self.assertEqual(json.loads((self.here.home / "fake-config.json").read_text())
                          ["discord.free_response_channels"], CHANNEL)
+
+
+class SaysBack(TransferBase):
+    """Contract 12.177: a card of a project that came back says so."""
+
+    def marked(self, side, **cards):
+        """Put cards on the board of one machine. Each value is (status, comment, ...)."""
+        self.edit_state(side, cards={"if-widgets": [
+            {"id": card, "title": card, "status": status,
+             "comments": [{"author": "user", "body": body, "created_at": n} for n, body in enumerate(bodies)]}
+            for card, (status, *bodies) in cards.items()]})
+
+    def table(self, name):
+        """One card for each row of the table of 12.177, for the machine `name`, and two closed cards."""
+        self.rows = {
+            "t_none": ("blocked",),
+            "t_note": ("blocked", "a note"),
+            "t_same": ("blocked", moved(name)),
+            "t_then": ("review", moved(name), "a later note"),
+            "t_other": ("blocked", moved("otherbox")),
+            "t_last": ("blocked", moved(name), moved("otherbox")),
+            "t_back": ("blocked", moved(name), BACK),
+            "t_again": ("blocked", BACK, moved(name)),
+            "t_done": ("done", moved("otherbox")),
+            "t_gone": ("archived", moved("otherbox")),
+        }
+        return self.rows
+
+    def added(self, side, text, *cards):
+        """The comments of `table` with `text` at the end of each of `cards`."""
+        out = {card: [*bodies, *([text] if card in cards else [])] for card, (_, *bodies) in self.rows.items()}
+        return {card: bodies for card, bodies in out.items() if bodies}
+
+    def back(self):
+        return self.ok("transfer", "--slug", "widgets", "--from", "thebeast", "--as", "laptop")
+
+    def set_local(self):
+        return self.ok("set", "--slug", "widgets", "--owner", "local")
+
+    def test_there_and_back_and_there_again(self):
+        self.begin("to")
+        self.cards(self.source, t_a="blocked")
+        self.transfer()
+        out = self.back()
+        self.assertEqual(out["commentedBack"], ["t_a"])
+        self.assertEqual(self.comments(self.here), {"t_a": [moved("thebeast"), BACK]})
+        self.assertEqual(self.back()["commentedBack"], [])
+        self.assertEqual(self.comments(self.here), {"t_a": [moved("thebeast"), BACK]})
+        out = self.transfer()
+        self.assertEqual((out["commented"], out["commentedBack"]), (["t_a"], []))
+        self.assertEqual(self.comments(self.here), {"t_a": [moved("thebeast"), BACK, moved("thebeast")]})
+
+    def test_the_way_back_follows_the_table(self):
+        self.begin("from")
+        self.had_before()
+        self.marked(self.target, **self.table("laptop"))
+        got = ("t_same", "t_then", "t_other", "t_last", "t_again")
+        self.assertEqual(self.transfer()["commentedBack"], list(got))
+        self.assertEqual(self.comments(self.target), self.added(self.target, BACK, *got))
+        self.assertEqual(self.transfer()["commentedBack"], [])
+        self.assertEqual(self.comments(self.target), self.added(self.target, BACK, *got))
+
+    def test_the_step_release_follows_the_table(self):
+        self.begin("to")
+        self.marked(self.source, **self.table("thebeast"))
+        got = ("t_none", "t_note", "t_other", "t_last", "t_back")
+        self.assertEqual(self.transfer()["commented"], list(got))
+        self.assertEqual(self.comments(self.source), self.added(self.source, moved("thebeast"), *got))
+
+    def test_a_target_without_an_entry_comments_the_board_of_an_earlier_entry(self):
+        self.begin("from")
+        self.marked(self.target, t_a=("blocked", moved("laptop")))
+        self.assertEqual(self.transfer()["commentedBack"], ["t_a"])
+        self.assertEqual(self.comments(self.target), {"t_a": [moved("laptop"), BACK]})
+
+    def test_set_owner_local_of_an_entry_of_another_machine_or_of_this_one(self):
+        for away, channel in ((True, True), (True, False), (False, True), (False, False)):
+            with self.subTest(away=away, channel=channel):
+                self.setUp()
+                self.begin("to")
+                if not channel:
+                    self.on(self.here, "set", "--slug", "widgets", "--discord-channel", "none")
+                if away:
+                    self.on(self.here, "set", "--slug", "widgets", "--owner", "elsewhere")
+                self.marked(self.here, t_a=("blocked", moved("elsewhere")), t_b=("blocked",),
+                            t_c=("done", moved("elsewhere")))
+                out = self.set_local()
+                self.assertEqual(out["commentedBack"], ["t_a"])
+                self.assertEqual(self.comments(self.here), {"t_a": [moved("elsewhere"), BACK],
+                                                            "t_c": [moved("elsewhere")]})
+                self.assertNotIn("commentedBack", self.set_local())
+                self.assertEqual(len(self.comments(self.here)["t_a"]), 2)
+
+    def test_a_card_that_fails_is_a_warning_and_the_move_ends_done(self):
+        self.begin("from")
+        self.had_before()
+        self.marked(self.target, **{card: ("blocked", moved("laptop")) for card in ("t_a", "t_b", "t_c", "t_d")})
+        self.edit_state(self.target, fail=["comment t_b", "show t_c"])
+        out = self.transfer()
+        self.assertEqual(out["commentedBack"], ["t_a", "t_d"])
+        self.assertEqual(out["warnings"], [f"target: card t_b {NO_BACK}{BOOM}", f"target: card t_c {NO_BACK}{BOOM}",
+                                           f"target: {NO_TOKEN}", UNSAVED])
+        self.assertEqual(self.entry(self.target)["owner"], "local")
+        self.assertEqual(self.ok("transfer-status", "--slug", "widgets")["state"], "done")
+
+    def test_a_board_that_cannot_be_listed_is_a_warning_and_the_move_ends_done(self):
+        self.begin("from")
+        self.had_before()
+        self.marked(self.target, t_a=("blocked", moved("laptop")))
+        self.edit_state(self.target, fail=["--board if-widgets list"])
+        out = self.transfer()
+        self.assertEqual(out["commentedBack"], [])
+        self.assertEqual(out["warnings"], [f"target: the cards of board if-widgets {NO_BACK}{BOOM}",
+                                           f"target: {NO_TOKEN}", UNSAVED])
+        self.assertEqual(self.entry(self.target)["owner"], "local")
+        self.assertEqual(self.ok("transfer-status", "--slug", "widgets")["state"], "done")
+
+    def test_set_owner_local_with_a_board_that_cannot_be_listed(self):
+        self.begin("to")
+        self.marked(self.here, t_a=("blocked", moved("elsewhere")))
+        self.edit_state(self.here, fail=["--board if-widgets list"])
+        out = self.set_local()
+        self.assertNotIn("commentedBack", out)
+        self.assertEqual(out["warnings"][0], f"the cards of board if-widgets {NO_BACK}{BOOM}")
+
+    def test_a_target_of_an_older_version_gives_an_empty_list(self):
+        self.begin("to")
+        key = '"commentedBack": out.get("commentedBack", []), '
+        text = SCRIPT.read_text()
+        self.assertIn(key, text)
+        (self.box.home / "issue-flow" / "projects.py").write_text(text.replace(key, ""))
+        self.assertEqual(self.transfer(), self.expected())
+        self.assert_moved()
 
 
 class HermesPath(TransferBase):
