@@ -1554,12 +1554,13 @@ def name_earlier_chats(home, settings, out):
 
 
 def come_back(home, settings, out, own):
-    """Finish the way back of a project to this machine: its Hermes project, its chats and its channel (contract 12.88).
+    """Finish the way back of a project to this machine: its cards (contract 12.177), its Hermes project, its chats
+    and its channel (contract 12.88).
 
     `own` says that the project had this channel here before, so the chats are its own. Else they are only named.
     Call it without a lock, after the entry is written. Each failure is a warning in `out`.
     """
-    entry = out["project"]
+    entry = say_back(home, out)["project"]      # first: no later step can stop the comments
     if not entry.get("hermesProject"):
         _, project, warning = hermes_project(home, settings, entry["slug"], entry["path"], entry["board"])
         add_warnings(out, [warning] if warning else [])
@@ -4752,6 +4753,10 @@ NEVER_SHARED = "a transfer never pushes a branch that pull requests merge into"
 LEFT_FILES = 50
 AGAIN = "run the same command again to continue"
 MOVED = "Moved: this project now runs on machine '{}'. This card stays here as a record; do not run it."
+# A `Moved:` comment of any machine (contract 12.177).
+MOVED_MARK = re.compile(re.escape(MOVED).replace(re.escape("{}"), ".*"))
+BACK = 'Back: this project runs on this machine again. The comment "Moved: ..." above no longer holds.'
+NOT_SAID_BACK = "did not get the comment that the project is back"
 
 
 def short_host_name():
@@ -4783,6 +4788,39 @@ def card_comments(home, board, card):
         return [str(c["body"]).strip() for c in json.loads(text)["comments"]]
     except (ValueError, KeyError, TypeError):
         raise ProjectsError(f"unexpected output from 'hermes kanban --board {board} show {card}'")
+
+
+def add_comment(home, board, card, text):
+    run([hermes_bin(), "kanban", "--board", board, "comment", card, text], env=kanban_env(home))
+
+
+def newest_mark(comments):
+    """The newest `Moved:` or `Back:` comment of a card, or None. `comments` has the oldest one first."""
+    return next((text for text in reversed(comments) if text == BACK or MOVED_MARK.fullmatch(text)), None)
+
+
+def say_back(home, out):
+    """Comment `BACK` on each open card whose newest mark is a `Moved:` comment, and return `out` (contract 12.177).
+
+    Call it without a lock, after the entry is written. Each failure is a warning in `out`, so that the way back ends.
+    `out` gets `commentedBack` only when a card got the comment.
+    """
+    board = out["project"]["board"]
+    try:
+        cards = open_cards(home, board)
+    except ProjectsError as error:
+        return add_warnings(out, [f"the cards of board {board} {NOT_SAID_BACK}: {error}"])
+    done, warnings = [], []
+    for card in cards:
+        try:
+            if newest_mark(card_comments(home, board, card["id"])) not in (None, BACK):
+                add_comment(home, board, card["id"], BACK)
+                done.append(card["id"])
+        except ProjectsError as error:
+            warnings.append(f"card {card['id']} {NOT_SAID_BACK}: {error}")
+    if done:
+        out["commentedBack"] = done
+    return add_warnings(out, warnings)
 
 
 def origin_heads(path):
@@ -5111,7 +5149,7 @@ def step_take(home, request):
                 data = load_registry(home)
                 find(data, slug).update(kept)
                 write_json_atomic(registry_path(home), data)
-        return take_output(out, out["created"], [])
+        return take_output(say_back(home, out), out["created"], [])     # a board of an earlier entry can be there
     path = Path(entry["path"])
     check_target_board(home, entry["board"], path)
     warnings = []
@@ -5154,7 +5192,8 @@ def step_take(home, request):
 
 def take_output(out, created, warnings):
     return {"target": {"path": out["project"]["path"], "board": out["project"]["board"], "created": created},
-            "gateway": out.get("gateway"), "warnings": warnings + out.get("warnings", [])}
+            "commentedBack": out.get("commentedBack", []), "gateway": out.get("gateway"),
+            "warnings": warnings + out.get("warnings", [])}
 
 
 def step_release(home, request):
@@ -5164,8 +5203,8 @@ def step_release(home, request):
     cards = open_cards(home, board)
     refuse_startable(home, cards)           # a card can have started while the steps before this one ran
     for card in cards:
-        if text not in card_comments(home, board, card["id"]):
-            run([hermes_bin(), "kanban", "--board", board, "comment", card["id"], text], env=kanban_env(home))
+        if newest_mark(card_comments(home, board, card["id"])) != text:
+            add_comment(home, board, card["id"], text)
             commented.append(card["id"])
     with registry_lock(home):
         data = load_registry(home)
@@ -5319,6 +5358,7 @@ def run_move(args, slug, source, target, ends, name, last_key, enter):
     warnings += [f"target: {text}" for text in taken["warnings"]]
     warnings += [f"source: {text}" for text in released["warnings"]]
     return {**out, "pushed": pushed["pushed"], "target": taken["target"], "commented": released["commented"],
+            "commentedBack": taken.get("commentedBack", []),     # a target of an older version gives none (12.177)
             "left": found["left"], "replaces": replaces,
             "gateway": {"source": released["gateway"], "target": taken["gateway"]}, "warnings": warnings}
 

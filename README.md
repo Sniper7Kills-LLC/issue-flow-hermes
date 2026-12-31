@@ -974,7 +974,9 @@ Before the first transfer, do these steps in this order.
    ```
 
 7. **To go back**, transfer in the other direction from the same machine. Then restart both
-   gateways again, the source first. The source is now `thebeast`:
+   gateways again, the source first. Each open card that the first move marked with "Moved: ..."
+   then gets the comment "Back: ...", because the project runs there again.
+   The source is now `thebeast`:
 
    ```bash
    P=~/.hermes/issue-flow/projects.py
