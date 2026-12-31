@@ -662,6 +662,9 @@ This section runs on every run of the card, continuation runs included. The brie
      When the suite is long or noisy, delegate the run to a **`delegate_task` child** (standard tier) and take back
      only its summary. You do not need a thousand lines of pytest output resident in your
      context to learn that it passed — and you pay to re-read it on every turn after.
+   - **Run one command at a time that writes into the worktree.** A test suite, a build and a
+     browser run write there. This also holds for a run of a child. Start the next one when the
+     one before it has ended.
    - **Verify the `practices` too**, and say so in `localChecks`: the new tests and (when
      `tdd`) that they came first, the E2E spec when one is required, the coverage number
      against the threshold. A green suite that skipped a required practice is not done.
