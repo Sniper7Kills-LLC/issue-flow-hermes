@@ -7315,8 +7315,10 @@ class RedRunTest(TextCase):
             "- **They pass at this commit:** write both results on the issue. The red run stops nothing. When a "
             "criterion is `unmet` or `unclear` only because of it, check the same commit again, with your output in "
             "the brief.",
-            "- **They fail at the base, too:** the base is red (*What a failed check leads to* below). Start no repair "
-            "round for them.",
+            # Since 12.178, a test that the member had to repair makes its criterion `unmet`.
+            "- **They fail at the base, too:** when they test what a criterion of this member demands, that criterion "
+            "is `unmet`, because the member had to repair it. Otherwise, the base is red (*What a failed check leads "
+            "to* below), and you start no repair round for them.",
             "- **They fail only at this commit:** each criterion that they belong to is `unmet`. When you cannot tell "
             "which one that is, it is each criterion that the change delivers code for.",
             "- **The base does not have the test:** it fails only at this commit.",
@@ -7328,6 +7330,20 @@ class RedRunTest(TextCase):
         for start in ("They pass at this commit", "They fail at the base", "They fail only at this commit",
                       "The base does not have the test"):
             self.assertIn(f"\n       - **{start}", step)
+
+    def test_the_point_on_a_red_base_says_who_makes_the_fix(self):
+        # Contract 12.178.
+        step = between(read("issue-flow-pm/SKILL.md"), "  1c. **Independent criteria check.**",
+                       "  2. **Conflict vs")
+        found = self.blocks_from(step, "- **Before round 3, look for a second issue", 2)
+        self.assertEqual(found[1], (
+            "- **A red base:** the fix of the base merges first. It does not wait for a member that calls what the "
+            "fix changes (step 4). Then each waiting member merges the new base. Its checks run at its new head. A "
+            "member that is in its checks does the same. When nobody works on the fix, start it now. For a batch, "
+            "launch a fix worker as Stage C2 step 3 says, with the slug `base-fix` and the failed tests in its "
+            "brief. Without a batch, create an issue with `type:hotfix`, `priority:high` and `status:ready`, and "
+            "launch its worker."))
+        self.assertTrue(found[2].startswith("- **Questions for the check brief, when they fit.**"), found[2])
 
     def test_the_check_brief_has_the_question_on_a_condition_in_a_transaction(self):
         step = between(read("issue-flow-pm/SKILL.md"), "  1c. **Independent criteria check.**",

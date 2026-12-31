@@ -3300,7 +3300,7 @@ form changes, and the demand stays. Another demand is a product question.
    covers all paths.
 6. A red base: the fix of the base merges first. It does not wait for a member that calls what the
    fix changes (12.87). Then each waiting member merges the new base. Its checks run at its new head.
-   A member that is in its checks does the same.
+   A member that is in its checks does the same. Since 12.178, the PM also starts the fix when nobody works on it.
 7. A check brief carries these questions when they fit, as an indented line under the criterion
    that they concern:
    - A decision rests on a read directly before a write: is the read consistent, and is there a
@@ -21039,9 +21039,11 @@ In step 6, at the end of the point `unclear`:
 
 > - **A verdict names a red test run, and its failed tests did not pass alone after it** → find the cause before you do a point below, whatever status the criteria have. Run the failed tests yourself, alone, in a detached worktree at the same commit. When they fail there, run them at the base, too. A failure that the check brief calls known does not count, and a failed build is not meant here.
 >   - **They pass at this commit:** write both results on the issue. The red run stops nothing. When a criterion is `unmet` or `unclear` only because of it, check the same commit again, with your output in the brief.
->   - **They fail at the base, too:** the base is red (*What a failed check leads to* below). Start no repair round for them.
+>   - **They fail at the base, too:** when they test what a criterion of this member demands, that criterion is `unmet`, because the member had to repair it. Otherwise, the base is red (*What a failed check leads to* below), and you start no repair round for them.
 >   - **They fail only at this commit:** each criterion that they belong to is `unmet`. When you cannot tell which one that is, it is each criterion that the change delivers code for.
 >   - **The base does not have the test:** it fails only at this commit.
+
+The point `They fail at the base, too:` has the text of 12.178.
 
 The next point begins with:
 
@@ -21171,3 +21173,48 @@ the cards of board <board> did not get the comment that the project is back: <re
 Two older tests changed for the new output and the new call: `tests/test_transfer.py`, `StepsOfTheOtherMachine` (`take`
 has `commentedBack`), and `tests/test_projects.py`, `FileChats` (`set --owner local` lists the board, also without a
 channel).
+
+### 12.178 A red test that the member must repair, and who repairs a red base
+
+Issue #444. This section changes 12.176 (the point `They fail at the base, too:`) and 12.29 (point 6 of the list, on a red
+base). Each place names it. It changes `skills/issue-flow-pm/SKILL.md` only.
+
+#### Cause
+
+The audit of `dev` before `v0.3.2` had two findings in the rules of 12.176.
+
+1. A member repairs a test that is red at the base, and the test stays red. The checker gives `unmet`. The point of the PM
+   said that the base is red, and that no repair round starts. Then the member waits for the fix of the base, and this
+   member is that fix.
+2. The PM finds a red base during a check, and nobody works on its fix. The point `A red base:` gave the order of the
+   merges, but it did not say who makes the fix.
+
+#### Behaviour
+
+Each text stands word for word at its place in `skills/issue-flow-pm/SKILL.md`, Stage C1 step 1c. Line breaks may differ.
+
+**1.** The point `They fail at the base, too:` below "A verdict names a red test run" is now:
+
+> - **They fail at the base, too:** when they test what a criterion of this member demands, that criterion is `unmet`, because the member had to repair it. Otherwise, the base is red (*What a failed check leads to* below), and you start no repair round for them.
+
+**2.** In "What a failed check leads to", the point `A red base:` has these sentences at its end. Its older sentences
+stay:
+
+> When nobody works on the fix, start it now. For a batch, launch a fix worker as Stage C2 step 3 says, with the slug `base-fix` and the failed tests in its brief. Without a batch, create an issue with `type:hotfix`, `priority:high` and `status:ready`, and launch its worker.
+
+#### Named limits
+
+- No script enforces these rules.
+- The PM decides what a criterion demands, and whether somebody works on the fix.
+- The rule of Stage C2 step 3 on the slug holds: a later fix of the same batch gets the next free slug.
+- The runbooks of the checker and the worker, `criteria.md` and each script do not change.
+- No version changes: `0.3.2` is not released.
+
+#### Tests
+
+`tests/test_skill_texts.py`, `RedRunTest`:
+
+- Text 1: it is the whole point between the points `They pass at this commit:` and `They fail only at this commit:`. The
+  old text is gone, because the test compares the whole list of points.
+- Text 2: the point `A red base:` is whole, with its older sentences first. It stands between the point on round 3 and
+  the point on the questions for the check brief.
