@@ -54,10 +54,15 @@ def load(folder):
     return module
 
 
-def run_task(case, folder, home, env):
-    """Register the plugin of `folder` and run its task once. Return what it logged as (level, line)."""
+def run_task(case, folder, home, env, watch=None):
+    """Register the plugin of `folder` and run its task once. Return what it logged as (level, line).
+
+    `watch` is the time for a version that waits, in seconds, in place of the one of the plugin."""
     ctx = FakeContext(home)
-    load(folder).register(ctx)
+    module = load(folder)
+    if watch:
+        module.WATCH_SECONDS = watch
+    module.register(ctx)
     ((_, task, _),) = ctx.tasks
     with mock.patch.dict(os.environ, env, clear=True), case.assertLogs(LOGGER, "DEBUG") as logs:
         result = task(SimpleNamespace(name="apply", idle_for_seconds=0.0, last_run_at=None, run_count=0))
@@ -124,7 +129,7 @@ class Plugin(unittest.TestCase):
         self.assertEqual(run_task(self, self.checkout, self.home, self.env),
                          [("INFO", "issue-flow 0123456 is in use.")])
         self.assertEqual(self.calls(), [str(self.checkout / "scripts" / "projects.py"), "--hermes-home", str(self.home),
-                                        "update", "--tell"])
+                                        "update", "--tell", "--watch", "3300"])
         self.assertEqual((self.bin / "home").read_text(), str(self.home))
 
     def test_a_failure_of_projects_py_is_its_error_line(self):
@@ -233,7 +238,7 @@ class WholeWay(OneRunBase):
 
     def task(self):
         # HERMES_HOME of the process names another home, as in a gateway that started for another profile.
-        return run_task(self, self.clone, self.home, dict(self.env, HERMES_HOME=str(self.tmp / "another-home")))
+        return run_task(self, self.clone, self.home, dict(self.env, HERMES_HOME=str(self.tmp / "another-home")), watch=1)
 
     def installed(self):
         return {rel: (self.home / place).read_bytes() for rel, place in FILES.items()}
@@ -264,12 +269,13 @@ class WholeWay(OneRunBase):
         self.pull()
         self.card("running")
         message = (f"{self.name(new)} is here and not in use yet: the card t_1 on the board if-one is running. "
-                   "The next look is in about one hour.")
+                   "It comes into use at the next quiet moment.")
         self.assertEqual(self.task(), [("INFO", message)])
         self.assert_in_use(self.first)
         stored = self.stored()
         self.assertEqual(stored, {"version": 1, "at": stored["at"], "state": "waiting", "checkout": new,
-                                  "message": message, "restartSince": None, "open": []})
+                                  "message": message, "restartSince": None, "open": [],
+                                  "waitingSince": {"checkout": new, "at": stored["at"], "told": False}})
         self.card("done")
         self.assertEqual(self.task(), [("INFO", f"{self.name(new)} is in use." + RESTART)])
         self.assert_in_use(new)

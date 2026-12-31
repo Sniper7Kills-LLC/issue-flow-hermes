@@ -34,7 +34,7 @@ Four routes (contract 12.5: GET /ideas, GET /ideas/{slug}, POST /ideas, DELETE /
 `projects.py idea list|show|add|remove`. Five more (contract 12.8: GET /ideas/{slug}/questions, POST /ideas/{slug}/questions/request,
 POST /ideas/{slug}/answers, POST /ideas/{slug}/plan, POST /ideas/{slug}/approve, POST /ideas/{slug}/continue) map to
 `idea questions [--request]|answer|plan|approve|continue`. POST /ideas/{slug}/hand-off (contract 12.32) maps to
-`idea hand-off [--only=...] [--dry-run|--discord-create] [--machine=...]`, and GET /machines (contract 12.35) to
+`idea hand-off [--only=...] [--dry-run|--discord-create|--no-discord] [--machine=...]`, and GET /machines (contract 12.35) to
 `machines`. POST /ideas/{slug}/amend (contract 12.33) maps to
 `idea amend --text-file=...`.
 
@@ -510,6 +510,16 @@ def answer_parked(slug, card, body):
             pass
 
 
+def need_no_discord(body, other):
+    """Whether `noDiscord` is set (contract 12.168). `other` is the field of the body that asks for a channel, or None."""
+    value = body.get("noDiscord", False)
+    if not isinstance(value, bool):
+        raise PluginError(400, "noDiscord is not valid: true or false")
+    if value and other:
+        raise PluginError(400, f"give {other} or noDiscord, not both")
+    return value
+
+
 def add_project(body):
     body = need_body(body)
     args = ["add", "--slug", need_name(body.get("slug"), "slug"),
@@ -548,6 +558,8 @@ def add_project(body):
         raise PluginError(400, "discordCreate is not valid: true or false")
     if channel and create_channel:
         raise PluginError(400, "give discordChannel or discordCreate, not both")
+    if need_no_discord(body, "discordChannel" if channel else "discordCreate" if create_channel else None):
+        args.append("--no-discord")
     if channel:
         args += ["--discord-channel", need_name(channel, "discord channel", CHANNEL)]
     if create_channel:
@@ -928,13 +940,13 @@ def amend_idea(slug, body):
 
 def hand_off_idea(slug, body):
     """POST /ideas/{slug}/hand-off (contracts 12.32 and 12.35), body {"dryRun": bool, "only": [names],
-    "discordCreate": bool, "machine": id}.
+    "discordCreate": bool, "noDiscord": bool, "machine": id}.
 
     A real run gets the time limit of `add` for each entry, and twice that with another machine. Without
     `only`, a dry run counts the entries first.
     """
     slug, body = need_name(slug, "slug"), need_body(body)
-    unknown = set(body) - {"dryRun", "only", "discordCreate", "machine"}
+    unknown = set(body) - {"dryRun", "only", "discordCreate", "noDiscord", "machine"}
     if unknown:
         raise PluginError(400, f"unknown field {sorted(unknown)[0]!r}")
     flags = {}
@@ -942,6 +954,7 @@ def hand_off_idea(slug, body):
         flags[key] = body.get(key, False)
         if not isinstance(flags[key], bool):   # null too: it must not start a real run
             raise PluginError(400, f"{key} is not valid: true or false")
+    no_discord = need_no_discord(body, "discordCreate" if flags["discordCreate"] else None)
     args, only = ["idea", "hand-off", "--slug", slug], body.get("only")
     if "only" in body:
         if not isinstance(only, list) or not only or not all(
@@ -957,6 +970,8 @@ def hand_off_idea(slug, body):
     count = len(only) if only else len(projects_cli([*args, "--dry-run"])["repositories"])
     if flags["discordCreate"]:
         args.append("--discord-create")
+    if no_discord:
+        args.append("--no-discord")
     if machine != "local":
         args.append(f"--machine={machine}")
         count *= 2              # each entry is made here and then moved

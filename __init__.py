@@ -1,8 +1,8 @@
 """issue-flow: the plugin that keeps an install of issue-flow current (contract 12.69).
 
 Hermes updates the checkout of this repository at `<home>/plugins/issue-flow`. That changes no file that a profile uses.
-The idle task `apply` runs `projects.py update --tell` of the checkout. It waits while a card runs, and then it brings
-the files into use with `install.sh --update` (contract 12.65 and 12.67).
+The idle task `apply` runs `projects.py update --tell --watch` of the checkout. While a card runs, it looks for a quiet
+moment for almost an hour. Then it brings the files into use with `install.sh --update` (contract 12.65, 12.67 and 12.165).
 """
 
 import json
@@ -15,6 +15,7 @@ from pathlib import Path
 
 NAME = "issue-flow"
 CHECKOUT = Path(__file__).parent
+WATCH_SECONDS = 3300        # Hermes runs the task again one hour after its start, so this run must have ended by then.
 log = logging.getLogger(__name__)
 
 
@@ -30,15 +31,15 @@ def child_env(home):
 
 
 def update(home):
-    """(the level, the line for the log) of one `projects.py update --tell`."""
+    """(the level, the line for the log) of one `projects.py update --tell --watch`."""
     checkout, place = Path(os.path.realpath(CHECKOUT)), home / "plugins" / NAME
     # A link at this place leads to a checkout that Hermes does not update, so it is another place.
     if checkout != Path(os.path.realpath(place.parent)) / NAME:
         return logging.WARNING, f"{NAME}: {checkout} is not {place}; nothing is updated"
-    # There is no time limit: a run that is stopped halfway leaves files of two versions.
+    # Nothing stops this process: a run that is stopped halfway leaves files of two versions. It ends by itself.
     done = subprocess.run(["python3", str(checkout / "scripts" / "projects.py"), "--hermes-home", str(home),
-                           "update", "--tell"], capture_output=True, encoding="utf-8", errors="replace",
-                          stdin=subprocess.DEVNULL, env=child_env(home))
+                           "update", "--tell", "--watch", str(WATCH_SECONDS)], capture_output=True, encoding="utf-8",
+                          errors="replace", stdin=subprocess.DEVNULL, env=child_env(home))
     if done.returncode == 0:
         try:
             message = json.loads(done.stdout)["message"]

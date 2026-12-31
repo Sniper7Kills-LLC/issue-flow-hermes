@@ -761,7 +761,8 @@ every single verdict buys nothing and costs a full-context pass each time.
    semantic conflict, or a deploy). For a fix worker, the comment `fix worker parked: <card id>` on the
    tracking issue counts as an open question until that mark ends. Stage C1 says when it ends. Then:
    - **Default — park and notify, keep working.** Ensure each question is a crisp issue
-     comment, list them in the status digest (Stage E reporting), and continue
+     comment, ask it once in the channel (`discord ask`), list them in the status digest
+     (Stage E reporting), and continue
      scheduling everything that doesn't need an answer. Do **not** stop the loop to ask.
    - **Ask interactively (batched `clarify` calls, at most five questions per call, one
      question per item, each with an explicit "Defer (not now)" option) only when:** (a) the pipeline is **starving** —
@@ -832,7 +833,7 @@ back in `notesForPM`.
    bottleneck — the human reviewer — and another parallel batch adds inventory, not
    throughput, while its conflicts against the unreviewed work compound. Keep filling
    worker slots for batches already in flight, work the parked questions, and notify the
-   operator **once per cap event** (digest + push) that reviews are the constraint —
+   operator **once per cap event** (a question: `discord ask`) that reviews are the constraint —
    naming the setting and its value (`reviewWipLimit: 2`), since it is a default most
    operators never chose; an approval or merge frees the cap. The cap is soft and binds
    only under an authority setting that parks work for review — under `autonomous` it
@@ -1212,7 +1213,7 @@ of its branch took over, go on with that card. The old card then holds no slot, 
 
      `cards.py check-verdict` removes the check worktree (`.worktrees/check_<n>`); Kanban does not, because the checker card's workspace is a `dir:`. In the upstream checker eval, a check cost $0.03 on the standard tier and took 20 to 30 seconds (`evals/candidates/119-criteria-check/`).
   2. **Conflict vs the integration branch** (a sibling just sub-merged; `cards.py merge` refuses it, too): mechanical → send it back to the worker on the same card (`cards.py rework --conflict`), and run the checks again on the new head; **semantic** (two intents on the same logic) → `forge.issue.status.set <n> status:needs-feedback` on both issues (each removes whichever single `status:` label it carries), park, do not guess.
-  3. **Authority gate.** If `prAuthority` is `review-all` or `propose-only`, do **not** merge: ready the PR, request review, `forge.issue.status.set <member> status:awaiting-review` (removes `status:in-review` — a bare label add here leaves two `status:` labels), notify once, and go schedule other work. Under `review-all`, merge only after a human approving review lands for the present head (C2 step 4b; a reaction or a vague "looks good" is not one). Under `propose-only`, a person merges the PR, and then the command of step 4 does only the missing steps. Under `autonomous`/`batch-review`, sub-merges are yours.
+  3. **Authority gate.** If `prAuthority` is `review-all` or `propose-only`, do **not** merge: ready the PR, request review, `forge.issue.status.set <member> status:awaiting-review` (removes `status:in-review` — a bare label add here leaves two `status:` labels), notify once (a question: `discord ask`), and go schedule other work. Under `review-all`, merge only after a human approving review lands for the present head (C2 step 4b; a reaction or a vague "looks good" is not one). Under `propose-only`, a person merges the PR, and then the command of step 4 does only the missing steps. Under `autonomous`/`batch-review`, sub-merges are yours.
   4. Sweep for new comments on the PR (Stage A0) — a "hold this" posted a minute ago outranks your gate.
 
      Then look at each other member that waits for its checks or is in them. Does it describe or call what comes in with this merge? When one does, take the first of these cases that fits:
@@ -1394,10 +1395,11 @@ File a `type:spec-update` issue when the **documented behaviour** anywhere under
    `python3 ${HERMES_SKILL_DIR}/scripts/cards.py launch --fix --issue <tracking issue> --slug conflict-<dev> --base <remote>/<integration-branch> --brief-file <file>`
    (with `--tier` as for any worker). The rule of step 3 on the slug holds here, too: a later fix for another
    conflict gets the next free slug, `conflict-<dev>-2`. The brief names the branch with the same slug.
+   In the brief, `<fix slug>` is that slug: `conflict-<dev>`, or `conflict-<dev>-2` for a second conflict.
 
    ```
    issue:        #<tracking issue> — <batch title>
-   branch:       fix/<tracking issue>-conflict-<dev>
+   branch:       fix/<tracking issue>-<fix slug>
    base:         <remote>/<integration-branch>
    ci:           skip
    batch:        batch #<tracking issue>
@@ -1406,7 +1408,8 @@ File a `type:spec-update` issue when the **documented behaviour** anywhere under
    remote:       <remote>
    forge:        <the run configuration's forge block>
    plan:         Merge <remote>/<dev> into this branch with a merge commit
-                 (`git fetch <remote> <dev>`, then `git merge --no-ff <remote>/<dev>`).
+                 (`git fetch <remote> <dev>`, then
+                 `git merge --no-ff -m "Merge <remote>/<dev> into fix/<tracking issue>-<fix slug> [skip ci]" <remote>/<dev>`).
                  Resolve only the conflicting hunks. Keep the additions of both sides.
                  Change nothing else. Push, and open a draft PR into <integration-branch>.
                  Criteria (report each one in `criteria`):
@@ -1431,8 +1434,8 @@ File a `type:spec-update` issue when the **documented behaviour** anywhere under
 4b. **Authority gate.** Under the default `batch-review` (and under `review-all` /
    `propose-only`), the batch PR needs a **human approving review** before it merges:
    request review, `forge.issue.status.set <tracking> status:awaiting-review` (removes
-   whichever single `status:` label the tracking issue is carrying), notify once, and go
-   do other work — never block on it. Requested changes → fix worker → re-request review.
+   whichever single `status:` label the tracking issue is carrying), notify once (a question:
+   `discord ask`), and go do other work — never block on it. Requested changes → fix worker → re-request review.
    Only `autonomous` lets you merge a batch PR without one. Under `propose-only`, a person merges it. Branch protection always wins
    over this setting; never route around it and never admin-merge. Sweep for comments
    (Stage A0) immediately before merging.
@@ -1521,7 +1524,7 @@ This section applies when dev and live are two branches. The promotion is never 
 
 1. **One open promotion pull request for the project.** Look first for an open pull request from dev to live. When one is open, update it. Do not open a second one.
 1b. **Live has no commit that dev does not know.** Run `git fetch <remote>`, and then `git log --no-merges --format='%H %s' <remote>/<dev>..<remote>/<live>`. Both must exit 0. Until they do, promote nothing. Do this check before you open or update the pull request, and again directly before the merge (point 6). No line: go on. When a case changes dev while dev is on hold, end the hold first, with the comment of point 4. The next head gets a new review. When one of the lines is a revert, do its case first, and then run the check again: the last case would bring the revert into dev, without the work. For each line, take the case that fits:
-   - **The commit is a revert** (its title begins with `Revert` or `Reapply`, or `git show -s --format=%B <commit>` has a line that begins with `This reverts commit`) → promote nothing. The merge would remove the reverted work from live, with no message. First do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again) for all printed reverts together, and then run the check again. The printed commit can be one of the head branch of the revert pull request. That section says which commit you use.
+   - **The commit is a revert** (its title begins with `Revert` or `Reapply`, or `git show -s --format=%B <commit>` has a line that begins with `This reverts commit`, or a line `Reverts <owner>/<repo>#<number>`) → promote nothing. The merge would remove the reverted work from live, with no message. When only the title says so, read the commit first: one that takes no earlier commit out is no revert, and the last case holds for it. First do [Land the reverted work again](references/deploy.md#land-the-reverted-work-again) for all printed reverts together, and then run the check again. The printed commit can be one of the head branch of the revert pull request. That section says which commit you use.
    - **The commit changes no file** (`git show --stat --format= <commit>` prints nothing) → go on. It is an empty commit that started CI or a deploy.
    - **Each other commit** → it went into live and not through dev. Bring it into dev first, with a pull request that merges `<remote>/<live>` into dev with a merge commit. Directly before that merge, look again for new reverts ([Land the reverted work again](references/deploy.md#land-the-reverted-work-again)). Then run the check again.
 1c. **No reverted work goes live again without its fix.** With a deploy of live, a hotfix can bring a second reverted work into dev, while the hotfix of that work is still open ([Land the reverted work again](references/deploy.md#land-the-reverted-work-again)). So after the check of point 1b, each time, list the open hotfix issues: `gh issue list --state open --label type:hotfix --limit 100 --json number --jq '.[].number'`. On Gitea, read each page of the list. Take each one whose tracking issue has a comment `revert offer: #<pr>` with a merged pull request. When its reverted work has landed in dev and its own fix is not merged into dev, promote nothing until the fix is merged. The operator can say that the work goes live without the fix. Then write his answer on the hotfix issue, and go on.
@@ -1589,7 +1592,7 @@ On the watch's verdict:
   second run with no verdict → surface it to the user and leave `status:deploying` in
   place. On its verdict:
   - **`verified`** → remove `status:deploying`, comment the confirmation with the
-    screenshot ref on the batch PR / tracking issue. Then do Stage C2 step 6 for the tracking issue. Digest + notify (Stage E). Done.
+    screenshot ref on the batch PR / tracking issue. Then do Stage C2 step 6 for the tracking issue. Digest (Stage E): a verified deploy is a state (`discord status`). Done.
   - **`broken` / `unreachable`** → this is a failed deploy. Follow **Deploy failed**
     below, with cause `code-regression` unless the verifier's evidence points at
     config/secret/infra. **Exception:** an `unreachable` from a refused command or tool call is
@@ -1672,7 +1675,7 @@ issues and batches from working memory** (fully recorded on the tracker); keep o
 session summary so context stays flat as the count grows. If context is compacted
 mid-loop, re-run Phase 0 recovery and continue.
 
-### Status reporting (three channels, low noise)
+### Status reporting (three ways, low noise)
 
 On every **milestone** — a batch merges, a deploy is verified or fails, the pipeline
 starves, or user input becomes gating — and otherwise at most every ~30 minutes of
@@ -1696,10 +1699,47 @@ activity:
    trail. Never touch another operator's status issue.
    Add one line to the digest: `harness: hermes <version>`, with the version from
    `hermes --version`. A PM of another harness that reads the digest skips the line.
-3. **Push notification** for milestones only (batch merged, deploy verified/failed,
-   input needed, loop stopped): send a one-liner with `hermes send --to <target> "<text>"` from a
-   `terminal` call. The target is `notifyTarget` in `.issue-flow.hermes.local.json` (for example `discord` for the home channel, or a channel of this project). No `notifyTarget`, or the command fails: skip silently — the other
-   two channels carry it.
+3. **The channel of the project.** With a channel for this project in the registry, use these
+   commands. Write each text to a file first. Run each command of `projects.py` without
+   `HERMES_HOME`, as `(unset HERMES_HOME; python3 ~/.hermes/issue-flow/projects.py <command>)`.
+   This rule holds for `settings get`, too, also for a project without a channel. With
+   `HERMES_HOME` of a profile, the command reads the settings of the profile and not the ones of
+   the machine. `<slug>` is the slug of this project in `projects.py list`.
+   - **A state** goes into the one status message of the channel, at each milestone:
+     `discord status --slug <slug> --file <file>`. Put what waits for the operator under a
+     line `**Waits for you**`, with no empty line inside that part. An edit notifies nobody.
+   - **A question for the operator** is a new message with a thread:
+     `discord ask --slug <slug> --file <file>`. Its first line names the question.
+     `--mention <user id>` notifies one person. Write the id of the message that the command
+     prints into the comment on the issue that holds the question, as the line
+     `asked in the channel: <id>`. A comment with this line means that the question was asked.
+     After `discord answered`, the answer on the issue is the trace, as before.
+     Ask first, and then post the comment with the question and this line. When the comment is
+     there already, post a second comment with the line
+     `asked in the channel: <id>, for <URL of the comment>`. A question without an issue has its
+     line in your block of the status issue, beside the question.
+   - **After the answer**, mark the question:
+     `discord answered --slug <slug> --message <id> --file <file>`. The file holds the answer.
+
+   A milestone without an act of the operator is a state (`discord status`). Where this skill
+   or a reference says that the PM notifies the operator, the operator must act, so it is a
+   question (`discord ask`), once for each thing that waits.
+
+   When `discord status`, `ask` or `answered` fails, name the failure in the digest. A question
+   stays on the issue and in the digest. The next session asks it again, because no line
+   `asked in the channel: <id>` is there. When `answered` fails, the answer stays on the issue,
+   and the next session runs the same `discord answered` again. Never run
+   `discord describe --force` because of the refusal. Which project has the channel is a
+   decision of the operator.
+
+   Without a channel in the registry, send a one-liner with `hermes send --to <target> "<text>"`
+   from a `terminal` call. Its text starts with the line `From the PM of <project>, on <machine>`,
+   because one bot account speaks for several roles. `<machine>` is the setting `machineName` of
+   `projects.py settings get`, or else the host name up to its first dot. When
+   `discord.showPlace` is `false`, the line is `From the PM of <project>`. The target is `notifyTarget`
+   in `.issue-flow.hermes.local.json` (for example `discord` for the home channel). No
+   `notifyTarget`, or a command fails: skip it silently — the other two ways to report carry
+   the text.
 
 Between milestones, stay quiet. Never let reporting block scheduling.
 
@@ -1791,9 +1831,9 @@ tree whose card is `done` or `archived`, on a merged or abandoned `issue/*` bran
 remove it (`worktree.py remove`, with `--merged` when its PR merged) → `git worktree
 prune`. A parked issue's card keeps its tree: leave it, and list it in the final digest.
 Then
-post a final digest on all three channels — shipped, deployed, blocked (why),
+post a final digest in all three ways of *Status reporting* — shipped, deployed, blocked (why),
 awaiting-feedback, awaiting human review, and anything skipped due to caps (never
-truncate silently).
+truncate silently). In the channel, the final digest is a state (`discord status`).
 
 **Usage report.** To report what the run used, run
 `python3 ${HERMES_SKILL_DIR}/scripts/usage.py --board <slug> --format text`. `--issue <n>`
@@ -1859,6 +1899,6 @@ business.
 - You merge a member only through `cards.py merge`. Under `propose-only`, a person merges it, and the command does the rest. Never merge with red checks or unresolved threads. The one exception is a check that is red, and whose CI never ran. There, the local gate of Stage C2 step 3 counts.
 - **Epics with no sub-issues are decomposed, not implemented.** Generate the sub-issues first; park anything ambiguous as `status:needs-feedback`.
 - **A merge isn't done until the deploy is confirmed** when a deploy target exists. A failed deploy keeps `status:deploy-failed`. It spins up a hotfix issue (standalone, CI on) or a comment that asks for human input. It is never ignored.
-- Every state change leaves a tracker trace (label + comment), and every milestone leaves a digest (terminal + status issue + push notification).
+- Every state change leaves a tracker trace (label + comment), and every milestone leaves a digest (terminal + status issue + status message of the channel).
 - **No agent writes a lesson into an installed skill.** The next update takes such a text out of the live skill, and only a copy stays. When a lesson belongs into a skill, make an issue in the repository of issue-flow. When you cannot make one, name the lesson in your result.
 - **Run state lives on the forge and on the Kanban cards, never in Hermes memory.** Several PM sessions share the `if-pm` profile and its memory. Every status label change is `forge.py status-set`, and every card change that `cards.py` covers goes through `cards.py` — never through `gh`, `tea` or `hermes kanban` calls composed by hand.

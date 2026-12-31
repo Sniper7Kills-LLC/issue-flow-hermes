@@ -106,7 +106,7 @@ keeps only upstream keys, in the upstream format.
   | Key | Meaning |
   |---|---|
   | `board` | The Kanban board slug of this repository, which `cards.py` reads. |
-  | `notifyTarget` | Optional. The `hermes send --to` target for milestone notices, which the PM reads. |
+  | `notifyTarget` | Optional. The `hermes send --to` target for milestone notices of a project without a channel in the registry, which the PM reads. |
   | `owner` | Optional. The id of the machine that owns the project. Without it, this machine is the owner. With it, `cards.py` refuses to run cards here. |
 
   Never write `owner` by hand. `projects.py transfer` and `projects.py set --owner` keep it equal

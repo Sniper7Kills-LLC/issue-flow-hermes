@@ -385,7 +385,7 @@ Batch complete = every member `status:batched` or terminally parked.
 
    Then do [the step for the tracking issue](#when-a-tracking-issue-closes).
 9. Compare the `rework:` lines ([below](#a-type-of-defect-that-comes-back)). Then the digest (terminal +
-   status issue + push notification), then Stage D.
+   status issue + status message of the channel), then Stage D.
 
 ## When a tracking issue closes
 

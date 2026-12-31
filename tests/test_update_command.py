@@ -1,31 +1,40 @@
-"""Tests for `projects.py update` and `projects.py version` (contract sections 12.67, 12.68 and 12.72).
+"""Tests for `projects.py update` and `projects.py version` (contract sections 12.67, 12.68, 12.72 and 12.165).
 
 Each test has a temporary Hermes home with a real Git checkout at `plugins/issue-flow`. Its `install.sh` is a fake
 that keeps the interface of section 12.65. The fake `hermes` of tests/fixtures/projects/ gives the boards.
-No test runs the real installer.
+No test runs the real installer, but `LockedRealInstaller`: it stops at its lock, before its first write.
 """
 
+import datetime
+import fcntl
 import importlib.util
 import json
 import os
 import re
+import shutil
+import socket
+import sqlite3
 import string
 import subprocess
 import sys
+import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 try:
-    from tests.test_projects import SCRIPT, TOKEN, Base, FakeDiscord
+    from tests.test_projects import (SCRIPT, TOKEN, Base, FakeDiscord, guide_mark, guide_message, insert_cards,
+                                     make_board_file, timeless)
 except ImportError:
-    from test_projects import SCRIPT, TOKEN, Base, FakeDiscord
+    from test_projects import (SCRIPT, TOKEN, Base, FakeDiscord, guide_mark, guide_message, insert_cards,
+                               make_board_file, timeless)
 
 # FAKE_INSTALL_MODE: ok (default), restart, silent, killed, or `<exit code> <text for stderr>`.
 # In that text, @LOOK@ is the path of the `--before-write` file.
 # FAKE_INSTALL_OPEN: lines that come directly before the last line on stdout, also when the run fails.
 # FAKE_INSTALL_SOURCE: the commit that applied.json gets, when it is not the one of the checkout.
 # FAKE_START_BEFORE and FAKE_START_AFTER: a state of the fake hermes that comes into place before or after the call of
-# the `--before-write` file.
+# the `--before-write` file. FAKE_START_ONCE: as FAKE_START_BEFORE, but only for the first call.
 INSTALL = r'''#!/usr/bin/env bash
 set -u
 src=$(cd "$(dirname "$0")" && pwd)
@@ -41,6 +50,7 @@ case $mode in
   killed) kill -9 $$;;
 esac
 [ -z "${FAKE_START_BEFORE:-}" ] || cp "$FAKE_START_BEFORE" "$FAKE_HERMES_STATE"
+[ ! -e "${FAKE_START_ONCE:-}" ] || mv "$FAKE_START_ONCE" "$FAKE_HERMES_STATE"
 "$3"; code=$?
 if [ "$code" != 0 ]; then
   echo "install.sh: stopped, nothing was changed: $3 ended with exit $code" >&2
@@ -65,7 +75,7 @@ TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 EARLIER = "2026-12-01T10:00:00Z"
 RESTART = (" Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
            "a plugin of issue-flow still runs the old version.")
-NEXT = " The next look is in about one hour."
+NEXT = " It comes into use at the next quiet moment."
 STOPPED = "install.sh: stopped, nothing was changed: "
 SOURCE = "https://github.com/Sniper7Kills-LLC/issue-flow-hermes.git"
 BOARDS = ["kanban", "boards", "list", "--json"]
@@ -156,6 +166,10 @@ class UpdateCommandBase(UpdateBase):
                  "restartSince": since, "open": list(points)}
         if before:
             whole["openBefore"] = list(before)
+        if state == "waiting":
+            waits = stored["waitingSince"]["at"]
+            self.assertRegex(waits, TIME)
+            whole["waitingSince"] = {"checkout": checkout, "at": waits, "told": False}
         self.assertEqual(stored, whole)
 
     def no_folder_left(self):
@@ -833,23 +847,40 @@ class TellBase(UpdateCommandBase):
         return f"{new or self.new} is on this machine and not in use. {end} The Projects page has the reason."
 
     def posted(self):
-        """The posts since the last call: (channel, text). Each request is checked as a whole."""
-        out = []
+        """The posts since the last call: (channel, text). Each request is checked as a whole.
+
+        A post comes directly after the read of its channel (contract 12.170). `looks` gets the channels that were read."""
+        out, self.looks, looked = [], [], None
         for request in self.discord.requests:
             channel = request["path"].split("/")[2]
+            got = {key: request[key] for key in ("method", "path", "auth", "body")}
+            if request["method"] == "GET":
+                self.assertEqual(got, {"method": "GET", "path": f"/channels/{channel}", "auth": "Bot " + TOKEN,
+                                       "body": None})
+                self.looks.append(channel)
+                looked = channel
+                continue
             text = request["body"]["content"]
-            self.assertEqual({key: request[key] for key in ("method", "path", "auth", "body")},
-                             {"method": "POST", "path": f"/channels/{channel}/messages", "auth": "Bot " + TOKEN,
-                              "body": {"content": text, "allowed_mentions": {"parse": []}}})
+            self.assertEqual(got, {"method": "POST", "path": f"/channels/{channel}/messages", "auth": "Bot " + TOKEN,
+                                   "body": {"content": text, "allowed_mentions": {"parse": []}}})
+            self.assertEqual(looked, channel)
+            looked = None
             out.append((channel, text))
         self.discord.requests.clear()
         return out
 
-    def tells(self, state, *posts, not_told=None, told=None, to_tell=None, **env):
-        """`update --tell` exits with 0. The posts, `notTold`, `told` and `toTell`, each as a whole."""
+    def tells(self, state, *posts, not_told=None, told=None, to_tell=None, looks=None, **env):
+        """`update --tell` exits with 0. The posts, `notTold`, `told` and `toTell`, each as a whole.
+
+        `looks` is the channels that were read, when they are not the ones of the posts."""
         out = self.ok("update", "--tell", env=env)
-        self.assertEqual((out["state"], out.get("notTold")), (state, not_told))
+        self.assertEqual(out["state"], state)
+        if not_told is None:
+            self.assertNotIn("notTold", out)
+        else:
+            self.assertEqual(out["notTold"], not_told)
         self.assertEqual(self.posted(), list(posts))
+        self.assertEqual(self.looks, [channel for channel, _ in posts] if looks is None else looks)
         self.assert_told(told, to_tell)
         return out
 
@@ -860,6 +891,12 @@ class TellBase(UpdateCommandBase):
         self.assertEqual(self.stored()["state"], "failed")
         self.assertEqual(self.posted(), list(posts))
         self.assert_told(told, to_tell)
+
+    OTHER_TOPIC = "gadgets (globex): the PM of this project answers here."
+    OWN_TOPICS = ("one (acme): the PM of this project answers here.", "Our own words", None)
+
+    def refuse_read(self, channel, status, times=1):
+        self.discord.script[("GET", f"/channels/{channel}")] = [(status, {"message": "no"}, None)] * times
 
     def assert_told(self, told, to_tell=None):
         stored = self.stored()
@@ -1114,6 +1151,55 @@ class UpdateTell(TellBase):
                    not_told=[{"slug": "one", "error": "Discord answered HTTP 500: broken"}], FAKE_INSTALL_MODE="restart")
         self.tells("current", (self.A, self.restart), told={"message": self.restart, "channels": [self.A]})
 
+    def test_a_channel_of_another_project_gets_no_message_and_counts_as_told(self):
+        """Contract 12.170. The channel A is taken and the channel B is free."""
+        self.discord.topics[self.A] = self.OTHER_TOPIC
+        for state, text, mode in (("applied", self.restart, "restart"),
+                                  ("stopped", self.not_in_use(self.STAYS), f"3 {STOPPED}why"),
+                                  ("failed", self.not_in_use(self.SOME), "1 why")):
+            with self.subTest(state):
+                self.apply(None)
+                self.write("update.json", "{}")
+                told = {"message": text, "channels": [self.A, self.B]}
+                if state == "failed":
+                    self.fails_and_tells((self.B, text), told=told, FAKE_INSTALL_MODE=mode)
+                    self.assertEqual(self.looks, [self.A, self.B])
+                    self.fails_and_tells(told=told, FAKE_INSTALL_MODE=mode)
+                else:
+                    self.tells(state, (self.B, text), looks=[self.A, self.B], told=told, FAKE_INSTALL_MODE=mode)
+                    self.tells("current" if state == "applied" else state, told=told, FAKE_INSTALL_MODE=mode)
+                self.assertEqual(self.looks, [])
+
+    def test_a_channel_that_two_projects_have_is_not_taken_from_the_second_one(self):
+        self.projects(self.one(), self.two(discordChannel=self.A))
+        self.discord.topics[self.A] = "two: the PM of this project answers here."
+        self.tells("applied", (self.A, self.restart), looks=[self.A, self.A],
+                   told={"message": self.restart, "channels": [self.A]}, FAKE_INSTALL_MODE="restart")
+
+    def test_a_refused_read_is_a_failure_of_this_channel_and_the_next_run_tries_it_again(self):
+        for status, reason in ((403, "the bot needs the right View Channel"), (500, "500")):
+            with self.subTest(status):
+                self.apply(None)
+                self.write("update.json", "{}")
+                self.refuse_read(self.A, status)
+                self.tells("applied", (self.B, self.restart), looks=[self.A, self.B],
+                           not_told=[{"slug": "one", "error": f"the channel was not read: {reason}"}],
+                           told={"message": self.restart, "channels": [self.B]},
+                           to_tell={"message": self.restart, "channels": [self.A]}, FAKE_INSTALL_MODE="restart")
+                both = {"message": self.restart, "channels": [self.B, self.A]}
+                self.tells("current", (self.A, self.restart), told=both)
+                self.tells("current", told=both)
+
+    def test_no_answer_to_the_read_is_a_failure_of_this_channel(self):
+        module = load_projects()
+        with socket.socket() as closed:
+            closed.bind(("127.0.0.1", 0))
+            url = f"http://127.0.0.1:{closed.getsockname()[1]}"
+        with mock.patch.dict(os.environ, {"DISCORD_BOT_TOKEN": TOKEN, "ISSUE_FLOW_DISCORD_API": url}):
+            not_told = module.tell_channels(self.home, "stopped", self.commit)
+        self.assertEqual(not_told, [{"slug": slug, "error": "the channel was not read: URLError"}
+                                    for slug in ("one", "two")])
+
     def test_no_token(self):
         del self.env["DISCORD_BOT_TOKEN"]
         to_tell = {"message": self.restart, "channels": [self.A, self.B]}
@@ -1163,6 +1249,730 @@ class UpdateTell(TellBase):
                              FAKE_INSTALL_MODE=f"1 {reason}")
         self.assertEqual(self.stored()["message"],
                          f"{self.new} is not completely in place: {shown}; run projects.py update again")
+
+
+class LongWait(TellBase):
+    """The message for a commit that waited for more than 12 hours (contract 12.165)."""
+
+    def text(self, board, new=None):
+        return (f"{new or self.new} has waited on this machine for more than 12 hours, because a card runs on the board "
+                f"{board} each time. The version before stays in use. To bring the new one into use, start no card on "
+                "this machine for ten minutes.")
+
+    def waited(self, **how):
+        """Store that the commit of the checkout has waited for this time. Return the stored time."""
+        at = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(**how)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.write("update.json", dict(self.stored(), waitingSince={"checkout": self.commit, "at": at, "told": False}))
+        return at
+
+    def assert_since(self, at, told):
+        self.assertEqual(self.stored()["waitingSince"], {"checkout": self.commit, "at": at, "told": told})
+
+    def test_only_the_channel_of_the_busy_board_gets_it_and_only_once(self):
+        for name, channel in (("one", self.A), ("two", self.B)):
+            with self.subTest(name):
+                self.write("update.json", "{}")
+                self.cards(**{name: "t_1"})
+                self.tells("waiting")
+                at = self.waited(hours=12, seconds=5)
+                self.tells("waiting", (channel, self.text(f"if-{name}")))
+                self.assert_since(at, True)
+                self.tells("waiting")
+                self.assert_since(at, True)
+
+    def waits_long(self):
+        self.write("update.json", "{}")
+        self.cards(one="t_1")
+        self.tells("waiting")
+        return self.waited(hours=13)
+
+    def test_a_channel_of_another_project_gets_nothing_and_counts_as_told(self):
+        """Contract 12.170. The next run makes no request for the same commit."""
+        self.discord.topics[self.A] = self.OTHER_TOPIC
+        at = self.waits_long()
+        self.tells("waiting", looks=[self.A])
+        self.assert_since(at, True)
+        self.tells("waiting")
+        self.assert_since(at, True)
+
+    def test_a_topic_of_this_project_of_a_person_or_none_does_not_stop_it(self):
+        for topic in self.OWN_TOPICS:
+            with self.subTest(topic):
+                self.discord.topics[self.A] = topic
+                at = self.waits_long()
+                self.tells("waiting", (self.A, self.text("if-one")))
+                self.assert_since(at, True)
+
+    def test_a_refused_read_is_tried_again_at_the_next_run(self):
+        for status, reason in ((403, "the bot needs the right View Channel"), (500, "500")):
+            with self.subTest(status):
+                at = self.waits_long()
+                self.refuse_read(self.A, status)
+                self.tells("waiting", looks=[self.A],
+                           not_told=[{"slug": "one", "error": f"the channel was not read: {reason}"}])
+                self.assert_since(at, False)
+                self.tells("waiting", (self.A, self.text("if-one")))
+                self.assert_since(at, True)
+
+    def test_another_commit_gets_its_own_message(self):
+        self.cards(one="t_1")
+        self.tells("waiting")
+        self.waited(hours=13)
+        self.tells("waiting", (self.A, self.text("if-one")))
+        self.git("commit", "-q", "--allow-empty", "-m", "two", cwd=self.checkout)
+        self.commit = self.git("rev-parse", "HEAD", cwd=self.checkout).strip()
+        self.new = f"issue-flow {self.commit[:7]}"
+        self.tells("waiting")
+        self.assert_since(self.stored()["at"], False)
+        self.waited(hours=13)
+        self.tells("waiting", (self.A, self.text("if-one")))
+
+    def test_a_failed_post_is_tried_again_at_the_next_run(self):
+        self.cards(one="t_1")
+        self.tells("waiting")
+        at = self.waited(hours=13)
+        self.refuse(self.A)
+        self.tells("waiting", (self.A, self.text("if-one")),
+                   not_told=[{"slug": "one", "error": "Discord answered HTTP 500: broken"}])
+        self.assert_since(at, False)
+        self.tells("waiting", (self.A, self.text("if-one")))
+        self.assert_since(at, True)
+
+    def test_without_a_token_it_is_not_told(self):
+        self.cards(one="t_1")
+        self.tells("waiting")
+        at = self.waited(hours=13)
+        del self.env["DISCORD_BOT_TOKEN"]
+        self.tells("waiting", not_told=[{"slug": "one", "error": self.NO_TOKEN}])
+        self.assert_since(at, False)
+
+    def test_no_message(self):
+        """A shorter wait, a board that cannot be read, a run without `--tell`, and a project without a channel."""
+        self.cards(one="t_1")
+        self.tells("waiting")
+        self.waited(hours=11, minutes=58)
+        self.tells("waiting")
+        at = self.waited(hours=13)
+        self.ok("update")
+        self.assertEqual(self.posted(), [])
+        self.fake_state(fail=["--board if-one"])
+        self.tells("waiting")
+        self.cards(one="t_1")
+        self.projects(self.one(discordChannel=None), self.two(),
+                      {"slug": "far", "board": "if-one", "owner": "laptop", "discordChannel": self.C})
+        self.tells("waiting")
+        self.assert_since(at, False)
+
+    def test_the_time_lives_through_each_other_waiting_of_the_commit(self):
+        self.cards(one="t_1")
+        self.tells("waiting")
+        at = self.waited(hours=2)
+        for running in ({"one": "t_1"}, {"one": "t_3"}, {"two": "t_2"}):
+            self.cards(**running)
+            self.tells("waiting")
+            self.assert_since(at, False)
+
+    def test_the_time_ends_with_the_wait(self):
+        for state, mode in (("applied", "ok"), ("stopped", f"3 {STOPPED}why")):
+            with self.subTest(state):
+                self.apply(OLD)
+                self.cards(one="t_1")
+                self.ok("update")
+                self.assertIn("waitingSince", self.stored())
+                self.cards()
+                self.assertEqual(self.ok("update", env={"FAKE_INSTALL_MODE": mode})["state"], state)
+                self.assertNotIn("waitingSince", self.stored())
+
+    def test_a_broken_time_starts_again(self):
+        self.cards(one="t_1")
+        for broken in (None, 5, {"checkout": self.commit, "at": "yesterday", "told": False},
+                       {"checkout": self.commit, "at": EARLIER}, {"checkout": OLD, "at": EARLIER, "told": False}):
+            with self.subTest(broken):
+                self.ok("update")
+                self.write("update.json", dict(self.stored(), waitingSince=broken))
+                self.tells("waiting")
+                self.assert_since(self.stored()["at"], False)
+
+
+# It runs a copy of projects.py that looks each tenth of a second in place of each 10 seconds.
+WATCH = """import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("projects_under_test", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+module.WATCH_STEP = 0.1
+module.main(sys.argv[2:])
+"""
+
+
+class WatchBase(TellBase):
+    """Each board has its file and the answer of the fake `hermes`."""
+
+    def make_checkout(self):
+        super().make_checkout()
+        (self.checkout / "scripts").mkdir()
+        self.commit_file("scripts/projects.py", SCRIPT.read_text(encoding="utf-8"))
+        self.driver = self.tmp / "watch.py"
+        self.driver.write_text(WATCH)
+        self.started = []
+
+    def commit_file(self, name, text):
+        (self.checkout / name).write_text(text, encoding="utf-8")
+        self.git("add", "-A", cwd=self.checkout)
+        self.git("commit", "-q", "-m", name, cwd=self.checkout)
+        self.commit = self.git("rev-parse", "HEAD", cwd=self.checkout).strip()
+        self.new = f"issue-flow {self.commit[:7]}"
+
+    def folder(self, name):
+        return self.home / "kanban" / "boards" / f"if-{name}"
+
+    def cards(self, **running):
+        """The answer of `hermes` changes first. So a small look never sees a quiet moment that is not there."""
+        state = self.state_of(**running)
+        fresh = self.tmp / "fresh.json"
+        fresh.write_text(json.dumps(state))
+        fresh.replace(self.state)
+        for name in ("one", "two"):
+            path = self.folder(name) / "kanban.db"
+            if not path.exists():
+                make_board_file(path, [])
+                (self.folder(name) / "board.json").write_text("{}")
+            db = sqlite3.connect(path, timeout=30)
+            db.execute("DELETE FROM tasks")
+            insert_cards(db, state["cards"][f"if-{name}"])
+            db.close()
+
+    def argv(self, seconds):
+        return [sys.executable, str(self.driver), str(SCRIPT), "--hermes-home", str(self.home), "update", "--tell",
+                "--watch", str(seconds)]
+
+    def start(self, seconds=100, **env):
+        process = subprocess.Popen(self.argv(seconds), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                   env=dict(self.env, **env), cwd=str(self.tmp))
+        self.started.append(process)
+        self.addCleanup(process.communicate)
+        self.addCleanup(process.kill)
+        return process
+
+    def until(self, true):
+        end = time.monotonic() + 60
+        while not true():
+            self.assertLess(time.monotonic(), end, "it did not come in 60 seconds")
+            time.sleep(0.02)
+
+    def until_waiting(self, card):
+        def waiting():
+            # A watch that ended says nothing more, so the test does not wait for it.
+            self.assertEqual([process.args for process in self.started if process.poll() is not None], [])
+            return (self.flow / "update.json").exists() and f"the card {card} " in self.stored()["message"]
+        self.until(waiting)
+
+    def processes(self):
+        """The processes of this test. Each of them has the temporary folder in its arguments."""
+        lines = subprocess.run(["ps", "-ww", "-eo", "args"], capture_output=True, text=True, check=True).stdout
+        return [line for line in lines.splitlines() if str(self.tmp) in line]
+
+    def ended(self, process, code=0, stderr=""):
+        """The output of a watch that ended by itself."""
+        out, err = process.communicate(timeout=60)
+        self.assertEqual((process.returncode, err), (code, stderr))
+        self.assertEqual(self.processes(), [])
+        return json.loads(out)
+
+    def waiting(self, card="t_1", board="if-one"):
+        return {"state": "waiting", "applied": None, "checkout": self.commit, "restart": False, "open": [],
+                "message": f"{self.new} is here and not in use yet: the card {card} on the board {board} is running."
+                           " It comes into use at the next quiet moment."}
+
+    def in_use(self):
+        return {"state": "applied", "applied": self.commit, "checkout": self.commit, "restart": False,
+                "message": f"{self.new} is in use.", "open": []}
+
+
+class UpdateWatch(WatchBase):
+    """`update --tell --watch` (contract 12.165)."""
+
+    def test_a_quiet_moment_brings_the_version_into_use_in_the_same_call(self):
+        self.cards(one="t_1")
+        process = self.start()
+        self.until_waiting("t_1")
+        self.assertEqual(self.installs(), 0)
+        self.cards()
+        self.assertEqual(self.ended(process), self.in_use())
+        self.assertEqual(self.installs(), 1)
+        self.assert_stored("applied", f"{self.new} is in use.", None, self.commit)
+
+    def test_a_call_from_a_card_reads_the_boards_too(self):
+        self.cards(one="t_1")
+        process = self.start(HERMES_KANBAN_DB="/another/kanban.db", HERMES_KANBAN_TASK="t_9")
+        self.until_waiting("t_1")
+        self.cards()
+        self.assertEqual(self.ended(process), self.in_use())
+
+    def test_a_result_that_is_not_waiting_ends_the_command_at_once(self):
+        self.assertEqual(self.ended(self.start()), self.in_use())
+        self.assertEqual(self.ended(self.start()), dict(self.in_use(), state="current"))
+
+    def test_a_card_that_starts_before_the_second_look_stops_the_write_and_the_watch_goes_on(self):
+        self.cards(one="t_1")
+        process = self.start(FAKE_START_ONCE=self.later(two="t_2"))
+        self.until_waiting("t_1")
+        self.cards()
+        self.until_waiting("t_2")
+        self.cards(two="t_2")
+        self.assertEqual(self.installs(), 1)
+        self.assertFalse((self.flow / "applied.json").exists())
+        self.assertIsNone(process.poll())
+        self.cards()
+        self.assertEqual(self.ended(process), self.in_use())
+        self.assertEqual(self.installs(), 2)
+
+    def test_a_checkout_that_moved_runs_its_own_code(self):
+        self.cards(one="t_1")
+        process = self.start()
+        self.until_waiting("t_1")
+        self.commit_file("scripts/projects.py", SCRIPT.read_text(encoding="utf-8").replace(
+            'IN_USE = "issue-flow {} is in use."', 'IN_USE = "issue-flow {} is in use now."'))
+        self.cards()
+        self.assertEqual(self.ended(process), dict(self.in_use(), message=f"{self.new} is in use now."))
+
+    def test_a_failure_of_the_new_process_is_the_one_of_the_command(self):
+        self.projects(self.one())
+        self.cards(one="t_1")
+        self.refuse(self.A)
+        process = self.start(FAKE_INSTALL_MODE="1 why")
+        self.until_waiting("t_1")
+        self.cards()
+        line = f"projects.py: {self.new} is not completely in place: why; run projects.py update again\n"
+        self.assertEqual(self.ended(process, 1, line),
+                         {"notTold": [{"slug": "one", "error": "Discord answered HTTP 500: broken"}]})
+
+    def test_the_time_is_over(self):
+        self.cards(one="t_1")
+        started = time.monotonic()
+        self.assertEqual(self.ended(self.start(seconds=2)), self.waiting())
+        self.assertGreaterEqual(time.monotonic() - started, 2)
+        self.assertEqual(self.installs(), 0)
+
+    def ends_after(self, change):
+        """The watch ends with its last result after `change`, also while the card runs."""
+        self.cards(one="t_1")
+        process, waiting = self.start(), self.waiting()
+        self.until_waiting("t_1")
+        change()
+        self.assertEqual(self.ended(process), waiting)
+        self.assertEqual(self.installs(), 0)
+
+    def test_the_folder_of_the_plugin_is_gone(self):
+        self.ends_after(lambda: self.checkout.rename(self.tmp / "away"))
+
+    def test_the_folder_is_no_checkout_any_more(self):
+        self.ends_after(lambda: (self.checkout / ".git").rename(self.tmp / "git-away"))
+
+    def test_an_uninstall(self):
+        self.ends_after(lambda: self.write("applied.json", {"version": 1, "commit": None, "uninstalled": True}))
+
+    def test_another_run_brought_the_version_into_use(self):
+        self.ends_after(lambda: self.apply(self.commit))
+
+    def test_the_process_that_started_the_command_has_ended(self):
+        self.cards(one="t_1")
+        out, err = self.tmp / "out", self.tmp / "err"
+        starter = subprocess.Popen(["sh", "-c", 'out=$1 err=$2; shift 2; "$@" > "$out" 2> "$err" & wait', "sh", str(out),
+                                    str(err), *self.argv(100)], env=self.env, cwd=str(self.tmp))
+        self.addCleanup(starter.wait)
+        self.addCleanup(starter.kill)
+        self.until_waiting("t_1")
+        starter.kill()
+        starter.wait()
+        self.until(lambda: not self.processes())
+        self.assertEqual((json.loads(out.read_text()), err.read_text()), (self.waiting(), ""))
+        self.assertEqual(self.installs(), 0)
+
+    def test_two_watches_never_write_side_by_side(self):
+        """This install.sh has a lock, as the real one. It notes when a run takes the lock and when it lets it go."""
+        order = self.tmp / "order"
+        lock = (f"if ! mkdir '{order}.lock' 2>/dev/null; then\n  echo '{STOPPED}another run of install.sh is at work' >&2\n"
+                f"  exit 3\nfi\necho in >> '{order}'\ntrap \"echo out >> '{order}'; rmdir '{order}.lock'\" EXIT\nsleep 0.5\n")
+        self.commit_file("install.sh", INSTALL.replace("mode=${FAKE_INSTALL_MODE:-ok}\n",
+                                                       lock + "mode=${FAKE_INSTALL_MODE:-ok}\n"))
+        self.cards(one="t_1")
+        both = [self.start()]
+        self.until_waiting("t_1")
+        (self.flow / "update.json").rename(self.tmp / "first.json")      # the first watch does not write it again
+        both.append(self.start())
+        self.until_waiting("t_1")
+        self.cards()
+        results = []
+        for process in both:
+            out, err = process.communicate(timeout=60)
+            self.assertEqual((process.returncode, err), (0, ""))
+            results.append(json.loads(out))
+        self.assertEqual(sorted(results, key=lambda result: result["state"]), [self.in_use(), self.waiting()])
+        self.assertEqual(order.read_text().split(), ["in", "out"])
+        self.assertEqual((self.processes(), self.posted()), ([], []))
+
+    def test_a_wrong_option_is_refused_before_any_look(self):
+        self.cards(one="t_1")
+        number = "projects.py: --watch must be a whole number of seconds from 1 to 3500\n"
+        for args, line in ((("--tell", "--watch", "0"), number), (("--tell", "--watch", "3501"), number),
+                           (("--tell", "--watch", "x"), number), (("--watch", "60"), "projects.py: --watch needs --tell\n")):
+            with self.subTest(args):
+                r = self.cli("update", *args)
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", line))
+        self.assertEqual((self.calls(), (self.flow / "update.json").exists()), ([], False))
+
+
+class LockedInstaller(WatchBase):
+    """Contract 12.169: a try that meets another run of `install.sh` is no result."""
+
+    WAITS = ("{} is on this machine and waits: another run of install.sh is at work. It comes into use at the next "
+             "quiet moment.")
+
+    def setUp(self):
+        super().setUp()
+        # The fake takes the lock as the real install.sh does. The test holds it with the folder.
+        self.lock, self.tries = self.tmp / "lock", self.tmp / "tries"
+        hold = (f"echo run >> '{self.tries}'\nif [ -d '{self.lock}' ]; then\n"
+                f"  echo '{STOPPED}another run of install.sh is at work' >&2\n  exit 3\nfi\n")
+        self.commit_file("install.sh", INSTALL.replace("mode=${FAKE_INSTALL_MODE:-ok}\n",
+                                                       hold + "mode=${FAKE_INSTALL_MODE:-ok}\n"))
+        self.lock.mkdir()
+        self.apply(OLD)
+
+    def waits(self):
+        return {"state": "waiting", "applied": OLD, "checkout": self.commit, "restart": False,
+                "message": self.WAITS.format(self.new), "open": []}
+
+    def count(self):
+        return len(self.tries.read_text().splitlines()) if self.tries.exists() else 0
+
+    def test_the_real_install_sh_says_this_line(self):
+        self.assertIn('stop "another run of install.sh is at work"',
+                      (SCRIPT.parent.parent / "install.sh").read_text(encoding="utf-8"))
+
+    def test_one_run_of_update_tell_is_no_result(self):
+        self.write("update.json", {"version": 1, "state": "current", "message": "x", "open": []})
+        before = (self.flow / "update.json").read_bytes()
+        self.assertEqual(self.waits(), self.ok("update", "--tell"))
+        self.assertEqual(before, (self.flow / "update.json").read_bytes())
+        self.assertEqual([], self.discord.requests)
+
+    def test_a_watch_goes_on_and_brings_the_version_into_use_when_the_lock_is_free(self):
+        process = self.start()
+        self.until(lambda: self.count() >= 3)
+        self.assertIsNone(process.poll())
+        self.assertEqual([], self.discord.requests)
+        self.assertFalse((self.flow / "update.json").exists())
+        self.lock.rmdir()
+        self.assertEqual(self.ended(process), self.in_use())
+        self.assert_stored("applied", f"{self.new} is in use.", None, self.commit)
+        self.assertEqual([], self.discord.requests)
+
+    def test_update_by_hand_says_stopped(self):
+        out = self.ok("update")
+        message = f"{self.new} is here and not in use: another run of install.sh is at work."
+        self.assertEqual({"state": "stopped", "applied": OLD, "checkout": self.commit, "restart": False,
+                          "message": message, "open": []}, out)
+        self.assertEqual("stopped", self.stored()["state"])
+
+
+class LockedRealInstaller(TellBase):
+    """Contract 12.169: the real `install.sh` of the checkout stops at its real lock, in the home of the test."""
+
+    def make_checkout(self):
+        super().make_checkout()
+        root = SCRIPT.parent.parent         # install.sh asks for its sources before it takes the lock
+        for name in self.git("ls-files", "-co", "--exclude-standard", cwd=root).splitlines():
+            if (root / name).is_file():
+                (self.checkout / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(root / name, self.checkout / name)
+        self.git("add", "-A", cwd=self.checkout)
+        self.git("commit", "-q", "-m", "the whole repository", cwd=self.checkout)
+        self.commit = self.git("rev-parse", "HEAD", cwd=self.checkout).strip()
+        version = (root / "plugin.yaml").read_text(encoding="utf-8").splitlines()[1].split('"')[1]
+        self.new = f"issue-flow v{version} ({self.commit[:7]})"
+
+    def test_the_held_lock_of_install_sh_is_no_result_for_update_tell(self):
+        self.apply(OLD)
+        self.write("update.json", {"version": 1, "state": "current", "message": "x", "open": []})
+        before = (self.flow / "update.json").read_bytes()
+        lock = self.flow / ".install.lock"
+        lock.mkdir()
+        held = os.open(lock, os.O_RDONLY)
+        self.addCleanup(os.close, held)
+        fcntl.flock(held, fcntl.LOCK_EX)
+        self.assertEqual(
+            {"state": "waiting", "applied": OLD, "checkout": self.commit, "restart": False, "open": [],
+             "message": f"{self.new} is on this machine and waits: another run of install.sh is at work. It comes "
+                        "into use at the next quiet moment."},
+            self.ok("update", "--tell"))
+        self.assertEqual(before, (self.flow / "update.json").read_bytes())
+        self.assertEqual([], self.discord.requests)
+
+
+class SmallLook(WatchBase):
+    """A small look reads only files (contract 12.165)."""
+
+    def setUp(self):
+        super().setUp()
+        self.module = load_projects()
+        # Another open connection, as when Hermes reads the board. So the two files that SQLite keeps beside a database
+        # are there already.
+        self.connections = [sqlite3.connect(self.folder(name) / "kanban.db") for name in ("one", "two")]
+        for db in self.connections:
+            db.execute("SELECT count(*) FROM tasks").fetchone()
+            self.addCleanup(db.close)
+
+    def tree(self):
+        """Each file and folder with its content and its time. `kanban.db-shm` is memory that the open connections of
+        SQLite share for their locks. It is no file of a board, and each read of a board touches it."""
+        return {str(path): (path.stat().st_mtime_ns, path.read_bytes() if path.is_file() else None)
+                for path in [self.tmp, *self.tmp.rglob("*")] if not path.name.endswith("-shm")}
+
+    def without_a_process(self, function, *args):
+        """Call a function of projects.py. It may start no process, and no file and no folder may change."""
+        before = self.tree()
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(subprocess, "Popen", side_effect=AssertionError("a process was started")):
+            result = function(*args)
+        after = self.tree()
+        self.assertEqual([path for path in {**before, **after} if before.get(path) != after.get(path)], [])
+        return result
+
+    def quiet(self):
+        return self.without_a_process(self.module.boards_are_quiet, self.home)
+
+    def test_the_boards_that_can_be_read(self):
+        self.assertIs(self.quiet(), True)
+        self.cards(two="t_2")
+        self.assertIs(self.quiet(), False)
+        self.projects(self.one(), self.two(owner="laptop"), {"slug": "none", "board": None})
+        self.assertIs(self.quiet(), True)
+
+    def test_a_board_that_is_gone_does_not_count(self):
+        self.cards(two="t_2")
+        (self.folder("two") / "board.json").write_text('{"archived": true}')
+        self.assertIs(self.quiet(), True)
+        self.folder("two").rename(self.tmp / "away")
+        self.assertIs(self.quiet(), True)
+
+    def test_what_cannot_be_read_counts_as_busy(self):
+        (self.home / ".env").write_text("HERMES_KANBAN_HOME=/elsewhere\n")
+        self.assertIs(self.quiet(), False)
+        (self.home / ".env").write_text("")
+        for path in (self.folder("two") / "kanban.db", self.folder("two") / "board.json", self.flow / "projects.json"):
+            with self.subTest(path.name):
+                before = path.read_bytes()
+                path.write_bytes(b"not readable, " * 100)
+                self.assertIs(self.quiet(), False)
+                path.write_bytes(before)
+        self.assertIs(self.quiet(), True)
+
+    def test_a_board_that_nobody_has_open(self):
+        """SQLite then makes its two files beside the database, and they hold no card. Each other file stays as it is."""
+        for db in self.connections:
+            db.close()
+
+        def files():
+            return {str(path): path.read_bytes() for path in self.tmp.rglob("*") if path.is_file()}
+
+        before = files()
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            self.assertIs(self.module.boards_are_quiet(self.home), True)
+        after = files()
+        self.assertEqual({path: after.get(path) for path in before}, before)
+        new = {path: data for path, data in after.items() if path not in before}
+        self.assertEqual([path for path in new if not path.endswith(("kanban.db-wal", "kanban.db-shm"))], [])
+        self.assertEqual({data for path, data in new.items() if path.endswith("-wal")} - {b""}, set())
+
+    def test_a_whole_watch_without_a_quiet_moment(self):
+        self.cards(one="t_1")
+        last, looks = self.waiting(), []
+        look = self.module.boards_are_quiet
+        self.module.boards_are_quiet = lambda home: looks.append(look(home)) or looks[-1]
+        self.module.WATCH_STEP = 0.01
+        self.assertEqual(self.without_a_process(self.module.watch, self.home, last, os.getppid(), time.monotonic() + 1), last)
+        self.assertGreater(len(looks), 5)
+        self.assertEqual(set(looks), {False})
+
+    def test_the_time_between_two_looks(self):
+        self.assertEqual(self.module.WATCH_STEP, 10)
+
+
+class PinnedMessage(TellBase):
+    """Contract 12.166: `update --tell` writes the pinned message of each project whose text has changed."""
+
+    GUILD = "3" * 18
+    ADDRESS = "https://github.com/acme/{}/issues"
+
+    def setUp(self):
+        super().setUp()
+        self.ok("settings", "set", "--key", "discord.guildId", "--value", self.GUILD, "--key", "machineName",
+                "--value", "box")
+        for name, channel in (("one", self.A), ("two", self.B)):
+            (self.tmp / name).mkdir()
+        self.projects(self.one(path=str(self.tmp / "one")), self.two(path=str(self.tmp / "two")))
+
+    def describe(self):
+        """The first description, which makes the `discordGuide` of both entries."""
+        self.ok("discord", "describe", "--all")
+        self.discord.requests.clear()
+
+    def message(self, slug, **who):
+        case = "named"                  # the channels are in no list of the config of this home
+        return guide_message(case, project=slug, address=None,
+                             **dict({"head": slug, "folder": str(self.tmp / slug)}, **who))
+
+    def entries_by_slug(self):
+        return {entry["slug"]: entry for entry in self.entries()}
+
+    def contents(self):
+        return {m["channel"]: timeless(m["content"]) for m in self.discord.messages.values()
+                if m["content"].startswith("**Who answers here**")}      # and not the notices of 12.68
+
+    def message_id(self, slug):
+        return self.entries_by_slug()[slug]["discordGuide"]["message"]
+
+    def test_without_a_change_there_is_no_request_at_all(self):
+        self.apply(self.commit)
+        self.describe()
+        before = (self.flow / "projects.json").read_bytes()
+        out = self.ok("update", "--tell")
+        self.assertEqual({"state": "current", "applied": self.commit, "checkout": self.commit, "restart": False,
+                          "message": f"{self.new} is in use.", "open": []}, out)
+        self.assertEqual([], self.discord.requests)
+        self.assertEqual(before, (self.flow / "projects.json").read_bytes())
+
+    def test_a_new_version_that_came_into_use_edits_the_message(self):
+        self.apply(OLD)
+        self.describe()
+        old = f"issue-flow {OLD[:7]}"
+        self.assertEqual({self.A: self.message("one", version=old, waits=self.new),
+                          self.B: self.message("two", version=old, waits=self.new)}, self.contents())
+        ids = list(self.discord.messages)
+        out = self.ok("update", "--tell")
+        self.assertEqual(("applied", None), (out["state"], out.get("notDescribed")))
+        self.assertEqual({self.A: self.message("one", version=self.new), self.B: self.message("two", version=self.new)},
+                         self.contents())
+        self.assertEqual(ids, list(self.discord.messages))
+        writes = [(r["method"], r["path"]) for r in self.discord.requests if r["method"] != "GET"]
+        self.assertEqual([("PATCH", f"/channels/{channel}/messages/{self.message_id(slug)}")
+                          for slug, channel in (("one", self.A), ("two", self.B))], writes)
+        self.assertEqual(guide_mark(self.message("one", version=self.new)),
+                         self.entries_by_slug()["one"]["discordGuide"]["hash"])
+        self.discord.requests.clear()
+        self.ok("update", "--tell")
+        self.assertEqual([], self.discord.requests)
+
+    def test_a_project_of_another_machine_and_one_without_a_guide_get_no_request(self):
+        self.apply(self.commit)
+        self.describe()
+        entries = self.entries()
+        del entries[1]["discordGuide"]
+        entries[0]["owner"] = "laptop"
+        self.projects(*entries)
+        self.ok("settings", "set", "--key", "machineName", "--value", "other")
+        self.ok("update", "--tell")
+        self.assertEqual([], self.discord.requests)
+
+    def test_an_older_gateway_gives_the_line_about_the_restart(self):
+        self.apply(OLD)
+        self.describe()
+        ticks = int(Path("/proc/self/stat").read_bytes().rsplit(b")", 1)[1].split()[19])
+        (self.home / "gateway.pid").write_text(json.dumps({"pid": os.getpid(), "start_time": ticks}))
+        self.ok("update", "--tell", env={"FAKE_INSTALL_MODE": "restart"})
+        self.assertEqual(self.message("one", version=self.new, restart=True), self.contents()[self.A])
+
+    def fails_in_discord(self, status, **env):
+        """`update --tell` with a Discord that does not take the message. Its state and exit code stay."""
+        self.apply(self.commit)
+        self.describe()
+        self.ok("settings", "set", "--key", "machineName", "--value", "other")
+        ids = {slug: self.message_id(slug) for slug in ("one", "two")}
+        if status == 500:
+            for slug, channel in (("one", self.A), ("two", self.B)):
+                for method, path in (("GET", f"/channels/{channel}"),
+                                     ("GET", f"/channels/{channel}/messages/{ids[slug]}"),
+                                     ("PUT", f"/channels/{channel}/messages/pins/{ids[slug]}")):
+                    self.discord.script[(method, path)] = [(500, {"message": "broken"}, None)]
+        r = self.cli("update", "--tell", env=env)
+        errors = [{"slug": slug, "error": "; ".join(f"{text}: {status}" for text in (
+            f"the topic of the channel of {slug} was not set", f"the message of {slug} was not posted",
+            f"the message of {slug} was not pinned"))} for slug in ("one", "two")]
+        self.assertEqual((0, ""), (r.returncode, r.stderr))
+        self.assertEqual({"state": "current", "applied": self.commit, "checkout": self.commit, "restart": False,
+                          "message": f"{self.new} is in use.", "open": [], "notDescribed": errors},
+                         json.loads(r.stdout))
+        self.assertEqual("current", self.stored()["state"])
+        self.assertNotIn("hash", self.entries_by_slug()["one"]["discordGuide"])
+        self.assertNotIn(TOKEN, r.stdout)
+        # The next run tries again.
+        out = self.ok("update", "--tell")
+        self.assertNotIn("notDescribed", out)
+        self.assertEqual(self.message("one", version=self.new, machine="other"), self.contents()[self.A])
+
+    def test_a_discord_that_answers_500_stops_no_update(self):
+        self.fails_in_discord(500)
+
+    def test_a_discord_that_does_not_answer_stops_no_update(self):
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            url = f"http://127.0.0.1:{free.getsockname()[1]}"      # nothing listens there after this block
+        self.fails_in_discord("URLError", ISSUE_FLOW_DISCORD_API=url)
+
+    def test_without_a_token_only_a_changed_message_is_named(self):
+        self.apply(self.commit)
+        self.describe()
+        out = self.ok("update", "--tell", env={"DISCORD_BOT_TOKEN": ""})
+        self.assertNotIn("notDescribed", out)
+        self.ok("settings", "set", "--key", "machineName", "--value", "other")
+        out = self.ok("update", "--tell", env={"DISCORD_BOT_TOKEN": ""})
+        self.assertEqual([{"slug": "one", "error": self.NO_TOKEN}, {"slug": "two", "error": self.NO_TOKEN}],
+                         out["notDescribed"])
+
+    def test_a_failed_update_still_writes_the_message(self):
+        self.apply(OLD)
+        self.describe()
+        self.ok("settings", "set", "--key", "machineName", "--value", "other")
+        r = self.cli("update", "--tell", env={"FAKE_INSTALL_MODE": "1 why"})
+        self.assertEqual((1, ""), (r.returncode, r.stdout))
+        self.assertEqual(self.message("one", version=f"issue-flow {OLD[:7]}", waits=self.new, machine="other"),
+                         self.contents()[self.A])
+
+    def test_without_tell_no_message_is_written(self):
+        self.apply(OLD)
+        self.describe()
+        self.ok("update")
+        self.assertEqual([], self.discord.requests)
+
+    def test_after_an_uninstall_no_pinned_message_is_read_or_written(self):
+        self.apply(self.commit)
+        self.describe()
+        self.ok("settings", "set", "--key", "machineName", "--value", "other")     # the message has another text now
+        self.write("applied.json", {"version": 1, "commit": None, "uninstalled": True})
+        out = self.ok("update", "--tell")
+        self.assertEqual(("off", None), (out["state"], out.get("notDescribed")))
+        self.assertEqual([], self.discord.requests)
+
+
+class PinnedMessageOfAWatch(WatchBase):
+    """Contract 12.166: a watch that ends without a new run writes the pinned message, too."""
+
+    def test_another_run_brought_the_version_into_use(self):
+        self.ok("settings", "set", "--key", "discord.guildId", "--value", "3" * 18)
+        (self.tmp / "one").mkdir()
+        self.projects(self.one(path=str(self.tmp / "one")))
+        self.apply(OLD)
+        self.ok("discord", "describe", "--all")
+        self.cards(one="t_1")
+        process = self.start()
+        self.until_waiting("t_1")
+        self.assertIn("**Waits:**", next(iter(self.discord.messages.values()))["content"])
+        self.apply(self.commit)
+        self.assertEqual(self.waiting() | {"applied": OLD}, self.ended(process))
+        self.assertNotIn("**Waits:**", next(iter(self.discord.messages.values()))["content"])
 
 
 class Version(UpdateBase):

@@ -813,6 +813,7 @@ class HandOffRoute(Fake):
                 ({}, [dry, self.COMMAND], [limit, 3 * limit]),
                 ({"dryRun": False, "discordCreate": True}, [dry, [*self.COMMAND, "--discord-create"]],
                  [limit, 3 * limit]),
+                ({"noDiscord": True}, [dry, [*self.COMMAND, "--no-discord"]], [limit, 3 * limit]),
                 ({"only": ["inventory-api", "Stock Scanner"], "discordCreate": True},
                  [[*self.COMMAND, "--only=inventory-api,Stock Scanner", "--discord-create"]], [2 * limit])):
             with self.subTest(body=body):
@@ -854,6 +855,8 @@ class HandOffRoute(Fake):
                 ({"dryRun": None}, "dryRun is not valid: true or false"),
                 ({"discordCreate": 1}, "discordCreate is not valid: true or false"),
                 ({"discordCreate": None}, "discordCreate is not valid: true or false"),
+                ({"noDiscord": None}, "noDiscord is not valid: true or false"),
+                ({"noDiscord": True, "discordCreate": True}, "give discordCreate or noDiscord, not both"),
                 *(({"only": only}, "only is not valid: a list of repository names of the layout")
                   for only in (None, "a", [], [""], [5], ["a,b"], ["a\nb"], ["x" * 201]))):
             with self.subTest(body=body):

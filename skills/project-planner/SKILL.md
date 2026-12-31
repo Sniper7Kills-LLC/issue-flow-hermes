@@ -614,6 +614,11 @@ writes the answers (`status` and `answer`). Never edit an answer.
   commit.
 - Phase 5: the hand-off creates the repositories from `repositories.json`. Do not
   create a repository yourself.
+- **After the hand-off, the PM of each project has the project.** Its build updates go
+  only into its own channel. Whoever made the hand-off gives the operator the result
+  `handedOver` once, and then follows no build. Give new work to a project as an issue on
+  its tracker. Never create a card of a project from another chat: the notices of a card
+  go to the chat that created it. The PM of the project creates its cards.
 
 **An amendment — a change to an approved plan**
 
