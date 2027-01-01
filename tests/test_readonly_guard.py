@@ -1176,6 +1176,144 @@ class FailClosed(GuardCase):
         self.assertIsNotNone(self.check("terminal", command=cmd))
 
 
+BROWSER_ROLES = ("if-verifier", "if-explorer")
+OTHER_READ_ONLY_ROLES = ("if-checker", "if-auditor", "if-product", "if-architect", "if-ux", "if-qa", "if-architect-2", "if-challenger")
+NEW_BLOCKED_TOOLS = {   # contract 12.193
+    "cronjob_manage": "cronjob_manage is blocked on a read-only role: cronjob_manage schedules work outside the card",
+    "cronjob": "cronjob is blocked on a read-only role: cronjob schedules work outside the card",
+    "delegate_task": "delegate_task is blocked on a read-only role: delegate_task starts another agent that this guard may not check",
+}
+BROWSER_TOOLS = {
+    "browser_exec": "browser_exec is blocked on a read-only role: browser_exec runs code this guard cannot inspect",
+    "browser_cdp": "browser_cdp is blocked on a read-only role: browser_cdp sends browser commands this guard cannot inspect",
+}
+MESSAGE = ("issue-flow read-only guard: %s. The checker never writes to the worktree, git or the forge; "
+           "write scratch files only under the directory from `mktemp -d`.")
+
+
+class ToolsOfHermes112(GuardCase):
+    """Contract 12.193: each tool of Hermes 1.1.2 that can write or run code has an answer."""
+
+    def of_role(self, role, tool, **tool_input):
+        return guard.evaluate(self.payload(tool, **tool_input), environ=self.env, roots=[str(self.scratch)],
+                              profile_home=str(self.base / "profiles" / role))
+
+    def test_input_for_a_running_program_is_blocked(self):
+        for tool in ("process_manage", "process"):
+            for action in ("write", "submit"):
+                with self.subTest(tool=tool, action=action):
+                    self.assertEqual(self.check(tool, action=action, session_id="p", data="x"),
+                                     "%s %s sends input to a program that this guard cannot inspect" % (tool, action))
+
+    def test_the_other_actions_of_process_manage_pass(self):
+        for tool in ("process_manage", "process"):
+            for action in ("list", "poll", "log", "wait", "kill", "close"):
+                with self.subTest(tool=tool, action=action):
+                    self.assertIsNone(self.check(tool, action=action, session_id="p"))
+
+    def test_process_manage_without_arguments_is_blocked(self):
+        payload = dict(self.payload("process_manage"), tool_input=None)
+        self.assertEqual(guard.evaluate(payload, environ=self.env, roots=[]),
+                         "tool_input missing or not an object for process_manage")
+
+    def test_every_role_is_blocked_from_a_schedule_and_from_another_agent(self):
+        for role in BROWSER_ROLES + OTHER_READ_ONLY_ROLES:
+            for tool, reason in NEW_BLOCKED_TOOLS.items():
+                with self.subTest(role=role, tool=tool):
+                    self.assertEqual(self.of_role(role, tool), reason)
+
+    def test_the_browser_is_open_for_the_two_roles_that_work_with_it(self):
+        for tool, reason in BROWSER_TOOLS.items():
+            for role in BROWSER_ROLES:
+                with self.subTest(role=role, tool=tool):
+                    self.assertIsNone(self.of_role(role, tool, code="print(1)"))
+            for role in OTHER_READ_ONLY_ROLES:
+                with self.subTest(role=role, tool=tool):
+                    self.assertEqual(self.of_role(role, tool, code="print(1)"), reason)
+
+    def test_the_installed_script_knows_its_role_and_gives_the_whole_message(self):
+        calls = [(tool, {}, reason) for tool, reason in {**BROWSER_TOOLS, **NEW_BLOCKED_TOOLS}.items()]
+        calls += [("process_manage", {"action": action},
+                   "process_manage %s sends input to a program that this guard cannot inspect" % action) for action in ("write", "submit")]
+        for role in ("if-verifier", "if-checker"):
+            script = self.base / "profiles" / role / "hooks" / "readonly-guard.py"
+            script.parent.mkdir(parents=True)
+            shutil.copy2(GUARD, script)
+            for tool, args, reason in calls:
+                with self.subTest(role=role, tool=tool, args=args):
+                    r = subprocess.run([sys.executable, str(script)], input=json.dumps(self.payload(tool, **args)),
+                                       capture_output=True, text=True, cwd=str(self.work))
+                    if role == "if-verifier" and tool in BROWSER_TOOLS:
+                        self.assertEqual((r.returncode, r.stdout), (0, ""))
+                    else:
+                        self.assertEqual((r.returncode, json.loads(r.stdout)), (2, {"action": "block", "message": MESSAGE % reason}))
+
+
+class ProgramFromStdin(GuardCase):
+    """Contract 12.193: an interpreter without a program reads it from stdin, and no guard sees that."""
+
+    def both(self, command):
+        """The answers for a command in the foreground and in the background."""
+        return [self.check("terminal", command=command, **more) for more in ({}, {"background": True}, {"background": True, "pty": True})]
+
+    def test_an_interpreter_without_a_program_is_blocked(self):
+        for command, name in (
+                ("python3", "python3"), ("python3 -i", "python3"), ("python3 -", "python3"), ("node", "node"),
+                ("python", "python"), ("python3.14 -u", "python3.14"), ("/usr/bin/python3 -Bi", "python3"),
+                ("python3 -i x.py", "python3"), ("python3 -i -c 'print(1)'", "python3"), ("python3 -W ignore", "python3"),
+                ("python3 -X dev -", "python3"), ("python3 /dev/stdin", "python3"), ("python3 /proc/self/fd/0", "python3"),
+                ("python3 -m code", "python3"), ("python3 -masyncio", "python3"), ("python3 -m pdb x.py", "python3"),
+                ("python3 < x.py", "python3"), ("cat x.py | python3", "python3"), ("cat x.py | python3 - a", "python3"),
+                ("env A=1 python3", "python3"), ("timeout 5 python3 -q", "python3"), ("ls && python3", "python3"),
+                ("python3 <<< \"$(cat x.py)\"", "python3"), ("pypy3", "pypy3"),
+                ("node -i", "node"), ("node --interactive", "node"), ("node -", "node"), ("node -r ./x.js", "node"),
+                ("node -i -e 'x'", "node"), ("nodejs", "nodejs"),
+                ("perl", "perl"), ("perl -w", "perl"), ("ruby", "ruby"), ("ruby -", "ruby"), ("php", "php"), ("php -a", "php"),
+                ("lua", "lua"), ("lua -i", "lua")):
+            with self.subTest(command=command):
+                self.assertEqual(self.both(command), ["%s reading its program from stdin cannot be inspected" % name] * 3)
+
+    def test_each_name_of_the_file_stdin_is_blocked(self):
+        for path in (
+                "-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0", "/proc/thread-self/fd/0", "/proc/$$/fd/0", "/proc/1234/fd/0",
+                "/dev/../dev/stdin", "//dev//stdin", "/dev/./fd/0", "/dev/fd/../../self/fd/0", "/proc/self/task/12/fd/0",
+                "/proc/1234/../self/fd/0", "/proc/$PID/fd/0", "\"/proc/${PID}/fd/0\"", "/proc/$(pgrep -n x)/fd/0",
+                "/proc/`pgrep -n x`/fd/0", "../" * 40 + "dev/stdin"):
+            for program in ("python3", "python3 -u", "python3 --", "node", "perl", "ruby", "php", "lua"):
+                command = "%s %s" % (program, path)
+                with self.subTest(command=command):
+                    self.assertEqual(self.both(command),
+                                     ["%s reading its program from stdin cannot be inspected" % program.split()[0]] * 3)
+        for command in ("cd /dev && python3 stdin", "cd /proc/self/fd && python3 0"):
+            with self.subTest(command=command):
+                self.assertEqual(self.both(command), ["python3 reading its program from stdin cannot be inspected"] * 3)
+
+    def test_a_file_with_a_similar_path_passes(self):
+        for path in ("dev/stdin", "proc/self/fd/0", "stdin", "0", "fd/0", "./dev/fd/0", "/srv/proc/1/fd/0", "/dev/stdin.py",
+                     "/proc/self/fd/10"):
+            with self.subTest(path=path):
+                self.assertEqual(self.both("python3 %s" % path), [None] * 3)
+
+    def test_an_interpreter_with_a_program_passes(self):
+        for command in (
+                "python3 x.py", "python3 -m unittest", "python3 --version", "python3 -V", "python3 -VV", "python3 -h", "python3 --help",
+                "python3 -u x.py -i", "python3 -W ignore x.py", "python3 -Wignore -X dev x.py -", "python3 -Bm unittest -v",
+                "python3 -c 'print(1)'", "python3 -Bc 'print(1)'", "python3 -m json.tool < x.json", "cat x.json | python3 -c 'print(1)'",
+                "python3 -- x.py", "python3 --check-hash-based-pycs always x.py", "python3-config --includes",
+                "python3 - <<'EOF'\nprint(1)\nEOF", "python3 <<< 'print(1)'", "echo x.py | xargs python3",
+                "node x.js", "node --test", "node --version", "node -v", "node -p 1", "node -e 1", "node --eval=1", "node -r ./a.js x.js",
+                "node --check x.js", "node --run build", "node --watch x.js",
+                "perl x.pl", "perl -ne 'print' x", "perl -v", "perl -MJSON -e 1", "ruby x.rb", "ruby -e 1", "ruby --version", "ruby -v",
+                "php x.php", "php -r 'echo 1;'", "php -v", "php -l x.php", "php -f x.php", "lua x.lua", "lua -v", "lua -e 'print(1)'"):
+            with self.subTest(command=command):
+                self.assertEqual(self.both(command), [None] * 3)
+
+    def test_the_code_of_a_here_string_is_inspected(self):
+        self.assertEqual(self.check("terminal", command="python3 <<< 'import shutil; shutil.rmtree(1)'"),
+                         "inline python3 code that writes files or runs commands ('shutil.'); "
+                         "put a read-only check in the test command instead")
+
+
 class Protocol(GuardCase):
     def run_guard(self, stdin, env=None):
         e = dict(os.environ, TMPDIR=str(self.scratch))

@@ -7422,6 +7422,148 @@ def load_renderer(path):
     return module
 
 
+OLD_TOOL_NAMES = {"cronjob": "cronjob_manage", "process": "process_manage"}   # the guards keep these on purpose
+
+# Runs in the Python environment of the installed Hermes, with the home argv[1]. It prints what Hermes registers.
+TOOLS_OF_HERMES = """
+import json, os, sys
+os.environ["HERMES_HOME"] = sys.argv[1]
+import model_tools
+from tools.registry import registry
+from session_rules.tool_call_entries import LEGACY_TOOL_ALIASES
+print(json.dumps({"names": registry.get_all_tool_names(), "old": LEGACY_TOOL_ALIASES}))
+"""
+
+# Registers the hooks of config.yaml as a gateway does, and then makes each call of argv[2].
+CALLS_OF_HERMES = """
+import json, os, sys
+os.environ.update(HERMES_HOME=sys.argv[1], HERMES_GATEWAY_SESSION="1")   # without a gateway there is no cronjob_manage
+import model_tools
+from agent import shell_hooks
+from hermes_cli.config import load_config
+shell_hooks.register_from_config(load_config())
+print(json.dumps([json.loads(model_tools.handle_function_call(name, args, task_id="t", session_id="test-session"))
+                  for name, args in json.loads(sys.argv[2])]))
+"""
+
+
+@unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
+class RealHermesTools(unittest.TestCase):
+    """Contract 12.193: the guards and their matchers, against the tools that the REAL Hermes registers.
+
+    Each run has a temporary home. A rename of a tool in Hermes fails this class."""
+
+    PLANNING = "issue-flow planning guard: %s. A planning room writes the plan only (idea.md, open-questions.md, docs/specs/). " \
+               "It never builds: no code, no working prototype, no scaffold, no repository, no install, no deploy. Describe the " \
+               "behaviour in the spec; a mockup is static HTML and CSS with no script. Building starts after the hand-off."
+    READ_ONLY = "issue-flow read-only guard: %s. The checker never writes to the worktree, git or the forge; write scratch " \
+                "files only under the directory from `mktemp -d`."
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="guards-real-hermes-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.hermes = Path(hermes_for_a_new_home())
+        # No variable of a card: Hermes gives other tools to a worker, and the hook input names its card.
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith(("HERMES_", "_HERMES_"))}
+        self.env.update(HERMES_DISABLE_LAZY_INSTALLS="1", PYTHONDONTWRITEBYTECODE="1")
+
+    def python(self, code, *args):
+        done = subprocess.run([self.hermes.parent / "python", "-B", "-c", code, *args], capture_output=True,
+                              text=True, env=self.env, cwd=str(self.tmp))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout.splitlines()[-1])
+
+    def matcher(self, key):
+        return re.search(rf"^{key}='([^']+)'", (ROOT / "install.sh").read_text(encoding="utf-8"), re.M)[1]
+
+    def guard(self, name):
+        spec = importlib.util.spec_from_file_location("guard_for_the_real_hermes", ROOT / "hooks" / name)
+        module = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, "dont_write_bytecode", True):
+            spec.loader.exec_module(module)
+        return module
+
+    def profile(self, role, guard, matcher):
+        """A profile with the guard and its entry. The session of `hermes hooks test` is a room turn in it."""
+        home = self.tmp / "profiles" / role
+        (home / "hooks").mkdir(parents=True)
+        for name in ("readonly-guard.py", "planning-guard.py"):
+            shutil.copy2(ROOT / "hooks" / name, home / "hooks" / name)
+        command = f"{sys.executable} {home / 'hooks' / guard}"
+        (home / "config.yaml").write_text(json.dumps({"hooks": {"pre_tool_call": [
+            {"matcher": matcher, "command": command, "timeout": 30, "fail_closed": True}]}}))
+        # An approval as an older install has it: Hermes stores the event and the command, and no matcher.
+        (home / "shell-hooks-allowlist.json").write_text(json.dumps({"approvals": [
+            {"event": "pre_tool_call", "command": command, "approved_at": "2026-12-26T14:00:00Z", "script_mtime_at_approval": None}]}))
+        with contextlib.closing(sqlite3.connect(home / "state.db")) as con, con:
+            con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT)")
+            con.execute("INSERT INTO sessions VALUES ('test-session', 'bot_room')")
+        return home
+
+    def hooks_test(self, home, tool, args=None):
+        """What `hermes hooks test` prints for the answer of the guard, or None when no guard runs."""
+        more = []
+        if args is not None:
+            (self.tmp / "payload.json").write_text(json.dumps({"args": args}))
+            more = ["--payload-file", str(self.tmp / "payload.json")]
+        done = subprocess.run([self.hermes, "hooks", "test", "pre_tool_call", "--for-tool", tool, *more], capture_output=True,
+                              text=True, env=dict(self.env, HERMES_HOME=str(home)), cwd=str(self.tmp))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        if "No shell hooks configured for event: pre_tool_call" in done.stdout:
+            return None
+        return json.loads(re.search(r"parsed \(Hermes wire shape\): (.*)", done.stdout)[1])
+
+    def test_each_name_in_a_matcher_and_in_a_guard_is_a_tool_of_hermes(self):
+        hermes = self.python(TOOLS_OF_HERMES, str(self.tmp / "home"))
+        readonly, planning = self.guard("readonly-guard.py"), self.guard("planning-guard.py")
+        for where, names in (
+                ("GUARD_MATCHER", self.matcher("GUARD_MATCHER").split("|")),
+                ("PLANNING_MATCHER", self.matcher("PLANNING_MATCHER").split("|")),
+                ("readonly-guard.py", readonly.GUARDED_TOOLS),
+                ("planning-guard.py", planning.CHECKED_TOOLS | set(planning.BLOCKED_TOOLS))):
+            with self.subTest(where):
+                self.assertEqual(sorted(set(names) - set(OLD_TOOL_NAMES) - set(hermes["names"])), [])
+        for old, new in OLD_TOOL_NAMES.items():
+            self.assertEqual(hermes["old"].get(old), new)
+            self.assertNotIn(old, hermes["names"])
+
+    def test_the_planning_guard_fires_for_the_tools_of_hermes_1_1_2(self):
+        home = self.profile("if-pm", "planning-guard.py", self.matcher("PLANNING_MATCHER"))
+        for tool, args, reason in (
+                ("cronjob_manage", None, "cronjob_manage is blocked in a planning room: cronjob_manage schedules work outside the room"),
+                ("browser_exec", None, "browser_exec is blocked in a planning room: browser_exec runs code this guard cannot inspect"),
+                ("process_manage", {"action": "submit"},
+                 "process_manage submit sends input to a program that this guard cannot inspect")):
+            with self.subTest(tool):
+                self.assertEqual(self.hooks_test(home, tool, args), {"action": "block", "message": self.PLANNING % reason})
+
+    def test_the_read_only_guard_fires_for_the_tools_of_hermes_1_1_2(self):
+        home = self.profile("if-qa", "readonly-guard.py", self.matcher("GUARD_MATCHER"))
+        for tool, args, reason in (
+                ("cronjob_manage", None, "cronjob_manage is blocked on a read-only role: cronjob_manage schedules work outside the card"),
+                ("browser_exec", None, "browser_exec is blocked on a read-only role: browser_exec runs code this guard cannot inspect"),
+                ("process_manage", {"action": "write"},
+                 "process_manage write sends input to a program that this guard cannot inspect")):
+            with self.subTest(tool):
+                self.assertEqual(self.hooks_test(home, tool, args), {"action": "block", "message": self.READ_ONLY % reason})
+
+    def test_the_older_matcher_lets_the_new_name_pass(self):
+        home = self.profile("if-pm", "planning-guard.py", "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob")
+        self.assertIsNone(self.hooks_test(home, "cronjob_manage"))
+
+    def test_a_call_gives_the_guard_the_name_of_the_real_tool(self):
+        """The bridge `tool_call` and an old name do not hide a tool. The approval of the older entry is enough."""
+        home = self.profile("if-pm", "planning-guard.py", self.matcher("PLANNING_MATCHER"))
+        listing = {"action": "list"}
+        answers = self.python(CALLS_OF_HERMES, str(home), json.dumps([
+            ["cronjob_manage", listing], ["cronjob", listing],
+            ["tool_call", {"calls": [{"name": "cronjob_manage", "arguments": listing}]}],
+            ["process", {"action": "submit", "session_id": "p", "data": "x"}]]))
+        schedule = self.PLANNING % "cronjob_manage is blocked in a planning room: cronjob_manage schedules work outside the room"
+        self.assertEqual(answers, [{"error": schedule}] * 3 + [
+            {"error": self.PLANNING % "process_manage submit sends input to a program that this guard cannot inspect"}])
+
+
 @unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
 class CardNotice(unittest.TestCase):
     """Contract 12.168: the notice of a card goes to the chat that created it. The REAL Hermes creates the card, on a
