@@ -21165,7 +21165,8 @@ oldest one first.
 A card in `done` or `archived` gets no comment in each case. No comment is deleted.
 
 - "The project comes to this machine" is the step `take` of a move, with and without an entry on the target, and
-  `set --owner local`. `set --owner local` for a project that this machine owns does it, too. So it repairs a card
+  `set --owner local`. In a transfer, the step `back` writes the `Back:` comment of such a `take` (section 12.185).
+  `set --owner local` for a project that this machine owns does it, too. So it repairs a card
   whose comment failed, and the cards of a project that came back before this section.
 - The `Back:` comments come after the entry is written, outside of the registry lock. Since 12.179, they come after the
   Hermes project and the Discord steps of 12.88. A step before them that fails is a warning and does not stop them.
@@ -21925,6 +21926,9 @@ No version changes: 0.18.0 and 0.4.0 are not released yet.
 - After a step `back` that failed, the state of the move is `done`. `set --owner local` on the target writes the missing
   comments.
 - `restartDue` is false on a system without `/proc`, and when no gateway of the default profile runs.
+- A move with `--to` that is killed during the step `back` leaves the source with the target as its owner. Then the page
+  says that the report of the move was lost (row 19 of 12.96), and it offers no `Continue`. The same command in a shell
+  writes the missing comments. So does `set --owner local` on the target.
 - The speed of the comments and the time limits of the routes do not change. Only one side of a move is another machine.
 
 #### Tests
@@ -21941,8 +21945,10 @@ No version changes: 0.18.0 and 0.4.0 are not released yet.
 
 These older tests changed, because the behaviour changed:
 
-- `tests/test_transfer.py`, `MoveState`: a move now runs the step `back` after `release`. The tests of a move that
-  succeeds assert this step too, with a state file that says `release` and `source`.
+- `tests/test_transfer.py`, `MoveState` and `ChangesDuringAMove`: a move now runs the step `back` after `release`. The
+  tests of a move that succeeds assert this step too, with a state file that says `release` and `source`.
+- `tests/test_transfer.py`, `TransferTo`, the test of the calls through `ssh`: the request of `take` has `backLater`,
+  and there is one more call, for `back`.
 - `tests/test_transfer.py`, `SaysBack`, the target of an older version: its script now ignores `backLater` too. The test
   asserts the same output and end state as before, and that no step `back` runs.
 - `tests/test_update_command.py`, `Version` and `Uninstalled`, `tests/test_self_update.py` and

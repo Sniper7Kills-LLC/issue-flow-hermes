@@ -491,7 +491,8 @@ class TransferTo(TransferBase):
         requests = [("inspect", {"side": "target", "slug": "widgets", "origin": str(self.origin),
                                  "board": "if-widgets", "given": False}),
                     ("take", {"slug": "widgets", "origin": str(self.origin), "project": project, "dest": None,
-                              "keep": False})]
+                              "keep": False, "backLater": True}),
+                    ("back", {"slug": "widgets"})]
         self.assertEqual(calls, [options + [f"{script}{step} --request {shlex.quote(json.dumps(dict(r, **hermes)))}"]
                                  for step, r in requests])
 
@@ -2282,7 +2283,7 @@ class ChangesDuringAMove(MoveBase):
         self.on(self.source, "set", "--slug", "widgets", "--notify-target", "none")
         seen, code, out, err = self.watched()
         self.assertEqual((code, err), (0, ""))
-        self.assertEqual(seen, self.running(MOVE_STEPS))
+        self.assertEqual(seen, self.all_steps())
         self.assertEqual(json.loads(out), self.expected())
         entry = self.entry(self.here)
         self.assertEqual((entry["owner"], entry["discordChannel"], entry["notifyTarget"]), ("local", CHANNEL, None))
