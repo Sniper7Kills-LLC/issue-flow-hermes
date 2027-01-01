@@ -933,6 +933,81 @@ class NamedVersion(VersionedCheckout, UpdateBase):
                          f"which is not in use yet. main is ahead: {NEWER[:7]}.")
 
 
+class WaitsForHermes(VersionedCheckout, UpdateBase):
+    """Contract 12.196: `version` says when an update waits for a newer Hermes."""
+
+    SENTENCE = " The update waits for a newer Hermes: it needs >=1.2.0, and Hermes was 1.1.2 at the last try."
+
+    def setUp(self):
+        super().setUp()
+        self.make_checkout()
+        self.here, self.short = self.version("0.4.0")
+        self.apply(self.here)
+        (self.home / "plugins" / ".install-metadata.json").write_text(json.dumps(
+            {"issue-flow": {"pinned": False, "revision": self.here, "source": SOURCE}}))
+        self.checks, self.logs = self.home / "plugin-update-checks", self.home / "logs"
+        self.checks.mkdir()
+        self.logs.mkdir()
+        self.results()
+        self.told()
+        self.write_log("errors.log", self.line())
+
+    def results(self, ahead=True):
+        (self.checks / "results.json").write_text(json.dumps([{
+            "name": "issue-flow", "class": "git", "latest": NEWER, "update_available": ahead,
+            "checked_install": {"pinned": False, "revision": self.here, "source": SOURCE}}]))
+
+    def told(self, status="failed", latest=NEWER):
+        (self.checks / "auto-apply.json").write_text(json.dumps({"issue-flow": [status, latest]}))
+
+    def line(self, reason="requires hermes >=1.2.0, running 1.1.2 Run hermes update to update Hermes.",
+             name="issue-flow"):
+        return (f"2027-01-01 13:18:05,982 WARNING hermes_cli.plugins_cadence: auto-apply of {name} not applied: "
+                f"Plugin '{name}' {reason}")
+
+    def write_log(self, name, *lines):
+        (self.logs / name).write_text("".join(line + "\n" for line in lines))
+
+    def assert_message(self, more="", ahead=True):
+        main = f"main is ahead: {NEWER[:7]}." if ahead else "main is not ahead."
+        self.assertEqual(self.ok("version")["message"],
+                         f"issue-flow v0.4.0 ({self.short}) is in use. {main}{more}")
+
+    def test_the_sentence(self):
+        self.assert_message(self.SENTENCE)
+
+    def test_the_rotated_log_has_the_reason(self):
+        self.write_log("errors.log.1", self.line())
+        for lines in ((), ("2027-01-01 13:20:00,000 WARNING x: something else",)):
+            with self.subTest(lines=lines):
+                self.write_log("errors.log", *lines)
+                self.assert_message(self.SENTENCE)
+
+    def test_the_last_refusal_of_this_plugin_decides(self):
+        self.write_log("errors.log", self.line(), self.line("requires hermes >=9.0.0, running 1.1.2 ", name="other"))
+        self.assert_message(self.SENTENCE)
+        self.write_log("errors.log.1", self.line())
+        self.write_log("errors.log", self.line("has local changes."))
+        self.assert_message()
+
+    def test_no_sentence_without_each_of_the_facts(self):
+        for name, change in (("another commit", lambda: self.told(latest=self.here)),
+                             ("another status", lambda: self.told("needs_review")),
+                             ("nothing told", (self.checks / "auto-apply.json").unlink),
+                             ("no log", (self.logs / "errors.log").unlink),
+                             ("other words in the place of a version", lambda: self.write_log(
+                                 "errors.log", self.line("requires hermes <@everyone>, running 1.1.2 ")))):
+            with self.subTest(name):
+                self.told()
+                self.write_log("errors.log", self.line())
+                change()
+                self.assert_message()
+
+    def test_no_sentence_when_main_is_not_ahead(self):
+        self.results(ahead=False)
+        self.assert_message(ahead=False)
+
+
 class TellBase(UpdateCommandBase):
     A, B, C = "111111111111111111", "222222222222222222", "333333333333333333"
     STAYS = "The version before stays in use."

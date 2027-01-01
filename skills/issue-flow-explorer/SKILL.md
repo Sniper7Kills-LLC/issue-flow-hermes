@@ -162,7 +162,8 @@ path; console/log excerpt when relevant). No evidence, no finding.
 
 Report every finding. Write the full object first to the verdict file: `notesFile` with its
 `.md` ending replaced by `.verdict.json`. Then keep the `kanban_complete` object under 4096
-characters, because Hermes truncates a longer one. When the full object is shorter, send it
+characters, because Hermes cuts a longer one in a large card context (more than 100,000
+characters). When the full object is shorter, send it
 whole, with `verdictFile` null. When it is longer, shorten in this order: the `steps`,
 `expected` and `actual` of each finding, then the `evidence` excerpts, then keep the first
 three `screenshots`. Never drop `type`, `severity`, `title` or an evidence screenshot path.
