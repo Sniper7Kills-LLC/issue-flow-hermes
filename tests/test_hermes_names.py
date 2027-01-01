@@ -54,11 +54,13 @@ def code_files(root):
 class Names(ast.NodeVisitor):
     """Each name of Hermes in one file, as (line, name). An attribute of an object starts with a dot.
 
-    Each attribute of an object in `objects` counts, and of another object each private one.
+    Each attribute of an object in `objects` counts, and of another object each private one. `calls` has each call of such a
+    name, as (name, (how the code calls it, number of arguments without a name, names of the other arguments)).
     """
 
     def __init__(self, own, objects):
         self.own, self.objects, self.found, self.modules = own, objects, [], {}
+        self.calls, self.awaited, self.read = [], set(), {}
 
     def is_hermes(self, module):
         return module.split(".")[0] not in sys.stdlib_module_names | OTHER | self.own
@@ -77,6 +79,28 @@ class Names(ast.NodeVisitor):
                 self.found.append((node.lineno, f"{node.module}.{alias.name}"))
                 self.modules[alias.asname or alias.name] = f"{node.module}.{alias.name}"
 
+    def visit_Await(self, node):
+        self.awaited.add(id(node.value))
+        self.generic_visit(node)
+
+    def visit_Assign(self, node):
+        """`add = getattr(ctx, "register_rpc", None)` gives a method another name. Such a line can have several."""
+        several = isinstance(node.targets[0], ast.Tuple) and isinstance(node.value, ast.Tuple)
+        for target, value in zip(node.targets[0].elts, node.value.elts) if several else [(node.targets[0], node.value)]:
+            if (isinstance(target, ast.Name) and isinstance(value, ast.Call) and ast.unparse(value.func) == "getattr"
+                    and ast.unparse(value.args[0]) in self.objects and isinstance(value.args[1], ast.Constant)):
+                self.read[target.id] = "." + value.args[1].value
+        self.generic_visit(node)
+
+    def name_of(self, node):
+        """The name of Hermes that an expression is, or None."""
+        first, *more = ast.unparse(node).split(".")
+        if first in self.modules:
+            return ".".join([self.modules[first], *more])
+        if first in self.objects and len(more) == 1:
+            return "." + more[0]
+        return self.read.get(first) if not more else None
+
     def visit_Call(self, node):
         called = ast.unparse(node.func).split(".")[-1]
         if called in ("import_module", "__import__"):
@@ -85,6 +109,11 @@ class Names(ast.NodeVisitor):
                 self.found.append((node.lineno, name))
         if called in ("getattr", "hasattr", "setattr") and isinstance(node.args[1], ast.Constant):
             self.attribute(node.lineno, node.args[0], node.args[1].value)
+        target, args, how = node.func, node.args, "awaited" if id(node) in self.awaited else "directly"
+        if ast.unparse(target) == "asyncio.to_thread":
+            target, args, how = args[0], args[1:], "in a thread"
+        if self.name_of(target):
+            self.calls.append((self.name_of(target), (how, len(args), *sorted(one.arg for one in node.keywords))))
         self.generic_visit(node)
 
     def visit_Attribute(self, node):
@@ -102,12 +131,41 @@ class Names(ast.NodeVisitor):
 
 
 def names_of(path, own, objects):
-    """The names of Hermes in a file. The names have to be found in two walks: an attribute can come before its import."""
+    return sorted(set(seen_in(path, own, objects).found))
+
+
+def seen_in(path, own, objects):
+    """The names and the calls of Hermes in a file. This needs two walks: an attribute can come before its import."""
     tree, seen = ast.parse(path.read_text(encoding="utf-8")), Names(own, objects)
     seen.visit(tree)
     seen.found.clear()
+    seen.calls.clear()
     seen.visit(tree)
-    return sorted(set(seen.found))
+    return seen
+
+
+def own_files(paths):
+    """The names of the modules of a part. A part imports its own files by their bare names."""
+    return {path.stem for path in paths} - {"__init__"}
+
+
+def calls_in_the_code(root, table):
+    """{a name of the table: each form in which the plugins below `root` call it}, for the names that they call."""
+    forms = {}
+    for part, paths in code_files(root).items():
+        for path in paths:
+            for name, form in seen_in(path, own_files(paths), set() if part in FOLDERS else OBJECTS).calls:
+                for row in table:
+                    if part in row["used"] and (row["name"].endswith(name) if name.startswith(".") else row["name"] == name):
+                        forms.setdefault(row["name"], set()).add(form)
+    return forms
+
+
+def calls_in_the_table(table):
+    """The same from the table. A method has its object as the first argument there."""
+    return {row["name"]: {(row["called"], len(call["args"]) - row["name"].split(".")[-2][0].isupper(),
+                           *sorted(call.get("kwargs", {}))) for call in row.get("calls", [row])}
+            for row in table if row.get("called", "by Hermes") != "by Hermes"}
 
 
 def missing(root, table):
@@ -115,10 +173,9 @@ def missing(root, table):
     parts = code_files(root)
     told = []
     for part, paths in parts.items():
-        own = {path.stem for path in paths} - {"__init__"}      # a part imports its own files by their bare names
         known = [row["name"] for row in table if part in row["used"]]
         for path in paths:
-            for line, name in names_of(path, own, set() if part in FOLDERS else OBJECTS):
+            for line, name in names_of(path, own_files(paths), set() if part in FOLDERS else OBJECTS):
                 if not (any(one.endswith(name) for one in known) if name.startswith(".") else name in known):
                     told.append(MISSING.format(place=f"{path.relative_to(root)}:{line}", name=name))
     return told
@@ -131,6 +188,27 @@ class HermesNames(unittest.TestCase):
 
     def test_each_name_in_the_code_is_in_the_table(self):
         self.assertEqual(missing(ROOT, rows()), [])
+
+    def test_each_call_in_the_table_is_the_call_in_the_code(self):
+        """Awaited or not, the number of the arguments and the names of the others."""
+        self.maxDiff = None
+        self.assertEqual(calls_in_the_table(rows()), calls_in_the_code(ROOT, rows()))
+        # A name with arguments is called, so it says how.
+        self.assertEqual([row["name"] for row in rows() if "called" not in row and "args" in row.get("calls", [row])[0]], [])
+
+    def test_another_call_in_the_code_is_found(self):
+        plugin = self.tmp / "plugins" / "issue-flow-channels" / "__init__.py"
+        plugin.parent.mkdir(parents=True)
+        shutil.copy2(ROOT / "__init__.py", self.tmp / "__init__.py")
+        for code, name, form in (
+                ("    return gateway._authorize_source_prepared(event)\n",
+                 "gateway.run.GatewayRunner._authorize_source_prepared", ("directly", 1)),
+                ("    from hermes_cli.gateway_runtime import attachable\n    return await attachable(event, wait=True)\n",
+                 "hermes_cli.gateway_runtime.attachable", ("awaited", 1, "wait"))):
+            with self.subTest(name=name):
+                plugin.write_text("async def hook(event, gateway):\n" + code, encoding="utf-8")
+                self.assertEqual(calls_in_the_code(self.tmp, rows())[name], {form})
+                self.assertNotIn(form, calls_in_the_table(rows())[name])
 
     def test_each_line_of_the_table_is_used_where_it_says(self):
         parts = code_files(ROOT)
@@ -331,6 +409,54 @@ class RealHermesNames(unittest.TestCase):
                     "GatewayAuthorizationMixin._authorize_source_prepared = _authorize_source_prepared\n")
             with self.subTest(answer=answer):
                 self.assertEqual(self.look(self.with_more("gateway/authz_mixin.py", more), name), {name: reason})
+
+    def waits_otherwise(self, called):
+        """{name: why it does not fit} for the names that our code calls so. Each is changed in the other direction."""
+        names = [row["name"] for row in rows() if row.get("called") in called
+                 and row["name"] != "gateway.run._gateway_runner_ref"]      # the gateway sets this name again when it is made
+        define = ("    async def other(*args, **kwargs):\n        return old(*args, **kwargs)\n" if called != ["awaited"] else
+                  "    def other(*args, **kwargs):\n        return True\n")
+
+        def why(name):
+            parts = name.split(".")
+            count = max(n for n in range(1, len(parts)) if self.source.joinpath(*parts[:n]).with_suffix(".py").is_file())
+            inside = ".".join(parts[count:])
+            more = ("import functools\n\n\ndef _other(old):\n    @functools.wraps(old)\n"
+                    f"{define}    return other\n\n\n{inside} = _other({inside})\n")
+            return self.look(self.with_more(Path(*parts[:count]).with_suffix(".py"), more), name)[name]
+
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            return dict(zip(names, pool.map(why, names)))
+
+    def test_an_awaited_name_that_became_a_plain_function_is_found(self):
+        reason = "our code awaits the answer, and Hermes gives it without a wait"
+        self.assertEqual(self.waits_otherwise(["awaited"]), {
+            "gateway.platforms.base.BasePlatformAdapter.handle_message": reason,
+            "gateway.run.GatewayRunner._authorize_source_prepared": reason,
+            "hermes_cli.gateway_client.GatewayClient.rpc": reason})
+
+    def test_a_plain_name_that_became_a_coroutine_function_is_found(self):
+        found = self.waits_otherwise(["directly", "in a thread"])
+        self.assertIn("hermes_cli.gateway_runtime.attachable", found)
+        self.assertIn("gateway.control_socket.reload_gateway_plugins", found)
+        reason = "our code does not await the answer, and Hermes gives one that must be awaited"
+        self.assertEqual(found, dict.fromkeys(found, reason))
+
+    def test_the_parts_that_only_our_code_reads_are_looked_at(self):
+        """The parameter `strict` in the signature, the error for a broken file, and the code of a refused call."""
+        config, client = "gateway.config.load_gateway_config", "hermes_cli.gateway_client.GatewayClient.rpc"
+        for name, file, more, reason in (
+                (config, "gateway/config.py",
+                 "_load = load_gateway_config\n\n\ndef load_gateway_config(**more):\n    return _load(**more)\n",
+                 "its signature has no parameter strict"),
+                (config, "gateway/config.py",
+                 "_load = load_gateway_config\n\n\ndef load_gateway_config(strict=False):\n"
+                 "    try:\n        return _load(strict=strict)\n    except Exception:\n        return 'empty'\n",
+                 "it raises no error, and the answer is 'empty'"),
+                (client, "hermes_cli/gateway_client.py", "def rpc_error(error):\n    return GatewayClientError('refused')\n",
+                 "the answer is of the type GatewayClientError")):
+            with self.subTest(reason=reason):
+                self.assertEqual(self.look(self.with_more(file, more), name), {name: reason})
 
     def test_the_table_says_which_names_are_public(self):
         """The list of the public names is a page of Hermes. A name that became public can replace its guard here."""

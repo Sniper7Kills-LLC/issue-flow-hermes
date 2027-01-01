@@ -6,14 +6,19 @@ defines each member of a class. It starts no gateway and sends nothing.
 
 A name is imported, called with `args` and `kwargs`, and its answer is compared with `answer`. A name with `of` is read from
 that object. A name with `calls` is called once for each of them, and `given` names what has to be there for a call.
+`called` says how our code calls the name: `awaited`, `directly` (without `await`) or `in a thread` (by
+`asyncio.to_thread`). The look calls it in the same way. An error that Hermes makes and our code only reads has
+`by Hermes`. `signature` has the parameters that our code looks for in the signature.
 
-- `equals`: the answer is this value, of the same type. `type`: one class of the answer has this name. `text`: the answer as
-  text.
+- `equals`: the answer is this value, of the same type. `type`: one class of the answer has this name. `class`: its own
+  class has it. `text`: the answer as text.
 - `attributes`: the answer has these attributes, each with a class of this name. `values`: each with this value.
-- `items`: the answer is a dict that has these values.
-- `takes`: the name takes the arguments and is of this kind. It is not called. `returns`: its annotation names this type.
+- `items`: the answer is a dict that has these values. `returns`: the annotation of the answer names this type.
+- `raises`: the call ends with an error, which is compared in the same way.
 - `field`: the class has a field of this type. `enum`: that type has a member with this value. `writable`: it can be set.
+  `replaced in`: a copy of this object can have the object `by` in the field.
 - `set in __init__`: the class sets it, with this annotation.
+- An empty `answer`: our code does not read it.
 
 The words with `$` are made by `special`."""
 import asyncio
@@ -40,15 +45,19 @@ class Wrong(Exception):
 
 
 class AnsweringSocket:
-    """The connection of a gateway client. It answers each request with the method and the parameters of that request."""
+    """The connection of a gateway client. It answers each request with the method and the parameters of that request.
+
+    While it has a `refusal`, it answers with that error.
+    """
 
     def __init__(self):
         from websockets.protocol import State
-        self.state, self.answers = State.OPEN, asyncio.Queue()
+        self.state, self.answers, self.refusal = State.OPEN, asyncio.Queue(), None
 
     async def send(self, text):
         asked = json.loads(text)
-        await self.answers.put(json.dumps({"id": asked["id"], "result": {key: asked[key] for key in ("method", "params")}}))
+        answer = {"error": self.refusal} if self.refusal else {"result": {key: asked[key] for key in ("method", "params")}}
+        await self.answers.put(json.dumps({"id": asked["id"], **answer}))
 
     def __aiter__(self):
         return self
@@ -84,22 +93,31 @@ def message(text):
 
 def client():
     from hermes_cli.gateway_client import GatewayClient
-    return GatewayClient(AnsweringSocket())
+    return GatewayClient(special("$SOCKET"))
 
 
 def context():
-    from hermes_cli.plugins import PluginContext
+    from hermes_cli.plugins import PluginContext, PluginManager
     from hermes_cli.plugins_manifest import PluginManifest
-    return PluginContext(PluginManifest(name="issue-flow-oversight"), None)
+    return PluginContext(PluginManifest(name="issue-flow-oversight"), PluginManager())
+
+
+def adapter():
+    """A connection to Discord with the code that all adapters share, and without a network."""
+    from gateway.config import Platform, PlatformConfig
+    from gateway.platforms.base import BasePlatformAdapter
+    without_network = type("Adapter", (BasePlatformAdapter,), {})
+    without_network.__abstractmethods__ = frozenset()
+    return without_network(PlatformConfig(), Platform("discord"))
 
 
 SPECIAL = {
     "$HOME": lambda: Path(home),                # the new home
-    "$SELF": object,                            # an object of the class, for a method that is not called or does not read it
     "$FUNCTION": lambda: print,
     "$ABSENT": lambda: SimpleNamespace(state="absent", endpoint=None, reason_code=None),       # the look for a gateway
     "$READY": lambda: SimpleNamespace(state="ready", endpoint=object(), reason_code=None),
-    "$RUNNER": runner, "$PERSON": person, "$CLIENT": client, "$CONTEXT": context,
+    "$SOCKET": AnsweringSocket,
+    "$RUNNER": runner, "$PERSON": person, "$CLIENT": client, "$CONTEXT": context, "$ADAPTER": adapter,
     "$STATE": lambda: special("$CONTEXT").state,
     "$COMMAND": lambda: message("/new"), "$TEXT": lambda: message("hello"),
 }
@@ -121,12 +139,46 @@ async def control_socket():
 
 
 @contextlib.asynccontextmanager
-async def allowed_person():
-    os.environ["DISCORD_ALLOWED_USERS"] = "2"
+async def setting(name, text):
+    """The environment variable `name` with this text."""
+    before = os.environ.get(name)
+    os.environ[name] = text
     try:
         yield
     finally:
-        del os.environ["DISCORD_ALLOWED_USERS"]
+        if before is None:
+            del os.environ[name]
+        else:
+            os.environ[name] = before
+
+
+@contextlib.asynccontextmanager
+async def configuration(text):
+    """The config.yaml of the new home with this text."""
+    file = Path(home, "config.yaml")
+    before = file.read_text(encoding="utf-8")
+    file.write_text(text, encoding="utf-8")
+    try:
+        yield
+    finally:
+        file.write_text(before, encoding="utf-8")
+
+
+@contextlib.asynccontextmanager
+async def refusing_connection(refusal):
+    special("$SOCKET").refusal = refusal
+    try:
+        async with special("$CLIENT"):
+            yield
+    finally:
+        special("$SOCKET").refusal = None
+
+
+@contextlib.asynccontextmanager
+async def delegated_agent():
+    from agent.delegation_context import delegated_child_context
+    with delegated_child_context():
+        yield
 
 
 @contextlib.asynccontextmanager
@@ -146,8 +198,19 @@ async def turn():
         clear_session_vars(tokens)
 
 
-GIVEN = {None: contextlib.nullcontext, "the control socket": control_socket, "an allowed person": allowed_person,
-         "a runner": made_runner, "a turn": turn, "a connection": lambda: special("$CLIENT")}
+GIVEN = {
+    None: contextlib.nullcontext, "the control socket": control_socket, "a runner": made_runner, "a turn": turn,
+    "an allowed person": lambda: setting("DISCORD_ALLOWED_USERS", "2"),
+    "the home of a profile": lambda: setting("HERMES_HOME", str(Path(home, "profiles", "somebody"))),
+    "a home that is no profile": lambda: setting("HERMES_HOME", str(Path(home, "other"))),
+    "a broken configuration": lambda: configuration("gateway: [\n"),
+    "the setting host": lambda: configuration("plugins:\n  isolation: host\n"),
+    "a delegated agent": delegated_agent,
+    "a connection": lambda: special("$CLIENT"),
+    "a connection that answers revision_conflict": lambda: refusing_connection({"message": "revision_conflict"}),
+    # The gateway of an older plugin answers so.
+    "a connection that does not know the method":
+        lambda: refusing_connection({"code": -32601, "message": "unknown method: plugin.issue-flow-projects.code"})}
 
 
 def value(written):
@@ -210,6 +273,8 @@ def compare(answer, wanted):
         raise Wrong(f"the answer is {answer!r}")
     if "type" in wanted and wanted["type"] not in classes(answer):
         raise Wrong(f"the answer is of the type {type(answer).__name__}")
+    if "class" in wanted and wanted["class"] != type(answer).__name__:      # our code compares this name
+        raise Wrong(f"the answer is of the type {type(answer).__name__}")
     if "text" in wanted and str(answer) != wanted["text"]:
         raise Wrong(f"the text of the answer is {str(answer)!r}")
     for name in [*wanted.get("attributes", {}), *wanted.get("values", {})]:
@@ -244,6 +309,10 @@ def look_at_field(holder, last, wanted):
         raise Wrong(f"{hint.__name__} has no {wanted['enum']!r}")
     if wanted.get("writable") and holder.__dataclass_params__.frozen:
         raise Wrong(f"{last} of {holder.__name__} cannot be set")
+    if "replaced in" in wanted:
+        new = special(wanted["by"])
+        if getattr(dataclasses.replace(special(wanted["replaced in"]), **{last: new}), last) is not new:
+            raise Wrong(f"a copy of {holder.__name__} does not have the new {last}")
 
 
 def look_at_init(holder, last, wanted):
@@ -254,7 +323,22 @@ def look_at_init(holder, last, wanted):
         raise Wrong(f"{last} of {holder.__name__} is of the type {line[1]}")
 
 
-async def look_at_call(name, call):
+async def answer_of(found, args, kwargs, called):
+    """The answer to one call, which is made as our code makes it."""
+    if called == "in a thread":         # the function asks the gateway, and the loop has to answer meanwhile
+        answer = await asyncio.to_thread(found, *args, **kwargs)
+    else:
+        answer = found(*args, **kwargs)
+    if called == "awaited" and not inspect.isawaitable(answer):
+        raise Wrong("our code awaits the answer, and Hermes gives it without a wait")
+    if called != "awaited" and inspect.isawaitable(answer):
+        if inspect.iscoroutine(answer):
+            answer.close()
+        raise Wrong("our code does not await the answer, and Hermes gives one that must be awaited")
+    return await answer if called == "awaited" else answer
+
+
+async def look_at_call(name, call, called, signature):
     async with GIVEN[call.get("given")]():
         holder, last, found = find(name)        # now: the gateway sets a name of its module again when it is made
         wanted = call["answer"]
@@ -273,16 +357,22 @@ async def look_at_call(name, call):
             inspect.signature(found).bind(*args, **kwargs)
         except TypeError as error:
             raise Wrong(f"it does not take the arguments: {error}")
-        waits = inspect.iscoroutinefunction(found)
-        if "takes" not in wanted:
-            # Our code calls a function that reads the gateway from another thread, so that the loop can answer.
-            answer = await found(*args, **kwargs) if waits else await asyncio.to_thread(found, *args, **kwargs)
-            return compare(answer, wanted)
-        kind = "coroutine function" if waits else type(found).__name__
-        if kind != wanted["takes"]:
-            raise Wrong(f"it is a {kind}")
+        for parameter in signature:
+            if parameter not in inspect.signature(found).parameters:
+                raise Wrong(f"its signature has no parameter {parameter}")
         if "returns" in wanted and named(typing.get_type_hints(found).get("return")) != wanted["returns"]:
             raise Wrong(f"it returns the type {named(typing.get_type_hints(found).get('return'))}")
+        try:
+            answer = await answer_of(found, args, kwargs, called)
+        except Wrong:
+            raise
+        except Exception as error:
+            if "raises" not in wanted:
+                raise
+            return compare(error, wanted["raises"])
+        if "raises" in wanted:
+            raise Wrong(f"it raises no error, and the answer is {answer!r}")
+        compare(answer, wanted)
 
 
 async def main():
@@ -296,7 +386,7 @@ async def main():
             answers[row["name"]] = None
             try:
                 for call in row.get("calls", [row]):
-                    await look_at_call(row["name"], call)
+                    await look_at_call(row["name"], call, row.get("called"), row.get("signature", []))
             except Wrong as error:
                 answers[row["name"]] = str(error)
             except Exception as error:

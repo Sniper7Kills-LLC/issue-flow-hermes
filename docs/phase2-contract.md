@@ -22436,8 +22436,8 @@ but each public event has an object of it. For the one name with a public way, s
 
 #### The test
 
-`tests/fixtures/hermes_names.json` has one line for each name: who uses it, whether it is public, the arguments and the
-kind of the answer. A new name needs one line there and one row in the table above.
+`tests/fixtures/hermes_names.json` has one line for each name: who uses it, whether it is public, how our code calls it,
+the arguments and the kind of the answer. A new name needs one line there and one row in the table above.
 
 **`HermesNames`** of `tests/test_hermes_names.py` needs no Hermes. It reads the Python files of `plugins/`, `scripts/`,
 `hooks/` and `skills/` and the top `__init__.py`. Each of these is a name of Hermes:
@@ -22457,17 +22457,37 @@ A name that the JSON file does not have for this plugin fails the test:
 The test cannot see a public member of an object with another name, such as `profile_home` of `ctx.state`. Such a line is
 written by hand.
 
-**`RealHermesNames`** looks at each name in the real Hermes. It imports the name, gives it our arguments and compares the
-answer. Each form of a call has its own arguments and its own answer. `True` is not equal to `1` here, because our code
-compares with `is True`. The test uses a new home, starts no gateway and writes nothing into the checkout. It makes these
-objects of Hermes in its own process:
+`HermesNames` also compares each call in our code with the JSON file: awaited, directly or in a thread, the number of the
+arguments and the names of the others. `directly` is a call without `await`, and `in a thread` is a call by
+`asyncio.to_thread`. Our code never makes a `GatewayRPCError`, so its line has `by Hermes`.
+
+**`RealHermesNames`** looks at each name in the real Hermes. It imports the name, gives it our arguments, calls it as our
+code does and compares the answer. Each form of a call has its own arguments and its own answer. `True` is not equal to `1`
+here, because our code compares with `is True`. A name that must be awaited in another way than our code does it gives one of
+these reasons:
+
+```
+our code awaits the answer, and Hermes gives it without a wait
+our code does not await the answer, and Hermes gives one that must be awaited
+```
+
+The test uses a new home, starts no gateway and writes nothing into the checkout. It makes these objects of Hermes in its
+own process:
 
 - The object of the gateway, which is not started. With it, `_authorize_source_prepared` answers `True` for a person in
   `DISCORD_ALLOWED_USERS` and `False` for the same person without that setting.
 - The control socket of that object, in the new home. `reload_gateway_plugins` gets its answer over it: a dict with
   `reloaded`, which is `True`. Without the socket, the answer is `None`.
 - A client of the gateway with a connection that gives each request back. `rpc` sends `session.mutate` with its parameters,
-  and the two methods of `issue-flow-projects` with the method only.
+  and the two methods of `issue-flow-projects` with the method only. When the connection refuses, `rpc` raises a
+  `GatewayRPCError` with the code as its text, and with `unknown_method` for a method that is not there.
+- An adapter without a network. `build_source` gives a `SessionSource` with each of our values.
+- A `ctx` with a manager of plugins that loads none. Each method `register_*` takes our arguments and gives a
+  `PluginRegistration`.
+
+It also changes the new home and its environment. So a broken `config.yaml` gives an error with `strict`, `host` is read as
+`plugins.isolation`, a delegated agent is seen, and `get_active_profile_name` gives `default`, the name of a profile and
+`custom`.
 
 By default, the test takes the installed Hermes. This command takes another checkout:
 
@@ -22482,22 +22502,28 @@ the table gets the new value.
 
 **What the test does not see.** For these names it compares less than a running gateway shows:
 
-- `GatewayClient.rpc`: the request is compared, and that the answer of the gateway comes back unchanged. What the gateway
-  answers to `session.mutate` and which codes it gives are not.
-- `connect_gateway`: the argument is compared, and that the answer is an asynchronous context. That it gives a
-  `GatewayClient` is not.
-- `BasePlatformAdapter.build_source`: the arguments and the annotation of the answer, `SessionSource`, are compared. The
-  answer is not.
-- `BasePlatformAdapter.handle_message`: the argument is compared, and that it is a coroutine function. That it sets
-  `_gateway_accepted` is not. Our code does not use its answer.
-- The fields of `MessageEvent` and `SessionSource`: the name and the type are compared. The value that the gateway gives is
-  not, for example `group` as the `chat_type` of a channel.
-- `GatewayRunner.adapters`: the annotation is compared, a dict of `Platform` and adapter. The adapter of Discord is not.
-- `detect_code_skew`: the answer `None` is compared. The answer after an update of Hermes is not. Our code looks only
-  whether it is `None`.
+- `GatewayClient.rpc`: the request is compared, and that the answer or the refusal of the gateway comes back. What the
+  gateway answers to `session.mutate`, and when it refuses with `revision_conflict`, is not.
+- `connect_gateway`: the argument is compared, and that the answer is an asynchronous context. The endpoint of a running
+  gateway is not, and not that the context gives a `GatewayClient`.
+- `discover_gateway_endpoint`: the answer without a gateway is compared. The `state` and the `endpoint` of a running gateway
+  are not. `attachable` gets two objects of the test with these members, and not an answer of Hermes.
+- `BasePlatformAdapter.build_source`: the call is made without a gateway, so the profile of the place is not compared.
+- `BasePlatformAdapter.handle_message`: the adapter has no gateway and drops the message. That a message that is taken has
+  `_gateway_accepted` is not compared. Our code does not use the answer.
+- The fields of `MessageEvent` and `SessionSource`: the name and the type are compared, and that a copy of the message can
+  have another `source`. The value that the gateway gives is not, for example `group` as the `chat_type` of a channel.
+- `GatewayRunner.adapters`: that it is a dict is compared, and the annotation, `Platform` and adapter. The adapter of Discord
+  is not.
+- `GatewayConfig.profile_routes`: that our code can set it is compared. That the gateway then uses the new routes is not.
+  Also, `loaded_from_home` is compared only for the configuration of the home, and not for `gateway run --config <file>`.
+- `detect_code_skew`: the answer `None` and the annotation, a tuple or `None`, are compared. The answer after an update of
+  Hermes is not. Our code looks only whether it is `None`.
 - `remount_updated_plugin_apis`: an empty list `failed` is compared. The names in a full one are not.
-- The methods `register_*` of `PluginContext`: the arguments are compared. That Hermes then uses the hook, the command, the
-  RPC method, the task or the tool is not.
+- `in_delegated_child`: the agent itself is compared. A process that a delegated agent started is not.
+- The methods `register_*` of `PluginContext`: that they take our arguments is compared. That Hermes then uses the hook, the
+  command, the RPC method, the task or the tool is not, and not the arguments that it then gives to our functions.
+- `PluginState.profile_home`: the test reads it outside of an idle task.
 
 The names of hooks, of RPC methods and of the arguments of a hook are texts, and no test here looks at them. The part
 `isolation` of `spikes/project-channels/run.sh` uses them with a running gateway.
@@ -22585,7 +22611,9 @@ checkout has the worktrees of the cards below it, and the scan then does not end
   found, each with the whole sentence. With the real Hermes: each name fits. A folder with links to Hermes and one changed
   file shows that each renamed name is found. In the same way, another form is found for `attachable`, for
   `GatewayClient.rpc` with a method only, for the answer of `reload_gateway_plugins` and for the answer of
-  `_authorize_source_prepared`.
+  `_authorize_source_prepared`. Each awaited name is turned into a plain function, and each plain one into a coroutine
+  function, and each is found with its whole reason. Only `_gateway_runner_ref` is left out there, because the gateway sets
+  that name again when it is made. A call in our code that differs from the JSON file is found, too.
 - `tests/test_channels_plugin.py` and `tests/test_projects_plugin.py`: the warning, and no warning with `in_process`, with no
   setting and without Hermes.
 - `tests/test_update_command.py`, `HostMode`: the message of `version` with both sentences, with one, and with none.
