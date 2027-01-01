@@ -32,10 +32,10 @@ from unittest import mock
 try:
     from tests.test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase, key_of, \
         RemoteBase
-    from tests.test_transfer import TransferBase
+    from tests.test_transfer import BoardBase
 except ImportError:      # `unittest discover -s tests` imports the modules by their bare names
     from test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase, RemoteBase, key_of
-    from test_transfer import TransferBase
+    from test_transfer import BoardBase
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugins" / "issue-flow-projects"
@@ -1298,14 +1298,53 @@ class RoutesMethod(unittest.TestCase):
             raise self.fresh
         return self.fresh
 
-    def answer(self, load=None, **run):
+    def answer(self, load=None, home=Path("/gateway/home"), **run):
         run = run or {"_gateway_runner_ref": lambda: self.runner}
-        with fake_modules(gateway__run=run, gateway__config={"load_gateway_config": load or self.load}):
+        with fake_modules(gateway__run=run, gateway__config={"load_gateway_config": load or self.load},
+                          hermes_constants={"get_hermes_home": lambda: home,
+                                            "get_process_hermes_home": lambda: Path("/gateway/home")}):
             return self.module._routes({}, session_id=None)
 
     def assert_kept(self, reason, **how):
         self.assertEqual({"applied": False, "reason": reason}, self.answer(**how))
         self.assertEqual(["old"], self.config.profile_routes)
+
+    def test_keeps_the_routes_of_a_call_from_another_home(self):
+        self.assert_kept("other_home", home=Path("/gateway/home/profiles/if-pm"))
+        self.assertEqual([], self.strict)
+
+    def test_takes_the_home_of_the_gateway_through_a_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            link = Path(tmp) / "link"
+            link.symlink_to("/gateway/home")
+            self.assertEqual({"applied": True, "routes": 2}, self.answer(home=link))
+
+    def test_stores_the_newest_routes_when_two_calls_run_at_the_same_time(self):
+        """The first read waits until the second call has started. Without a lock, its older list is stored last."""
+        on_disk, read, release = [["older"]], threading.Event(), threading.Event()
+
+        def load(*, strict=False):
+            routes = on_disk[0]
+            if not read.is_set():
+                read.set()
+                release.wait(10)
+            return types.SimpleNamespace(profile_routes=routes)
+
+        with fake_modules(gateway__run={"_gateway_runner_ref": lambda: self.runner},
+                          gateway__config={"load_gateway_config": load},
+                          hermes_constants={"get_hermes_home": lambda: Path("/gateway/home"),
+                                            "get_process_hermes_home": lambda: Path("/gateway/home")}):
+            first = threading.Thread(target=self.module._routes)
+            second = threading.Thread(target=self.module._routes)
+            first.start()
+            self.assertTrue(read.wait(10))
+            on_disk[0] = ["newest"]
+            second.start()
+            second.join(0.5)        # with the lock it waits for the first call, without it it ends now
+            release.set()
+            first.join(10)
+            second.join(10)
+        self.assertEqual(["newest"], self.config.profile_routes)
 
     def test_sets_only_the_routes_and_answers_their_number(self):
         before = dict(vars(self.config))
@@ -1998,7 +2037,9 @@ class MoveRoutes(PluginBase):
     def test_the_time_limit_is_longer_than_the_steps(self):
         seconds = 900           # TRANSFER_SECONDS of projects.py, for one call of the other machine
         self.assertIn(f"\nTRANSFER_SECONDS = {seconds} ", SCRIPT.read_text())
-        self.assertGreater(self.api.TRANSFER_TIMEOUT, 5 * seconds, "two reads, push, take and release")
+        # The other machine gets four calls: `inspect`, `push`, `board-out`, `release`, or `inspect`, `board-in`, `take`,
+        # `back` (contract 12.188).
+        self.assertGreater(self.api.TRANSFER_TIMEOUT, 5 * seconds, "four calls, and time for the work of this machine")
         self.assertGreater(self.api.TRANSFER_LOOK_TIMEOUT, 2 * seconds)
 
     def test_each_400_before_any_process(self):
@@ -2064,6 +2105,10 @@ class MoveRoutes(PluginBase):
                 ("project 'widgets' is not owned by the source machine; its owner there is 'x'", 409),
                 (("Hermes can start cards of board if-widgets on the source machine. running: t_a (wait for them). "
                   "todo: t_b (archive them)"), 409),
+                (("Hermes would start cards of board if-widgets on the target machine. review: t_a "
+                  "(set kanban.review_dispatch to false there)"), 409),
+                (("the board 'if-widgets' on the source machine is archived, and the target machine does not have its "
+                  "cards; restore it on the source machine first"), 409),
                 # The three texts of a source with an older version.
                 ("these cards are running or can start: t_a, t_b; wait for them or block them first", 409),
                 ("these cards are in review and Hermes can start them: t_a; set kanban.review_dispatch to false on the "
@@ -2088,7 +2133,8 @@ class MoveRoutes(PluginBase):
                     self.check({way: "thebeast", **more}, message, status)
 
     def test_a_failed_step_is_a_502_for_the_other_machine_and_a_500_for_this_one(self):
-        for step, side in (("push", "source"), ("take", "target"), ("release", "source")):
+        for step, side in (("push", "source"), ("board", "source"), ("board", "target"), ("take", "target"),
+                           ("release", "source")):
             # The reason holds the words of other rules.
             for reason in ("boom", "the slug is not valid, it already exists", "machine 'thebeast' gave no answer: x"):
                 message = f"step {step} failed on the {side} machine: {reason}; run the same command again to continue"
@@ -2105,8 +2151,8 @@ class MoveRoutes(PluginBase):
             self.assertEqual(self.both(method, path, body), [(status, {"detail": line})] * 2)
 
 
-class MoveOverRpc(PluginBase, TransferBase):
-    """The real projects.py and two homes behind the routes of contract 12.91."""
+class MoveOverRpc(PluginBase, BoardBase):
+    """The real projects.py and two homes behind the routes of contract 12.91. The board moves, too (12.188)."""
 
     both = MoveRoutes.both
 
@@ -2137,7 +2183,7 @@ class MoveOverRpc(PluginBase, TransferBase):
         """Contract 12.106."""
         self.begin("from")
         self.copy = self.tmp / "chosen"
-        self.edit_state(self.target, fail=["boards create"])
+        self.edit_state(self.target, fail=["boards set-default-workdir"])
         self.fails(*self.args, "--dest", str(self.copy))
         self.edit_state(self.target, fail=[])
         status, state = self.api.dispatch("GET", "/projects/widgets/transfer")

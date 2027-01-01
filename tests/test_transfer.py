@@ -7,8 +7,10 @@ of the fake `hermes`. The repositories are real, and their `origin` is a local b
 connection.
 """
 
+import base64
 import contextlib
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -66,6 +68,10 @@ BOOM = f"{FIX / 'hermes'} kanban --board failed: boom"
 
 
 class TransferBase(Base):
+    # The older classes test a move that leaves the cards on the source. The class `BoardBase` tests the other one
+    # (contract 12.188).
+    CARDS = ["--no-cards"]
+
     def setUp(self):
         super().setUp()
         (FIX / "ssh").chmod(0o755)
@@ -124,7 +130,7 @@ class TransferBase(Base):
         self.way = way
         self.source, self.target = (self.here, self.box) if way == "to" else (self.box, self.here)
         self.name = "thebeast" if way == "to" else "laptop"
-        self.args = ["transfer", "--slug", "widgets"] + (
+        self.args = ["transfer", "--slug", "widgets", *self.CARDS] + (
             ["--to", "thebeast"] if way == "to" else ["--from", "thebeast", "--as", "laptop"])
         self.on(self.source, "add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin),
                 "--discord-channel", CHANNEL, *extra)
@@ -227,7 +233,8 @@ class TransferBase(Base):
         ends = ("local", "thebeast") if self.way == "to" else ("thebeast", "local")
         out = dict({"slug": "widgets", "from": ends[0], "to": ends[1], "pushed": ["issue/5-x"],
                     "target": {"path": str(self.copy), "board": "if-widgets", "created": self.created()},
-                    "commented": OPEN, "commentedBack": [], "left": {"dirty": [], "detached": [], "cards": OPEN},
+                    "commented": OPEN, "commentedBack": [], "board": None,
+                    "left": {"dirty": [], "detached": [], "cards": OPEN},
                     "replaces": [], "hold": None,
                     "gateway": {"source": None, "target": None},
                     "warnings": [] if self.way == "to" else [UNSAVED]}, **changes)
@@ -252,8 +259,6 @@ class TransferBase(Base):
         self.assertEqual((self.source.home / "config.yaml").read_text(), "discord:\n  channel_prompts: {}\n")
         self.assertEqual(json.loads((self.source.home / "fake-config.json").read_text()), IGNORES)
         self.assertEqual(json.loads((self.repo / LOCAL).read_text()), dict(local, owner=self.name))
-        self.assertFalse(self.board(self.source)["archived"])
-        self.assertEqual(self.comments(self.source), {card: [moved(self.name)] for card in OPEN})
         # the target: the clone, the board, the entry and the three channel writes
         self.assertEqual(self.entry(self.target), dict(stored, path=str(self.copy), owner="local"))
         self.assertEqual(json.loads((self.target.home / "fake-config.json").read_text()), {
@@ -267,10 +272,16 @@ class TransferBase(Base):
         self.assertEqual(self.board(self.target),
                          {"slug": "if-widgets", "name": "If-Widgets", "archived": False,
                           "default_workdir": str(self.copy)})
-        self.assertEqual(self.comments(self.target), {})
+        self.assert_cards()
         self.assertEqual(self.git("remote", "get-url", "origin", cwd=self.copy).strip(), str(self.origin))
         self.assertEqual(self.git("rev-parse", "origin/issue/5-x", cwd=self.copy).strip(), self.tip("issue/5-x"))
         self.assertEqual(self.heads(), {name: self.tip(name) for name in ("main", "issue/5-x", *others)})
+
+    def assert_cards(self):
+        """The cards stay on the source, and each open one has the comment."""
+        self.assertFalse(self.board(self.source)["archived"])
+        self.assertEqual(self.comments(self.source), {card: [moved(self.name)] for card in OPEN})
+        self.assertEqual(self.comments(self.target), {})
 
     def board(self, side):
         return json.loads(side.state.read_text())["boards"]["if-widgets"]
@@ -350,7 +361,7 @@ class TransferTo(TransferBase):
         self.transfer()
         self.assertEqual([("Bot token-of-thebeast", "thebeast")], pinned())
         self.assertEqual(2, len(discord.messages))
-        self.ok("transfer", "--slug", "widgets", "--from", "thebeast", "--as", "laptop")
+        self.ok("transfer", "--slug", "widgets", "--no-cards", "--from", "thebeast", "--as", "laptop")
         self.assertEqual("local", self.entry(self.here)["owner"])
         self.assertEqual([("Bot " + TOKEN, "laptop")], pinned())
         self.assertEqual(2, len(discord.messages))
@@ -501,6 +512,17 @@ class TransferTo(TransferBase):
                 entry = self.entry(self.source)
                 self.assertEqual((entry["owner"], entry["discordIgnored"]), (self.name, True))
                 self.assertEqual(json.loads((self.source.home / "fake-config.json").read_text()), IGNORES)
+
+    def test_a_target_that_has_the_route_already_is_not_asked(self):
+        """Contract 12.199: a transfer keeps its rule. Its `add` on the target asks only after a changed route."""
+        self.begin("to")
+        route = {"name": "issue-flow-widgets", "platform": "discord", "guild_id": GUILD, "chat_id": CHANNEL,
+                 "profile": "if-pm"}
+        (self.target.home / "fake-config.json").write_text(json.dumps({"gateway.profile_routes": [route], **HELD}))
+        self.edit_state(self.target, useRoutes=REFUSED)
+        self.target.log.unlink(missing_ok=True)
+        self.assertEqual(self.transfer(), self.expected(target={
+            "path": str(self.copy), "board": "if-widgets", "created": {**self.created(), "route": False}}))
 
     def test_a_target_with_an_entry_takes_the_project_back(self):
         self.begin("to")
@@ -726,7 +748,7 @@ class TransferFrom(TransferBase):
     def test_there_and_back_again(self):
         self.begin("to")
         self.transfer()
-        out = self.ok("transfer", "--slug", "widgets", "--from", "thebeast", "--as", "laptop")
+        out = self.ok("transfer", "--slug", "widgets", "--no-cards", "--from", "thebeast", "--as", "laptop")
         self.assertEqual((out["pushed"], out["commented"], out["left"]["cards"]), ([], [], []))
         self.assertEqual((self.entry(self.here)["owner"], self.entry(self.box)["owner"]), ("local", "laptop"))
         self.assertEqual(json.loads((self.box.home / "fake-config.json").read_text()), IGNORES)
@@ -766,7 +788,7 @@ class SaysBack(TransferBase):
         return {card: bodies for card, bodies in out.items() if bodies}
 
     def back(self):
-        return self.ok("transfer", "--slug", "widgets", "--from", "thebeast", "--as", "laptop")
+        return self.ok("transfer", "--slug", "widgets", "--no-cards", "--from", "thebeast", "--as", "laptop")
 
     def set_local(self):
         return self.ok("set", "--slug", "widgets", "--owner", "local")
@@ -1894,7 +1916,7 @@ class DryRun(TransferBase):
                 "slug": "widgets", "from": ends[0], "to": ends[1], "dryRun": True, "pushed": ["issue/5-x"],
                 "left": {"dirty": [{"worktree": str(self.repo), "count": 1, "files": ["notes.txt"]}], "detached": [],
                          "cards": OPEN},
-                "replaces": [], "hold": None, "warnings": []})
+                "replaces": [], "board": None, "hold": None, "warnings": []})
             self.assertEqual(self.photo(), before)
 
     def test_refuses_as_a_real_run_does(self):
@@ -1920,7 +1942,8 @@ class Replaces(TransferBase):
         before = self.photo()
         self.assertEqual(self.transfer("--dry-run"), {
             "slug": "widgets", "from": ends[0], "to": ends[1], "dryRun": True, "pushed": ["issue/5-x"],
-            "left": {"dirty": [], "detached": [], "cards": OPEN}, "replaces": replaces, "hold": None, "warnings": []})
+            "left": {"dirty": [], "detached": [], "cards": OPEN}, "replaces": replaces, "board": None, "hold": None,
+            "warnings": []})
         self.assertEqual(self.photo(), before)
         out = self.transfer()
         changes.setdefault("target", {"path": str(self.copy), "board": "if-widgets",
@@ -2063,7 +2086,7 @@ class MoveBase(TransferBase):
         """The whole state file without its two times, its key and its run, which are checked here."""
         data = json.loads(self.move_file().read_text())
         self.assertEqual(list(data), ["version", "slug", "from", "to", "state", "step", "side", "startedAt", "at",
-                                      "message", "result", "key", "dest", "as", "run"])
+                                      "message", "result", "key", "dest", "as", "noCards", "run"])
         self.assertRegex(data.pop("run"), r"^[0-9a-f]{16}$")
         times = data.pop("startedAt"), data.pop("at")
         for text in times:
@@ -2076,7 +2099,7 @@ class MoveBase(TransferBase):
         ends = ("local", "thebeast") if self.way == "to" else ("thebeast", "local")
         return {"version": 1, "slug": "widgets", "from": ends[0], "to": ends[1], "state": state, "step": step,
                 "side": side, "message": message, "result": result, "dest": dest,
-                "as": None if self.way == "to" else "laptop"}
+                "as": None if self.way == "to" else "laptop", "noCards": bool(self.CARDS)}
 
     def watched(self):
         """Run the move in this process. Gives ([(step, the file before it)], exit code, stdout, stderr)."""
@@ -3140,7 +3163,7 @@ class HeldProject(TransferBase):
     def back(self, *extra):
         """The move in the other direction, from the same machine."""
         args = (["--from", "thebeast", "--as", "laptop"] if self.way == "to" else ["--to", "thebeast"])
-        return self.ok("transfer", "--slug", "widgets", *args, *extra)
+        return self.ok("transfer", "--slug", "widgets", *self.CARDS, *args, *extra)
 
     def local(self, repo):
         return json.loads((repo / LOCAL).read_text())
@@ -3245,6 +3268,688 @@ class HeldProject(TransferBase):
                        ('"hold": entry.get("hold")},\n            "values"', '},\n            "values"'))
         self.assertEqual(self.transfer()["hold"], hold)
         self.assert_held(self.target, self.copy, hold)
+
+
+class BoardBase(TransferBase):
+    """A move that carries the board (contract 12.188). Each machine has the profile `if-pm` and no `if-worker`."""
+
+    CARDS = []
+    SAID = [{"author": "someone", "body": "first comment", "created_at": 1}]
+    # One card for each state of the issue, and an archived one.
+    SENT = {
+        "t_a": {"status": "blocked", "assignee": "if-worker", "comments": SAID, "attachments": ["note.txt"]},
+        "t_b": {"status": "review", "assignee": "if-pm", "workspace_kind": "worktree", "workspace_path": "/w",
+                "branch_name": "issue/1-x"},
+        "t_c": {"status": "scheduled", "scheduled_until": None},
+        "t_d": {"status": "todo", "assignee": "default", "parents": ["t_a"]},
+        "t_e": {"status": "done", "assignee": "gone"},
+        "t_f": {"status": "archived"},
+    }
+
+    wrap = SourceSilentFirst.wrap
+    calls_of = SaysBack.calls_of
+
+    def setUp(self):
+        super().setUp()
+        for side in (self.here, self.box):
+            self.edit_state(side, folders=True)
+
+    def begin(self, way, *extra):
+        super().begin(way, *extra)
+        self.cards(self.source, **self.SENT)
+
+    def unwrap(self):
+        """Take the script of `wrap` away on both machines."""
+        self.env["ISSUE_FLOW_HERMES_BIN"] = str(FIX / "hermes")
+        file = self.home / "gateway-connections.json"
+        data = json.loads(file.read_text())
+        data["connections"][0]["remoteHermesPath"] = str(FIX / "hermes")
+        file.write_text(json.dumps(data))
+
+    def retired(self, side):
+        """The folders of the retired boards of one machine, the oldest one first."""
+        return sorted(str(path) for path in (side.home / "kanban" / "boards" / "_archived").glob("*"))
+
+    def retired_cards(self, folder):
+        return [card["id"] for card in json.loads((Path(folder) / "kanban.db").read_text())]
+
+    def on_board(self, side):
+        return json.loads(side.state.read_text())["cards"].get("if-widgets", [])
+
+    def row(self, card, status, lands=None, assignee=None, here=True):
+        return {"id": card, "title": card, "status": status, "lands": lands or status, "assignee": assignee,
+                "assigneeHere": here}
+
+    def rows(self):
+        return [self.row("t_a", "blocked", assignee="if-worker", here=False), self.row("t_b", "review", assignee="if-pm"),
+                self.row("t_c", "scheduled"), self.row("t_d", "todo", assignee="default")]
+
+    def moved_board(self, **changes):
+        """The key `board` after the move of the cards `SENT`."""
+        return {"cards": 6, "open": self.rows(), "leftOnOldBoard": [],
+                "retired": {"source": self.retired(self.source)[-1], "target": None}, **changes}
+
+    def expected(self, **changes):
+        out = super().expected(**{"commented": [], "board": None, "left": {"dirty": [], "detached": [], "cards": []},
+                                  "target": {"path": str(self.copy), "board": "if-widgets",
+                                             "created": self.created(board=False)}, **changes})
+        return {**out, "board": changes.get("board") or self.moved_board()}
+
+    def assert_cards(self):
+        """The source has only the retired board. The target has each card one time, as it was."""
+        self.assertTrue(self.board(self.source)["archived"])
+        self.assertEqual(self.on_board(self.source), [])
+        self.assertEqual(self.retired_cards(self.retired(self.source)[-1]), list(self.SENT))
+        self.assertEqual([path.name for path in (self.source.home / "kanban" / "boards" / "if-widgets").iterdir()],
+                         ["board.json"])
+        got = [{key: value for key, value in card.items() if key != "events"} for card in self.on_board(self.target)]
+        self.assertEqual(got, [{"id": card, "title": card, **values,
+                                **({"workspace_path": None, "branch_name": None} if "workspace_path" in values else {})}
+                               for card, values in self.SENT.items()])
+        self.assertEqual([file.name for side in (self.here, self.box)
+                          for file in (side.home / "issue-flow").glob("retired-board-*")], [])
+
+    def old_board(self, **cards):
+        """The target had the project before, with these cards on its board."""
+        self.had_before()
+        self.cards(self.target, **cards)
+
+    def refused_step(self, step, side, text, *extra):
+        self.assertEqual(self.fails(*self.args, *extra),
+                         f"projects.py: step {step} failed on the {side} machine: {text}{AGAIN}")
+
+
+OLD_CARDS = "target: these open cards were only on the old board of the target: {}. That board is in {}"
+STAYS = "{}: the cards stay on the source machine: the projects.py there is too old to carry them"
+
+
+def would_start(*parts):
+    return "Hermes would start cards of board if-widgets on the target machine. " + ". ".join(parts)
+
+
+class BoardMoves(BoardBase):
+    """The whole way of a board, in both directions."""
+
+    def board_calls(self, side):
+        """The calls of `hermes kanban boards` of one machine. A temporary file is `FILE`."""
+        return [re.sub(r"/\S+/board\.tar\.gz", "FILE", call)[len("kanban boards "):] for call in self.calls_of(side)
+                if call.startswith("kanban boards ")]
+
+    def test_the_target_gets_each_card_and_the_source_retires_its_board(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.source.log.write_text("")
+                self.target.log.write_text("")
+                copy = shutil.which("cp")
+                # The registry of the source directly before its `boards rm`.
+                self.wrap(self.source, "boards rm if-widgets",
+                          f"{copy} '{self.source.home}/issue-flow/projects.json' '{self.tmp}/registry'")
+                out = self.transfer()
+                self.assertEqual(out, self.expected())
+                self.assert_moved()
+                (entry,) = json.loads((self.tmp / "registry").read_text())["projects"]
+                self.assertEqual(entry.get("owner", "local"), "local")
+                self.assertEqual(self.board_calls(self.source), [
+                    "list --all --json", "export if-widgets -o FILE --json", "list --all --json",
+                    "export if-widgets -o FILE --no-attachments --json", "rm if-widgets"])
+                # `inspect`, then `board-in` two times, then `take`.
+                self.assertEqual(self.board_calls(self.target), [
+                    "list --all --json", "list --all --json", "list --all --json", "import FILE --as if-widgets --json",
+                    "list --all --json", "list --all --json", f"set-default-workdir if-widgets {self.copy}"])
+                for side in (self.source, self.target):
+                    self.assertEqual([call for call in self.calls_of(side) if " comment " in call], [])
+
+    def test_the_archive_goes_through_stdin_and_no_temporary_file_stays(self):
+        self.begin("to")
+        scratch = self.tmp / "scratch"
+        scratch.mkdir()
+        self.env["TMPDIR"] = str(scratch)
+        self.transfer()
+        self.assertEqual(list(scratch.iterdir()), [])
+        steps = [json.loads(line)[-1] for line in self.ssh_log.read_text().splitlines()]
+        (sent,) = [text for text in steps if "transfer-step board-in " in text]
+        request = json.loads(shlex.split(sent.split(" --request ")[1])[0])
+        self.assertEqual(request, {
+            "slug": "widgets", "board": "if-widgets", "client": "acme", "dest": None, "sha256": request["sha256"],
+            "tasks": 6, "cards": {"review": ["t_b"], "triage": [], "assignees": ["default", "if-pm", "if-worker"]},
+            "hermes": str(FIX / "hermes")})
+
+    def test_an_error_of_the_export_names_no_temporary_file_and_no_token(self):
+        for _ in self.both_ways():
+            self.edit_state(self.source, exportFails=True)
+            self.refused_step("board", "source", f"{FIX / 'hermes'} kanban boards failed: kanban boards export: no space "
+                              "for <temporary file> token=***")
+            self.edit_state(self.source, exportFails=False)
+            self.assertEqual(self.transfer()["pushed"], [])
+            self.assert_moved()
+
+    def test_there_and_back(self):
+        self.begin("to")
+        self.transfer()
+        out = self.ok("transfer", "--slug", "widgets", "--from", "thebeast", "--as", "laptop")
+        # The marker of the first move is no board, so nothing was retired here.
+        self.assertEqual(out["board"], self.moved_board(
+            retired={"source": self.retired(self.box)[-1], "target": None}))
+        self.assertEqual((out["commentedBack"], out["warnings"]), ([], [f"target: {NO_TOKEN}", UNSAVED]))
+        self.assertEqual([card["id"] for card in self.on_board(self.here)], list(self.SENT))
+        self.assertEqual(self.on_board(self.box), [])
+        self.assertEqual([len(self.retired(side)) for side in (self.here, self.box)], [1, 1])
+        self.assertEqual((self.board(self.here)["archived"], self.board(self.box)["archived"]), (False, True))
+
+    def test_a_second_run_moves_no_board(self):
+        for _ in self.both_ways():
+            self.transfer()
+            before, retired = self.on_board(self.target), self.retired(self.source)
+            out = self.transfer()
+            self.assertEqual((out["board"], out["commented"], out["left"]["cards"]), (None, [], []))
+            self.assertEqual((self.on_board(self.target), self.retired(self.source)), (before, retired))
+            self.assertEqual(self.retired(self.target), [])
+
+    def test_the_cards_of_a_complete_move_are_not_written_over(self):
+        """The source of a complete move with `--no-cards` still has its board. The one of the target is newer."""
+        self.begin("to")
+        self.cards(self.source, t_a="blocked")
+        self.transfer("--no-cards")
+        self.cards(self.target, t_new="blocked")
+        out = self.transfer()
+        self.assertEqual((out["board"], out["left"]["cards"], out["warnings"]), (None, ["t_a"], [f"target: {NO_TOKEN}"]))
+        self.assertEqual([card["id"] for card in self.on_board(self.target)], ["t_new"])
+
+    def test_a_worker_card_that_waits_lands_in_triage(self):
+        for _ in self.both_ways():
+            for side in (self.source, self.target):
+                self.decompose(side, False)
+            self.cards(self.source, t_a={"status": "scheduled", "scheduled_until": None, "workspace_kind": "worktree"},
+                       t_b={"status": "todo", "workspace_kind": "dir", "parents": ["t_a"]}, t_c="triage")
+            rows = [self.row("t_a", "scheduled", "triage"), self.row("t_b", "todo", "triage"), self.row("t_c", "triage")]
+            self.assertEqual(self.transfer("--dry-run")["board"]["open"], rows)
+            self.assertEqual(self.transfer()["board"]["open"], rows)
+
+    def test_a_kept_card_that_only_the_old_board_has_is_named(self):
+        for _ in self.both_ways():
+            self.old_board(t_a="blocked", t_old="blocked", t_past="done")
+            before = self.photo()
+            look = self.transfer("--dry-run")
+            self.assertEqual(look["board"], self.dry_board(leftOnOldBoard=["t_old"]))
+            self.assertEqual(look["warnings"], ["target: these open cards are only on the old board of the target: t_old. "
+                                                "The move retires that board"])
+            self.assertEqual(self.photo(), before)
+            out = self.transfer()
+            (folder,) = self.retired(self.target)
+            self.assertEqual(out["board"], self.moved_board(
+                leftOnOldBoard=["t_old"], retired={"source": self.retired(self.source)[0], "target": folder}))
+            self.assertEqual(out["warnings"][0], OLD_CARDS.format("t_old", folder))
+            self.assertEqual(self.retired_cards(folder), ["t_a", "t_old", "t_past"])
+            self.assert_moved()
+
+    def dry_board(self, **changes):
+        return {"cards": 6, "open": self.rows(), "retired": {"source": None, "target": None}, "leftOnOldBoard": [], **changes}
+
+    def test_the_dry_run_has_the_whole_key_and_writes_nothing(self):
+        for way in self.both_ways():
+            before = self.photo()
+            ends = ("local", "thebeast") if way == "to" else ("thebeast", "local")
+            self.assertEqual(self.transfer("--dry-run"), {
+                "slug": "widgets", "from": ends[0], "to": ends[1], "dryRun": True, "pushed": ["issue/5-x"],
+                "board": self.dry_board(), "left": {"dirty": [], "detached": [], "cards": []}, "replaces": [],
+                "hold": None, "warnings": []})
+            self.assertEqual(self.photo(), before)
+            self.assertEqual([call for side in (self.source, self.target) for call in self.calls_of(side)
+                              if " export " in call or " import " in call], [])
+
+
+class BoardRefusals(BoardBase):
+    """What stops a move with a board, before anything is written (contract 12.188)."""
+
+    REVIEWS = "review: {} (set kanban.review_dispatch to false there)"
+    TRIAGES = "triage: {} (set kanban.auto_decompose to false there)"
+
+    def refused_on_the_target(self, text, review, decompose, **cards):
+        for _ in self.both_ways():
+            self.decompose(self.source, False)
+            self.cards(self.source, **cards)
+            for value in (None, True, "false"):
+                self.dispatch_reviews(self.target, value if review else False)
+                self.decompose(self.target, value if decompose else False)
+                self.refuses(would_start(*text))
+                self.refuses(would_start(*text), "--dry-run")
+            self.dispatch_reviews(self.target, False)
+            self.decompose(self.target, False)
+            self.assertEqual(self.transfer()["board"]["cards"], len(cards))
+
+    def test_a_card_in_review_that_the_target_would_start(self):
+        self.refused_on_the_target([self.REVIEWS.format("t_a, t_c")], True, False, t_a="review", t_b="triage", t_c="review")
+
+    def test_a_card_that_lands_in_triage_and_that_the_target_would_start(self):
+        self.refused_on_the_target(
+            [self.TRIAGES.format("t_b, t_c")], False, True, t_a="review", t_b="triage",
+            t_c={"status": "scheduled", "scheduled_until": None, "workspace_kind": "worktree"})
+
+    def test_both_in_one_text(self):
+        self.refused_on_the_target([self.REVIEWS.format("t_a"), self.TRIAGES.format("t_b")], True, True,
+                                   t_a="review", t_b="triage")
+
+    def test_a_setting_of_the_target_is_not_read_without_a_card_that_needs_it(self):
+        self.begin("to")
+        self.cards(self.source, t_a="blocked")
+        self.dispatch_reviews(self.target, None)
+        self.assertEqual(self.transfer()["board"]["cards"], 1)
+        self.assertNotIn("config get --json kanban.", "\n".join(self.calls_of(self.target)))
+
+    def test_a_card_in_todo_needs_a_parent_that_is_open(self):
+        for _ in self.both_ways():
+            self.cards(self.source, t_open="blocked", t_done="done", t_old="archived",
+                       t_a={"status": "todo", "parents": ["t_done", "t_old"]}, t_b={"status": "todo", "parents": ["t_done", "t_open"]},
+                       t_c="todo")
+            self.refuses(startable(TODO.format("t_a, t_c")))
+            self.refuses(startable(TODO.format("t_a, t_c")), "--dry-run")
+            # Without the board, no parent holds the card.
+            self.refuses(startable(TODO.format("t_a, t_b, t_c")), "--no-cards")
+
+    def test_a_card_that_only_the_count_of_its_failed_runs_holds(self):
+        """The export sets that count to 0, so Hermes would start the card on the target."""
+        gave_up, sticky = {"kind": "gave_up", "payload": {"failures": 2}}, {"kind": "gave_up", "payload": {"sticky": True}}
+        blocked, unblocked = ({"kind": kind, "payload": None} for kind in ("blocked", "unblocked"))
+        for _ in self.both_ways():
+            self.cards(self.source, t_hand={"status": "blocked", "kinds": [unblocked, blocked]},
+                       t_sticky={"status": "blocked", "kinds": [unblocked, sticky]},
+                       t_a={"status": "blocked", "kinds": [blocked, unblocked, gave_up]},
+                       t_b={"status": "blocked", "kinds": [sticky, unblocked]}, t_c={"status": "blocked", "kinds": []},
+                       t_d="todo")
+            text = startable(TODO.format("t_d"), "blocked after failed runs: t_a, t_b, t_c (hold each one with 'hermes "
+                             "kanban --board if-widgets schedule <card>', because the move resets the count of its failed "
+                             "runs)")
+            self.refuses(text)
+            self.refuses(text, "--dry-run")
+            # A card that stays on the source keeps its count.
+            self.refuses(startable(TODO.format("t_d")), "--no-cards")
+
+    def test_a_source_whose_board_is_archived_by_hand(self):
+        for _ in self.both_ways():
+            self.old_board(t_old="blocked")
+            self.on(self.source, "set", "--slug", "widgets", "--owner", "local")
+            subprocess.run([str(FIX / "hermes"), "-p", "default", "kanban", "boards", "rm", "if-widgets"], check=True,
+                           capture_output=True, env=dict(self.env, HERMES_HOME=str(self.source.home),
+                                                         FAKE_HERMES_STATE=str(self.source.state)))
+            text = ("the board 'if-widgets' on the source machine is archived, and the target machine does not have its "
+                    "cards; restore it on the source machine first")
+            self.refuses(text)
+            self.refuses(text, "--dry-run")
+
+
+class BoardIn(BoardBase):
+    """The errors of the step that writes on the target. Each one leaves every board where it is."""
+
+    def sent(self, **changes):
+        """(the request, the archive) for the step `board-in`, as the caller makes them."""
+        self.begin("to")
+        out = self.on(self.source, "transfer-step", "board-out", "--request", json.dumps({"slug": "widgets"}))
+        self.assertEqual((out["counts"]["tasks"], [row["id"] for row in out["open"]]), (6, ["t_a", "t_b", "t_c", "t_d"]))
+        return {"slug": "widgets", "board": "if-widgets", "client": "acme", "dest": None, "sha256": out["sha256"], "tasks": 6,
+                "cards": {"review": ["t_b"], "triage": [], "assignees": []}, **changes}, out["archive"]
+
+    def board_in(self, request, archive):
+        """The error of the step on the target."""
+        r = subprocess.run([sys.executable, str(SCRIPT), "--hermes-home", str(self.target.home), "transfer-step",
+                            "board-in", "--request", json.dumps(request)], input=archive, capture_output=True, text=True,
+                           cwd=str(self.tmp),
+                           env=dict(self.env, FAKE_HERMES_STATE=str(self.target.state), FAKE_HERMES_LOG=str(self.target.log)))
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        return r.stderr
+
+    def changes_nothing(self, request, archive, text):
+        before = self.photo()
+        self.assertEqual(self.board_in(request, archive), f"projects.py: {text}\n")
+        self.assertEqual(self.photo(), before)
+
+    def deletes(self):
+        return [call for call in self.calls_of(self.target) if "--delete" in call]
+
+    def test_a_board_of_another_folder(self):
+        request, archive = self.sent()
+        self.old_board(t_old="blocked")
+        state = json.loads(self.target.state.read_text())
+        state["boards"]["if-widgets"]["default_workdir"] = "/srv/other"
+        self.target.state.write_text(json.dumps(state))
+        self.changes_nothing(request, archive, "the board 'if-widgets' on the target belongs to another folder: /srv/other")
+        # The move says it in its step `board`. The dry run does not show the cards of that board.
+        self.assertEqual(self.transfer("--dry-run")["board"]["leftOnOldBoard"], [])
+        self.refused_step("board", "target", "the board 'if-widgets' on the target belongs to another folder: /srv/other")
+        self.assertEqual((self.retired(self.target), self.entry(self.source).get("owner", "local")), ([], "local"))
+
+    def test_a_wrong_sha_256(self):
+        request, archive = self.sent()
+        self.old_board(t_old="blocked")
+        text = "the archive of board 'if-widgets' did not arrive whole: it has another SHA-256"
+        self.changes_nothing({**request, "sha256": "0" * 64}, archive, text)
+        self.changes_nothing(request, archive[:-8], text)
+        self.changes_nothing(request, "no base64!", text)
+
+    def test_an_archive_that_cannot_be_read(self):
+        request, _ = self.sent()
+        self.old_board(t_old="blocked")
+        for data in (b"", b"no archive"):
+            self.changes_nothing({**request, "sha256": hashlib.sha256(data).hexdigest()}, base64.b64encode(data).decode(),
+                                 "the archive of board 'if-widgets' cannot be read")
+
+    def test_a_setting_that_changed_after_inspect(self):
+        request, archive = self.sent()
+        self.dispatch_reviews(self.target, None)
+        self.changes_nothing(request, archive, would_start("review: t_b (set kanban.review_dispatch to false there)"))
+
+    def test_a_card_that_runs_on_the_old_board_of_the_target(self):
+        request, archive = self.sent()
+        self.old_board(t_old="blocked", t_a="running", t_b="running")
+        self.changes_nothing(request, archive, "cards of the old board if-widgets run on the target: t_a, t_b; wait for them")
+
+    def test_a_marker_that_still_holds_a_database(self):
+        request, archive = self.sent()
+        self.old_board(t_old="blocked")
+        self.edit_state(self.target, keepsDatabase=True)
+        place = self.target.home / "kanban" / "boards" / "if-widgets"
+        text = (f"projects.py: the folder {place} on the target holds more than the marker of an archived board; nothing "
+                "was deleted, so look at it and move it away\n")
+        self.assertEqual(self.board_in(request, archive), text)
+        (folder,) = self.retired(self.target)
+        for _ in range(2):      # the next run finds a board that is archived, and stops in the same way
+            self.assertEqual(self.deletes(), [])
+            self.assertEqual(self.retired_cards(folder), ["t_old"])
+            self.assertEqual(sorted(path.name for path in place.iterdir()), ["board.json", "kanban.db"])
+            self.assertEqual(self.board_in(request, archive), text)
+        # After the operator moved the folder away, the move goes on and still names the card.
+        place.rename(self.tmp / "moved-away")
+        state = json.loads(self.target.state.read_text())
+        del state["boards"]["if-widgets"]
+        self.target.state.write_text(json.dumps({**state, "keepsDatabase": False}))
+        self.assertEqual(self.transfer()["warnings"][0], OLD_CARDS.format("t_old", folder))
+
+    def test_a_board_whose_folder_is_in_another_place(self):
+        request, archive = self.sent()
+        self.old_board(t_old="blocked")
+        place = self.target.home / "kanban" / "boards" / "if-widgets"
+        place.rename(self.tmp / "elsewhere")
+        self.changes_nothing(request, archive, f"the folder of board 'if-widgets' on the target is not {place}")
+
+    def test_an_import_under_another_name(self):
+        request, archive = self.sent()
+        self.edit_state(self.target, importAs="if-widgets-2")
+        text = "projects.py: Hermes imported board 'if-widgets' as 'if-widgets-2' with 6 of 6 cards; "
+        self.assertEqual(self.board_in(request, archive), text + "the target had no old board\n")
+        self.assertEqual(self.deletes(), [])
+
+        self.setUp()
+        request, archive = self.sent()
+        self.old_board(t_old="blocked")
+        self.edit_state(self.target, importAs="if-widgets-2")
+        error = self.board_in(request, archive)
+        (folder,) = self.retired(self.target)
+        self.assertEqual(error, f"{text}the old board of the target is in {folder}\n")
+        # Only the marker was deleted.
+        self.assertEqual((self.deletes(), self.retired_cards(folder)), (["kanban boards rm --delete if-widgets"], ["t_old"]))
+
+    def test_an_import_with_another_number_of_cards(self):
+        request, archive = self.sent()
+        self.assertEqual(self.board_in({**request, "tasks": 7}, archive),
+                         "projects.py: Hermes imported board 'if-widgets' as 'if-widgets' with 6 of 7 cards; "
+                         "the target had no old board\n")
+
+    def test_empty_lock_files_of_hermes_beside_the_marker(self):
+        """The dispatcher of the target can look at the board while its folder moves."""
+        request, archive = self.sent()
+        self.old_board(t_old="blocked")
+        place = self.target.home / "kanban" / "boards" / "if-widgets"
+        self.wrap(self.target, "boards rm --delete", "exit 9")
+        self.assertIn("step board failed", self.fails(*self.args))
+        self.unwrap()
+        for name in ("kanban.db.init.lock", "kanban.db.dispatch.lock"):
+            (place / name).write_text("")
+        self.transfer()
+        self.assert_moved()
+
+
+class BoardGoesOn(BoardBase):
+    """A board that changes during the move, and a move that stops between two calls."""
+
+    def killed(self, side, words, action=""):
+        """Run the move. It is killed at the call of `hermes` with `words`, after `action`."""
+        self.wrap(side, words, f"{action}kill -9 $PPID; exit 1")
+        self.assertEqual(self.cli(*self.args).returncode, -9)
+        self.unwrap()
+
+    def test_a_comment_during_the_move_stops_it_and_the_next_run_carries_it(self):
+        for _ in self.both_ways():
+            self.wrap(self.source, "--no-attachments",
+                      f"'{FIX / 'hermes'}' -p default kanban --board if-widgets comment t_a late > /dev/null")
+            self.assertEqual(self.fails(*self.args), "projects.py: step release failed on the source machine: the board "
+                             "changed while it moved; run the same command again to continue\n")
+            self.assertEqual((self.entry(self.source).get("owner", "local"), self.retired(self.source)), ("local", []))
+            self.assertNotIn("discordIgnored", self.entry(self.source))
+            self.unwrap()
+            out = self.transfer()
+            self.assertEqual(self.ok("transfer-status", "--slug", "widgets")["state"], "done")
+            self.assertEqual((self.comments(self.target)["t_a"], out["board"]["leftOnOldBoard"]), (["first comment", "late"], []))
+            # The copy of the first run is the old board of the target now.
+            self.assertEqual(out["board"]["retired"], {"source": self.retired(self.source)[0],
+                                                       "target": self.retired(self.target)[0]})
+
+    def test_a_kill_after_the_old_board_was_retired(self):
+        """`board-in` of a move from box runs in the process of the move. The old card is named in the end."""
+        run = f"'{FIX / 'hermes'}' \"$@\" > /dev/null; "
+        for name, words, action in (("before the folder is noted", "boards rm if-widgets", run),
+                                    ("before the marker goes", "boards rm --delete", ""),
+                                    ("before the import", "boards import", ""), ("after the import", "boards import", run)):
+            with self.subTest(name=name):
+                self.setUp()
+                self.begin("from")
+                self.old_board(t_old="blocked")
+                self.killed(self.target, words, action)
+                status = self.ok("transfer-status", "--slug", "widgets")
+                self.assertEqual((status["state"], status["step"], status["side"]), ("stopped", "board", "target"))
+                folder = self.retired(self.target)[0]
+                self.assertEqual(self.retired_cards(folder), ["t_old"])
+                out = self.transfer()
+                self.assertEqual(out["board"], self.moved_board(
+                    leftOnOldBoard=["t_old"], retired={"source": self.retired(self.source)[0], "target": folder}))
+                self.assertEqual(out["warnings"][0], OLD_CARDS.format("t_old", folder))
+                self.assertEqual(self.ok("transfer-status", "--slug", "widgets")["state"], "done")
+                self.assert_moved()
+
+    def test_a_kill_after_the_source_retired_its_board(self):
+        for old in (False, True):
+            with self.subTest(old=old):
+                self.setUp()
+                self.begin("to")
+                if old:
+                    self.old_board(t_old="blocked")
+                self.killed(self.source, "boards rm if-widgets", f"'{FIX / 'hermes'}' \"$@\" > /dev/null; ")
+                self.assertEqual((self.entry(self.source).get("owner", "local"), len(self.retired(self.source))), ("local", 1))
+                look = self.transfer("--dry-run")
+                self.assertEqual(look["left"]["cards"], [])
+                out = self.transfer()
+                target = self.retired(self.target)[0] if old else None
+                board = self.moved_board(leftOnOldBoard=["t_old"] if old else [],
+                                         retired={"source": self.retired(self.source)[0], "target": target})
+                self.assertEqual(look["board"], {**board, "retired": {"source": None, "target": None}})
+                self.assertEqual((out["board"], out["commented"]), (board, []))
+                self.assertEqual(out["warnings"], [*([OLD_CARDS.format("t_old", target)] if old else []), f"target: {NO_TOKEN}"])
+                self.assertEqual(self.ok("transfer-status", "--slug", "widgets")["state"], "done")
+                self.assert_moved()
+
+    def test_a_kill_in_the_boards_rm_of_the_source_leaves_no_marker(self):
+        self.begin("to")
+        self.killed(self.source, "boards rm if-widgets", f"'{FIX / 'hermes'}' \"$@\" > /dev/null; ")
+        place = self.source.home / "kanban" / "boards" / "if-widgets"
+        place.rename(self.tmp / "the-marker")
+        state = json.loads(self.source.state.read_text())
+        del state["boards"]["if-widgets"]
+        self.source.state.write_text(json.dumps(state))
+        out = self.transfer()
+        self.assertEqual((out["board"], out["warnings"]), (self.moved_board(), [f"target: {NO_TOKEN}"]))
+        self.assertEqual([card["id"] for card in self.on_board(self.target)], list(self.SENT))
+        self.assertEqual(self.entry(self.source)["owner"], self.name)
+
+    def test_an_import_that_was_stopped_leaves_a_folder_without_a_board(self):
+        self.begin("from")
+        place = self.target.home / "kanban" / "boards" / "if-widgets"
+        place.mkdir(parents=True)
+        (place / "attachments").mkdir()
+        out = self.transfer()
+        self.assertEqual(out["board"]["retired"]["target"], self.retired(self.target)[0])
+        self.assert_moved()
+
+
+class CardsStay(BoardBase):
+    """A side of an older version, and `--no-cards`: the move ends as before contract 12.188."""
+
+    SENT = {"t_a": {"status": "blocked"}, "t_b": {"status": "blocked"}, "t_c": {"status": "review"},
+            "t_d": {"status": "done"}, "t_e": {"status": "archived"}}
+
+    def older_box(self):
+        """Make the script of the other machine one that knows nothing of a board that moves."""
+        script = self.box.home / "issue-flow" / "projects.py"
+        text = script.read_text()
+        for old, new in (('entry["board"], request.get("cards") is True', 'entry["board"], False'),
+                         ('"carriesBoard": True, **({"boardRetired"', '**({"boardRetired"'),
+                         ('{"carriesBoard": True}, request.get("cards")', "{}, None"),
+                         ('"board-out": step_board_out, "board-in": step_board_in,', "")):
+            self.assertEqual(text.count(old), 1, old)
+            text = text.replace(old, new)
+        script.write_text(text)
+
+    def assert_stayed(self, out, *warnings):
+        expected = TransferBase.expected(self)
+        expected["warnings"] = [*warnings, *expected["warnings"]]
+        self.assertEqual(out, expected)
+        with mock.patch.object(self, "assert_cards", lambda: TransferBase.assert_cards(self)):
+            self.assert_moved()
+        self.assertEqual(self.on_board(self.target), [])
+
+    def test_an_older_source_or_target(self):
+        for way in self.both_ways():
+            self.older_box()
+            warning = STAYS.format("target" if way == "to" else "source")
+            look = self.transfer("--dry-run")
+            self.assertEqual((look["board"], look["left"]["cards"], look["warnings"]), (None, OPEN, [warning]))
+            self.assert_stayed(self.transfer(), warning)
+
+    def test_an_older_target_and_a_card_in_todo(self):
+        """The source lets the card pass for a board that moves. Here it stays, so it is refused."""
+        self.begin("to")
+        self.older_box()
+        self.cards(self.source, t_a="blocked", t_b={"status": "todo", "parents": ["t_a"]})
+        self.refuses(startable(TODO.format("t_b")))
+        self.refuses(startable(TODO.format("t_b")), "--dry-run")
+
+    def test_no_cards(self):
+        for _ in self.both_ways():
+            look = self.transfer("--no-cards", "--dry-run")
+            self.assertEqual((look["board"], look["left"]["cards"], look["warnings"]), (None, OPEN, []))
+            self.assert_stayed(self.transfer("--no-cards"))
+
+    def test_continue_takes_the_stored_option(self):
+        for _ in self.both_ways():
+            self.edit_state(self.target, fail=["boards create"])
+            self.fails(*self.args, "--no-cards")
+            self.edit_state(self.target, fail=[])
+            self.assertIs(self.transfer("--continue", "--dry-run")["board"], None)
+            out = self.transfer("--continue")
+            self.assertEqual((out["board"], out["commented"]), (None, OPEN))
+            self.assertIs(self.ok("transfer-status", "--slug", "widgets")["noCards"], True)
+
+    def test_without_continue_the_cards_move(self):
+        self.begin("to")
+        self.edit_state(self.target, fail=["boards create"])
+        self.fails(*self.args, "--no-cards")
+        self.edit_state(self.target, fail=[])
+        self.assertEqual(self.transfer()["board"]["cards"], 5)
+        self.assertIs(self.ok("transfer-status", "--slug", "widgets")["noCards"], False)
+
+
+class BoardMoveState(BoardBase, MoveBase):
+    """The state file names the step `board` with the side of the half that runs (contract 12.188)."""
+
+    STEPS = [("inspect", "inspect", "source"), ("inspect", "inspect", "target"), ("push", "push", "source"),
+             ("board-out", "board", "source"), ("board-in", "board", "target"), ("take", "take", "target"),
+             ("release", "release", "source"), ("back", "release", "source")]
+
+    def steps(self, count):
+        return [(step, self.state_of(shown, side)) for step, shown, side in self.STEPS[:count]]
+
+    def test_the_file_before_each_step_and_after_a_success(self):
+        for _ in self.both_ways():
+            seen, code, out, err = self.watched()
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(seen, self.steps(8))
+            self.assertEqual(json.loads(out), self.expected())
+            self.assertEqual(self.moving(), self.state_of("release", "source", "done", result=self.expected()))
+            self.assert_moved()
+
+    def test_a_failure_in_each_half_and_the_next_run(self):
+        for side, words, count in (("source", "boards export", 4), ("target", "boards import", 5)):
+            for _ in self.both_ways():
+                with self.subTest(way=self.way, side=side):
+                    machine = getattr(self, side)
+                    self.edit_state(machine, fail=[words])
+                    seen, code, out, err = self.watched()
+                    text = (f"step board failed on the {side} machine: {FIX / 'hermes'} kanban boards failed: boom; "
+                            "run the same command again to continue")
+                    self.assertEqual((seen, code, out, err), (self.steps(count), 1, "", f"projects.py: {text}\n"))
+                    self.assertEqual(self.moving(), self.state_of("board", side, "failed", text))
+                    self.edit_state(machine, fail=[])
+                    self.assertEqual(self.transfer(), self.expected(pushed=[]))
+                    self.assert_moved()
+            self.setUp()
+
+
+class HeldProjectWithItsBoard(BoardBase):
+    """Contract 12.189: a move carries the board by default, and the hold goes with it."""
+
+    hold_it = HeldProject.hold_it
+    back = HeldProject.back
+    local = HeldProject.local
+    last_line = HeldProject.last_line
+    assert_held = HeldProject.assert_held
+    ON_HOLD = HeldProject.ON_HOLD
+
+    def test_the_target_has_the_hold_and_the_cards_and_so_has_the_way_back(self):
+        for way in ("to", "from"):
+            with self.subTest(way=way):
+                self.setUp()
+                hold = self.hold_it(way)
+                look = self.transfer("--dry-run")
+                self.assertEqual((look["hold"], look["board"]["cards"]), (hold, len(self.SENT)))
+                self.assertEqual(self.transfer(), self.expected(hold=hold))
+                self.assert_held(self.target, self.copy, hold)
+                self.assert_cards()
+                out = self.back()
+                self.assertEqual((out["hold"], out["board"]["cards"]), (hold, len(self.SENT)))
+                self.assert_held(self.source, self.repo, hold)
+                self.assertEqual([card["id"] for card in self.on_board(self.source)], list(self.SENT))
+
+    def test_a_release_on_the_target_goes_back_with_the_cards(self):
+        for way in ("to", "from"):
+            with self.subTest(way=way):
+                self.setUp()
+                self.hold_it(way)
+                self.transfer()
+                self.on(self.target, "set", "--slug", "widgets", "--release-hold")
+                out = self.back()
+                self.assertEqual((out["hold"], out["board"]["cards"]), (None, len(self.SENT)))
+                self.assertNotIn("hold", self.entry(self.source))
+                self.assertNotIn("hold", self.local(self.repo))
+
+    def test_a_hold_and_its_release_write_no_row_on_the_board(self):
+        """The step `release` compares the board, so a hold must not look like a changed board."""
+        for way in ("to", "from"):
+            with self.subTest(way=way):
+                self.setUp()
+                self.begin(way)
+                before = self.on_board(self.source)
+                self.source.log.write_text("")
+                self.on(self.source, "set", "--slug", "widgets", "--hold", "the audit runs", "--hold-by", "Ada")
+                self.on(self.source, "set", "--slug", "widgets", "--release-hold")
+                self.assertEqual([call for call in self.calls_of(self.source) if call.startswith("kanban ")], [])
+                self.assertEqual(self.on_board(self.source), before)
 
 
 if __name__ == "__main__":

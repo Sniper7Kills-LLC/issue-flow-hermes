@@ -1711,7 +1711,7 @@ class LaterMoveOfTheOtherMachine(Base):
         """laptop moves the project to thebeast, and the step `take` fails there. Gives the state on laptop."""
         state = self.tmp / "thebeast.json"
         before = json.loads(state.read_text()) if state.exists() else {}
-        state.write_text(json.dumps({**before, "fail": ["boards create"]}))
+        state.write_text(json.dumps({**before, "fail": ["boards set-default-workdir"]}))
         r = self.run_on("laptop", "transfer", "--slug", "widgets", "--to", "thebeast")
         self.assertEqual((r.returncode, r.stdout), (1, ""))
         state.write_text(json.dumps({**json.loads(state.read_text()), "fail": []}))
@@ -3150,6 +3150,24 @@ class ReadmeTwoMachines(unittest.TestCase):
         self.assertEqual(block.splitlines(), list(README_HOLD))
         self.assertIn("`archive` removes the workspace and the worktree of the card.", " ".join(paragraph.split()))
 
+    def test_the_board_moves_with_the_project(self):
+        """Contract 12.188."""
+        text = " ".join(self.section.split())
+        for sentence in ("The board moves with all of its cards.",
+                         "A card in `todo` does not stop it while one of its parents is open. With `--no-cards`, each card "
+                         "in `todo` stops it.",
+                         "**The board moves with the project.** Each card keeps its id, its state, its comments and its "
+                         "attachments.",
+                         "Nobody works on the board during a move. When `transfer` sees a new row on the old board, it stops. "
+                         "Run the same command again. It does not see a change without a new row, or a write directly before "
+                         "it retires the board. Such a write is only in the folder `retired.source`.",
+                         "With `--no-cards`, the cards stay on the old machine, and each open card gets a comment that starts "
+                         "with \"Moved:\". A new machine without a board of the project gets an empty one. A machine that "
+                         "had the project before keeps its old board and the cards on it. Look at them before the PM starts "
+                         "there. When an earlier move retired that board, `transfer` stops and names the step."):
+            self.assertIn(sentence, text)
+        self.assertNotIn("The new machine gets a new board", text)
+
     def test_each_command_of_projects_py_is_accepted(self):
         module = load_module()
         calls = [shlex.split(line.replace("<server id>", CHANNEL))[2:] for line in self.lines
@@ -4375,6 +4393,106 @@ class Guide(DiscordBase):
                 self.ok("set", "--slug", "widgets", "--discord-channel", value)
                 self.assertEqual(own, self.own())
 
+    # -- three gaps of the takeover (contract 12.199) --
+    def whole(self, error=None, **result):
+        """`describe`: the exit code, and the whole output."""
+        r = self.cli("discord", "describe", "--slug", "widgets")
+        self.assertEqual((1, f"projects.py: {error}\n") if error else (0, ""), (r.returncode, r.stderr))
+        self.assertEqual(self.result(**result), json.loads(r.stdout))
+        self.assert_token_nowhere(r)
+
+    def test_a_failed_pin_of_the_own_message_keeps_the_old_pin(self):
+        self.of_another_bot()
+        self.refuse("PUT", f"{self.POSTS}/pins/{self.ID2}")
+        error = self.NO_PIN_RIGHT
+        self.whole(error, message="posted", pinned=False, warnings=[error])
+        self.assertEqual(self.takeover_calls(*self.posted_calls()[:2]), timeless(self.discord.calls()))
+        self.assert_new_message()
+        self.assertEqual([True, False], [m["pinned"] for m in self.discord.messages.values()])
+
+    def own_and_stored(self):
+        """The stored message is ID2, of another bot. The own message of this machine is ID, and it is not pinned."""
+        self.bound()
+        self.discord.messages[self.ID]["pinned"] = False
+        content = self.discord.messages[self.ID]["content"]
+        self.discord.messages[self.ID2] = {"channel": CHANNEL, "content": content, "pinned": True}
+        self.discord.authors[self.ID2] = self.OTHER_BOT
+        self.edit_entry(discordGuide=self.stored(id_=self.ID2))
+        self.ok("settings", "set", "--key", "machineName", "--value", "other")
+
+    def test_a_stored_message_that_is_gone_gives_the_own_message(self):
+        self.own_and_stored()
+        del self.discord.messages[self.ID2]
+        self.whole(message="edited")
+        body = {"content": self.message(machine="other"), "allowed_mentions": {"parse": []}}
+        self.assertEqual([("GET", self.CH, None), ("GET", f"{self.POSTS}/{self.ID2}", None),
+                          ("GET", f"{self.POSTS}/{self.ID}", None), ("PATCH", f"{self.POSTS}/{self.ID}", body),
+                          ("PUT", f"{self.POSTS}/pins/{self.ID}", None)], timeless(self.discord.calls()))
+        self.assertEqual(self.stored(self.message(machine="other")), self.guide())
+        self.assertEqual({"channel": CHANNEL, "message": self.ID}, self.own())
+        self.assertEqual([self.ID], list(self.discord.messages))
+
+    def test_an_own_message_that_cannot_be_used_after_a_gone_one_changes_nothing(self):
+        for method, status in (("GET", 500), ("GET", 403), ("PATCH", 500)):
+            with self.subTest(method=method, status=status):
+                self.setUp()
+                self.own_and_stored()
+                del self.discord.messages[self.ID2]
+                self.refuse(method, f"{self.POSTS}/{self.ID}", status)
+                error = f"the message of widgets was not posted: {status}"
+                self.whole(error, message="failed", pinned=False, warnings=[error])
+                self.assertNotIn("POST", [sent for sent, _, _ in self.discord.calls()])
+                self.assertEqual([], [path for sent, path in self.writes() if sent == "PUT"])
+                self.assertEqual((self.ID2, {"channel": CHANNEL, "message": self.ID}),
+                                 (self.guide()["message"], self.own()))
+                self.discord.script.clear()
+                self.assertEqual(self.result(message="edited"), self.describe())     # the next run uses it
+
+    def new_bot_calls(self, *before_post, unpinned=()):
+        """The calls when the edit of the stored message ID2 and of the own message ID both get 403."""
+        body = {"content": self.message(machine="other"), "allowed_mentions": {"parse": []}}
+        third = "500000000000000003"
+        return [("GET", self.CH, None), ("GET", f"{self.POSTS}/{self.ID2}", None), *before_post,
+                ("GET", f"{self.POSTS}/{self.ID}", None), ("PATCH", f"{self.POSTS}/{self.ID}", body),
+                ("POST", self.POSTS, body), ("PUT", f"{self.POSTS}/pins/{third}", None),
+                *(("DELETE", f"{self.POSTS}/pins/{old}", None) for old in unpinned)]
+
+    def new_bot(self):
+        """The two messages of `own_and_stored` are of other bots, and the fake gives the third id next."""
+        self.own_and_stored()
+        self.discord.authors[self.ID] = "Bot the-first-bot-of-this-machine"
+        self.discord.counter = 500000000000000002          # the id of the next post ends with 3
+
+    def test_a_refused_edit_of_the_own_message_gives_a_new_message(self):
+        self.new_bot()
+        self.whole(message="posted")
+        body = {"content": self.message(machine="other"), "allowed_mentions": {"parse": []}}
+        edit = ("PATCH", f"{self.POSTS}/{self.ID2}", body)
+        self.assertEqual(self.new_bot_calls(edit, unpinned=[self.ID2]), timeless(self.discord.calls()))
+        third = "500000000000000003"
+        self.assertEqual(self.stored(self.message(machine="other"), third), self.guide())
+        self.assertEqual({"channel": CHANNEL, "message": third}, self.own())
+
+    def test_a_refused_edit_of_the_own_message_after_a_gone_one_gives_a_new_message(self):
+        """The own message is still pinned here, so its pin goes, as the pin of each message of another bot does."""
+        self.new_bot()
+        del self.discord.messages[self.ID2]
+        self.discord.messages[self.ID]["pinned"] = True
+        self.whole(message="posted")
+        self.assertEqual(self.new_bot_calls(unpinned=[self.ID]), timeless(self.discord.calls()))
+        third = "500000000000000003"
+        self.assertEqual(self.stored(self.message(machine="other"), third), self.guide())
+        self.assertEqual({"channel": CHANNEL, "message": third}, self.own())
+
+    def test_another_failure_of_the_edit_of_the_own_message_stays_a_failure(self):
+        self.new_bot()
+        self.discord.script[("PATCH", f"{self.POSTS}/{self.ID}")] = [(500, {}, {})]
+        error = "the message of widgets was not posted: 500"
+        self.whole(error, message="failed", warnings=[error])
+        self.assertNotIn("POST", [sent for sent, _, _ in self.discord.calls()])
+        self.assertEqual([], [sent for sent, _ in self.writes() if sent == "DELETE"])
+        self.assertEqual((self.ID2, {"channel": CHANNEL, "message": self.ID}), (self.guide()["message"], self.own()))
+
     # -- the channel is left --
     def leave_calls(self):
         return [("DELETE", f"{self.POSTS}/pins/{self.ID}", None), ("GET", self.CH, None),
@@ -5401,8 +5519,9 @@ class NewChannel(DiscordBase):
                 with self.subTest(step=step, restart=restart):
                     self.setUp()
                     self.seed_channels()
-                    if not restart:         # the gateway has this route already
+                    if not restart:         # the gateway has this route already, and it says so (contract 12.199)
                         (self.home / "fake-config.json").write_text(json.dumps({"gateway.profile_routes": [route]}))
+                        self.fake_state(useRoutes={"applied": True, "routes": 1})
                     for name, text in files.items():
                         (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
                         (self.repo / name).write_text(text)
@@ -5439,8 +5558,9 @@ class NewChannel(DiscordBase):
                 self.setUp()
                 self.ok("settings", "set", "--key", "discord.freeResponse", "--value", "false")
                 self.seed_channels()
-                if not restart:         # the gateway has this route already
+                if not restart:         # the gateway has this route already, and it says so (contract 12.199)
                     (self.home / "fake-config.json").write_text(json.dumps({"gateway.profile_routes": [route]}))
+                    self.fake_state(useRoutes={"applied": True, "routes": 1})
                 out = self.ok(*self.args)
                 first = self.discord.messages[out["project"]["discordFirst"]]
                 self.assertEqual(head + "`Plan this project.`" + (self.LAST if restart else ""), first["content"])
@@ -6564,7 +6684,8 @@ class FileChats(OwnerBase):
         self.refuse_routes()
         self.make_db(dict(id="a"), dict(id="b", chat_id=CHANNEL2), dict(id="c", chat_id=CHANNEL2))
         new = {**entry, "hermesProject": "p_fake"}
-        self.assertEqual({"project": new, "warnings": [NO_TOKEN]},
+        # The same channel again asks, too, and this gateway refuses (contract 12.199).
+        self.assertEqual({"project": new, "gateway": self.GATEWAY, "warnings": [NO_TOKEN]},
                          self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL))
         filed = {"a": "p_fake", "b": None, "c": None}
         self.assertEqual(([new], filed), (self.entries(), self.projects()))
@@ -6572,7 +6693,7 @@ class FileChats(OwnerBase):
         self.assertEqual({"project": new, "gateway": self.GATEWAY, "warnings": [self.EARLIER.format(2), NO_TOKEN]},
                          self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL2))
         self.assertEqual(([new], filed), (self.entries(), self.projects()))
-        self.assertEqual({"project": new, "warnings": [NO_TOKEN]},
+        self.assertEqual({"project": new, "gateway": self.GATEWAY, "warnings": [NO_TOKEN]},
                          self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL2))
         self.assertEqual({"a": "p_fake", "b": "p_fake", "c": "p_fake"}, self.projects())
         # One chat, and none.
@@ -7081,13 +7202,55 @@ class UsedRoutes(Base):
                                   **({"gateway": gateway} if gateway else {})}, out)
                 self.asked_once_after_the_last_write()
 
+    def test_the_same_channel_again_asks_and_says_the_restart_both_times(self):
+        """Contract 12.199: the first run changed the route. The second one changes nothing, and it asks, too."""
+        before = self.add("widgets", "acme", self.repo)["project"]
+        self.refuse_routes()
+        entry = {**before, "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}
+        for run in ("first", "second"):
+            with self.subTest(run):
+                self.log.unlink()
+                out = self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL)
+                self.assertEqual({"project": entry, "gateway": self.note("the gateway answered config_unreadable"),
+                                  "warnings": [NO_TOKEN]}, out)
+                self.assertEqual(1, self.calls().count(USE_ROUTES))
+
+    def test_the_same_channel_again_has_no_gateway_when_the_routes_are_taken(self):
+        before = self.add("widgets", "acme", self.repo)["project"]
+        entry = {**before, "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}
+        for run in ("first", "second"):
+            with self.subTest(run):
+                self.log.unlink()
+                out = self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL)
+                self.assertEqual({"project": entry, "warnings": [NO_TOKEN]}, out)
+                self.assertEqual(1, self.calls().count(USE_ROUTES))
+
+    def test_add_asks_for_a_route_that_is_there_already(self):
+        """Contract 12.199: `add` asks because the project has a channel, not because the route changed."""
+        route = {"name": "issue-flow-widgets", "platform": "discord", "guild_id": GUILD, "chat_id": CHANNEL,
+                 "profile": "if-pm"}
+        (self.home / "fake-config.json").write_text(json.dumps({"gateway.profile_routes": [route]}))
+        self.refuse_routes()
+        out = self.add("widgets", "acme", self.repo, "--discord-channel", CHANNEL)
+        self.assertFalse(out["created"]["route"])
+        self.assertEqual(self.note("the gateway answered config_unreadable"), out["gateway"])
+
+    def test_the_note_for_the_routes_of_another_home(self):
+        self.add("widgets", "acme", self.repo)
+        self.fake_state(useRoutes={"applied": False, "reason": "other_home"})
+        out = self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL)
+        self.assertEqual({"restartNeeded": True,
+                          "reason": "the running gateway did not take the new routes: the gateway answered other_home; "
+                                    "they apply after `hermes -p default gateway restart`",
+                          "command": "hermes -p default gateway restart"}, out["gateway"])
+
     def test_a_change_without_a_route_asks_nothing(self):
         self.add("widgets", "acme", self.repo, "--discord-channel", CHANNEL)
         self.refuse_routes()
         store = self.home / "fake-config.json"
-        for label, args, gone in (("nothing", ("--discord-channel", CHANNEL), None),
+        for label, args, gone in (("the notify target", ("--notify-target", "x:1"), None),
                                   ("the prompt", ("--client", "globex"), None),
-                                  ("the free channels", ("--discord-channel", CHANNEL), "discord.free_response_channels")):
+                                  ("the free channels", ("--client", "acme"), "discord.free_response_channels")):
             with self.subTest(label):
                 if gone:
                     data = json.loads(store.read_text())
@@ -8575,6 +8738,157 @@ class RealHermesHold(unittest.TestCase):
         self.assertEqual(self.task(card)["status"], "ready")
         self.kanban("block", card, "held for the move")
         self.assertEqual(self.task(card)["status"], "blocked")
+
+
+@unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
+class RealHermesBoardMove(unittest.TestCase):
+    """A board that moves to another machine and back, with the REAL Hermes on both sides (contract 12.188).
+
+    The two machines are two temporary homes, and the fake `ssh` runs the other half. The class follows the rules of
+    `RealHermesConfig` (12.108). It passes no `HERMES_*` variable of the caller on."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="projects-real-board-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.hermes = hermes_for_a_new_home()
+        (FIX / "ssh").chmod(0o755)
+        self.here, self.box, user, path = (self.tmp / name for name in ("here", "box", "user", "bin"))
+        for folder in (user, path):
+            folder.mkdir()
+        (path / "python3").symlink_to(sys.executable)
+        for name in ("git", "realpath", "dirname"):         # the script `hermes` of an environment calls the last two
+            (path / name).symlink_to(shutil.which(name))
+        (user / ".gitconfig").write_text("[user]\n\tname = T\n\temail = t@example.com\n[init]\n\tdefaultBranch = main\n")
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith(("HERMES_", "_HERMES_", "DISCORD_", "GIT_", "XDG_"))}
+        self.env.update(HOME=str(user), HERMES_DISABLE_LAZY_INSTALLS="1", PYTHONDONTWRITEBYTECODE="1",
+                        ISSUE_FLOW_HERMES_BIN=self.hermes, ISSUE_FLOW_SSH_BIN=str(FIX / "ssh"),
+                        FAKE_SSH_LOG=str(self.tmp / "ssh.log"), FAKE_SSH_HOME=str(self.box), FAKE_SSH_PATH=str(path),
+                        FAKE_SSH_STATE="", FAKE_SSH_HERMES_LOG="")
+        self.env.pop("FAKE_SSH_MODE", None)
+        for home in (self.here, self.box):
+            (home / "issue-flow").mkdir(parents=True)
+            (home / "config.yaml").write_text("kanban:\n  review_dispatch: false\n  auto_decompose: false\n")
+            (home / "issue-flow" / "settings.json").write_text(json.dumps({"dataDir": str(self.tmp / f"{home.name}-src")}))
+            shutil.copy(SCRIPT, home / "issue-flow" / "projects.py")
+        (self.here / "gateway-connections.json").write_text(json.dumps({"version": 2, "connections": [
+            {"id": "box", "kind": "ssh", "label": "Box", "host": "box.example", "remoteHermesPath": self.hermes}]}))
+        seed, self.origin = self.tmp / "seed", self.tmp / "remotes" / "acme" / "widgets.git"
+        seed.mkdir()
+        (seed / ".issue-flow.json").write_text(json.dumps({"forge": {"type": "gitea"}}))
+        for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "init"]):
+            self.run_ok(["git", *args], cwd=seed)
+        self.run_ok(["git", "clone", "-q", "--bare", str(seed), str(self.origin)])
+
+    def run_ok(self, argv, cwd=None, home=None):
+        result = subprocess.run(argv, capture_output=True, text=True, cwd=str(cwd or self.tmp),
+                                env=self.env if home is None else dict(self.env, HERMES_HOME=str(home)))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def projects(self, *args):
+        return json.loads(self.run_ok([sys.executable, str(SCRIPT), "--hermes-home", str(self.here), *args]))
+
+    def kanban(self, home, *args):
+        return self.run_ok([self.hermes, "-p", "default", "kanban", *args], home=home)
+
+    def on_board(self, home, *args):
+        return self.kanban(home, "--board", "if-widgets", *args)
+
+    def create(self, *args):
+        return json.loads(self.on_board(self.here, "create", *args, "--json"))["id"]
+
+    def cards(self, home):
+        """What a person sees of each card of the board of one machine."""
+        out = {}
+        for row in json.loads(self.on_board(home, "list", "--archived", "--json")):
+            shown = json.loads(self.on_board(home, "show", row["id"], "--json"))
+            self.assertNotIn(row["id"], out)
+            folder = home / "kanban" / "boards" / "if-widgets" / "attachments" / row["id"]
+            out[row["id"]] = {
+                "title": row["title"], "body": row["body"], "status": row["status"], "assignee": row["assignee"],
+                "comments": [(c["author"], c["body"]) for c in shown["comments"]], "parents": shown["parents"],
+                "attachments": {file.name: file.read_text() for file in folder.glob("*")}}
+        return out
+
+    def boards(self, home):
+        """(the boards of this name that are not archived, the folders of the retired ones)."""
+        boards = json.loads(self.kanban(home, "boards", "list", "--all", "--json"))
+        return ([board["slug"] for board in boards if board["slug"].startswith("if-") and not board["archived"]],
+                [str(path) for path in (home / "kanban" / "boards" / "_archived").glob("*")])
+
+    def test_each_card_goes_there_and_back_and_no_card_starts(self):
+        self.projects("add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin), "--no-discord")
+        blocked = self.create("a blocked card", "--assignee", "if-worker", "--initial-status", "blocked", "--body", "the body")
+        self.on_board(self.here, "comment", blocked, "first comment", "--author", "someone")
+        (self.tmp / "note.txt").write_text("attached\n")
+        self.on_board(self.here, "attach", blocked, str(self.tmp / "note.txt"))
+        review = self.create("a card in review", "--assignee", "default", "--workspace", f"worktree:{self.tmp}/wt",
+                             "--branch", "issue/1-x")
+        self.on_board(self.here, "request-review", review, "--summary", "ready")
+        child = self.create("a child in todo", "--parent", blocked)
+        timer = self.create("scheduled without a deadline", "--assignee", "default")
+        self.on_board(self.here, "schedule", timer, "wait for a person")
+        done = self.create("a card that is done", "--assignee", "default")
+        self.on_board(self.here, "complete", done, "--summary", "done")
+        before = self.cards(self.here)
+        self.assertEqual({card: row["status"] for card, row in before.items()}, {
+            blocked: "blocked", review: "review", child: "todo", timer: "scheduled", done: "done"})
+        self.assertEqual(before[blocked], {
+            "title": "a blocked card", "body": "the body", "status": "blocked", "assignee": "if-worker",
+            "comments": [("someone", "first comment")], "parents": [], "attachments": {"note.txt": "attached\n"}})
+        self.assertEqual(before[child]["parents"], [blocked])
+
+        for args, source, target, retired in (
+                (["--to", "box"], self.here, self.box, [1, 0]), (["--from", "box", "--as", "here"], self.box, self.here, [1, 1])):
+            with self.subTest(args=args):
+                out = self.projects("transfer", "--slug", "widgets", *args)
+                self.assertEqual(self.cards(target), before)
+                (folder,) = self.boards(source)[1]
+                self.assertEqual(out["board"]["retired"], {"source": folder, "target": None})
+                self.assertEqual((out["board"]["cards"], out["board"]["leftOnOldBoard"], out["commented"]), (5, [], []))
+                self.assertEqual(sorted((row["id"], row["status"], row["lands"], row["assigneeHere"])
+                                        for row in out["board"]["open"]),
+                                 sorted([(blocked, "blocked", "blocked", False), (review, "review", "review", True),
+                                         (child, "todo", "todo", True), (timer, "scheduled", "scheduled", True)]))
+                # One pass of the dispatcher: it promotes nothing and starts nothing.
+                text = self.on_board(target, "dispatch", "--dry-run")
+                self.assertRegex(text, r"(?m)^Promoted:\s+0$")
+                self.assertRegex(text, r"(?m)^Spawned:\s+0$")
+                self.assertEqual(self.cards(target), before)
+                self.assertEqual((self.boards(source)[0], self.boards(target)[0]), ([], ["if-widgets"]))
+                self.assertEqual([len(self.boards(home)[1]) for home in (self.here, self.box)], retired)
+
+    def test_a_card_that_gave_up_is_refused_and_then_held_as_the_text_says(self):
+        """The folder of the card cannot be made, so no worker starts. With one try, Hermes gives up at once."""
+        self.projects("add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin), "--no-discord")
+        card = self.create("a card that failed", "--assignee", "default", "--max-retries", "1", "--workspace",
+                           "dir:/proc/no-such-folder")
+        self.on_board(self.here, "dispatch")
+        self.assertEqual(self.cards(self.here)[card]["status"], "blocked")
+        result = subprocess.run([sys.executable, str(SCRIPT), "--hermes-home", str(self.here), "transfer", "--slug", "widgets",
+                                 "--to", "box"], capture_output=True, text=True, cwd=str(self.tmp), env=self.env)
+        self.assertEqual((result.returncode, result.stderr), (1, (
+            "projects.py: Hermes can start cards of board if-widgets on the source machine. blocked after failed runs: "
+            f"{card} (hold each one with 'hermes kanban --board if-widgets schedule <card>', because the move resets the "
+            "count of its failed runs)\n")))
+        self.on_board(self.here, "schedule", card)
+        out = self.projects("transfer", "--slug", "widgets", "--to", "box")
+        self.assertEqual([(row["id"], row["status"], row["lands"]) for row in out["board"]["open"]],
+                         [(card, "scheduled", "triage")])
+        self.assertRegex(self.on_board(self.box, "dispatch", "--dry-run"), r"(?m)^Spawned:\s+0$")
+        self.assertEqual(self.cards(self.box)[card]["status"], "triage")
+
+    def test_an_old_board_of_the_target_is_retired_and_its_card_is_named(self):
+        self.projects("add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin), "--no-discord")
+        card = self.create("a card that moves", "--initial-status", "blocked")
+        self.kanban(self.box, "boards", "create", "if-widgets")
+        old = json.loads(self.on_board(self.box, "create", "an old card", "--initial-status", "blocked", "--json"))["id"]
+        out = self.projects("transfer", "--slug", "widgets", "--to", "box")
+        (folder,) = self.boards(self.box)[1]
+        self.assertEqual((out["board"]["leftOnOldBoard"], out["board"]["retired"]["target"]), ([old], folder))
+        self.assertTrue((Path(folder) / "kanban.db").is_file())
+        self.assertEqual((list(self.cards(self.box)), self.boards(self.box)[0]), ([card], ["if-widgets"]))
 
 
 if __name__ == "__main__":
