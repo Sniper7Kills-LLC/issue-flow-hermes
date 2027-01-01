@@ -22572,7 +22572,7 @@ No test opens a connection, and no test posts to the real Discord.
 - `tests/test_skill_texts.py` `ProjectOnHoldTest`: the step of Phase 0, whole and at its place.
 
 Older tests that changed, because the output of `transfer` has the new key `hold`: the expected object of
-`tests/test_transfer.py` `TransferBase.expected`, and the two dry runs in `DryRun` and `Replaces`. Two tests of
+`tests/test_transfer.py` `TransferBase.expected`, and the dry runs in `DryRun`, `Replaces` and `BoardMoves`. Two tests of
 `TransferTo` changed, because the object that travels has `"hold": null`:
 `test_the_own_message_of_a_machine_does_not_travel` and `test_the_other_half_runs_the_installed_script_through_ssh`.
 The helper `who_part` of `tests/test_projects.py` takes the new line.
