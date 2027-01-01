@@ -22622,14 +22622,12 @@ not change. A record is for a reader. No step decides by it whether work is done
 - `state` is `running` or `done`.
 - `steps` has the end time of each step that this side knows of. A side knows the steps that ran on it. The caller also
   puts into each request the end times of the steps before it, and the step `note` gets all of them.
-- `warnings` has the warnings of this side only, without `source: ` and `target: `. A credential in them is `***`. The
-  address of the saved machine and each other IP address are `<address>`, and the path of its key is `<key>`.
+- `warnings` has the warnings of this side only, without `source: ` and `target: `. Part 7 says what is hidden in them.
 - `key` is the identity of the project (section 12.106), as this machine reads it.
 - `board` is there when the board moved. `retired` is the folder of the retired board of this machine, or null.
   `leftOnOldBoard` is the list of section 12.188.
-- `hold` is there when the project has a hold after the move (section 12.189): `{"reason", "by"}`, the same in both
-  records. Without a hold, the key is not there. `take` and `release` write the hold of the entry of their machine, and
-  `note` writes the one of the move.
+- A record has no hold. The registry of each machine has it (section 12.189), and `show` prints it. The output of the
+  move keeps its key `hold`.
 - `todo` is empty until the end of the move.
 - A record of another `run` is written over. A caller of an older version sends no `run`. Then `take` and `release`
   write over the record, and `back` adds to it.
@@ -22680,10 +22678,54 @@ the record of the last move could not be deleted: <reason of the system>
 
 **6. Nothing is copied.** No machine entry and no key of SSH goes to the target. It reads only its own record.
 
+**7. What no record holds.** A record holds no path of the other machine, no SSH address and no token. Each value has
+one source:
+
+| Key | Where the value comes from | Why it is safe |
+|---|---|---|
+| `version`, `state` | fixed values of `projects.py` | no other text can stand there |
+| `slug` | the slug of the project | it is a checked name |
+| `run`, `startedAt`, `steps` | the caller, and the clock of this machine | a value that is not 16 hex digits or not a time in UTC is left out |
+| `at` | the clock of this machine | it is a time |
+| `from`, `to` | the caller: the id of the saved machine, `--as` or the host name | only a machine name passes, and an IP address is `<address>` |
+| `key` | this machine, from its own registry | it is a hash |
+| `board.retired` | the steps on this machine | it is a folder of this machine, and the other record does not get it |
+| `board.leftOnOldBoard` | the old board of the target | it has only ids of cards |
+| `todo` | the caller: the fixed texts of part 3, a number and a machine name | `machine` is hidden as in `from` and `to`, and the command of the gateway is a fixed text |
+| `warnings` | the steps on this machine, and the caller | see the next list |
+
+The warnings have these sources:
+
+- **A step that ran on this machine.** Its text comes from Hermes, Discord, git or the system on this machine. So a path
+  in it is of this machine. A step opens no SSH connection.
+- **The caller, with a fixed text.** These are the two warnings about an older version, and the one that names open cards
+  of an old board. The last one has the ids of the cards and the folder that the target gave. Only the target gets it.
+- **The caller, with a reason.** Only the warning of a step `back` that failed has one. Its reason can be an error of SSH,
+  and that can name a file of the caller. So the record has the sentence without the reason:
+
+  ```
+  the cards of board if-widgets did not get the comment that the project is back
+  ```
+
+  The output of the move keeps the reason. The warnings `the record of the move was not finished there` and
+  `the state of the move cannot be written` come after the last step. They are only in the output.
+
+Each warning then goes through these rules:
+
+- A credential is `***`: the value behind `token`, `password`, `secret`, `api_key` or `authorization` with `=` or `:`, also
+  as JSON and in quotes, the word behind `bearer`, the user part and the query of a URL, and a token with the form of
+  GitHub, `sk-` or Discord.
+- A value stays only when it looks like the name of a variable: at least two words of capital letters with `_` between
+  them, such as `token=DISCORD_BOT_TOKEN`. `token=ABC123XYZ987` is `token=***`.
+- The step `note` also gets the address of the saved machine as `<address>` and the path of its key as `<key>`. Only a
+  whole host name counts, in small or capital letters. The host `box` stays in `sandbox`, `box-2` and `box.example.net`.
+- Each other IP address is `<address>`.
+
 #### Named limits
 
-- The reason of a hold is the text of a person. It stands in the record as it was written, without a token and without
-  an IP address, because the registry of both machines has it already (section 12.189).
+- A machine name that is a host name, such as `thebeast`, stays in `from`, `to` and `todo`. It is the name of the machine.
+- The name of a folder can be the same word as the host name. Then it is `<address>` in a warning, too.
+- A credential without a name before it and without a known form cannot be seen in a text.
 - A version number of four numbers, such as `1.2.3.4`, looks like an IPv4 address. It is `<address>` in a record, too.
   A time and a version number such as `0.19.0` stay.
 - A dry run writes no record.
@@ -22694,8 +22736,6 @@ the record of the last move could not be deleted: <reason of the system>
   `board` then.
 - The text `look at the old board: <n> cards are not on the new one` says `cards` also for one card.
 - A record that `take` or `back` could not write gives its warning once for each of the two steps.
-- A target of an older version drops the hold and keeps no record. The record `given` then has the hold of the source,
-  as the output of the move has it (section 12.189).
 - The pages do not show the records yet. Section 12.192 does that.
 - Not run: a move between two real machines. It waits for the operator.
 
@@ -22705,14 +22745,18 @@ the record of the last move could not be deleted: <reason of the system>
   - the whole records of both machines and the whole output of `transfer-status` on both;
   - a refused post of the target, only in the record of the target;
   - `todo` for the gateway of each side and for the files;
-  - the hold of a move in both records, no key after a release, and the hold after a killed move;
+  - the whole records of a project on hold: they have no hold, and the output of the move has it;
+  - the whole records after a warning with a credential in capitals, and after one with the host name alone and in longer
+    words;
+  - the whole records after a step `back` that failed with a path of the caller in the error of SSH;
+  - the whole records of a move from a machine whose name is an IP address;
   - a move that is killed after `take`, and the next run;
   - a side that does not answer the step `note`, and a side of an older version;
   - a record that cannot be written;
   - a move there and back, with `last`;
   - `show` with `movedFrom`, `remove` and a new `add`, and a record of another project;
   - no path of the other machine, no address and no token in a record;
-  - each form of an IPv4 and an IPv6 address, with the whole text before and after.
+  - each form of an IPv4 and an IPv6 address, and each form of a credential, with the whole text before and after.
 - `tests/test_transfer.py` `RecordsOfABoard`: `todo` with cards that are not on the new board, and `todo` with all three
   rows. Both machines have the same list.
 

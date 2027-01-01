@@ -4050,29 +4050,72 @@ class Records(TransferBase):
         self.assertEqual(self.record(self.target, "received"), self.done(refused))
         self.assertEqual(self.record(self.source, "given"), self.done([]))
 
-    def test_both_records_have_the_hold_of_the_move(self):
+    def test_a_record_has_no_hold_and_the_output_of_the_move_has_it(self):
+        """The registry of each machine has the hold already (contract 12.189)."""
         for _ in self.both_ways():
             self.on(self.source, "set", "--slug", "widgets", "--hold", "the audit runs", "--hold-by", "Ada")
-            self.transfer()
-            hold = {"reason": "the audit runs", "by": "Ada"}
-            self.assertEqual(self.record(self.source, "given"), self.done(self.source_warnings(), hold=hold))
-            self.assertEqual(self.record(self.target, "received"), self.done([NO_TOKEN], hold=hold))
+            out = self.transfer()
+            self.assertEqual((out["hold"]["reason"], out["hold"]["by"]), ("the audit runs", "Ada"))
+            self.assertEqual(self.record(self.source, "given"), self.done(self.source_warnings()))
+            self.assertEqual(self.record(self.target, "received"), self.done([NO_TOKEN]))
 
-    def test_a_record_has_no_hold_after_a_release_and_the_way_back(self):
+    def name_the_host(self, **changes):
+        """Give the saved machine other values, such as a host name in place of the IP address."""
+        file = self.home / "gateway-connections.json"
+        data = json.loads(file.read_text())
+        data["connections"][0].update(changes)
+        file.write_text(json.dumps(data))
+
+    def target_says(self, said):
+        """Move to a target that has the project already and cannot list its cards. Returns the record of the target."""
+        self.had_before()
+        self.wrap(self.target, "--board if-widgets list", f"echo '{said}' >&2; exit 1")
+        start = f"the cards of board if-widgets {NO_BACK}{self.tmp / 'wrapped-hermes'} kanban --board failed: "
+        out = self.transfer()
+        self.assertIn(f"target: {start}{said}", out["warnings"])       # the output of the move keeps the text
+        self.assertEqual(self.record(self.source, "given"), self.done(self.source_warnings()))
+        received = self.record(self.target, "received")
+        self.assertEqual(received, self.done([NO_TOKEN, start + received["warnings"][-1].removeprefix(start)]))
+        return received["warnings"][-1].removeprefix(start)
+
+    def test_a_record_hides_a_credential_in_capitals(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                text = "refused token=ABC123XYZ987 and password: SECRET of DISCORD_BOT_TOKEN"
+                self.assertEqual(self.target_says(text), "refused token=*** and password: *** of DISCORD_BOT_TOKEN")
+
+    def test_a_record_hides_only_a_whole_host_name(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.name_the_host(host="box")
+                text = "sandbox, box-2 and box.example.net; not will@box, Box:22 or ssh://box/x. Look at box."
+                self.assertEqual(
+                    self.target_says(text),
+                    "sandbox, box-2 and box.example.net; not <address>, <address>:22 or ssh://<address>/x. "
+                    "Look at <address>.")
+
+    def test_a_warning_of_the_caller_is_in_the_record_without_its_reason(self):
+        """The error of SSH can name a file of the machine that called."""
         self.begin("to")
-        self.on(self.source, "set", "--slug", "widgets", "--hold", "the audit runs")
+        reason = f"Control socket {self.here.home}/cm.sock: File name too long"
+        self.fail_over_ssh("back", reason)
+        said = f"the cards of board if-widgets {NO_BACK}".removesuffix(": ")
+        expected = self.expected()
+        expected["warnings"].append(f"target: {said}: machine 'thebeast' gave no answer: {reason}")
+        self.assertEqual(self.transfer(), expected)
+        self.assertEqual(self.record(self.here, "given"), self.done([], steps=("take", "release")))
+        self.assertEqual(self.record(self.box, "received"), self.done([NO_TOKEN, said], steps=("take", "release")))
+
+    def test_a_record_hides_the_name_of_a_machine_that_is_an_ip_address(self):
+        """A saved machine without an id has its host as the id."""
+        self.begin("from")
+        self.name_the_host(id="")
+        self.args[self.args.index("thebeast")] = "10.0.0.2"
         self.transfer()
-        self.on(self.target, "set", "--slug", "widgets", "--release-hold")
-        self.ok("transfer", "--slug", "widgets", "--from", "thebeast", "--as", "laptop", "--no-cards")
-        for side, kind in ((self.here, "received"), (self.box, "given")):
-            self.assertNotIn("hold", self.stored(side, kind))
-
-    def test_a_move_that_is_killed_after_take_has_the_hold_in_the_record(self):
-        self.begin("to")
-        self.on(self.source, "set", "--slug", "widgets", "--hold", "the audit runs", "--hold-by", "Ada")
-        self.wrap(self.source, "comment t_a", "kill -9 $PPID; exit 1")
-        self.assertEqual(self.cli(*self.args).returncode, -9)
-        self.assertEqual(self.stored(self.target, "received")["hold"], {"reason": "the audit runs", "by": "Ada"})
+        hidden = {"from": "<address>", "todo": [todo("<address>", COPY)]}
+        self.assertEqual(self.record(self.source, "given"), {**self.done(self.source_warnings()), **hidden})
+        self.assertEqual(self.record(self.target, "received"), {**self.done([NO_TOKEN]), **hidden})
+        self.assertEqual(self.show(self.target)["movedFrom"]["machine"], "<address>")
 
     def test_todo_restarts_the_gateway_of_the_target(self):
         for _ in self.both_ways():
@@ -4265,6 +4308,19 @@ class Records(TransferBase):
         self.assertEqual(record_text("refused: token=abc123 and https://u:pw@example.com/a?x=1"),
                          "refused: token=*** and https://***@example.com/a")
         self.assertEqual(record_text(NO_TOKEN), NO_TOKEN)
+        discord = ".".join(("M" * 24, "G" * 6, "x-" * 15))
+        for before, after in (
+                ("token=ABC123XYZ987", "token=***"),
+                ("token=ABCXYZ", "token=***"),
+                ("token=ABC_123", "token=***"),
+                ("token=DISCORD_BOT_TOKEN", "token=DISCORD_BOT_TOKEN"),
+                ("DISCORD_BOT_TOKEN=abc", "DISCORD_BOT_TOKEN=***"),
+                ('{"token": "abc def", "code": 1}', '{"token": ***, "code": 1}'),
+                ("token: Bearer abc", "token: Bearer ***"),
+                ("Authorization: Bot abc", "Authorization: Bot ***"),
+                (f"the bot {discord} failed", "the bot *** failed")):
+            with self.subTest(before=before):
+                self.assertEqual(record_text(before), after)
 
     def test_no_record_holds_a_path_of_the_other_machine_an_address_or_a_token(self):
         for way in self.both_ways():

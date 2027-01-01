@@ -4636,7 +4636,7 @@ def cmd_show(home, args):
     entry["cards"] = shown_cards(home, entry["board"])[0] if has_local_board(entry) else None
     entry["exists"] = is_git_repo(Path(entry.get("path", "")))
     received = read_record(home, entry["slug"], "received") if entry["owner"] == "local" else None
-    if received and machine_name_of(received.get("from")):
+    if received and received.get("from"):
         entry["movedFrom"] = {"machine": received["from"], "at": received.get("at")}
     return {"project": with_state([entry])[0]}
 
@@ -6002,10 +6002,21 @@ def matching(value, pattern):
 
 
 def machine_name_of(value):
-    """The name of a machine for a record, or None. A record never says `local`."""
-    return None if value == "local" else matching(value, MACHINE_ID)
+    """The name of a machine for a record, or None. A record never says `local`.
+
+    A saved machine without an id has its host as the id, and that can be an IP address.
+    """
+    name = None if value == "local" else matching(value, MACHINE_ID)
+    return name and record_text(name)
 
 
+# As `SECRET_VALUES`, and also a name in quotes as in JSON, a value in quotes, and the word before a token in a header.
+RECORD_SECRET = re.compile(
+    r"(?i)((?:authorization|token|password|secret|api[_-]?key)[\"']?\s*[=:]\s*(?:(?:bearer|basic|bot|token)\s+)?"
+    r"|bearer\s+)(?:\"[^\"]*\"|'[^']*'|\S+)")
+DISCORD_TOKEN = re.compile(r"(?<![\w-])[\w-]{23,30}\.[\w-]{6,7}\.[\w-]{27,}")
+# Words of letters with `_` between them. One word, or a digit, can be a credential in capitals.
+VARIABLE_NAME = re.compile(r"[A-Z]+(?:_[A-Z]+)+")
 # Two colons or more, with the zone of a link address. A word before it, as in `std::string`, is no address.
 IPV6_FORM = re.compile(r"(?<!\w)[0-9a-fA-F.]*:[0-9a-fA-F.]*:[0-9a-fA-F.:]*(?:%[\w.-]*\w)?(?!\w)")
 # Four numbers, also with a port behind them. Five numbers are no address.
@@ -6028,15 +6039,15 @@ def hidden_address(match):
 
 
 def record_text(text):
-    """A warning as a record keeps it: without a credential and without an IP address.
+    """A text as a record keeps it: without a credential and without an IP address.
 
-    A value in capitals is the name of a variable, such as `DISCORD_BOT_TOKEN`, and stays.
+    The name of a variable, such as `DISCORD_BOT_TOKEN`, stays.
     """
     def hidden(match):
         value = match.group(0)[len(match.group(1)):]
-        return match.group(0) if re.fullmatch(r"[A-Z][A-Z0-9_]*", value) else match.group(1) + "***"
+        return match.group(0) if VARIABLE_NAME.fullmatch(value) else match.group(1) + "***"
 
-    safe = TOKENS.sub("***", SECRET_VALUES.sub(hidden, scrub(str(text))))
+    safe = DISCORD_TOKEN.sub("***", TOKENS.sub("***", RECORD_SECRET.sub(hidden, scrub(str(text)))))
     # SSH names the address that a host name led to, and no saved value holds it.
     for form in (IPV6_FORM, IPV4_FORM):      # IPv6 first: it can end in an IPv4 address
         safe = form.sub(hidden_address, safe)
@@ -6073,20 +6084,6 @@ def merged_steps(record, request, own=None):
     return {step: known[step] for step in RECORD_STEPS if known.get(step)}
 
 
-def hold_record(hold):
-    """The hold of the move as a record keeps it (contract 12.189): `reason` and `by`, or None without a hold."""
-    if not isinstance(hold, dict):
-        return None
-    return {key: record_text(hold.get(key)) for key in ("reason", "by")}
-
-
-def set_hold(record, hold):
-    """Give the record the key `hold`, or take it away. A record has no null there."""
-    record.pop("hold", None)
-    if hold_record(hold):
-        record["hold"] = hold_record(hold)
-
-
 def record_step(home, kind, step, request, out, board=None):
     """Note in the record that `step` ran here. A failure is a warning in `out`, and the move goes on."""
     def change(record):
@@ -6094,9 +6091,6 @@ def record_step(home, kind, step, request, out, board=None):
         record["warnings"] += [record_text(text) for text in out["warnings"]]
         if board:
             record["board"] = board
-        if step != "back":      # the entry here has the hold that the move has
-            set_hold(record, next((e.get("hold") for e in load_registry(home)["projects"]
-                                   if e.get("slug") == request["slug"]), None))
 
     try:
         write_record(home, kind, request, change, starts=step != "back")     # `back` adds to the record of `take`
@@ -6112,11 +6106,11 @@ def step_note(home, request):
         raise ProjectsError("the request of the step `note` names no side")
 
     def change(record):
-        record.update(state="done", steps=merged_steps(record, request), todo=request["todo"],
+        record.update(state="done", steps=merged_steps(record, request),
+                      todo=[{key: record_text(text) for key, text in item.items()} for item in request["todo"]],
                       warnings=[record_text(text) for text in request["warnings"]])
         if request.get("board"):
             record["board"] = request["board"]
-        set_hold(record, request.get("hold"))
 
     try:
         write_record(home, kind, request, change)
@@ -6137,10 +6131,14 @@ def move_todo(names, gateways, moved):
 
 
 def without_address(text, machine):
-    """`text` without the address and the key path of the saved machine. A record holds neither."""
-    for value, shown in ((ssh_address(machine), "<address>"), (machine["host"], "<address>"), (machine["key"], "<key>")):
-        if value:
-            text = text.replace(value, shown)
+    """`text` without the address and the key path of the saved machine. A record holds neither.
+
+    Only a whole host name counts. `box` stays in `sandbox`, in `box-2` and in `box.example.net`.
+    """
+    if machine["key"]:
+        text = text.replace(machine["key"], "<key>")
+    for value in (ssh_address(machine), machine["host"]):
+        text = re.sub(rf"(?i)(?<![\w-])(?<!\w\.){re.escape(value)}(?![\w-])(?!\.\w)", "<address>", text)
     return text
 
 
@@ -6360,13 +6358,17 @@ def run_move(args, slug, source, target, ends, name, last_key, enter, machine, r
         arrived_board(released.get("retired"), arrived and arrived["retired"])
     # Only now is the source silent, so the `Back:` comments come here (contract 12.185). A target of an older
     # version wrote them in `take`, and it does not know the step `back`.
+    short = {}      # a warning with a reason that this caller wrote, and the same one for the record of the side
     if taken.get("backLater") is True:
         # No call of `enter`: the move is complete, and the pages read `release` as its last step.
         try:
             back = target("back", {"slug": slug, **move, **({"steps": dict(ran)} if ran else {})})
             ran["back"] = now()
         except (ProjectsError, OSError) as error:
-            back = {"commentedBack": [], "warnings": [f"the cards of board {board} {NOT_SAID_BACK}: {error}"]}
+            said = f"the cards of board {board} {NOT_SAID_BACK}"
+            back = {"commentedBack": [], "warnings": [f"{said}: {error}"]}
+            # The reason can name a file of this machine, and the record of the target must not hold one.
+            short[f"target: {said}: {error}"] = f"target: {said}"
     else:
         back = {"commentedBack": taken.get("commentedBack", []), "warnings": []}     # 12.177: older ones give none
     warnings += [f"target: {text}" for text in [*taken["warnings"], *back["warnings"]]]
@@ -6377,10 +6379,9 @@ def run_move(args, slug, source, target, ends, name, last_key, enter, machine, r
     for where, side, answer in (("source", source, found), ("target", target, checked)):
         if answer.get("keepsRecord") is not True:       # an older version has no step `note`
             continue
-        mine = [without_address(text[len(where) + 2:], machine) for text in warnings if text.startswith(f"{where}: ")]
+        mine = [without_address(short.get(text, text)[len(where) + 2:], machine)
+                for text in warnings if text.startswith(f"{where}: ")]
         request = {"slug": slug, **move, "side": where, "steps": dict(ran), "todo": todo, "warnings": mine}
-        if held:        # both records have the hold of the move, and no key without one
-            request["hold"] = {key: held[key] for key in ("reason", "by")}
         if moved:       # each record has only the retired folder of its own machine
             request["board"] = {"retired": (moved["retired"] or {}).get(where),
                                 "leftOnOldBoard": moved["leftOnOldBoard"]}
