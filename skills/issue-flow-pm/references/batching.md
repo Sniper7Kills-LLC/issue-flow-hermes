@@ -133,14 +133,14 @@ Push it if either is true:
 Push it through the forge and the card, never by memory: the finding is already a
 `finding:` comment on the tracking issue, so add a card comment to each affected live card
 (`hermes kanban --board <slug> comment <card> "<the finding, and what to do about it>"`, at
-most 2048 characters). A running worker re-reads the tracking issue's `finding:` comments
-and its card's comments before it opens its PR and again before Verify (its runbook). It
-does not see them at once: Hermes has no channel into a running card. When the finding
-makes the work in flight wrong, stop the run with
-`hermes kanban --board <slug> reclaim <card>`; the next run starts from the pushed branch
-and reads the comment ([worktrees.md](worktrees.md#messaging-a-worker) and the correction
-path in [collaboration.md](collaboration.md#corrections-reach-work-in-flight)). The PM
-decides who is affected; it does not broadcast every finding to every worker.
+most 2048 characters). The comment reaches a running worker in the same run:
+[worktrees.md](worktrees.md#messaging-a-worker) has the rule, and
+[collaboration.md](collaboration.md#corrections-reach-work-in-flight) has the correction path.
+The worker also re-reads the tracking issue's `finding:` comments and its card's comments
+before it opens its PR and again before Verify (its runbook). When a run must stop at once,
+stop it with `hermes kanban --board <slug> reclaim <card>`; the next run starts from the
+pushed branch and reads the comment. The PM decides who is affected; it does not broadcast
+every finding to every worker.
 
 **Carry forward what constrains someone else.** The log dies with the batch, so a finding
 that limits work **outside** it needs a home where that work will look:

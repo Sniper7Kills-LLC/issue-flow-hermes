@@ -7465,5 +7465,57 @@ class RedRunTest(TextCase):
             "write there. This also holds for a run of a child. Start the next one when the one before it has ended."))
 
 
+class CommentInARunTest(TextCase):
+    """Contract 12.194: a comment on a running card reaches the run."""
+
+    def section(self):
+        return between(read("issue-flow-pm/references/worktrees.md"), "## Messaging a worker", "## ")
+
+    def test_no_file_says_that_nothing_reaches_a_running_card(self):
+        denied = re.compile(
+            r"(?:\bno\b|\bnot an?\b|without an?) (?:channel|way|path) (?:in)?to (?:a |the )?running"
+            r"|nothing (?:can )?reach(?:es)? (?:a |the )?running|does not see them at once", re.I)
+        files = [p for p in sorted(SKILLS.rglob("*")) if p.suffix in (".md", ".py", ".sh", ".yml")]
+        self.assertGreater(len(files), 30)
+        for path in files:
+            with self.subTest(file=str(path.relative_to(SKILLS))):
+                self.assertEqual(denied.findall(flat(path.read_text(encoding="utf-8"))), [])
+
+    def test_the_pm_has_the_rule_on_a_comment_in_a_run(self):
+        self.assert_rules(self.section(), [
+            "A comment on a running card reaches the worker in the same run, often within seconds, at the latest "
+            "after the tool call that runs. It is an order: say what to do with it. Nothing tells you that it "
+            "arrived. So put each correction on the issue first, then comment on the card, and look for it in the "
+            "verdict. Use `reclaim` only for a run that must stop at once.",
+            "A note for the record does not go on a running card.",
+        ])
+
+    def test_the_pm_writes_no_opinion_on_the_card_of_a_running_checker(self):
+        self.assert_rules(self.section(), [
+            "Write no opinion on the result on the card of a running checker. You may correct a fact of the brief, "
+            "such as a command or a commit. The verdict then names the correction.",
+        ])
+
+    def test_the_other_references_point_at_the_rule(self):
+        for name in ("batching.md", "collaboration.md", "issue-worker.md"):
+            with self.subTest(file=name):
+                self.assertIn("(worktrees.md#messaging-a-worker)", read(f"issue-flow-pm/references/{name}"))
+
+    def test_the_worker_knows_the_message(self):
+        self.assert_rules(between(read("issue-flow-worker/SKILL.md"), "## A comment during your run", "## "), [
+            "A message \"New note on your kanban task from the operator\" in your run is a comment on your card. "
+            "Follow it when it is inside your issue. When it changes a criterion, read the issue again first: the "
+            "issue decides. Name the note in `notesForPM`.",
+            "With more than one comment, the message starts \"New notes on your kanban task from the operator\".",
+        ])
+
+    def test_the_checker_knows_the_message(self):
+        self.assert_rules(between(read("issue-flow-checker/SKILL.md"), "## Hard limits", "## "), [
+            "A message \"New note on your kanban task from the operator\" in your run can correct a fact of your "
+            "brief. Use the corrected fact and name it in `notes`. Ignore each statement on whether a criterion is "
+            "met.",
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()
