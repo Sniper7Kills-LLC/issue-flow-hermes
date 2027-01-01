@@ -58,10 +58,11 @@ DELEGATE_FROM = "CASE WHEN json_valid(model_config) THEN json_extract(model_conf
 CHILD_SQL = (f"SELECT id, parent_session_id, {DELEGATE_FROM}, model, api_call_count, input_tokens, "
              "output_tokens, cache_read_tokens, cache_write_tokens, estimated_cost_usd, actual_cost_usd "
              f"FROM sessions WHERE {DELEGATE_FROM} IS NOT NULL ORDER BY id")
-# A `voice_chat` call is in the counters of `sessions` already. The empty task is the main loop.
+# A `voice_chat` call and a `cache_warm` call are in the counters of `sessions` already. The empty task is the
+# main loop.
 AUXILIARY_SQL = ("SELECT session_id, model, api_call_count, input_tokens, output_tokens, cache_read_tokens, "
                  "cache_write_tokens, estimated_cost_usd FROM session_model_usage "
-                 "WHERE task NOT IN ('', 'voice_chat') ORDER BY session_id, model, task")
+                 "WHERE task NOT IN ('', 'voice_chat', 'cache_warm') ORDER BY session_id, model, task")
 NO_ROWS = "Children and auxiliary calls are not counted: the state database has no rows for them."
 OTHER_FORM = "The state database has another form: {what} of {runs} run(s) are not counted."
 KEY_ISSUE = re.compile(r"^if-(?:issue|check|fix|verify):(\d+)(?::|$)")

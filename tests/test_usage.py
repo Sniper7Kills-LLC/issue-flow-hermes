@@ -549,8 +549,9 @@ class UsageChildrenTest(unittest.TestCase):
         self.assertEqual(report["total"]["auxiliary"], usage(*AUX[1:]))
         self.assertEqual(report["total"]["children"], usage(*CHILD[1:]))
 
-    def test_a_voice_turn_is_in_the_run_already(self):
+    def test_a_voice_turn_and_a_cache_keep_alive_are_in_the_run_already(self):
         self.usage_row("s", "voice_chat", AUX)
+        self.usage_row("s", "cache_warm", AUX)
         report, _ = self.outputs()
         self.assertEqual(report, self.expected(usage(), usage(), usage(*RUN[1:]), {}, NO_ROWS))
 

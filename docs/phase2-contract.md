@@ -23020,9 +23020,10 @@ Read in the source of v1.1.2 (`d8778557d325`) on 2027-01-01.
 | An auxiliary call (for example the compression of a context) adds only to a row of `session_model_usage` with a `task`. The row of `sessions` stays as it is | `record_auxiliary_usage` in `persistence/sqlite/conversation/_store/usage.py`, `agent/aux_accounting.py` |
 | A main-loop call adds to `sessions` and to a row of `session_model_usage` with the `task` `''` | `_update_token_counts_in_transaction`, same file as above |
 | A voice turn has the `task` `voice_chat`. Its calls are in `sessions` and in `session_model_usage` | `agent/voice_turn_route.py`, `update_token_counts` |
+| A keep-alive of the prompt cache has the `task` `cache_warm`. Its calls are in `sessions` and in `session_model_usage` | `_record` in `agent/prompt_cache_lifecycle/warmer.py`, `update_token_counts` |
 | A compression keeps the session id (`compression.in_place` is always true). Older rows can have a second session: a child of a session that ended with `compression`, with no `_delegate_from` of its own | `agent/conversation_compression.py` (`_commit_compaction`), `persistence/conversation/lineage.py` |
 
-So no number is in two of these places, except for `voice_chat`.
+So no number is in two of these places, except for `voice_chat` and `cache_warm`.
 
 #### The tables and columns that are read
 
@@ -23032,7 +23033,7 @@ Both from the `state.db` that answered for the session of the run, through a rea
 |---|---|---|
 | `sessions` | `id`, `model`, `api_call_count`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `estimated_cost_usd`, `actual_cost_usd` | The session of a run |
 | `sessions` | the same, `parent_session_id`, and of `model_config` only the key `_delegate_from` | Rows with that key |
-| `session_model_usage` | `session_id`, `task`, `model`, `api_call_count`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `estimated_cost_usd` | Rows with a `task` that is not `''` and not `voice_chat` |
+| `session_model_usage` | `session_id`, `task`, `model`, `api_call_count`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `estimated_cost_usd` | Rows with a `task` that is not `''`, not `voice_chat` and not `cache_warm` |
 
 No message, prompt, title or credential is read or printed.
 
@@ -23109,7 +23110,8 @@ Children and auxiliary calls are not counted: the state database has no rows for
 
 - One child; a child of a child; a child, its child and an auxiliary call of the run. Each asserts the whole JSON and
   the whole text.
-- An auxiliary call of a child, a voice turn, a child whose session is also the session of another run, a loop of
+- An auxiliary call of a child, a voice turn and a cache keep-alive, a child whose session is also the session of
+  another run, a loop of
   parents, and rows that are no delegated child.
 - A database with no rows of a child or of an auxiliary call, and databases of another form.
 
