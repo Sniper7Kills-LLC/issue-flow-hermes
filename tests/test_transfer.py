@@ -18,6 +18,7 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -3774,6 +3775,289 @@ class BoardMoveState(BoardBase, MoveBase):
                     self.assertEqual(self.transfer(), self.expected(pushed=[]))
                     self.assert_moved()
             self.setUp()
+
+
+
+
+HOST = socket.gethostname().split(".")[0].lower()
+COPY = "copy the files that git does not hold, such as .env"
+RESTART = "restart the gateway: hermes -p default gateway restart"
+NOT_FINISHED = "{}: the record of the move was not finished there: {}"
+TIME = r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$"
+
+
+def todo(machine, what, who="operator"):
+    return {"machine": machine, "who": who, "what": what}
+
+
+def old_cards_left(machine, count):
+    return todo(machine, f"look at the old board: {count} cards are not on the new one", "agent")
+
+
+class Records(TransferBase):
+    """The records of a move on both machines (contract 12.190). The base has `--no-cards`."""
+
+    key = MoveBase.key
+
+    def record_file(self, side, kind):
+        return side.home / "issue-flow" / "transfers" / f"widgets.{kind}.json"
+
+    def record(self, side, kind):
+        """The whole record. Its times, its run and its key are checked here, and then replaced."""
+        data = json.loads(self.record_file(side, kind).read_text())
+        for name in ("startedAt", "at"):
+            self.assertRegex(data[name], TIME)
+            data[name] = "T"
+        for name, text in data["steps"].items():
+            self.assertRegex(text, TIME)
+            data["steps"][name] = "T"
+        self.assertRegex(data["run"], r"^[0-9a-f]{16}$")
+        data["run"] = "R"
+        self.assertEqual(data["key"], self.key())
+        data["key"] = "K"
+        return data
+
+    def ends(self):
+        """(the name of the source, the name of the target) of the move."""
+        return (HOST, "thebeast") if self.way == "to" else ("thebeast", "laptop")
+
+    def done(self, warnings, items=None, steps=("take", "release", "back"), state="done", **more):
+        source, target = self.ends()
+        return {"version": 1, "slug": "widgets", "run": "R", "from": source, "to": target, "startedAt": "T", "at": "T",
+                "state": state, "steps": {step: "T" for step in steps}, "warnings": warnings,
+                "todo": [todo(source, COPY)] if items is None else items, "key": "K", **more}
+
+    def source_warnings(self):
+        return [] if self.way == "to" else [UNSAVED.removeprefix("source: ")]
+
+    def status_of(self, side):
+        return self.on(side, "transfer-status", "--slug", "widgets")
+
+    def stored(self, side, kind):
+        return json.loads(self.record_file(side, kind).read_text())
+
+    def show(self, side):
+        return self.on(side, "show", "--slug", "widgets")["project"]
+
+    def fail_over_ssh(self, step, reason):
+        """The other machine does not answer the step `step`."""
+        script = self.tmp / "failing-ssh"
+        script.write_text(f'#!/bin/sh\ncase "$*" in *"transfer-step {step} "*) echo "{reason}" >&2; exit 255;; esac\n'
+                          f'exec "{FIX / "ssh"}" "$@"\n')
+        script.chmod(0o755)
+        self.env["ISSUE_FLOW_SSH_BIN"] = str(script)
+
+    def test_the_whole_records_and_the_whole_status_of_both_machines(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                out = self.transfer()
+                self.assertEqual(out, self.expected())
+                self.assertEqual(self.record(self.source, "given"), self.done(self.source_warnings()))
+                self.assertEqual(self.record(self.target, "received"), self.done([NO_TOKEN]))
+                self.assertFalse(self.record_file(self.source, "received").exists())
+                self.assertFalse(self.record_file(self.target, "given").exists())
+                # The machine that called has the state of the move, and the other one has none.
+                state = json.loads((self.here.home / "issue-flow" / "transfers" / "widgets.json").read_text())
+                given, received = self.stored(self.source, "given"), self.stored(self.target, "received")
+                self.assertEqual((given["run"], received["run"]), (state["run"], state["run"]))
+                mine = given if way == "to" else received
+                theirs = received if way == "to" else given
+                self.assertEqual(self.status_of(self.here), {**state, "last": mine})
+                self.assertEqual(self.status_of(self.box), {"slug": "widgets", "state": "none", "last": theirs})
+
+    def test_a_refused_post_is_only_in_the_record_of_the_target(self):
+        self.begin("to")
+        discord = FakeDiscord([{"id": GUILD, "name": "Acme HQ"}], {GUILD: []})
+        self.addCleanup(discord.stop)
+        discord.script[("POST", f"/channels/{CHANNEL}/messages")] = [
+            (403, {"message": "Missing Access", "code": 50001}, {})] * 3
+        (self.box.home / ".env").write_text(f"DISCORD_BOT_TOKEN={TOKEN}\n")
+        self.env.pop("DISCORD_BOT_TOKEN", None)
+        self.env["ISSUE_FLOW_DISCORD_API"] = discord.url
+        out = self.transfer()
+        refused = [text.removeprefix("target: ") for text in out["warnings"] if text.startswith("target: ")]
+        self.assertIn("the message of widgets was not posted: 403", refused)
+        self.assertEqual(self.record(self.target, "received"), self.done(refused))
+        self.assertEqual(self.record(self.source, "given"), self.done([]))
+
+    def test_todo_restarts_the_gateway_of_the_target(self):
+        for _ in self.both_ways():
+            self.edit_state(self.target, useRoutes=REFUSED)
+            self.transfer()
+            source, target = self.ends()
+            items = [todo(target, RESTART), todo(source, COPY)]
+            self.assertEqual(self.stored(self.source, "given")["todo"], items)
+            self.assertEqual(self.stored(self.target, "received")["todo"], items)
+
+    def test_todo_restarts_the_gateway_of_the_source(self):
+        for _ in self.both_ways():
+            self.edit_state(self.source, useRoutes=REFUSED)
+            self.transfer()
+            source, _target = self.ends()
+            items = [todo(source, RESTART), todo(source, COPY)]
+            self.assertEqual(self.stored(self.source, "given")["todo"], items)
+            self.assertEqual(self.stored(self.target, "received")["todo"], items)
+
+    def test_todo_has_always_the_files_that_git_does_not_hold(self):
+        for _ in self.both_ways():
+            self.transfer()
+            items = [todo(self.ends()[0], COPY)]
+            self.assertEqual(self.stored(self.source, "given")["todo"], items)
+            self.assertEqual(self.stored(self.target, "received")["todo"], items)
+
+    def test_a_move_that_is_killed_after_take_stays_running_until_the_next_run(self):
+        self.begin("to")
+        self.wrap(self.source, "comment t_a", "kill -9 $PPID; exit 1")
+        self.assertEqual(self.cli(*self.args).returncode, -9)
+        self.unwrap()
+        self.assertEqual(self.record(self.target, "received"),
+                         self.done([NO_TOKEN], [], ("take",), "running"))
+        self.assertFalse(self.record_file(self.source, "given").exists())
+        first = self.stored(self.target, "received")["run"]
+        self.transfer()
+        self.assertEqual(self.record(self.source, "given"), self.done([]))
+        self.assertEqual(self.record(self.target, "received"), self.done([NO_TOKEN]))
+        self.assertNotEqual(self.stored(self.target, "received")["run"], first)
+
+    wrap = SourceSilentFirst.wrap
+
+    def unwrap(self):
+        self.env["ISSUE_FLOW_HERMES_BIN"] = str(FIX / "hermes")
+
+    def test_a_side_that_does_not_answer_the_step_note_is_a_warning(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.fail_over_ssh("note", "connection lost")
+                side = "target" if way == "to" else "source"
+                out = self.transfer()      # `ok` asserts the exit code 0
+                self.assertEqual(out["warnings"][-1],
+                                 NOT_FINISHED.format(side, "machine 'thebeast' gave no answer: connection lost"))
+                if way == "to":
+                    # The request of `back` told the target the end time of `release`.
+                    self.assertEqual(self.record(self.box, "received"),
+                                     self.done([NO_TOKEN], [], state="running"))
+                    self.assertEqual(self.record(self.here, "given"), self.done([]))
+                else:
+                    self.assertEqual(self.record(self.box, "given"),
+                                     self.done(self.source_warnings(), [], ("take", "release"), "running"))
+                    self.assertEqual(self.record(self.here, "received"), self.done([NO_TOKEN]))
+
+    def test_a_side_of_an_older_version_gets_no_step_note_and_no_warning(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                script = self.box.home / "issue-flow" / "projects.py"
+                text = script.read_text()
+                self.assertIn('"keepsRecord": True', text)
+                text = text.replace('"keepsRecord": True', '"olderSide": True')
+                self.assertEqual(text.count('"note": step_note'), 1)
+                script.write_text(text.replace('"note": step_note', ""))
+                self.assertEqual(self.transfer(), self.expected())
+                self.assertNotIn("transfer-step note ", self.ssh_log.read_text())
+                if way == "to":
+                    self.assertEqual(self.stored(self.here, "given")["state"], "done")
+                else:
+                    self.assertEqual(self.stored(self.here, "received")["state"], "done")
+
+    def test_a_record_that_cannot_be_written_is_a_warning_and_the_move_ends(self):
+        self.begin("to")
+        self.record_file(self.box, "received").mkdir(parents=True)
+        out = self.transfer()
+        self.assertEqual([text for text in out["warnings"] if "record" in text], [
+            "target: the record of the move cannot be written: Is a directory",        # of `take`
+            "target: the record of the move cannot be written: Is a directory",        # of `back`
+            NOT_FINISHED.format("target", "the record of the move cannot be written: Is a directory")])
+        self.assertEqual(self.record(self.here, "given")["state"], "done")
+
+    def test_after_a_move_there_and_back_last_is_the_newer_record(self):
+        self.begin("to")
+        self.transfer()
+        self.ok("transfer", "--slug", "widgets", "--from", "thebeast", "--as", "laptop", "--no-cards")
+        for side, newer, older in ((self.here, "received", "given"), (self.box, "given", "received")):
+            with self.subTest(newer=newer):
+                last = self.status_of(side)["last"]
+                self.assertEqual(last, self.stored(side, newer))
+                self.assertNotEqual(last["run"], self.stored(side, older)["run"])
+
+    def test_show_names_the_machine_that_a_move_came_from(self):
+        for _ in self.both_ways():
+            self.assertNotIn("movedFrom", self.show(self.source))       # a person added the project
+            self.transfer()
+            received = self.stored(self.target, "received")
+            self.assertEqual(self.show(self.target)["movedFrom"], {"machine": self.ends()[0], "at": received["at"]})
+            self.assertNotIn("movedFrom", self.show(self.source))
+
+    def test_remove_deletes_both_records(self):
+        self.begin("to")
+        self.transfer()
+        self.ok("transfer", "--slug", "widgets", "--from", "thebeast", "--as", "laptop", "--no-cards")
+        self.on(self.here, "remove", "--slug", "widgets")
+        self.assertEqual([self.record_file(self.here, kind).exists() for kind in ("given", "received")], [False, False])
+        self.assertEqual(self.status_of(self.here)["last"], None)
+        self.on(self.here, "add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin))
+        self.assertNotIn("movedFrom", self.show(self.here))
+
+    def test_a_record_of_another_project_does_not_count(self):
+        self.begin("to")
+        self.transfer()
+        file = self.record_file(self.box, "received")
+        file.write_text(json.dumps({**json.loads(file.read_text()), "key": "0" * 16}))
+        self.assertEqual(self.status_of(self.box), {"slug": "widgets", "state": "none", "last": None})
+        self.assertNotIn("movedFrom", self.show(self.box))
+
+    def test_a_record_hides_a_credential_in_a_warning_and_keeps_the_name_of_a_variable(self):
+        record_text = load_module().record_text
+        self.assertEqual(record_text("refused: token=abc123 and https://u:pw@example.com/a?x=1"),
+                         "refused: token=*** and https://***@example.com/a")
+        self.assertEqual(record_text(NO_TOKEN), NO_TOKEN)
+
+    def test_no_record_holds_a_path_of_the_other_machine_an_address_or_a_token(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.env["DISCORD_BOT_TOKEN"] = TOKEN
+                self.env["ISSUE_FLOW_DISCORD_API"] = "http://127.0.0.1:9"
+                if way == "to":     # the warning of the failed call names the host and the key of the machine
+                    self.fail_over_ssh("back", "Host key verification failed.")
+                out = self.transfer()
+                if way == "to":
+                    self.assertIn("10.0.0.2", " ".join(out["warnings"]))
+                for side, other, kind in ((self.source, self.target, "given"), (self.target, self.source, "received")):
+                    text = self.record_file(side, kind).read_text()
+                    for value in (str(other.home), str(other.src), "10.0.0.2", "will@", TOKEN):
+                        self.assertNotIn(value, text)
+
+
+class RecordsOfABoard(BoardBase):
+    """The old board in `todo` and in the records (contract 12.188 and 12.190)."""
+
+    record_file, stored = Records.record_file, Records.stored
+
+    def boards(self):
+        return (self.stored(self.source, "given")["board"], self.stored(self.target, "received")["board"])
+
+    def test_todo_names_the_cards_that_are_not_on_the_new_board(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.old_board(t_a="blocked", t_old="blocked")
+                out = self.transfer()
+                source, target = (HOST, "thebeast") if way == "to" else ("thebeast", "laptop")
+                items = [todo(source, COPY), old_cards_left(target, 1)]
+                self.assertEqual(self.stored(self.source, "given")["todo"], items)
+                self.assertEqual(self.stored(self.target, "received")["todo"], items)
+                self.assertEqual(self.boards(), (
+                    {"retired": out["board"]["retired"]["source"], "leftOnOldBoard": ["t_old"]},
+                    {"retired": out["board"]["retired"]["target"], "leftOnOldBoard": ["t_old"]}))
+
+    def test_todo_with_all_three(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.old_board(t_old="blocked", t_past="blocked")
+                self.edit_state(self.source, useRoutes=REFUSED)
+                self.edit_state(self.target, useRoutes=REFUSED)
+                self.transfer()
+                source, target = (HOST, "thebeast") if way == "to" else ("thebeast", "laptop")
+                items = [todo(source, RESTART), todo(target, RESTART), todo(source, COPY), old_cards_left(target, 2)]
+                self.assertEqual(self.stored(self.source, "given")["todo"], items)
+                self.assertEqual(self.stored(self.target, "received")["todo"], items)
 
 
 if __name__ == "__main__":
