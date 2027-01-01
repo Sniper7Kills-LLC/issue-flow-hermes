@@ -22017,8 +22017,9 @@ turn that runs. So the PM stopped a run with `reclaim`, or waited for the next r
   So the rule stays: a card comment has at most 2048 characters, and `cards.py` refuses a longer one.
 - The rule on a full URL of a pull request stays (12.41).
 
-The PM run of this issue counted 41 such messages in the session stores. Five of them came 8, 9, 46, 85 and 177 seconds
-after the comment.
+The channel PM counted on 2027-01-01 the messages with this text in the session stores. It found 41: 36 for
+`if-worker`, 4 for `if-checker` and 1 for `if-auditor`. The first one was on 2026-12-25. Five of them came 8, 9, 46, 85
+and 177 seconds after the comment.
 
 #### Behaviour and texts
 
