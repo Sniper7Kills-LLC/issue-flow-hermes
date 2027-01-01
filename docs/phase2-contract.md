@@ -6943,6 +6943,10 @@ keeps it (`plugins/issue-flow-projects/__init__.py:19-34`). Hermes removes only 
 (`plugins.py:892-902`), and this one has a name of its own. When the new `plugin_api.py` does not load, the old HTTP
 routes stay (`web_server_plugin_remount.py:11-14`).
 
+Section 12.181 changes this. `_api()` loads a changed `plugin_api.py` again, and `projects.py update` asks the running
+gateway to load the plugins again and to mount the changed routes. So after an update, the gateway needs a restart only
+when that did not work. `hermes serve` and `hermes dashboard` in a process of their own stay as in the table.
+
 **The desktop half.** Two steps lie between the new file and the app:
 
 - *The copy.* The app reads `desktop-plugins/<name>/` and not `plugins/<name>/desktop/`. It makes the copy again each time
@@ -7093,7 +7097,7 @@ the checkout. No rule about a file is in Python. `--update` does the work of a r
 | A profile is missing | Stop. The message names the profile and the line `install.sh --all --create-profiles` |
 | A `SOUL.md` that the operator edited | It stays. A line `OPEN: ` of `install.sh` names it (12.71). The message of `projects.py update` and a notice of the page show it, and no channel gets it (12.72). `applied.json` holds the checksum of each `SOUL.md` that the installer wrote. Only a file with that checksum is replaced, and one that is empty or has only blanks. Without it, each different `SOUL.md` stays, and a new rule would never arrive. On a machine with an install by hand, a `SOUL.md` that differs at the first run needs `--force-soul` once |
 | A plugin inside declares a new tool, hook, capability or Python package, or gets a desktop half | Stop. Hermes does not see this change (question 4), so `--update` compares both plugins inside with the installed ones |
-| A restart of the gateway | Never done. When a Python file of the page or of the oversight plugin changed (12.71), the page and the channel of each project say it |
+| A restart of the gateway | Never done. When a Python file of the page or of the oversight plugin changed (12.71) and the running gateway did not load it again (12.181), the page and the channel of each project say it |
 
 Section 12.71 adds three cases that do not stop the run. An edited entry of a guard stays, a guard is not registered beside other hooks
 (12.73 says when, for `if-pm` and `if-interviewer`),
@@ -7781,7 +7785,9 @@ The card <id> on the board <board> started during the update; look at its result
 Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: a plugin of issue-flow still runs the old version.
 ```
 
-`restart` is true when the last line of `install.sh` on stdout has `Restart the gateway: ` (12.65). It is false for each
+`restart` is true when the last line of `install.sh` on stdout has `Restart the gateway: ` (12.65) and the running
+gateway did not load the plugins again (12.181). Then the sentence `The gateway did not load them again: <reason>.`
+stands directly before the sentence for the restart. `restart` is false for each
 other state. Hermes can move the checkout before `install.sh` reads its commit. So after step 4, `<new>` and `checkout`
 are the commit that `applied.json` has.
 
@@ -7811,7 +7817,8 @@ keys `told` and `toTell` of 12.68 beside these, and a run without `--tell` keeps
 
 - `state` is `failed` for step 6. `message` is then the text after `projects.py: `. `checkout` is null when there is none.
 - `restartSince` is the time of the last `applied` with `restart` true. Each later result keeps it, because this command
-  cannot know that somebody restarted the gateway.
+  cannot know that somebody restarted the gateway. One result sets it to null: an `applied` after which the gateway
+  loaded the plugins from the disk (12.181). That load has each earlier change, too.
 - A `waiting` with the `message` and the `open` of the `waiting` before it does not change the file. So a reader can tell a new
   message from an old one. Since section 12.165, the file is written when it has no whole `waitingSince` of this commit.
 - A `waiting` has one more key, `waitingSince` (section 12.165).
@@ -7892,7 +7899,8 @@ new message.
 
 **Cause** (issue #132). After an update, the Projects page runs its old Python code until the gateway starts again. Nobody
 was told. An update that stops, for example because a profile is missing, stopped in silence. The page did not show which
-version of issue-flow is in use.
+version of issue-flow is in use. Section 12.181 changes the first point: the running gateway loads the changed code
+after an update, and it keeps the old page only when that did not work.
 
 #### `projects.py update --tell`
 
@@ -7996,7 +8004,8 @@ count too. The process keeps the checksums from the moment when it loaded the co
 
 The route works over HTTP and over the RPC (12.15). A process has one copy of `plugin_api.py` for each (12.63), and each
 answers for its own copy. The RPC copy loads at the first call, and `__init__.py` loads before that. So `__init__.py` keeps its own checksum
-and gives it to the RPC copy. A `plugin_api.py` of version `0.5.1` that is still loaded does not have the route and answers 404.
+and gives it to the RPC copy. Since section 12.181, the RPC copy loads again after a change of a Python file, so its
+`restart` is true only for a changed `__init__.py` or for a file that does not load. A `plugin_api.py` of version `0.5.1` that is still loaded loads again, too.
 
 #### The page
 
@@ -21464,3 +21473,119 @@ The plugin `issue-flow-projects` is `0.17.0`. The top `plugin.yaml` is `0.4.0`.
 - `tests/test_handoff.py`, `OtherMachine`: a repeated hand-off that finishes the transfer takes the answer of the
   target. A project that the other machine owns already keeps the line on the restart.
 - `tests/test_project_channels_spike.py`: the part `routes` uses the plugin and the command of the product.
+
+### 12.181 New plugin code is in use without a restart of the gateway
+
+Issue #455, part of #453. It changes sections 12.63, 12.67, 12.68 and 12.72. It uses the parts of section 12.180.
+
+#### Cause
+
+After an update that changed the Python files of a plugin, `projects.py update` asked for a restart of the gateway.
+Hermes can load the plugins of a home again in the running gateway, with its request `reload-plugins`. It does not
+disconnect Discord. Two things stood in the way. Nobody sent the request after `install.sh` had copied the files. And
+`_api()` of `issue-flow-projects` kept the old `plugin_api.py` in `sys.modules`.
+
+#### The plugin `issue-flow-projects`
+
+**`_api()`** loads `dashboard/plugin_api.py` again when a Python file of the plugin differs from the one at the last
+load. Else it gives the same module object. When the changed file does not load, the call raises and the old module
+stays in `sys.modules`. The next call uses the old module, until a Python file changes again. A job of the page that
+runs during a load keeps its answer. The ticket child of the old module ends.
+
+**The RPC method `plugin.issue-flow-projects.code`** answers
+`{"skew": <bool>, "current": <bool>, "pageFailed": <bool>}`.
+
+- `skew`: Hermes was updated after the start of this gateway (`gateway.code_skew.detect_code_skew`). When this cannot
+  be read, `skew` is true.
+- `current`: the RPC half runs the files that are on the disk.
+- `pageFailed`: without `skew`, the method mounts the HTTP routes of a changed page again in this process
+  (`remount_updated_plugin_apis` of Hermes). `pageFailed` is true when Hermes names `issue-flow-projects` under
+  `failed`, and when Hermes cannot do this. With `skew`, nothing is mounted and `pageFailed` is false.
+
+**The command `hermes issue-flow-reload-plugins <home> ...`** takes homes of profiles. It never starts a gateway. It
+asks the method `code`, sends `reload-plugins` for each home, and asks the method `code` again. It prints one JSON
+line. The first case that is true counts:
+
+| Case | Line | Exit code |
+|---|---|---|
+| No gateway runs | `{"reloaded": true, "gateway": "absent"}` | 0 |
+| The gateway has no method `code` | `{"reloaded": false, "reason": "the plugin in the gateway is older"}` | 0 |
+| `skew` is true. No home is loaded again | `{"reloaded": false, "reason": "Hermes was updated after the start of the gateway"}` | 0 |
+| `reload-plugins` refuses a home, or gives no answer for it | `{"reloaded": false, "reason": "the gateway did not load the plugins of <name of the profile> again"}` | 0 |
+| After that, `current` is false or `pageFailed` is true | `{"reloaded": false, "reason": "the gateway still runs the old page"}` | 0 |
+| Else | `{"reloaded": true, "gateway": "running"}` | 0 |
+| An error | `{"failed": "<code>"}`, with the code of section 12.180 | 1 |
+
+#### `projects.py update`
+
+When `install.sh` says that the Python files of a plugin changed, `update` runs
+`hermes -p default issue-flow-reload-plugins` one time, with a limit of 90 seconds. It names these homes: the default
+profile, the PM profile (the setting `pmProfile`), and each other profile that has the folder or the link
+`plugins/issue-flow-oversight`.
+
+- With `"reloaded": true`, `restart` is false and the message has no sentence about a restart. `restartSince` of
+  `update.json` is null, also when an earlier update had set it.
+- In each other case, `restart` is true. The message has one more sentence, directly before the sentence about the
+  restart:
+
+```
+The gateway did not load them again: <reason>.
+```
+
+| Answer | `<reason>` |
+|---|---|
+| A line with `reason` | that reason |
+| A line with `failed` | `it answered <code>` |
+| No line with one of these | `hermes ended with code <n>` |
+| No answer in 90 seconds | `no answer in 90 seconds` |
+
+A page in a process of its own (`hermes serve`, `hermes dashboard`) is not told. Its page says by itself that it runs
+the old version (12.68), so the message names it only when `restart` is true. `install.sh` does not change. A run by
+hand still prints `Restart the gateway: ...`.
+
+#### The run with the real gateway
+
+`spikes/project-channels/run.sh reload` runs the real gateway with the plugin of the product, a fake Discord, a fake
+model and no network. It changes one text in `plugin_api.py` of the running plugin. It printed this on 2027-01-01:
+
+```
+Hermes: 1.1.2
+
+== reload: a running gateway with the plugin issue-flow-projects in the default home
+before the change: #project -> #project; new threads: 0
+   the model got: profile if-pm; channel prompt no; messages of the person ['m1']
+an RPC call of the page: 400 owner 'local' is not valid: name another machine
+an HTTP request of the page: 400 owner 'local' is not valid: name another machine
+the text in plugin_api.py is changed
+an HTTP request of the page: 400 owner 'local' is not valid: name another machine
+$ hermes issue-flow-reload-plugins <home> <home of if-pm>: {"reloaded": true, "gateway": "running"} [exit 0]
+an RPC call of the page: 400 owner 'local' is not valid: name another machine (new)
+an HTTP request of the page: 400 owner 'local' is not valid: name another machine (new)
+40 seconds later: #free -> #free; new threads: 0
+   the model got: profile default; channel prompt no; messages of the person ['m2']
+gateway.log: discord connected 1 times, discord disconnected 0 times
+```
+
+#### Versions
+
+The plugin `issue-flow-projects` is `0.18.0`. The top `plugin.yaml` is `0.4.0`.
+
+#### Named limits
+
+- A chat that is open keeps its tools. A changed tool of the oversight plugin is in use in a new chat, as before.
+- A changed entry of a guard in `config.yaml` still needs a restart (12.72).
+- The first update to this version needs one restart. The gateway before it has no method `code`.
+- The plugin must be enabled in the default profile. Without it, the restart note stays.
+- A gateway that does not serve one of the named profiles refuses that home. The restart note then stays.
+- The method uses parts of Hermes that are no fixed interface. A failure there gives the restart note. Run the part
+  `reload` again after an update of Hermes.
+
+#### Tests
+
+- `tests/test_projects_plugin.py`, `ReloadedApi`: the new module, the same module, a file that does not load, the job
+  and the ticket child. `CodeMethod`: the whole answer for each case. `ReloadPluginsCommand`: each whole line, and no
+  home without the method or with `skew`.
+- `tests/test_update_command.py`, `ReloadedPlugins`: the whole output and `update.json` for each answer, the time
+  limit, and the calls of the fake `hermes`.
+- `tests/test_self_update.py`, `WholeWay`: with the real `install.sh` and no enabled page plugin, the restart stays.
+- `tests/test_project_channels_spike.py`: the part `reload` uses the command of the product and asks over both ways.

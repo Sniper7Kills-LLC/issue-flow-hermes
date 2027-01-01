@@ -250,8 +250,11 @@ copy. After it, the updates keep each `SOUL.md` current that you do not edit.
    it from the profile. A skill of your own, with a name that issue-flow does not use, is never touched.
    An update deletes no skill of issue-flow that was changed. It moves the old folder (point 4).
 3. The gateway is never restarted by an update. When the Python files of the Projects page, of the
-   oversight plugin or of the enabled plugin for the Discord channels changed, the message says
-   `a plugin of issue-flow still runs the old version.` That is so until you restart the gateway.
+   oversight plugin or of the enabled plugin for the Discord channels changed, the update loads them into
+   the running gateway by itself. It asks for a restart only when that did not work. The message then says
+   why, and `a plugin of issue-flow still runs the old version.` That is so until you restart the gateway.
+   The first update to this version still needs one restart, because the gateway before it has no method
+   `code`.
    Before a restart of the gateway, look that projects.py version names no version that waits. When one waits,
    run projects.py update first and wait for its end. When update answers that the version still waits, a card
    runs or a board cannot be read: let the card end, or repair the board, and run projects.py update again.
@@ -292,7 +295,7 @@ python3 ~/.hermes/issue-flow/projects.py version
 | A new version has no role for a profile any more | The profile stays with everything in it, and this is a point that needs a person: `the profile <name> belongs to no role any more and stays` | Delete the profile when you do not need it. Or leave it |
 | The board of a project was deleted or archived | The update goes on, and this is a point that needs a person: `the board <board> of the project <project> is not there` | Remove the project on the Projects page when you do not need it. Or leave it |
 | The page, the oversight plugin or the plugin for the Discord channels declares something new | The update stops: `plugins/<plugin>/plugin.yaml declares something new; run install.sh --all by hand` | Read that file in the checkout. Then run `bash ~/.hermes/plugins/issue-flow/install.sh --all` |
-| The Python files of a plugin changed: the page, the oversight plugin, or the plugin for the Discord channels when it is enabled | The new version is in use, and the page asks for a restart | Run `hermes -p default gateway restart` at a quiet moment. Also restart `hermes serve` or `hermes dashboard` when one runs |
+| The Python files of a plugin changed: the page, the oversight plugin, or the plugin for the Discord channels when it is enabled | The new version is in use. The update loads the files into the running gateway by itself. Only when that did not work, the message says why and asks for a restart. A changed tool of the oversight plugin is in use in a new chat | Nothing. When the message asks, run `hermes -p default gateway restart` at a quiet moment, and restart `hermes serve` or `hermes dashboard` when one runs |
 | The plugin itself asks for more rights, or the scan does not give `safe` | Hermes keeps the old version and tells you once | Run `hermes -p default plugins update issue-flow` and read what it says. No option takes a version with the verdict `dangerous` |
 
 The message of `projects.py update` and a notice on the page name each point that needs a person, for
@@ -577,7 +580,9 @@ Then switch the page on:
   and the usage view. It does not have the settings, clients, Discord or new-repository
   functions below.
 
-After an update of the plugin, press **Rescan** again and restart the gateway.
+After an update of the plugin, press **Rescan** again. `projects.py update` loads the changed Python files into the
+running gateway by itself, and it asks for a restart only when that did not work. After a run of `install.sh` by
+hand, restart the gateway when it says so.
 
 ![The Projects page: what needs you, what runs, and one row for each project](docs/images/projects-in-app.png)
 

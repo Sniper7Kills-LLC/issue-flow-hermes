@@ -16,7 +16,10 @@ import sqlite3
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
+from unittest import mock
 
 LIVE = Path("/home/hermes")
 SPIKE = Path(sys.argv[1]).resolve()
@@ -485,6 +488,71 @@ def part_routes():
         use_routes()
         time.sleep(5)
         print(f"5 seconds later. processes of `gateway run`: {running_gateways()}")
+
+
+def part_reload():
+    """Contract 12.181: the running gateway loads a changed page of the plugin, over the RPC and over HTTP."""
+    title("reload: a running gateway with the plugin issue-flow-projects in the default home")
+    rig = Rig("reload", {"free_response_channels": [PROJECT, FREE], "channel_prompts": {}})
+    plugin = rig.home / "plugins" / "issue-flow-projects"
+    shutil.copytree(PROJECTS_PLUGIN, plugin, ignore=shutil.ignore_patterns("__pycache__"))
+    rig.configure(rig.home, plugins={"enabled": ["issue-flow-projects"]})
+    # A route that answers with a constant text, and that starts no script.
+    method, path, body = "POST", "/projects/demo/owner", {"owner": "local"}
+
+    def environment():
+        shim = SPIKE / "tools" / "hermes"
+        shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m hermes_cli.main "$@"\n', encoding="utf-8")
+        shim.chmod(0o755)
+        return {**hermetic_env(rig.root / "home"), "ISSUE_FLOW_HERMES_BIN": str(shim)}
+
+    def over_rpc():
+        spec = importlib.util.spec_from_file_location("room_client", HERE.parent.parent / "scripts/room_client.py")
+        client = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(client)
+        with mock.patch.dict(os.environ, environment()), client.Session(str(rig.home)) as session:
+            answer = session.call("plugin.issue-flow-projects.call", {"method": method, "path": path, "body": body})
+        print(f"an RPC call of the page: {answer['status']} {answer['body']['detail']}")
+
+    def over_http():
+        done = subprocess.run([sys.executable, "-m", "hermes_cli.main", "gateway", "tickets", "--serve"],
+                              input=json.dumps({"id": 1, "purpose": "native-http"}) + "\n", env=environment(),
+                              capture_output=True, text=True, timeout=60)
+        lines = [json.loads(line) for line in done.stdout.splitlines()]
+        origin = next(line["endpoint"]["api_origin"] for line in lines if line.get("type") == "hello")
+        ticket = next(line["ticket"] for line in lines if line.get("id") == 1)
+        request = urllib.request.Request(f"{origin}/api/plugins/issue-flow-projects{path}", method=method,
+                                         data=json.dumps(body).encode(), headers={
+                                             "Content-Type": "application/json", "X-Hermes-Gateway-Ticket": ticket})
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                status, text = response.status, response.read()
+        except urllib.error.HTTPError as error:
+            status, text = error.code, error.read()
+        print(f"an HTTP request of the page: {status} {json.loads(text)['detail']}")
+
+    def connections():
+        log = (rig.home / "logs" / "gateway.log").read_text(encoding="utf-8")
+        print(f"gateway.log: discord connected {log.count('discord connected')} times, "
+              f"discord disconnected {log.count('discord disconnected')} times")
+
+    with rig:
+        rig.send("before the change", PROJECT)      # the gateway takes calls now
+        over_rpc()
+        over_http()
+        api = plugin / "dashboard" / "plugin_api.py"
+        api.write_text(api.read_text(encoding="utf-8").replace("name another machine", "name another machine (new)"),
+                       encoding="utf-8")
+        print("the text in plugin_api.py is changed")
+        over_http()
+        done = rig.gateway.run_cli("-p", "default", "issue-flow-reload-plugins", str(rig.home), str(rig.pm))
+        print(f"$ hermes issue-flow-reload-plugins <home> <home of if-pm>: {done.stdout.strip()} "
+              f"[exit {done.returncode}]")
+        over_rpc()
+        over_http()
+        time.sleep(40)                  # a reconcile of the platforms comes within this time
+        rig.send("40 seconds later", FREE)
+        connections()
 
 
 print("Hermes: " + json.loads((Path(sys.modules["hermes_yaml"].__file__).parent / "install-stamp.json")
