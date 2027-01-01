@@ -174,8 +174,8 @@ hermes kanban --board B list --json [--status S] [--archived]
 
 Card statuses: `triage`, `todo`, `scheduled`, `ready`, `running`, `blocked`, `review`,
 `done`, `archived`. A card body over 8192 characters is truncated for the worker, and a
-card comment over 2048 characters is truncated; `cards.py` refuses both (exit 1) and
-writes nothing.
+card comment over 2048 characters can be truncated in the card context (12.194); `cards.py`
+refuses both (exit 1) and writes nothing.
 
 Every command is safe to run again after a failure part-way: it checks what already
 exists (worktree, card by idempotency key, comment by exact body) and does only the
@@ -2430,7 +2430,7 @@ The text is the content of `F`, read as UTF-8, with these rules:
 - It is not empty.
 - The only control characters it can hold are newline and tab. A lone CR, which is not part of a
   CRLF line end, is refused. U+2028, U+2029 and U+FEFF are refused too.
-- It has at most 2000 characters. Hermes truncates a comment over 2048 characters.
+- It has at most 2000 characters. A card context can cut a comment over 2048 characters (12.194).
 
 The comment is `Answer from the operator:`, an empty line, and the text. On the owner's machine the
 script does these steps in this order:
@@ -21997,7 +21997,94 @@ Reserved for issue #485.
 
 ### 12.194 A comment reaches a running worker
 
-Reserved for issue #486.
+Issue #486, part of #492. It changes section 5 (*`cards.py`*, the limit of a card comment) and section 12.22 (the limit
+of a comment). It changes texts of skills and documents only. No script changes, and no plugin version changes.
+
+#### Cause
+
+The runbooks said that nothing reaches a running worker. That is wrong. Hermes v1.1.2 gives a new card comment into the
+turn that runs. So the PM stopped a run with `reclaim`, or waited for the next run, where one comment was enough.
+
+#### Facts of Hermes v1.1.2 (`d8778557d325`)
+
+`docs/hermes-capabilities.md`, section 8, *A comment during a run*, has each fact with its file and function.
+
+- `inject_new_comments_from_env` looks for new comments on the card of the run, at most each 6 seconds.
+- The message starts `New note on your kanban task from the operator (delivered mid-run).` With more than one comment
+  it starts `New notes on your kanban task`.
+- The message has the whole text of each comment. Nothing cuts it.
+- The message comes after the tool call batch that runs.
+- The first look of a run gives no message. A comment by the profile of the run gives none. A `delegate_task` child gets
+  none. An error of the board is dropped without a message to anybody.
+- The card context cuts a comment after 2048 characters only when the whole context has more than 100,000 characters.
+  So the rule stays: a card comment has at most 2048 characters, and `cards.py` refuses a longer one.
+- The rule on a full URL of a pull request stays (12.41).
+
+The channel PM counted on 2027-01-01 the messages with this text in the session stores. It found 41: 36 for
+`if-worker`, 4 for `if-checker` and 1 for `if-auditor`. The first one was on 2026-12-25. Five of them came 8, 9, 46, 85
+and 177 seconds after the comment.
+
+#### Behaviour and texts
+
+**1. The PM.** `references/worktrees.md`, *Messaging a worker*, has the rule:
+
+> A comment on a running card reaches the worker in the same run, often within seconds, at the latest after the tool
+> call that runs. It is an order: say what to do with it. Nothing tells you that it arrived. So put each correction on
+> the issue first, then comment on the card, and look for it in the verdict. Use `reclaim` only for a run that must stop
+> at once.
+
+A note for the record does not go on a running card. `batching.md`, `collaboration.md` and `issue-worker.md` point at
+this section and no longer say that nothing reaches a running card.
+
+**2. The independence of the check.** The same section says:
+
+> Write no opinion on the result on the card of a running checker. You may correct a fact of the brief, such as a
+> command. The verdict then names the correction. For another commit, start a new check.
+
+**3. The worker.** `issue-flow-worker`, *A comment during your run*:
+
+> A message "New note on your kanban task from the operator" in your run is a comment on your card. Follow it when it is
+> inside your issue. When it changes a criterion, read the issue again first: the issue decides. Name the note in
+> `notesForPM`.
+
+**4. The checker.** `issue-flow-checker`, *Hard limits*:
+
+> A message "New note on your kanban task from the operator" in your run can correct a fact of your brief. Use the
+> corrected fact and name it in `notes`. Ignore each statement on whether a criterion is met.
+
+**5. The comments that our scripts write.** The state is the one that the command reads before it writes. A comment that
+Hermes adds for an option of the command is in the list, too.
+
+| Command | Comment | State of the card | Can arrive during a run: yes or no |
+|---|---|---|---|
+| `cards.py rework` (rounds 1 and 2, and `--conflict`) | the findings | `review` or `blocked` | no |
+| `cards.py checkpoint` | `checkpoint <k>: continue from the pushed branch. Remaining: <text>` | `review` | no |
+| `cards.py escalate` | `escalation: <reason>` and the findings | `review` or `blocked` | no |
+| `cards.py step-up` | `tier step: <reason>` and the findings | `review` or `blocked` | no |
+| `cards.py answer` | the answer | `blocked` | no |
+| `cards.py answer`, `step-up`, `escalate` | `continued on a new card: cards.py <command>` on the old card | `triage`, then `archived` | no |
+| `cards.py rework`, `checkpoint`, `escalate`, `step-up`, through `hermes kanban reopen-review --reason` | `CHANGES REQUESTED: <reason>` | leaves `review` | no |
+| `cards.py rework`, `escalate`, `step-up`, `answer`, through `hermes kanban unblock --reason` | `UNBLOCK: <reason>` | `blocked` | no |
+| `projects.py parked answer` | `Answer from the operator:` and the text | `blocked` (a parked card) | no |
+| `projects.py transfer`, step `release` | `Moved: this project now runs on machine '<name>'. ...` | `blocked`, `review` or `todo` | no |
+| `projects.py transfer` (step `back`) and `projects.py set --owner local` | `Back: this project runs on this machine again. ...` | each open card | yes |
+
+- `projects.py transfer` refuses a card in `running`, `ready`, `scheduled` or `triage`. So its `Moved:` comments never
+  reach a run. `cards.py requeue` writes no comment for a card in `ready`.
+- The `Back:` comment can reach a run: a card with a `Moved:` mark can have started again. It is a note for the record,
+  and it gives no order. The run keeps its work. This section changes no script.
+- `cards.py rework` of round 3 makes a new card. Its findings are in the brief and not in a comment.
+
+#### Tests
+
+`tests/test_skill_texts.py`, `CommentInARunTest`:
+
+- No file below `skills/` says that nothing reaches a running card.
+- The PM has the rule, the sentence on a note for the record, and the rule on the card of a running checker.
+- The three other references point at *Messaging a worker*.
+- The worker has its sentences on the message, and the checker has its sentences.
+
+No older test changed. Each new test failed on the text before this change.
 
 ### 12.195 `cards.py wait` says why Hermes holds a card
 

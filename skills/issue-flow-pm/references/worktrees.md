@@ -101,15 +101,29 @@ Verified against Hermes v0.23.5 and the port's spike:
 
 ## Messaging a worker
 
-Hermes has no channel into a running card. A card's worker reads its card context — the
-body (the brief), the earlier attempts, and the comment thread — when its run starts, and
-its runbook makes it read the card's comments and the tracking issue's `finding:` comments
-again before it opens its PR and before Verify. So:
+A comment on a running card reaches the worker in the same run, often within seconds, at the
+latest after the tool call that runs. It is an order: say what to do with it. Nothing tells you
+that it arrived. So put each correction on the issue first, then comment on the card, and look
+for it in the verdict. Use `reclaim` only for a run that must stop at once.
+
+A note for the record does not go on a running card. The run takes each new comment as an order,
+with the text `New note on your kanban task from the operator`. Your note goes on the issue. A
+comment from the profile of the run itself does not reach it, and no `delegate_task` child gets
+one (docs/phase2-contract.md, section 12.194).
+
+Write no opinion on the result on the card of a running checker. You may correct a fact of the
+brief, such as a command. The verdict then names the correction. For another commit, start a
+new check.
+
+A card's worker also reads its card context — the body (the brief), the earlier attempts, and the
+comment thread — when its run starts, and its runbook makes it read the card's comments and the
+tracking issue's `finding:` comments again before it opens its PR and before Verify. For a
+correction:
 
 1. **Put it on the forge first.** The tracker is the source of truth, and the next run of the
    card reads the issue too.
 2. For an answer to a parked question, use [the steps for an answer](collaboration.md#an-answer-to-a-parked-question) instead of the following steps.
-   **Then add a card comment**, at most 2048 characters (Hermes truncates a longer one):
+   **Then add a card comment**, at most 2048 characters (a large card context cuts a longer one):
    `hermes kanban --board <slug> comment <card> "<text>"`. For a card in `review`, use
    `cards.py checkpoint` with the text, or the link to it, as `--remaining`: it comments and
    queues the card again, and it is no repair round. **For a criterion that failed, use
@@ -117,7 +131,7 @@ again before it opens its PR and before Verify. So:
    says what comes after the last round. For each other text to a `blocked` card, use
    `cards.py answer --issue <n> --card <id> --text-file <file>`: it comments and queues the
    card again with `unblock`.
-3. **Stop a run only when waiting is worse.** `hermes kanban --board <slug> reclaim <card>`
+3. **Stop a run only when it must stop at once.** `hermes kanban --board <slug> reclaim <card>`
    ends the running worker and puts the card back in `ready`; the next run starts from the
    pushed branch and reads the comment. Work that the stopped run had not committed stays in
    the tree; work that it had not pushed is not on the PR yet. A card with a full PR URL in a

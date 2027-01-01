@@ -130,8 +130,9 @@ it needs must be allowed by the approval settings of the `if-worker` profile.
 ## Rework: the same card runs again
 
 Several gates send an issue **back to the worker** — an unevidenced criterion, a missed
-practice, a review comment, a conflict to resolve. Hermes has no channel into a running
-card and no way to resume a finished run. So every one of them goes back the same way:
+practice, a review comment, a conflict to resolve. A comment reaches a run that still works
+([worktrees.md](worktrees.md#messaging-a-worker)), but Hermes has no way to resume a finished
+run. So every one of them goes back the same way:
 
 1. Post the findings on the forge first (an issue comment, or a PR comment for review
    feedback). The tracker stays the source of truth.

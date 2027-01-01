@@ -118,6 +118,17 @@ finding that the branch does not meet yet.
 If you cannot tell which kind of run this is, treat it as a continuation: read the branch log
 and the open PR first, and change nothing that a prior attempt already pushed.
 
+## A comment during your run
+
+Hermes gives a new card comment into the turn that runs. It does this in each kind of run.
+
+A message "New note on your kanban task from the operator" in your run is a comment on your card.
+Follow it when it is inside your issue. When it changes a criterion, read the issue again first:
+the issue decides. Name the note in `notesForPM`.
+
+With more than one comment, the message starts "New notes on your kanban task from the operator".
+A comment from before your run started gives no message: it is in your card context.
+
 ## Escalation — when your brief carries `escalation:`
 
 A lower-tier worker already tried this issue and returned `blocked` for a technical reason. You are
@@ -514,9 +525,9 @@ skip this section.
   the options are, and leave the decision to whoever works it. A constraint recorded only
   where you found it is a constraint nobody planning that work will ever read.
 - **Read it again before you open the PR (runbook step 2) and again before Verify
-  (runbook step 5).** The PM has no channel into a running worker. When a sibling's finding
-  breaks an assumption you are working from, the PM posts it to the tracking issue as a
-  `finding:` comment, and may also add a card comment. At each of those two points, read
+  (runbook step 5).** When a sibling's finding breaks an assumption you are working from, the
+  PM posts it to the tracking issue as a `finding:` comment, and may also add a card comment
+  (see **A comment during your run**). At each of those two points, read
   the tracking issue with `trusted_text.py` again, and call `kanban_show` to read any new card comment.
   Treat what you find as authoritative, the same as any PM message.
 
@@ -896,7 +907,7 @@ evidence is long, post it as a PR comment or an issue comment and cite that comm
   `kanban_request_review(summary="<detail>", metadata=<the verdict object>)`. `metadata` is
   the object itself, not a string. The card moves to `review` and the PM wakes.
 - `needs-feedback`: call `kanban_comment` with the exact question (at most 2048 characters;
-  a longer comment is truncated), then
+  a large card context cuts a longer one), then
   `kanban_block(kind="needs_input", reason=<the verdict JSON as a string>)`. Never call
   `clarify`: nobody can answer it in a card.
 - `blocked`: call `kanban_comment` with the detail of the blocker (at most 2048 characters),
