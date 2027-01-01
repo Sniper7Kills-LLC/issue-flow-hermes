@@ -3410,6 +3410,24 @@ class BoardRefusals(BoardBase):
             # Without the board, no parent holds the card.
             self.refuses(startable(TODO.format("t_a, t_b, t_c")), "--no-cards")
 
+    def test_a_card_that_only_the_count_of_its_failed_runs_holds(self):
+        """The export sets that count to 0, so Hermes would start the card on the target."""
+        gave_up, sticky = {"kind": "gave_up", "payload": {"failures": 2}}, {"kind": "gave_up", "payload": {"sticky": True}}
+        blocked, unblocked = ({"kind": kind, "payload": None} for kind in ("blocked", "unblocked"))
+        for _ in self.both_ways():
+            self.cards(self.source, t_hand={"status": "blocked", "kinds": [unblocked, blocked]},
+                       t_sticky={"status": "blocked", "kinds": [unblocked, sticky]},
+                       t_a={"status": "blocked", "kinds": [blocked, unblocked, gave_up]},
+                       t_b={"status": "blocked", "kinds": [sticky, unblocked]}, t_c={"status": "blocked", "kinds": []},
+                       t_d="todo")
+            text = startable(TODO.format("t_d"), "blocked after failed runs: t_a, t_b, t_c (hold each one with 'hermes "
+                             "kanban --board if-widgets schedule <card>', because the move resets the count of its failed "
+                             "runs)")
+            self.refuses(text)
+            self.refuses(text, "--dry-run")
+            # A card that stays on the source keeps its count.
+            self.refuses(startable(TODO.format("t_d")), "--no-cards")
+
     def test_a_source_whose_board_is_archived_by_hand(self):
         for _ in self.both_ways():
             self.old_board(t_old="blocked")
@@ -3482,6 +3500,11 @@ class BoardIn(BoardBase):
         request, archive = self.sent()
         self.dispatch_reviews(self.target, None)
         self.changes_nothing(request, archive, would_start("review: t_b (set kanban.review_dispatch to false there)"))
+
+    def test_a_card_that_runs_on_the_old_board_of_the_target(self):
+        request, archive = self.sent()
+        self.old_board(t_old="blocked", t_a="running", t_b="running")
+        self.changes_nothing(request, archive, "cards of the old board if-widgets run on the target: t_a, t_b; wait for them")
 
     def test_a_marker_that_still_holds_a_database(self):
         request, archive = self.sent()
@@ -3614,6 +3637,19 @@ class BoardGoesOn(BoardBase):
                 self.assertEqual(out["warnings"], [*([OLD_CARDS.format("t_old", target)] if old else []), f"target: {NO_TOKEN}"])
                 self.assertEqual(self.ok("transfer-status", "--slug", "widgets")["state"], "done")
                 self.assert_moved()
+
+    def test_a_kill_in_the_boards_rm_of_the_source_leaves_no_marker(self):
+        self.begin("to")
+        self.killed(self.source, "boards rm if-widgets", f"'{FIX / 'hermes'}' \"$@\" > /dev/null; ")
+        place = self.source.home / "kanban" / "boards" / "if-widgets"
+        place.rename(self.tmp / "the-marker")
+        state = json.loads(self.source.state.read_text())
+        del state["boards"]["if-widgets"]
+        self.source.state.write_text(json.dumps(state))
+        out = self.transfer()
+        self.assertEqual((out["board"], out["warnings"]), (self.moved_board(), [f"target: {NO_TOKEN}"]))
+        self.assertEqual([card["id"] for card in self.on_board(self.target)], list(self.SENT))
+        self.assertEqual(self.entry(self.source)["owner"], self.name)
 
     def test_an_import_that_was_stopped_leaves_a_folder_without_a_board(self):
         self.begin("from")

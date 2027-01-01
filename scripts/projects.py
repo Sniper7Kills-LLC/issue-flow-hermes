@@ -5206,15 +5206,19 @@ def refuse_startable(home, board, cards, travels=False):
     """Raise when Hermes can still start one of the cards on this machine. The text names each of them.
 
     `cards` are the open cards of the board. When the board `travels`, a card in `todo` with an open parent is no
-    reason: that parent holds the card on the target, too (contract 12.188).
+    reason: that parent holds the card on the target, too. A card that only the count of its failed runs holds is a
+    reason then, because the export sets that count to 0 (contract 12.188).
     """
     parts = []
-    held = held_by_parent(home, board, cards) if travels else set()
+    held, counted = look_at_holds(home, board, cards) if travels else (set(), [])
     for name, step, setting in STARTABLE:
         ids = [card["id"] for card in cards if startable_part(card) == name and card["id"] not in held]
         # Hermes takes a missing setting as true. The setting is read only when a card needs it.
         if ids and (setting is None or config_get_json(home, setting)[1] is not False):
             parts.append(f"{name}: {', '.join(ids)} ({step})")
+    if counted:
+        parts.append(f"blocked after failed runs: {', '.join(counted)} (hold each one with 'hermes kanban --board {board} "
+                     "schedule <card>', because the move resets the count of its failed runs)")
     if parts:
         raise ProjectsError(f"Hermes can start cards of board {board} on the source machine. " + ". ".join(parts))
 
@@ -5248,19 +5252,35 @@ def only_open(cards):
     return [card for card in cards if card["status"] not in CLOSED_STATUSES]
 
 
-def held_by_parent(home, board, cards):
-    """The ids of the cards in `todo` that have a parent among the open `cards`."""
-    def parents(card):
+def blocked_for_good(events):
+    """True when Hermes keeps a blocked card without a look at the count of its failed runs.
+
+    This is the rule of `_has_sticky_block` in `hermes_cli/kanban_db.py`. `events` has the oldest one first.
+    """
+    last = next((e["kind"] for e in reversed(events) if e["kind"] in ("blocked", "unblocked")), None)
+    if last == "blocked":
+        return True
+    trip = next((e for e in reversed(events) if e["kind"] in ("gave_up", "unblocked")), None)
+    return trip is not None and trip["kind"] == "gave_up" and (trip.get("payload") or {}).get("sticky") is True
+
+
+def look_at_holds(home, board, cards):
+    """(the cards in `todo` with a parent among the open `cards`, the blocked ones that an export sets free)."""
+    def holds(card):
         text = run(hermes_argv(home, "kanban", "--board", board, "show", card["id"], "--json"),
                    env=kanban_env(home)).stdout
         try:
-            return {str(parent) for parent in json.loads(text).get("parents") or []}
-        except (ValueError, TypeError, AttributeError):
+            shown = json.loads(text)
+            return bool({str(parent) for parent in shown["parents"]} & known) if card["status"] == "todo" \
+                else blocked_for_good(shown["events"])
+        except (ValueError, KeyError, TypeError, AttributeError):
             raise ProjectsError(f"unexpected output from 'hermes kanban --board {board} show {card['id']}'")
 
-    waiting, known = [card for card in cards if card["status"] == "todo"], {card["id"] for card in cards}
+    known, asked = {card["id"] for card in cards}, [card for card in cards if card["status"] in ("todo", "blocked")]
     with concurrent.futures.ThreadPoolExecutor(max_workers=KANBAN_JOBS) as pool:
-        return {card["id"] for card, found in zip(waiting, pool.map(parents, waiting)) if found & known}
+        found = list(zip(asked, pool.map(holds, asked)))
+    return ({card["id"] for card, held in found if held and card["status"] == "todo"},
+            [card["id"] for card, held in found if not held and card["status"] == "blocked"])
 
 
 def card_rows(cards):
@@ -5324,6 +5344,14 @@ def retire_board(home, board):
     run(hermes_argv(home, "kanban", "boards", "rm", board), env=kanban_env(home))
     new = [path for path in retired_folders(home, board) if path not in before]
     return new[-1] if new else None
+
+
+def board_is_retired(home, board):
+    """True when a local board was archived. A `boards rm` that was killed can have left no marker of it."""
+    meta = list_boards(home).get(board)
+    if meta is None:
+        return not (boards_folder(home) / board).exists() and bool(retired_folders(home, board))
+    return bool(meta.get("archived"))
 
 
 def is_marker(place):
@@ -5393,9 +5421,10 @@ def export_board(home, board, *options):
 def step_board_out(home, request):
     """Give the board of the project as an archive. It changes nothing."""
     board = find(load_registry(home), request["slug"])["board"]
+    data, counts = export_board(home, board)
+    # The look comes after the export: a card that could start before it is then seen.
     cards = board_cards(home, board)
     refuse_startable(home, board, only_open(cards), travels=True)
-    data, counts = export_board(home, board)
     return {"archive": base64.b64encode(data).decode("ascii"), "sha256": hashlib.sha256(data).hexdigest(),
             "counts": counts, "open": card_rows(cards)}
 
@@ -5435,8 +5464,11 @@ def free_board_name(home, slug, board):
         return note
     if not (meta or {}).get("archived"):
         # Without `board.json`, Hermes knows no such board: an import that was stopped left the folder.
-        cards = [card["id"] for card in open_cards(home, board)] if meta is not None else []
-        note.append({"folder": None, "open": cards})
+        cards = open_cards(home, board) if meta is not None else []
+        running = [card["id"] for card in cards if card["status"] == "running"]
+        if running:         # its worker would lose the board
+            raise ProjectsError(f"cards of the old board {board} run on the target: {', '.join(running)}; wait for them")
+        note.append({"folder": None, "open": [card["id"] for card in cards]})
         write_json_atomic(board_note_path(home, slug), {"version": 1, "retired": note})
         note[-1]["folder"] = retire_board(home, board)
         write_json_atomic(board_note_path(home, slug), {"version": 1, "retired": note})
@@ -5518,7 +5550,7 @@ def inspect_source(home, request):
         raise ProjectsError(f"project {slug!r} is not owned by the source machine; its owner there is {owner!r}")
     board, travels = entry["board"], request.get("cards") is True
     # An archived board is one that an earlier run of this move retired. `run_move` asks the target whether it is there.
-    retired = bool((list_boards(home).get(board) or {}).get("archived"))
+    retired = board_is_retired(home, board)
     everything = board_cards(home, board) if travels and not retired else []
     cards = [] if retired else only_open(everything) if travels else open_cards(home, board)
     refuse_startable(home, board, cards, travels)
@@ -5750,7 +5782,7 @@ def step_release(home, request):
     board, text, commented = find(load_registry(home), slug)["board"], MOVED.format(target), []
     counts, retired = request.get("counts"), None
     travelled = isinstance(counts, dict)
-    gone = bool((list_boards(home).get(board) or {}).get("archived"))       # an earlier run stopped after `boards rm`
+    gone = board_is_retired(home, board)        # an earlier run stopped after `boards rm`
     cards = [] if gone else open_cards(home, board)
     refuse_startable(home, board, cards, travelled)     # a card can have started while the steps before this one ran
     if travelled and not gone:

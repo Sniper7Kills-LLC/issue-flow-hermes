@@ -8529,6 +8529,26 @@ class RealHermesBoardMove(unittest.TestCase):
                 self.assertEqual((self.boards(source)[0], self.boards(target)[0]), ([], ["if-widgets"]))
                 self.assertEqual([len(self.boards(home)[1]) for home in (self.here, self.box)], retired)
 
+    def test_a_card_that_gave_up_is_refused_and_then_held_as_the_text_says(self):
+        """The folder of the card cannot be made, so no worker starts. With one try, Hermes gives up at once."""
+        self.projects("add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin), "--no-discord")
+        card = self.create("a card that failed", "--assignee", "default", "--max-retries", "1", "--workspace",
+                           "dir:/proc/no-such-folder")
+        self.on_board(self.here, "dispatch")
+        self.assertEqual(self.cards(self.here)[card]["status"], "blocked")
+        result = subprocess.run([sys.executable, str(SCRIPT), "--hermes-home", str(self.here), "transfer", "--slug", "widgets",
+                                 "--to", "box"], capture_output=True, text=True, cwd=str(self.tmp), env=self.env)
+        self.assertEqual((result.returncode, result.stderr), (1, (
+            "projects.py: Hermes can start cards of board if-widgets on the source machine. blocked after failed runs: "
+            f"{card} (hold each one with 'hermes kanban --board if-widgets schedule <card>', because the move resets the "
+            "count of its failed runs)\n")))
+        self.on_board(self.here, "schedule", card)
+        out = self.projects("transfer", "--slug", "widgets", "--to", "box")
+        self.assertEqual([(row["id"], row["status"], row["lands"]) for row in out["board"]["open"]],
+                         [(card, "scheduled", "triage")])
+        self.assertRegex(self.on_board(self.box, "dispatch", "--dry-run"), r"(?m)^Spawned:\s+0$")
+        self.assertEqual(self.cards(self.box)[card]["status"], "triage")
+
     def test_an_old_board_of_the_target_is_retired_and_its_card_is_named(self):
         self.projects("add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin), "--no-discord")
         card = self.create("a card that moves", "--initial-status", "blocked")

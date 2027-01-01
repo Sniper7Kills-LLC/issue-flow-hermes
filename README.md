@@ -957,7 +957,8 @@ Before the first transfer, do these steps in this order.
    ```
 
 **Cards that stop a transfer.** `transfer` refuses while Hermes can start a card of the board on the source. One
-refusal names each such card with its step. A card in `blocked` does not stop a transfer. A card in `scheduled`
+refusal names each such card with its step. A card in `blocked` does not stop a transfer, unless only the count of its
+failed runs holds it. The move resets that count, so hold the card with the command in the refusal. A card in `scheduled`
 without a deadline does not stop it. A card in `todo` does not stop it while one of its parents is open. With
 `--no-cards`, each card in `todo` stops it.
 

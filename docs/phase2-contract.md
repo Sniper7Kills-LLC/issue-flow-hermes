@@ -2692,7 +2692,8 @@ target: the project is at <path> already; --dest was not used
 **Limits:**
 
 - A card in `blocked` does not stop a transfer. Hermes frees it only after `unblock`, a new assignee or a
-  higher failure limit. Do none of these on the source after the move (section 12.47).
+  higher failure limit. Do none of these on the source after the move (section 12.47). When the board moves, a card
+  that only the count of its failed runs holds stops it (section 12.188).
 - `transfer` protects the names of sections 12.47 and 12.55 and the default branch. It does not read the
   branch names of `.issue-flow.json`, and an integration branch (`epic/`, `batch/`) is pushed like any other
   branch.
@@ -5272,7 +5273,7 @@ projects.py: Hermes can start cards of board if-widgets on the source machine. t
 The text says `archive`, because `hermes kanban block` changes only a card in `running` or `ready`. A
 refusal in step 1 changes nothing on either side. A refusal in step 4 writes nothing itself. A card in
 `blocked` does not stop a transfer: Hermes frees it only after `unblock`, a new assignee or a higher
-failure limit.
+failure limit. Section 12.188 has one exception, for a board that moves.
 
 **The whole text arrives.** With `--from`, a refusal of the source comes through `ssh`. A line from a step
 of a transfer is cut at 20000 characters, not at 2000. So a refusal that names cards has all ids for up to
@@ -22163,6 +22164,9 @@ moved by hand, and lost their ids, their events and their runs. The owner decide
   the old place: a folder with only `board.json`, where `archived` is true. The marker counts as a taken name.
   `boards rm --delete <board>` then deletes only the marker.
 - An assignee that is no profile of the target stays as a name on the card. Hermes starts nothing for it.
+- An export sets the count of failed runs of each card to 0. Hermes blocks a card after too many failed runs, with the
+  event `gave_up`. Without the key `sticky` in that event, only the count holds the card. So Hermes makes such a card
+  `ready` after the import. `hermes kanban schedule <card>` takes a card in `blocked` and holds it without a deadline.
 - An import adds one event to each card. So two exports of the source can be compared, and never the source with the
   target.
 
@@ -22184,7 +22188,8 @@ newer one.
 the source, and `board-in` on the target. In the state file and in the text of a failure, the step is `board`, with the
 side of the half that runs.
 
-**3. `board-out`** looks at the cards as step 1 does (section 12.187). It exports the board to a temporary file. It gives
+**3. `board-out`** exports the board to a temporary file. Then it looks at the cards as step 1 does (section 12.187), so it
+sees a card that could start before the export. It gives
 the archive in base64, its SHA-256, the `counts` of the export, and the open cards. The temporary file goes away in each
 case. The archive goes to the other machine through stdin, never in a command line. In an error of `hermes`, the path
 of the file is `<temporary file>`, and a token is `***`.
@@ -22210,6 +22215,12 @@ of the file is `<temporary file>`, and a token is `***`.
 
    ```
    the folder of board 'if-widgets' on the target is not <folder>
+   ```
+
+   When a card of the old board runs, its worker would lose the board. So it stops before that, too:
+
+   ```
+   cards of the old board if-widgets run on the target: t_a; wait for them
    ```
 
    Directly before `boards rm --delete`, it reads the
@@ -22243,6 +22254,14 @@ projects.py: Hermes would start cards of board if-widgets on the target machine.
 `done` nor `archived`. That parent holds the card on the target, too. Each other card in `todo` is refused as in section
 12.187. When the board does not move, each card in `todo` is refused.
 
+**Cards in `blocked`.** When the board moves, `inspect`, `board-out` and `release` refuse a card that only the count of
+its failed runs holds. It is the last part of the refusal of section 12.187. A card that somebody blocked, and one whose
+event `gave_up` is `sticky`, are no reason:
+
+```
+projects.py: Hermes can start cards of board if-widgets on the source machine. blocked after failed runs: t_a, t_b (hold each one with 'hermes kanban --board if-widgets schedule <card>', because the move resets the count of its failed runs)
+```
+
 **7. `release`** exports the board once more, without attachments, and compares the `counts` with the ones of
 `board-out`. When they differ, somebody wrote on the board in the meantime. Then it stops before it changes anything:
 
@@ -22252,7 +22271,8 @@ projects.py: step release failed on the source machine: the board changed while 
 
 When they are the same, it ignores the channel and retires the board of the source with `boards rm`. It writes no
 `Moved:` comment. The owner is still written last. A second run that finds the board retired asks the target for it, and
-goes on. When the target does not have it, somebody archived the board by hand:
+goes on. A `boards rm` that was killed can leave no marker. Then the folder in `boards/_archived` says that the board is
+retired. When the target does not have the board, somebody archived it by hand:
 
 ```
 projects.py: the board 'if-widgets' on the source machine is archived, and the target machine does not have its cards; restore it on the source machine first
@@ -22321,7 +22341,14 @@ findings. The pull request and the branch stay.
 - Somebody can write on the board between the last export and `boards rm`. That write is in the retired folder only.
 - After a run that stopped behind `board-in`, both machines have the cards. The source is still the owner. No card of
   the target can start while the settings of point 5 stay `false`.
-- Each run that is repeated after `board-in` leaves one more retired board on the target.
+- Each run that is repeated after `board-in` leaves one more retired board on the target. What somebody did on the target
+  to a card of the first run is then only in that retired board. `leftOnOldBoard` compares ids, so it does not name
+  such a card. Do not work on the target before the move is `done`.
+- `--no-cards` after a move with the board finds the marker of the retired board on the target. Then `take` stops with
+  `the board ... on the target is archived; restore or delete it there first`. `hermes kanban boards rm --delete <board>`
+  there deletes the marker. A run without `--no-cards` needs no such step.
+- `--no-cards` after a run that stopped behind `board-in` keeps the board that is on the target. Then both machines
+  have the cards. Repeat a move with the same options.
 - An import under another name leaves that board on the target. Nothing deletes it.
 - The archive is in the memory of both machines, and one call ends after 900 seconds. The largest board at this time has
   a database of 19 MB.
@@ -22340,7 +22367,8 @@ findings. The pull request and the branch stay.
   - `CardsStay`: an older source, an older target, `--no-cards` and `--continue`.
   - `BoardMoveState`: the state file before each step, and a failure in each half.
 - `tests/test_projects.py` `RealHermesBoardMove`: a move there and back with the real Hermes in two temporary homes, and a
-  pass of `hermes kanban dispatch --dry-run` that promotes and starts nothing. It follows the rules of section 12.108.
+  pass of `hermes kanban dispatch --dry-run` that promotes and starts nothing. A card that gave up is refused, and it
+  moves after `schedule`. The class follows the rules of section 12.108.
 - `tests/test_projects.py` `ReadmeTwoMachines` and `tests/test_skill_texts.py` `OneLaunchTest`: the texts.
 - `tests/test_projects_plugin.py`: the statuses, and the step `board` on the page in `driver.mjs`.
 
