@@ -21499,8 +21499,9 @@ runs during a load keeps its answer. The ticket child of the old module ends.
 **The RPC method `plugin.issue-flow-projects.code`** answers
 `{"skew": <bool>, "current": <bool>, "pageFailed": <bool>}`.
 
-- `skew`: Hermes was updated after the start of this gateway (`gateway.code_skew.detect_code_skew`). When this cannot
-  be read, `skew` is true.
+- `skew`: Hermes was updated after the start of this gateway (`gateway.code_skew.detect_code_skew`). When the read of
+  it raises, `skew` is true. When Hermes finds no revision of itself, for example in an install without git, that
+  function says that there is no skew. Then `skew` is false, as in the plugin update of Hermes itself.
 - `current`: the RPC half runs the files that are on the disk.
 - `pageFailed`: without `skew`, the method mounts the HTTP routes of a changed page again in this process
   (`remount_updated_plugin_apis` of Hermes). `pageFailed` is true when Hermes names `issue-flow-projects` under
@@ -21581,6 +21582,8 @@ The plugin `issue-flow-projects` is `0.18.0`. The top `plugin.yaml` is `0.4.0`.
 - The first update to this version needs one restart. The gateway before it has no method `code`.
 - The plugin must be enabled in the default profile. Without it, the restart note stays.
 - A gateway that does not serve one of the named profiles refuses that home. The restart note then stays.
+- A job of the page that runs during a load can ask for a ticket after it. Then the old module starts one more ticket
+  child, and that child stays until the gateway ends.
 - The method uses parts of Hermes that are no fixed interface. A failure there gives the restart note. Run the part
   `reload` again after an update of Hermes.
 
