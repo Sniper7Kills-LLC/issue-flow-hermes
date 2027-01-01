@@ -22035,7 +22035,7 @@ this section and no longer say that nothing reaches a running card.
 **2. The independence of the check.** The same section says:
 
 > Write no opinion on the result on the card of a running checker. You may correct a fact of the brief, such as a
-> command or a commit. The verdict then names the correction.
+> command. The verdict then names the correction. For another commit, start a new check.
 
 **3. The worker.** `issue-flow-worker`, *A comment during your run*:
 

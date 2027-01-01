@@ -111,7 +111,8 @@ comment from the profile of the run itself does not reach it, and no `delegate_t
 one (docs/phase2-contract.md, section 12.194).
 
 Write no opinion on the result on the card of a running checker. You may correct a fact of the
-brief, such as a command or a commit. The verdict then names the correction.
+brief, such as a command. The verdict then names the correction. For another commit, start a
+new check.
 
 A card's worker also reads its card context — the body (the brief), the earlier attempts, and the
 comment thread — when its run starts, and its runbook makes it read the card's comments and the

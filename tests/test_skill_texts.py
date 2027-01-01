@@ -7493,7 +7493,7 @@ class CommentInARunTest(TextCase):
     def test_the_pm_writes_no_opinion_on_the_card_of_a_running_checker(self):
         self.assert_rules(self.section(), [
             "Write no opinion on the result on the card of a running checker. You may correct a fact of the brief, "
-            "such as a command or a commit. The verdict then names the correction.",
+            "such as a command. The verdict then names the correction. For another commit, start a new check.",
         ])
 
     def test_the_other_references_point_at_the_rule(self):
