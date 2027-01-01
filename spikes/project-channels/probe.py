@@ -461,11 +461,12 @@ def running_gateways():
 
 # ---- the routes of a running gateway (contract 12.180) -------------------------------------------
 def part_routes():
-    title("routes: a running gateway with the plugin issue-flow-projects in the default home")
+    title("routes: a running gateway with the plugin issue-flow-projects in the default home and in if-pm")
     rig = Rig("routes", {"free_response_channels": [PROJECT, FREE], "channel_prompts": {}}, route=False)
-    shutil.copytree(PROJECTS_PLUGIN, rig.home / "plugins" / "issue-flow-projects",
-                    ignore=shutil.ignore_patterns("__pycache__"))
-    rig.configure(rig.home, plugins={"enabled": ["issue-flow-projects"]})
+    for home in (rig.home, rig.pm):
+        shutil.copytree(PROJECTS_PLUGIN, home / "plugins" / "issue-flow-projects",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        rig.configure(home, plugins={"enabled": ["issue-flow-projects"]})
 
     def use_routes():
         done = rig.gateway.run_cli("-p", "default", "issue-flow-use-routes")
@@ -476,6 +477,10 @@ def part_routes():
         rig.configure(rig.home, gateway={"profile_routes": ROUTES})
         use_routes()
         rig.send("at once after the new route", PROJECT)
+        # The routes of another profile must not replace the ones of the gateway (contract 12.199).
+        done = rig.gateway.run_cli("-p", "if-pm", "issue-flow-use-routes")
+        print(f"$ hermes -p if-pm issue-flow-use-routes: {done.stdout.strip()} [exit {done.returncode}]")
+        rig.send("after the call of if-pm", PROJECT)
         rig.send("another channel", FREE)
         rig.configure(rig.home, gateway={"profile_routes": []})
         use_routes()

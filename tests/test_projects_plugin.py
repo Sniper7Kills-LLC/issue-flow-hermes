@@ -1298,14 +1298,53 @@ class RoutesMethod(unittest.TestCase):
             raise self.fresh
         return self.fresh
 
-    def answer(self, load=None, **run):
+    def answer(self, load=None, home=Path("/gateway/home"), **run):
         run = run or {"_gateway_runner_ref": lambda: self.runner}
-        with fake_modules(gateway__run=run, gateway__config={"load_gateway_config": load or self.load}):
+        with fake_modules(gateway__run=run, gateway__config={"load_gateway_config": load or self.load},
+                          hermes_constants={"get_hermes_home": lambda: home,
+                                            "get_process_hermes_home": lambda: Path("/gateway/home")}):
             return self.module._routes({}, session_id=None)
 
     def assert_kept(self, reason, **how):
         self.assertEqual({"applied": False, "reason": reason}, self.answer(**how))
         self.assertEqual(["old"], self.config.profile_routes)
+
+    def test_keeps_the_routes_of_a_call_from_another_home(self):
+        self.assert_kept("other_home", home=Path("/gateway/home/profiles/if-pm"))
+        self.assertEqual([], self.strict)
+
+    def test_takes_the_home_of_the_gateway_through_a_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            link = Path(tmp) / "link"
+            link.symlink_to("/gateway/home")
+            self.assertEqual({"applied": True, "routes": 2}, self.answer(home=link))
+
+    def test_stores_the_newest_routes_when_two_calls_run_at_the_same_time(self):
+        """The first read waits until the second call has started. Without a lock, its older list is stored last."""
+        on_disk, read, release = [["older"]], threading.Event(), threading.Event()
+
+        def load(*, strict=False):
+            routes = on_disk[0]
+            if not read.is_set():
+                read.set()
+                release.wait(10)
+            return types.SimpleNamespace(profile_routes=routes)
+
+        with fake_modules(gateway__run={"_gateway_runner_ref": lambda: self.runner},
+                          gateway__config={"load_gateway_config": load},
+                          hermes_constants={"get_hermes_home": lambda: Path("/gateway/home"),
+                                            "get_process_hermes_home": lambda: Path("/gateway/home")}):
+            first = threading.Thread(target=self.module._routes)
+            second = threading.Thread(target=self.module._routes)
+            first.start()
+            self.assertTrue(read.wait(10))
+            on_disk[0] = ["newest"]
+            second.start()
+            second.join(0.5)        # with the lock it waits for the first call, without it it ends now
+            release.set()
+            first.join(10)
+            second.join(10)
+        self.assertEqual(["newest"], self.config.profile_routes)
 
     def test_sets_only_the_routes_and_answers_their_number(self):
         before = dict(vars(self.config))

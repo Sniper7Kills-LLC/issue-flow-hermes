@@ -568,7 +568,8 @@ decided on a temporary Hermes home with the real CLI, and every write is read ba
 home is `hermes -p default config …`. Without `-p default`, `hermes` writes and reads the keys of the profile that
 `hermes profile use` made the active one. Since section 12.180, a command that changed a route
 asks the running gateway to use it. The output says that the gateway must be restarted only when the gateway did not
-take the route. A change of only the ignored channels, the prompt or the free channels needs no restart.
+take the route. A change of only the ignored channels, the prompt or the free channels needs no restart. Since section
+12.199, `add` and `set --discord-channel <id>` ask also when no route changed.
 
 ### 11.4 New repositories
 
@@ -7121,7 +7122,7 @@ routes stay old. And `__init__.py` of the page keeps the old `plugin_api.py` for
 files. Hermes itself needs no restart for a changed page that it updated and activated in the same process.
 Section 12.181 changes both causes: `_api()` loads a changed `plugin_api.py` again, and `update` asks the running gateway
 to load the plugins again. The message with the restart comes only when that did not work, and it then also has the
-sentence `The gateway did not load them again: <reason>.`
+sentence `The gateway did not load the plugins again: <reason>.` (the words of 12.199).
 The message with the restart (its first sentence is the one of section 12.67, the second one is the one of 12.72, and the
 channels get the texts of 12.68 and 12.72):
 
@@ -7800,7 +7801,7 @@ Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` wh
 ```
 
 `restart` is true when the last line of `install.sh` on stdout has `Restart the gateway: ` (12.65) and the running
-gateway did not load the plugins again (12.181). Then the sentence `The gateway did not load them again: <reason>.`
+gateway did not load the plugins again (12.181). Then the sentence `The gateway did not load the plugins again: <reason>.`
 stands directly before the sentence for the restart. `restart` is false for each
 other state. Hermes can move the checkout before `install.sh` reads its commit. So after step 4, `<new>` and `checkout`
 are the commit that `applied.json` has.
@@ -10933,7 +10934,7 @@ three steps: the topic, the message and the pin stay as they are.
 | The new topic, stored or not | No write of the topic. It is stored as the one of the script |
 | A topic that is not empty, not the stored one, not one of `discordLeft` (12.88) and not the new one | The topic stays, without `--force`. The rest is done. A topic of this script for another project stops the rest too, and a topic of this script for the same project is replaced (12.93) |
 | Another text in the message | It edits the message. Since 12.166, another time in the line **Written** alone is no other text. Since 12.186, an edit that gets 403 makes the command use a message of this machine |
-| The message is gone (404) | It posts a new one |
+| The message is gone (404) | It posts a new one. Since 12.199, it first uses the own message of this machine |
 | The message is not pinned | It pins it |
 | The message cannot be read (another error) | No new message is posted. The pin is tried |
 
@@ -21402,6 +21403,7 @@ The RPC method `plugin.issue-flow-projects.routes` reads the configuration of th
 | Case | Answer |
 |---|---|
 | The configuration of the gateway does not come from its home (`loaded_from_home` is false) | `{"applied": false, "reason": "other_config"}` |
+| The call runs in the home of another profile (12.199) | `{"applied": false, "reason": "other_home"}` |
 | A part of Hermes that the method needs is not there | `{"applied": false, "reason": "other_hermes"}` |
 | The configuration cannot be read | `{"applied": false, "reason": "config_unreadable"}` |
 
@@ -21416,7 +21418,8 @@ with its state as the code.
 After its last write to `config.yaml`, a command that changed a route runs
 `hermes -p default issue-flow-use-routes`, one time. `HERMES_HOME` is the home of the default profile, and the limit is
 30 seconds. Without `-p default`, `hermes` takes the profile that `hermes profile use` made the active one. A change of
-only the ignored channels, the prompt or the free channels asks nothing. `idea hand-off` makes its projects one after the
+only the ignored channels, the prompt or the free channels asks nothing. Since 12.199, `add` and
+`set --discord-channel <id>` ask whenever the project has a channel after the command, also without a changed route. `idea hand-off` makes its projects one after the
 other. Each project is an `add` of its own, and with `--machine` a transfer of its own, too. So a hand-off asks for each
 of these steps.
 
@@ -21580,8 +21583,11 @@ profile, the PM profile (the setting `pmProfile`), and each other profile that h
   restart:
 
 ```
-The gateway did not load them again: <reason>.
+The gateway did not load the plugins again: <reason>.
 ```
+
+Section 12.199 gives this sentence its noun. The update loads all plugins of these profiles again, and not only those
+of issue-flow: changed code of another plugin in the same profile comes into use, too.
 
 | Answer | `<reason>` |
 |---|---|
@@ -22000,11 +22006,15 @@ message is deleted.
    so a transfer neither sends it nor writes over it.
 2. When the edit of the stored message gets 403, the command takes the first of these that works:
    1. `discordGuideOwn` is of this channel and is another message. The command reads it (`GET`). When the channel has it,
-      the command edits it if its text differs. A 404 goes on to 2. Each other failure is a failure of the message.
+      the command edits it if its text differs. A 404 goes on to 2. Since 12.199, an edit that gets 403 goes on to 2,
+      too. Each other failure is a failure of the message.
    2. The command posts a new message. It stores the id at once, in `discordGuide` and in `discordGuideOwn`.
+
+   Since 12.199, a stored message that is gone (404) takes the same two steps.
 3. Then it pins its own message, and takes the pin of the other one away
    (`DELETE /channels/<channel>/messages/pins/<old id>`). The output has `"message": "edited"`, `"unchanged"` or
-   `"posted"`, `"pinned": true` and no warning. The exit code is 0.
+   `"posted"`, `"pinned": true` and no warning. The exit code is 0. Since 12.199, the pin of the other one stays when
+   the pin of the own message fails.
 4. When that `DELETE` fails, the pin of the old message stays. The exit code stays 0, and the output has this warning:
 
    ```
@@ -22015,7 +22025,7 @@ message is deleted.
    The first one is for 403. A 404 gives no warning: nobody has to act.
 5. When the own message cannot be read, edited or posted, the command fails as before, with
    `the message of <slug> was not posted: <status or class>` and exit code 1. The stored id does not change, and no pin
-   is taken away.
+   is taken away. Since 12.199, a 403 for the edit of the own message is no failure.
 6. The machine that gives the project away does nothing with the message. Its own id stays in `discordGuideOwn`. After a
    move back, it finds its own message and edits it, so the number of messages does not grow.
 7. A second run without a change reads the topic and the message, and writes nothing.
@@ -22454,4 +22464,127 @@ Reserved for issue #490.
 
 ### 12.199 What the review of v0.4.0 found
 
-Reserved for issue #491.
+Issue #491, part of #481. It changes sections 11.3, 12.84, 12.180, 12.181 and 12.186. Each place names it. It changes
+`plugins/issue-flow-projects/__init__.py`, `scripts/projects.py`, `README.md` and `spikes/project-channels/probe.py`.
+The plugin `issue-flow-projects` stays `0.19.0`, because no release has that version yet.
+
+**Readers:** the operator who runs `projects.py`, and the members of a project channel; must not see: a value of
+`config.yaml`, or a home of another profile.
+
+#### Cause
+
+The review of #480 found six things:
+
+1. The method `routes` read the configuration of the home of the caller. With the plugin enabled in `if-pm` too,
+   `hermes -p if-pm issue-flow-use-routes` set 0 routes, and the project channel went to the default profile.
+2. After a gateway refused the routes, the same command again changed no route. So it did not ask and gave no `gateway`,
+   while the gateway still had the old routes.
+3. Two calls at the same time could store the older read last.
+4. The text on an update did not say that the gateway loads all plugins of these profiles again.
+5. `The gateway did not load them again` did not name what was not loaded.
+6. The pinned message had three gaps (12.186).
+
+#### Behaviour
+
+**The home.** `routes` compares two homes before it reads the routes:
+
+- the home of the call, `hermes_constants.get_hermes_home()`. Hermes runs each plugin method in the home of the profile
+  of the connection (`gateway/session_controls.py`, `_dispatch_scope`);
+- the home of the running gateway, `hermes_constants.get_process_hermes_home()`. It is the home that the process started
+  with, whatever the profile of a call. `gateway/run.py` reads its own home from it. `loaded_from_home` of the
+  configuration is only true or false, and it names no folder.
+
+Both paths are resolved. When they differ, the method changes nothing and answers
+`{"applied": false, "reason": "other_home"}`. The note of `projects.py` has the form of 12.180:
+
+```
+the running gateway did not take the new routes: the gateway answered other_home; they apply after `hermes -p default gateway restart`
+```
+
+**The lock.** The read of the routes and the store in `routes` stand under one lock. So the older read is never stored
+last.
+
+**The same command again.** `add` and `set --discord-channel <id>` ask the gateway whenever the project has a channel
+after the command, also when no route changed. A command without a channel option does as before: `set --client` or
+`set --notify-target` asks only after a changed route. `transfer`, `remove` and `idea hand-off` keep their rules: the
+`add` that a transfer runs on its target asks only after a changed route.
+
+**The text on an update.** `README.md` (the row on the Python files of a plugin) has these sentences, and 12.181 says
+the same: the update loads all plugins of these profiles again, and not only those of issue-flow. So changed code of
+another plugin in the same profile comes into use, too.
+
+**The noun.** The sentence of 12.181 is `The gateway did not load the plugins again: <reason>.`
+
+**The pinned message.**
+
+- When the pin of the own message fails, the pin of the old message stays. The exit code is 1, with
+  `the message of <slug> was not pinned: the bot needs the right Pin Messages` or
+  `the message of <slug> was not pinned: <status or class>`.
+- When the stored message is gone (404), and `discordGuideOwn` is of this channel and is another message, the command
+  reads that one and uses it before it posts. A 404 for it leads to a post. Another failure of the read or of the edit
+  is a failure of the message: the stored id does not change, and no message is pinned or unpinned. The next run tries
+  the same again.
+- When the edit of the own message gets 403, the command posts a new message, as for a stored message of another bot.
+  It takes the pin of the stored message of another bot away. It does the same for the own message of the other bot,
+  when that one is pinned. Each other failure stays a failure.
+
+#### Named limits
+
+- A gateway that starts at the moment of the call can answer `absent` for a short time. This is read in the code and is
+  not reproduced. The routes then count as taken.
+- The lock is one of the loaded plugin. A call that runs while the gateway loads the plugin again can meet another lock.
+- After a failed pin, the command does not try the unpin again. A later run pins the own message, and the old pin stays
+  too. A person removes it.
+
+#### The run with the real gateway
+
+`spikes/project-channels/run.sh routes` now enables the plugin in `if-pm`, too, and runs
+`hermes -p if-pm issue-flow-use-routes` after the new route. It printed this on 2027-01-01:
+
+```
+Hermes: 1.1.2
+
+== routes: a running gateway with the plugin issue-flow-projects in the default home and in if-pm
+before the route: #project -> #project; new threads: 0
+   the model got: profile default; channel prompt no; messages of the person ['m1']
+$ hermes issue-flow-use-routes: {"applied": true, "routes": 1} [exit 0]
+at once after the new route: #project -> #project; new threads: 0
+   the model got: profile if-pm; channel prompt no; messages of the person ['m2']
+$ hermes -p if-pm issue-flow-use-routes: {"applied": false, "reason": "other_home"} [exit 0]
+after the call of if-pm: #project -> #project; new threads: 0
+   the model got: profile if-pm; channel prompt no; messages of the person ['m2', 'm3']
+another channel: #free -> #free; new threads: 0
+   the model got: profile default; channel prompt no; messages of the person ['m4']
+$ hermes issue-flow-use-routes: {"applied": true, "routes": 0} [exit 0]
+at once after the route is removed: #project -> #project; new threads: 0
+   the model got: profile default; channel prompt no; messages of the person ['m1', 'm5']
+at once after the channel is ignored: #project -> no answer; new threads: 0
+processes of `gateway run`: 1
+the gateway is stopped. processes of `gateway run`: 0
+$ hermes issue-flow-use-routes: {"applied": false, "reason": "absent"} [exit 0]
+5 seconds later. processes of `gateway run`: 0
+```
+
+#### Tests
+
+- `tests/test_projects_plugin.py`, `RoutesMethod`: a call from another home; the home of the gateway through a link; two
+  calls at the same time, where the first read waits.
+- `tests/test_projects.py`, `UsedRoutes`: the same command two times, with a gateway that refuses and with one that takes
+  the routes; `add` with a route that is there already; the whole note for `other_home`. The note itself is the one of
+  12.180, so this one test also passes on the code before this section.
+- `tests/test_projects.py`, `Guide`: a failed pin; the own message after a gone one, and its failures; a refused edit of
+  the own message, after a stored message of another bot and after a gone one; another failure of that edit.
+- `tests/test_transfer.py`: a target that has the route already is not asked.
+- `tests/test_update_command.py`, `ReloadedPlugins`: the sentence of the README.
+- `tests/test_project_channels_spike.py`: the part `routes` runs the command for `if-pm`.
+
+**Older tests that changed**, because this section changes what they assert:
+
+- `tests/test_projects_plugin.py`, `RoutesMethod`: its fake of Hermes has the two homes now.
+- `tests/test_projects.py`, `UsedRoutes.test_a_change_without_a_route_asks_nothing`: `set --discord-channel` with the
+  same channel asks now. The two cases that used it use `--notify-target` and `--client`.
+- `tests/test_projects.py`, `FileChats.test_set_files_the_chats_of_its_own_channel_and_names_those_of_another_one`: its
+  gateway refuses, so the same channel again has `gateway` now.
+- `tests/test_projects.py`, `NewChannel`, the two tests on the line about the restart: a gateway that has the route
+  already has to say that it took the routes, because `add` asks now.
+- `tests/test_update_command.py` and `tests/test_self_update.py`: the new noun.
