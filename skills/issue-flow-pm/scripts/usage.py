@@ -21,7 +21,12 @@ How a run is joined to its tokens (the schema was checked with Hermes 1.1.2):
 - `state.db` table `sessions`, row `id = session_id`: columns `model`, `api_call_count`
   (requests), `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`,
   `estimated_cost_usd` (`actual_cost_usd` is used only when the estimate is NULL).
-- Only those columns are read. No message content, prompt or credential is read or printed.
+- Children (contract 12.203): the `sessions` rows that `_delegate_from` in `model_config` links
+  to the session of the run, also children of children. Auxiliary calls: the rows of
+  `session_model_usage` with a `task`, of that session and of those children. Both stand apart
+  from the numbers of the run. A database of another form is named in `note`.
+- Only those columns, the session ids and `_delegate_from` are read. No message content, prompt
+  or credential is read or printed.
 
 A run with no `owner_admitted` event, or whose state.db or session row cannot be read, is
 listed with "missing": true and counts as zero. Hermes's own cost estimate is used; there is
@@ -47,6 +52,18 @@ from pathlib import Path
 NUMBERS = ("requests", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens")
 SESSION_SQL = ("SELECT model, api_call_count, input_tokens, output_tokens, cache_read_tokens, "
                "cache_write_tokens, estimated_cost_usd, actual_cost_usd FROM sessions WHERE id = ?")
+EXTRAS = ("children", "auxiliary")
+# One key of `model_config` is read. The rest of the object can hold a credential.
+DELEGATE_FROM = "CASE WHEN json_valid(model_config) THEN json_extract(model_config, '$._delegate_from') END"
+CHILD_SQL = (f"SELECT id, parent_session_id, {DELEGATE_FROM}, model, api_call_count, input_tokens, "
+             "output_tokens, cache_read_tokens, cache_write_tokens, estimated_cost_usd, actual_cost_usd "
+             f"FROM sessions WHERE {DELEGATE_FROM} IS NOT NULL ORDER BY id")
+# A `voice_chat` call is in the counters of `sessions` already. The empty task is the main loop.
+AUXILIARY_SQL = ("SELECT session_id, model, api_call_count, input_tokens, output_tokens, cache_read_tokens, "
+                 "cache_write_tokens, estimated_cost_usd FROM session_model_usage "
+                 "WHERE task NOT IN ('', 'voice_chat') ORDER BY session_id, model, task")
+NO_ROWS = "Children and auxiliary calls are not counted: the state database has no rows for them."
+OTHER_FORM = "The state database has another form: {what} of {runs} run(s) are not counted."
 KEY_ISSUE = re.compile(r"^if-(?:issue|check|fix|verify):(\d+)(?::|$)")
 TITLE_ISSUE = re.compile(r"#(\d+)|\bissue (\d+)\b", re.IGNORECASE)
 WIDTH = 100
@@ -215,7 +232,71 @@ def read_session(db_path, session_id):
         return None
 
 
+def numbers_of(requests, inp, out, cache_read, cache_write, cost):
+    return {"requests": requests or 0, "inputTokens": inp or 0, "outputTokens": out or 0,
+            "cacheReadTokens": cache_read or 0, "cacheWriteTokens": cache_write or 0, "costUsd": float(cost or 0.0)}
+
+
+def sum_numbers(items):
+    total = {name: sum(item[name] for item in items) for name in NUMBERS}
+    total["costUsd"] = math.fsum(item["costUsd"] for item in items)
+    return total
+
+
+def read_extras(db_path):
+    """Return the child rows and the auxiliary rows of one state database.
+
+    `children` maps a session id to its child rows `(id, model, numbers)`. `auxiliary` maps a session id to its
+    rows `(model, numbers)`. A value is None when the database cannot be read in the form of Hermes 1.1.2.
+    """
+    def read(statement):
+        try:
+            db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            try:
+                return db.execute(statement).fetchall()
+            finally:
+                db.close()
+        except sqlite3.Error:
+            return None
+
+    children, auxiliary = read(CHILD_SQL), read(AUXILIARY_SQL)
+    found = {"children": None, "auxiliary": None}
+    if children is not None:
+        found["children"] = {}
+        for sid, parent, marker, model, calls, inp, out, cread, cwrite, estimated, actual in children:
+            cost = estimated if estimated is not None else actual
+            child = (sid, model, numbers_of(calls, inp, out, cread, cwrite, cost))
+            # The rule of Hermes: the marker names the parent, or the row has a marker and this parent.
+            for above in {marker, parent} - {None}:
+                found["children"].setdefault(above, []).append(child)
+    if auxiliary is not None:
+        found["auxiliary"] = {}
+        for sid, model, *counts in auxiliary:
+            found["auxiliary"].setdefault(sid, []).append((model, numbers_of(*counts)))
+    return found
+
+
+def extra_records(session_id, extras, seen, path):
+    """Return `(kind, model, numbers)` of the children and the auxiliary calls of one run.
+
+    `seen` has `(path, session id)` of each session that is counted already. The walk adds to it, so a session
+    counts one time, and a loop of parents ends.
+    """
+    records, todo = [], [session_id]
+    while todo:
+        current = todo.pop(0)
+        for model, numbers in (extras["auxiliary"] or {}).get(current, []):
+            records.append(("auxiliary", model, numbers))
+        for sid, model, numbers in (extras["children"] or {}).get(current, []):
+            if (path, sid) not in seen:
+                seen.add((path, sid))
+                records.append(("children", model, numbers))
+                todo.append(sid)
+    return records
+
+
 def run_row(run, admitted, sessions, home):
+    """Return the row of one run, and the path of the database that has its session (None when missing)."""
     start = run.get("started_at")
     row = {"run": run.get("id"), "startedAt": start, "model": None, "requests": 0,
            "inputTokens": 0, "outputTokens": 0, "cacheReadTokens": 0, "cacheWriteTokens": 0,
@@ -235,50 +316,89 @@ def run_row(run, admitted, sessions, home):
         if found is not None:
             break
     if found is None:
-        return row
+        return row, None
     model, calls, inp, out, cread, cwrite, estimated, actual = found
     cost = estimated if estimated is not None else actual
-    row.update(model=model, requests=calls or 0, inputTokens=inp or 0, outputTokens=out or 0,
-               cacheReadTokens=cread or 0, cacheWriteTokens=cwrite or 0,
-               costUsd=float(cost or 0.0), missing=False)
-    return row
+    row.update(model=model, **numbers_of(calls, inp, out, cread, cwrite, cost), missing=False)
+    return row, os.path.realpath(path)
 
 
 def add_up(rows):
     total = {"runs": len(rows), "missing": sum(1 for r in rows if r["missing"])}
-    for name in NUMBERS:
-        total[name] = sum(r[name] for r in rows)
-    total["costUsd"] = math.fsum(r["costUsd"] for r in rows)
+    total.update(sum_numbers(rows))
+    for kind in EXTRAS:
+        total[kind] = sum_numbers([r[kind] for r in rows])
     return total
+
+
+def note_of(counted):
+    """Return the one line on what is not counted, or None. `counted` has `(extras, records)` of each read run."""
+    lost = {kind for extras, _ in counted for kind in EXTRAS if extras[kind] is None}
+    if lost:
+        words = {"children": "children", "auxiliary": "auxiliary calls"}
+        what = " and ".join(words[kind] for kind in EXTRAS if kind in lost)
+        runs = sum(1 for extras, _ in counted if None in extras.values())
+        return OTHER_FORM.format(what=what, runs=runs)
+    if counted and not any(extras["children"] or extras["auxiliary"] for extras, _ in counted):
+        return NO_ROWS
+    return None
 
 
 def build_report(board, cards, issues, since, home):
     sessions = {}
-    out_cards, all_rows = [], []
+    picked, seen = [], set()  # (card, issue, [(row, path)]); the sessions that are counted already
     for card in cards:
         task = card["task"]
         issue = issue_of(task)
         if issues and issue not in issues:
             continue
-        role = role_of(task.get("assignee"))
         admitted = admitted_by_run(card["events"])
-        rows = []
+        found = []
         for run in sorted(card["runs"], key=lambda r: r.get("id") or 0):
             if since is not None and (run.get("started_at") or 0) < since:
                 continue
-            rows.append(run_row(run, admitted, sessions, home))
-        if not rows:
-            continue
+            row, path = run_row(run, admitted, sessions, home)
+            if path:
+                seen.add((path, row["session"]))
+            found.append((row, path))
+        if found:
+            picked.append((task, issue, found))
+    # Only now: the session of each reported run is in `seen`, so no walk takes it as a child.
+    databases, counted = {}, []
+    out_cards, all_rows, all_extras = [], [], []
+    for task, issue, found in picked:
+        role = role_of(task.get("assignee"))
+        rows = []
+        for row, path in found:
+            records = []
+            if path:
+                if path not in databases:
+                    databases[path] = read_extras(path)
+                records = extra_records(row["session"], databases[path], seen, path)
+                counted.append((databases[path], records))
+            for kind in EXTRAS:
+                row[kind] = sum_numbers([numbers for k, _, numbers in records if k == kind])
+            rows.append(row)
+            all_extras.extend(records)
         out_cards.append({"card": task.get("id"), "title": task.get("title"), "issue": issue,
-                          "role": role, "runs": rows})
+                          "role": role, "runs": rows,
+                          **{kind: sum_numbers([row[kind] for row in rows]) for kind in EXTRAS}})
         all_rows.extend((role, row) for row in rows)
     by_role, by_model = {}, {}
     for role in sorted({r for r, _ in all_rows}):
         by_role[role] = add_up([row for r, row in all_rows if r == role])
-    for model in sorted({row["model"] or "unknown" for _, row in all_rows}):
+    # By model, a child and an auxiliary call count for their own model, not for the model of the run.
+    # A row of zeros (a child that made no call) adds no entry.
+    used = [(kind, model or "unknown", numbers) for kind, model, numbers in all_extras if any(numbers.values())]
+    models = {row["model"] or "unknown" for _, row in all_rows} | {model for _, model, _ in used}
+    for model in sorted(models):
         by_model[model] = add_up([row for _, row in all_rows if (row["model"] or "unknown") == model])
-    return {"board": board, "cards": out_cards, "byRole": by_role, "byModel": by_model,
-            "total": add_up([row for _, row in all_rows])}
+        for kind in EXTRAS:
+            by_model[model][kind] = sum_numbers([n for k, m, n in used if k == kind and m == model])
+    total = add_up([row for _, row in all_rows])
+    total["all"] = sum_numbers([total, *(total[kind] for kind in EXTRAS)])
+    return {"board": board, "cards": out_cards, "byRole": by_role, "byModel": by_model, "total": total,
+            "note": note_of(counted)}
 
 
 # --- text ---
@@ -295,18 +415,27 @@ def format_text(report):
         return [item[n] for n in NUMBERS] + [cost_text(item["costUsd"])]
 
     lines = []
+
+    def add(labels, item):
+        """One row, and below it the rows of its children and of its auxiliary calls, when they used something."""
+        lines.append(labels + numbers(item))
+        for kind in EXTRAS:
+            if any(item[kind].values()):
+                lines.append([f"+{kind}", "", "", ""] + numbers(item[kind]))
+
     for card in report["cards"]:
         for run in card["runs"]:
             label = run["model"] or "(missing)"
-            lines.append([card["card"], "" if card["issue"] is None else f"#{card['issue']}",
-                          card["role"], label] + numbers(run))
+            add([card["card"], "" if card["issue"] is None else f"#{card['issue']}", card["role"], label], run)
     lines.append([""] * len(head))
     for role, item in report["byRole"].items():
-        lines.append(["role", "", role, f"{item['runs']} run(s)"] + numbers(item))
+        add(["role", "", role, f"{item['runs']} run(s)"], item)
     for model, item in report["byModel"].items():
-        lines.append(["model", "", f"{item['runs']} run(s)", model] + numbers(item))
+        add(["model", "", f"{item['runs']} run(s)", model], item)
     total = report["total"]
-    lines.append(["TOTAL", "", "", f"{total['runs']} run(s)"] + numbers(total))
+    add(["TOTAL", "", "", f"{total['runs']} run(s)"], total)
+    if any(any(total[kind].values()) for kind in EXTRAS):
+        lines.append(["ALL", "", "", ""] + numbers(total["all"]))
     table = [head] + [[str(c) for c in line] for line in lines]
     widths = [max(len(line[i]) for line in table) for i in range(len(head))]
     over = sum(widths) + len(widths) - 1 - WIDTH
@@ -321,9 +450,11 @@ def format_text(report):
             cells.append(cell.rjust(widths[i]) if i >= 4 else cell.ljust(widths[i]))
         out.append(" ".join(cells).rstrip())
     out.append("")
-    out.append(f"Board {report['board']}. Cost is Hermes's own estimate (sessions.estimated_cost_usd).")
+    out.append(f"Board {report['board']}. Cost is Hermes's own estimate (estimated_cost_usd).")
     if total["missing"]:
         out.append(f"{total['missing']} run(s) have no readable session and count as zero.")
+    if report["note"]:
+        out.append(report["note"])
     return "\n".join(out)
 
 

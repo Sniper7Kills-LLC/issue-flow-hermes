@@ -23043,7 +23043,8 @@ No message, prompt, title or credential is read or printed.
 - **Auxiliary calls.** The rows of `session_model_usage` of the session of the run and of each of its counted children.
   A call of a child that is auxiliary counts here, not under the children.
 - **No row counts twice.** The session of a reported run counts only at its run. The walk does not take it and does not
-  go below it. This holds for each database file.
+  go below it. This holds for each database file. The id of the session of a run comes from the card and the run, so
+  two runs have two sessions.
 - The cost of a child is `estimated_cost_usd`, or `actual_cost_usd` when the estimate is NULL, as for a run. The cost of
   an auxiliary call is `estimated_cost_usd`.
 - The present keys and the present rows of the text keep their meaning: the session of the run only.
@@ -23106,8 +23107,10 @@ Children and auxiliary calls are not counted: the state database has no rows for
 `tests/test_usage.py`, with a database that has the two tables as Hermes 1.1.2 creates them
 (`tests/fixtures/usage/hermes-state-1.1.2.sql`, copied from `persistence/sqlite/_schema_ddl.py`):
 
-- One child; a child of a child; an auxiliary call. Each asserts the whole JSON and the whole text.
-- A child whose session is also the session of another run, and a loop of parents.
+- One child; a child of a child; a child, its child and an auxiliary call of the run. Each asserts the whole JSON and
+  the whole text.
+- An auxiliary call of a child, a voice turn, a child whose session is also the session of another run, a loop of
+  parents, and rows that are no delegated child.
 - A database with no rows of a child or of an auxiliary call, and databases of another form.
 
 Older tests that changed: `test_two_runs_on_different_models` asserts the whole object of a run, so it now has the keys
