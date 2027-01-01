@@ -2896,7 +2896,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const posts = h => summary(h).filter(c => c[0] === 'POST').map(c => c.slice(0, 3))
   const empty = { slug: 'widgets', from: 'local', to: 'lab', dryRun: true, pushed: [], warnings: [],
     left: { dirty: [], detached: [], cards: [] } }
-  const note = 'The new machine gets a new board. A file such as .env is not copied.'
+  const note = 'The new machine gets a new board, or it keeps the board that it has. A file such as .env is not copied.'
   await row('local', [])
   assert.ok(!hasButton(move) && !hasButton(bring))
   await row('desk')

@@ -2513,7 +2513,7 @@ Decisions (architect and PM, 2026-12-25):
 - The machine that holds the SSH entry of the other one runs both halves. The other machine needs
   no key.
 - The board moves with all of its cards (section 12.188). With `--no-cards`, the target gets a new board with the same
-  slug, and the work continues from the forge.
+  slug, or it keeps its old one (see the limits). The work continues from the forge.
 - Uncommitted files are listed and never copied.
 - The project moves in both directions from the calling machine. A second run after a failure must
   still know the other side, so there is no `--to local`.
@@ -12257,7 +12257,8 @@ For another owner it offers neither. It says `This machine cannot reach <machine
 - For commits: `Commits on no branch. They stay on the old machine:` then each worktree and its commits.
 - For each value that the move writes over on the target: the line of 12.96, point 4.
 - Each warning.
-- `The new machine gets a new board. A file such as .env is not copied.` When the board moves, this line is
+- `The new machine gets a new board, or it keeps the board that it has. A file such as .env is not copied.` When the
+  board moves, this line is
   `The board moves with its cards. A file such as .env is not copied.` (section 12.188).
 
 `Move the project` asks `Move <slug> to <machine>?` (12.112).
@@ -22309,7 +22310,8 @@ nothing and writes nothing on either machine. It reads the list of the cards. It
 target: these open cards are only on the old board of the target: t_x. The move retires that board
 ```
 
-**11. `--no-cards`** does as before this section: a new board, and `Moved:` comments. The state file has `noCards`, and
+**11. `--no-cards`** does as before this section. The target gets a new board, or it keeps its old board and the cards on
+it (section 12.23, limits). The open cards of the source get `Moved:` comments. The state file has `noCards`, and
 `--continue` takes it.
 
 **12. The hand-off** with `--machine` uses the same function. It carries the new, empty board.
@@ -22322,7 +22324,8 @@ findings. The pull request and the branch stay.
 
 - The step `board` shows the line `Set up on the new machine`. After a failure it has the text of `take`. When this
   machine already counts as owner of a return trip, it has the text of `push`.
-- The preview says `The board moves with its cards.` in place of `The new machine gets a new board.`
+- The preview says `The board moves with its cards.` when the board moves. Otherwise it says
+  `The new machine gets a new board, or it keeps the board that it has.` Before, it always promised a new board.
 - `plugin_api.py` answers the two new refusals of `inspect` with 409, and knows `step board failed`.
 - The version of the plugin stays `0.19.0`. It is raised once for the epic #481, in section 12.187.
 
@@ -22337,7 +22340,8 @@ findings. The pull request and the branch stay.
 
 - No workspace and no worker log moves. Both stay in the folder of the retired board. What to do with that folder is
   section 12.191.
-- `release` compares numbers of rows. A change that adds no row to the board is not seen.
+- `release` compares numbers of rows. A change that adds no row to the board is not seen. After
+  `board-out`, such a change is in the retired folder only. Nobody works on the board during a move.
 - Somebody can write on the board between the last export and `boards rm`. That write is in the retired folder only.
 - After a run that stopped behind `board-in`, both machines have the cards. The source is still the owner. No card of
   the target can start while the settings of point 5 stay `false`.
@@ -22381,7 +22385,7 @@ findings. The pull request and the branch stay.
   `MoveOverRpc`: the forced failure is `boards set-default-workdir`. A board that moved is there, so `boards create` does
   not run.
 - `tests/test_projects_plugin.py`: the reason in the test on the time limit names the four calls. `driver.mjs` has one
-  more preview, so it counts one more request.
+  more preview, so it counts one more request. Its line on a board that does not move has the new text of point 14.
 
 ### 12.189 A project on hold
 

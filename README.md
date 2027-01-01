@@ -1013,9 +1013,16 @@ worktree that has changes or commits that are not pushed.
      folder `retired.target`.
 
    A card of a worker has no worktree after the move. The PM archives such a card and launches its issue again from
-   the branch. When somebody writes on the old board during the move, `transfer` stops. Run the same command again.
-   With `--no-cards`, the new machine gets an empty board. The cards stay on the old one, and each open card gets a
-   comment that starts with "Moved:".
+   the branch.
+
+   Nobody works on the board during a move. When `transfer` sees a new row on the old board, it stops. Run the same
+   command again. It does not see a change without a new row, or a write directly before it retires the board. Such a
+   write is only in the folder `retired.source`.
+
+   With `--no-cards`, the cards stay on the old machine, and each open card gets a comment that starts with "Moved:".
+   A new machine without a board of the project gets an empty one. A machine that had the project before keeps its old
+   board and the cards on it. Look at them before the PM starts there. When an earlier move retired that board,
+   `transfer` stops and names the step.
 
 6. **Restart a gateway only when the output names it.** Under `gateway`, the output has `source` and `target`. A
    side with `null` needs nothing. For each other side, restart the gateway of that machine, the source first. The

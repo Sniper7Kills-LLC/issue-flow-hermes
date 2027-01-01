@@ -2526,7 +2526,8 @@ function MovePreview({ answer }) {
     ...(replaces || []).map(r => h('div', { key: r.field },
       `On ${target}, the ${REPLACED.get(r.field) || r.field} changes from ${value(r.old)} to ${value(r.new)}.`)),
     ...warnings.map(w => div(null, w)),
-    div(S.quiet, (answer.board ? 'The board moves with its cards.' : 'The new machine gets a new board.')
+    div(S.quiet, (answer.board ? 'The board moves with its cards.'
+      : 'The new machine gets a new board, or it keeps the board that it has.')
       + ' A file such as .env is not copied.'))
 }
 

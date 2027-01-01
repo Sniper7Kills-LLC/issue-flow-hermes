@@ -2991,7 +2991,13 @@ class ReadmeTwoMachines(unittest.TestCase):
                          "in `todo` stops it.",
                          "**The board moves with the project.** Each card keeps its id, its state, its comments and its "
                          "attachments.",
-                         "With `--no-cards`, the new machine gets an empty board."):
+                         "Nobody works on the board during a move. When `transfer` sees a new row on the old board, it stops. "
+                         "Run the same command again. It does not see a change without a new row, or a write directly before "
+                         "it retires the board. Such a write is only in the folder `retired.source`.",
+                         "With `--no-cards`, the cards stay on the old machine, and each open card gets a comment that starts "
+                         "with \"Moved:\". A new machine without a board of the project gets an empty one. A machine that "
+                         "had the project before keeps its old board and the cards on it. Look at them before the PM starts "
+                         "there. When an earlier move retired that board, `transfer` stops and names the step."):
             self.assertIn(sentence, text)
         self.assertNotIn("The new machine gets a new board", text)
 

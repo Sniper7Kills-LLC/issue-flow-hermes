@@ -3615,6 +3615,7 @@ class BoardGoesOn(BoardBase):
                 self.assertEqual(out["board"], self.moved_board(
                     leftOnOldBoard=["t_old"], retired={"source": self.retired(self.source)[0], "target": folder}))
                 self.assertEqual(out["warnings"][0], OLD_CARDS.format("t_old", folder))
+                self.assertEqual(self.ok("transfer-status", "--slug", "widgets")["state"], "done")
                 self.assert_moved()
 
     def test_a_kill_after_the_source_retired_its_board(self):
