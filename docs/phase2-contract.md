@@ -2547,7 +2547,8 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STE
 ```
 
 - `transfer-step` is an internal command. `STEP` is `inspect`, `push`, `board-out`, `board-in` (section 12.188),
-  `take`, `release` or `back` (section 12.185).
+  `take`, `release`, `back` (section 12.185) or `note` (section 12.190).
+- Each request of a real move also names both machines and the run, for the records of section 12.190.
 - The request is one JSON object, quoted for the shell. Its `hermes` is the saved path of `hermes`
   there. `~/` at its start is the home directory there (section 12.44). Without a saved path the step takes
   the `hermes` of section 12.21.
@@ -2620,6 +2621,8 @@ Moved: this project now runs on machine 'thebeast'. This card stays here as a re
 
 5. **`back`**, on the target, only when the output of `take` has `"backLater": true` (section 12.185). Each open card
    with a `Moved:` comment gets the comment `Back:`. The state file does not name this step. A failure is a warning.
+6. **`note`**, on the source and then on the target (section 12.190). It finishes the record of the move on each side.
+   The steps `take`, `release` and `back` also write that record. The state file does not name the step `note`.
 
 **Output:**
 
@@ -12102,8 +12105,11 @@ projects.py: a transfer of project 'widgets' runs already
 It prints the object of the file. Without a file it prints:
 
 ```
-{"slug": "widgets", "state": "none"}
+{"slug": "widgets", "state": "none", "last": null}
 ```
+
+Since section 12.190, each output of the command also has the key `last`: the newer record of a move that this machine
+took part in, or null.
 
 When the file says `running` and nobody holds the lock, the process was killed or ended without an answer. Then the output has
 `"state": "stopped"` and this `message`. The other keys are the ones of the file, so `step` is the one that ran:
@@ -14526,6 +14532,7 @@ The operator reads the page. No text of this section gives a token.
 Only the other machine calls `transfer-step`. When its step `take` or `release` has succeeded on this machine, the command deletes the state file of
 the last move of the project here. The step has written the owner before that. `transfer-status` then gives `{"slug": S, "state": "none"}`.
 
+- The two records of section 12.190 are other files. The steps write them, and this delete keeps them.
 - The state in the file does not matter: `failed`, `stopped`, `done`, or `running` of a process that has ended.
 - `inspect` and `push` keep the file. So does a step that fails.
 - A move that runs on this machine keeps its file. The command asks for the lock of 12.91 as a shared lock and does not wait. When a move has the
@@ -14603,7 +14610,8 @@ No test opens a connection.
     can wait for it.
   - A file that cannot be deleted gives the exact warning, and the step succeeds. The folder has the modes 0500, 0400 and 0000. The machine that
     calls shows the warning with the side.
-  - A file in the place of the folder is no state: no warning and no lock file.
+  - A file in the place of the folder is no state: no warning of the delete and no lock file. The record of section
+    12.190 cannot be written there, and that gives its own warning.
   - A file that goes away during a look gives `none`.
 - `tests/test_transfer.py` `TransferStatus`: a folder with the modes 0400 and 0000, and a file with the mode 0000, give the exact error.
 - `tests/test_transfer.py` `MoveState` reads the file before each step and after the end of a move that this machine calls, in both directions. So
@@ -22579,7 +22587,194 @@ The helper `who_part` of `tests/test_projects.py` takes the new line.
 
 ### 12.190 Both machines have a record of a move
 
-Reserved for issue #474.
+Issue #474, part of #481. It changes sections 12.23, 12.91 and 12.109. Each place names it. It changes
+`scripts/projects.py` and `README.md`.
+
+**Readers:** the PM and the operator on each machine; must not see: a path of the other machine, an SSH address, a token,
+or the text of a failed command that holds one of them.
+
+**Cause.** After a move, the machine that received the project had no record of it. `transfer-status` there gave `none`,
+because only the caller writes a state file, and `take` even deletes an older one (section 12.109). `show` named no
+earlier machine. So the PM on the target could not tell a finished move from a broken one.
+
+#### Behaviour
+
+**1. The files.** Each side keeps a record of the last move that it took part in:
+
+```
+<Hermes home>/issue-flow/transfers/<slug>.received.json     on the target
+<Hermes home>/issue-flow/transfers/<slug>.given.json        on the source
+```
+
+The steps `take`, `release` and `back` write it, whoever calls them. The state file of the caller (section 12.91) does
+not change. A record is for a reader. No step decides by it whether work is done.
+
+```
+{"version": 1, "slug": "widgets", "run": "9f86d081884c7d65", "from": "laptop", "to": "thebeast",
+ "startedAt": "2027-01-01T01:02:03Z", "at": "2027-01-01T01:02:09Z", "state": "done",
+ "steps": {"take": "...", "release": "...", "back": "..."}, "warnings": ["..."],
+ "todo": [{"machine": "laptop", "who": "operator", "what": "..."}], "key": "3871802dcb404b62",
+ "board": {"retired": "<folder>", "leftOnOldBoard": ["t_x"]}}
+```
+
+- `from` and `to` are names of machines, never `local`. The caller puts `from`, `to`, `run` and `startedAt` into each
+  request. It knows the other machine by the id of its saved machine, and itself by `--as` or by the host name.
+- `state` is `running` or `done`.
+- `steps` has the end time of each step that this side knows of. A side knows the steps that ran on it. The caller also
+  puts into each request the end times of the steps before it, and the step `note` gets all of them.
+- `warnings` has the warnings of this side only, without `source: ` and `target: `. Part 7 says what is hidden in them.
+- `key` is the identity of the project (section 12.106), as this machine reads it.
+- `board` is there when the board moved. `retired` is the folder of the retired board of this machine, or null.
+  `leftOnOldBoard` is the list of section 12.188.
+- A record has no hold. The registry of each machine has it (section 12.189), and `show` prints it. The output of the
+  move keeps its key `hold`.
+- `todo` is empty until the end of the move.
+- A record of another `run` is written over. A caller of an older version sends no `run`. Then `take` and `release`
+  write over the record, and `back` adds to it.
+
+**2. The end.** After its last step, the caller runs the internal step `note` on the source and then on the target. The
+request has `side`, the `todo` list of the whole move, the warnings of that side, the end times of the steps and the
+board. The step sets `state` to `done`. So the list is the same on both sides. The step `note` has no write of the state
+file. A side that cannot be reached then, or cannot write, is a warning of the move, and its record stays `running`.
+The move still ends with exit code 0:
+
+```
+<side>: the record of the move was not finished there: <reason>
+```
+
+A side of an older version has no step `note`, and gets none. It gives no warning. An `inspect` of this version says
+`"keepsRecord": true`.
+
+A failure to write a record in `take`, `release` or `back` is a warning of that step, and the move goes on:
+
+```
+the record of the move cannot be written: <reason of the system>
+```
+
+**3. `todo`** has these items in this order, each one only when it is true:
+
+| `machine` | `who` | `what` |
+|---|---|---|
+| each side that `gateway` names, the source first | `operator` | `restart the gateway: hermes -p default gateway restart` |
+| the source, always | `operator` | `copy the files that git does not hold, such as .env` |
+| the target, when `leftOnOldBoard` is not empty | `agent` | `look at the old board: <n> cards are not on the new one` |
+
+The command in the first row is the `command` of the `gateway` object.
+
+**4. Reading.** `transfer-status --slug S` prints one more key `last`: the newer one of the two records, or null. The
+newer one has the later `at`. When both have the same second, it is the file that was written later. The key is there for
+each `state`, also `none`. So `"state": "none"` keeps its meaning: this machine called no move.
+
+`show --slug S` has `movedFrom`: `{"machine", "at"}`, the `from` and the `at` of the record `received`. It is there for
+a project that this machine owns and that has this record. Otherwise the key is missing.
+
+**5. The end of a record.** `remove` deletes both records of the slug. A record with the key of another project does not
+count (section 12.106). So a project that is removed and added again has none. A file that cannot be read counts as no
+record. A file that cannot be deleted gives this warning of `remove`:
+
+```
+the record of the last move could not be deleted: <reason of the system>
+```
+
+**6. Nothing is copied.** No machine entry and no key of SSH goes to the target. It reads only its own record.
+
+**7. What no record holds.** A record holds no path of the other machine, no SSH address and no token. Each value has
+one source:
+
+| Key | Where the value comes from | Why it is safe |
+|---|---|---|
+| `version`, `state` | fixed values of `projects.py` | no other text can stand there |
+| `slug` | the slug of the project | it is a checked name |
+| `run`, `startedAt`, `steps` | the caller, and the clock of this machine | a value that is not 16 hex digits or not a time in UTC is left out |
+| `at` | the clock of this machine | it is a time |
+| `from`, `to` | the caller: the id of the saved machine, `--as` or the host name | only a machine name passes, and an IP address is `<address>` |
+| `key` | this machine, from its own registry | it is a hash |
+| `board.retired` | the steps on this machine | it is a folder of this machine, and the other record does not get it |
+| `board.leftOnOldBoard` | the old board of the target | it has only ids of cards |
+| `todo` | the caller: the fixed texts of part 3, a number and a machine name | `machine` is hidden as in `from` and `to`, and the command of the gateway is a fixed text |
+| `warnings` | the steps on this machine, and the caller | see the next list |
+
+The warnings have these sources:
+
+- **A step that ran on this machine.** Its text comes from Hermes, Discord, git or the system on this machine. So a path
+  in it is of this machine. A step opens no SSH connection.
+- **The caller, with a fixed text.** These are the two warnings about an older version, and the one that names open cards
+  of an old board. The last one has the ids of the cards and the folder that the target gave. Only the target gets it.
+- **The caller, with a reason.** Only the warning of a step `back` that failed has one. Its reason can be an error of SSH,
+  and that can name a file of the caller. So the record has the sentence without the reason:
+
+  ```
+  the cards of board if-widgets did not get the comment that the project is back
+  ```
+
+  The output of the move keeps the reason. The warnings `the record of the move was not finished there` and
+  `the state of the move cannot be written` come after the last step. They are only in the output.
+
+Each warning then goes through these rules:
+
+- A credential is `***`: the value behind `token`, `password`, `secret`, `api_key` or `authorization` with `=` or `:`, also
+  as JSON and in quotes, the word behind `bearer`, the user part and the query of a URL, and a token with the form of
+  GitHub, `sk-` or Discord.
+- A value stays only when it looks like the name of a variable: at least two words of capital letters with `_` between
+  them, such as `token=DISCORD_BOT_TOKEN`. `token=ABC123XYZ987` is `token=***`.
+- The step `note` also gets the address of the saved machine as `<address>` and the path of its key as `<key>`. Only a
+  whole host name counts, in small or capital letters. The host `box` stays in `sandbox`, `box-2` and `box.example.net`.
+- Each other IP address is `<address>`.
+
+#### Named limits
+
+- A machine name that is a host name, such as `thebeast`, stays in `from`, `to` and `todo`. It is the name of the machine.
+- The name of a folder can be the same word as the host name. Then it is `<address>` in a warning, too.
+- A credential without a name before it and without a known form cannot be seen in a text.
+- A version number of four numbers, such as `1.2.3.4`, looks like an IPv4 address. It is `<address>` in a record, too.
+  A time and a version number such as `0.19.0` stay.
+- A dry run writes no record.
+- A caller of an older version sends no `run` and no names, and it runs no step `note`. Its records stay `running`. In
+  such a record of the target, `from` is null, and `show` has no `movedFrom`.
+- A move that stopped leaves its records as they are. The next run writes them again with its own `run`.
+- A run that repeats a complete move writes both records again. It carries no board, so the record `received` has no
+  `board` then.
+- The text `look at the old board: <n> cards are not on the new one` says `cards` also for one card.
+- A record that `take` or `back` could not write gives its warning once for each of the two steps.
+- The pages do not show the records yet. Section 12.192 does that.
+- Not run: a move between two real machines. It waits for the operator.
+
+#### Tests
+
+- `tests/test_transfer.py` `Records`, in both directions where it applies:
+  - the whole records of both machines and the whole output of `transfer-status` on both;
+  - a refused post of the target, only in the record of the target;
+  - `todo` for the gateway of each side and for the files;
+  - the whole records of a project on hold: they have no hold, and the output of the move has it;
+  - the whole records after a warning with a credential in capitals, and after one with the host name alone and in longer
+    words;
+  - the whole records after a step `back` that failed with a path of the caller in the error of SSH;
+  - the whole records of a move from a machine whose name is an IP address;
+  - a move that is killed after `take`, and the next run;
+  - a side that does not answer the step `note`, and a side of an older version;
+  - a record that cannot be written;
+  - a move there and back, with `last`;
+  - `show` with `movedFrom`, `remove` and a new `add`, and a record of another project;
+  - no path of the other machine, no address and no token in a record;
+  - each form of an IPv4 and an IPv6 address, and each form of a credential, with the whole text before and after.
+- `tests/test_transfer.py` `RecordsOfABoard`: `todo` with cards that are not on the new board, and `todo` with all three
+  rows. Both machines have the same list.
+
+**Older tests that changed**, because each request now names the move, a move has two more steps `note`, and
+`transfer-status` has `last`:
+
+- `tests/test_transfer.py`:
+  - `MoveBase.status` takes `last` out of the output and compares it with the one record of the machine.
+  - `all_steps` and `BoardMoveState.STEPS` have the two calls of `note`.
+  - The request of `board-in` and the list of SSH calls of `TransferTo` have the names, the run and the step `note`.
+  - `test_a_second_run_changes_nothing` leaves out the record of the target, and checks that it has a new run.
+  - Two direct calls of `cmd_transfer_status` expect `last`.
+  - Where the folder `transfers/` cannot be written, the tests expect the warnings of the record too: in `MoveState`
+    and in `StepsOfTheOtherMachine`. There the file in the place of the folder now gives the warning of the record.
+    Section 12.109 still holds for the warning of the delete.
+- `tests/test_handoff.py`: the folder `transfers/` has the record `given` beside the two state files.
+- `tests/test_projects.py` `LaterMoveOfTheOtherMachine` and `tests/test_projects_plugin.py` `MoveOverRpc`: the output
+  of `transfer-status` has `last`.
 
 ### 12.191 What a move leaves on the source
 

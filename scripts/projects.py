@@ -79,7 +79,9 @@ the source (contract 12.188). A second run continues after a failure. With `--co
 run by the `run` of `transfer-status`. When another move ran after it, the command moves nothing.
 Before each step and at its end, a move writes its state to `<hermes home>/issue-flow/transfers/<slug>.json` (contract
 12.91). `transfer-status` prints that state. `machine-projects` prints the slugs in the registry of a saved SSH
-machine, and which of them that machine owns. Both only read. While a move runs on this machine, `set` and `remove` of
+machine, and which of them that machine owns. Both only read. Each side of a move also keeps its own record in
+`transfers/<slug>.given.json` or `<slug>.received.json`. `transfer-status` prints the newer one as `last`, and `show`
+names the earlier machine as `movedFrom` (contract 12.190). While a move runs on this machine, `set` and `remove` of
 the project are refused (contract 12.95). `list` and `machine-projects` give the `key` of each project, because two
 machines can use one slug for two projects. `remove` deletes the state of the last move (contract 12.106).
 So do the steps `take` and `release` of a later move that the other machine calls (contract 12.109).
@@ -165,6 +167,7 @@ import html as htmllib
 import http.client
 import inspect
 import io
+import ipaddress
 import json
 import os
 import posixpath
@@ -4632,6 +4635,9 @@ def cmd_show(home, args):
     entry["owner"] = owner_of(entry)
     entry["cards"] = shown_cards(home, entry["board"])[0] if has_local_board(entry) else None
     entry["exists"] = is_git_repo(Path(entry.get("path", "")))
+    received = read_record(home, entry["slug"], "received") if entry["owner"] == "local" else None
+    if received and received.get("from"):
+        entry["movedFrom"] = {"machine": received["from"], "at": received.get("at")}
     return {"project": with_state([entry])[0]}
 
 
@@ -5675,6 +5681,7 @@ def inspect_source(home, request):
                         # Also as null: the target then takes away a hold that was released here (contract 12.189).
                         "hold": entry.get("hold")},
             "values": taken_values(entry), "key": project_key(entry),
+            "keepsRecord": True,
             "carriesBoard": True, **({"boardRetired": True} if retired else {}),
             **({"cards": {"ids": [c["id"] for c in everything], "open": card_rows(cards)}} if travels else {}),
             "left": {"dirty": dirty, "detached": detached, "cards": [c["id"] for c in cards]}, "warnings": warnings}
@@ -5713,7 +5720,7 @@ def inspect_target(home, request):
     slug = request["slug"]
     entry = next((e for e in load_registry(home)["projects"] if e.get("slug") == slug), None)
     if entry is None:
-        return {"done": False, "keepsIdea": True, "keepsHold": True,
+        return {"done": False, "keepsIdea": True, "keepsHold": True, "keepsRecord": True,
                 **({"noChannel": no_binding(home)} if request.get("channel") else {}),
                 **inspect_target_board(home, request, None)}
     origin = origin_url(Path(entry["path"])) if is_git_repo(Path(entry["path"])) else None
@@ -5728,8 +5735,8 @@ def inspect_target(home, request):
     if request["given"] and owner_of(entry) != "local":
         raise ProjectsError(f"project {slug!r} on the target is owned by {owner_of(entry)!r}; "
                             "the source gave it away before")
-    return {"done": request["given"], "keepsIdea": True, "keepsHold": True, "values": taken_values(entry),
-            "hold": entry.get("hold"), "runsHere": owner_of(entry) == "local",
+    return {"done": request["given"], "keepsIdea": True, "keepsHold": True, "keepsRecord": True,
+            "values": taken_values(entry), "hold": entry.get("hold"), "runsHere": owner_of(entry) == "local",
             **inspect_target_board(home, request, entry)}
 
 
@@ -5835,7 +5842,7 @@ def step_take(home, request):
                 write_json_atomic(registry_path(home), data)
         if not later:
             say_back(home, out)             # a board of an earlier entry can be there
-        return take_output(out, out["created"], [], later)
+        return record_step(home, "received", "take", request, take_output(out, out["created"], [], later))
     path = Path(entry["path"])
     check_target_board(home, entry["board"], path)
     warnings = []
@@ -5882,7 +5889,8 @@ def step_take(home, request):
         own = owner_of(entry) != "local" and old_channel == channel
         out, bound = change_owner(home, settings, data, entry, "local")
     add_gateway(home, out, change, bound)
-    return take_output(come_back(home, settings, out, own, comment=not later), created, warnings, later)
+    return record_step(home, "received", "take", request,
+                       take_output(come_back(home, settings, out, own, comment=not later), created, warnings, later))
 
 
 def take_output(out, created, warnings, later):
@@ -5895,7 +5903,8 @@ def step_back(home, request):
     """Write the `Back:` comments of a transfer. It writes nothing in the registry (contract 12.185)."""
     out = say_back(home, {"project": find(load_registry(home), request["slug"])})
     forget_board_note(home, request["slug"])        # the move is complete, and the caller has what the note said
-    return {"commentedBack": out.get("commentedBack", []), "warnings": out.get("warnings", [])}
+    return record_step(home, "received", "back", request,
+                       {"commentedBack": out.get("commentedBack", []), "warnings": out.get("warnings", [])})
 
 
 def step_release(home, request):
@@ -5937,12 +5946,204 @@ def step_release(home, request):
         out, change = change_owner(home, load_settings(home)[1], data, find(data, slug), target)
     forget_board_note(home, slug)
     add_gateway(home, out, change)
-    return {"commented": commented, **({"retired": retired} if gone or travelled else {}),
+    said = {"commented": commented, **({"retired": retired} if gone or travelled else {}),
             "gateway": out.get("gateway"), "warnings": out.get("warnings", [])}
+    return record_step(home, "given", "release", request, said,
+                       {"retired": retired, "leftOnOldBoard": []} if retired else None)
+
+
+# ---- the records of a move (contract 12.190) -------------------------------------------------
+# Each machine keeps one record as the source (`given`) and one as the target (`received`). A record is for a
+# reader. No step decides by it whether work is done: the registry and the board decide that.
+
+RECORD_KINDS = ("given", "received")
+RECORD_STEPS = ("take", "release", "back")
+RECORD_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+RECORD_RUN = re.compile(r"[0-9a-f]{16}")
+NOT_WRITTEN = "the record of the move cannot be written: {}"
+NOT_FINISHED = "{}: the record of the move was not finished there: {}"
+COPY_FILES = "copy the files that git does not hold, such as .env"
+RESTART_ITEM = "restart the gateway: {}"
+OLD_BOARD_ITEM = "look at the old board: {} cards are not on the new one"
+
+
+def record_path(home, slug, kind):
+    return home / "issue-flow" / "transfers" / f"{slug}.{kind}.json"
+
+
+def read_record(home, slug, kind):
+    """The record of this kind, or None when no file can be read or it is of another project (contract 12.106)."""
+    try:
+        record = read_json_object(record_path(home, slug, kind), "the record of the move")
+    except ProjectsError:
+        return None
+    return None if record.get("version") != 1 or of_another_project(home, slug, record) else record
+
+
+def last_record(home, slug):
+    """The newer one of the two records, or None."""
+    found = []
+    for kind in RECORD_KINDS:
+        record = read_record(home, slug, kind)
+        if not record:
+            continue
+        try:
+            written = record_path(home, slug, kind).stat().st_mtime_ns
+        except OSError:         # `remove` deleted it after the read
+            continue
+        # Two moves can end in one second. Then the time of the file decides.
+        found.append((str(record.get("at")), written, record))
+    return max(found, key=lambda row: row[:2])[2] if found else None
+
+
+def matching(value, pattern):
+    """`value` when it is a text that `pattern` allows, else None. A request comes from another machine."""
+    return value if isinstance(value, str) and pattern.fullmatch(value) else None
+
+
+def machine_name_of(value):
+    """The name of a machine for a record, or None. A record never says `local`.
+
+    A saved machine without an id has its host as the id, and that can be an IP address.
+    """
+    name = None if value == "local" else matching(value, MACHINE_ID)
+    return name and record_text(name)
+
+
+# As `SECRET_VALUES`, and also a name in quotes as in JSON, a value in quotes, and the word before a token in a header.
+RECORD_SECRET = re.compile(
+    r"(?i)((?:authorization|token|password|secret|api[_-]?key)[\"']?\s*[=:]\s*(?:(?:bearer|basic|bot|token)\s+)?"
+    r"|bearer\s+)(?:\"[^\"]*\"|'[^']*'|\S+)")
+DISCORD_TOKEN = re.compile(r"(?<![\w-])[\w-]{23,30}\.[\w-]{6,7}\.[\w-]{27,}")
+# Words of letters with `_` between them. One word, or a digit, can be a credential in capitals.
+VARIABLE_NAME = re.compile(r"[A-Z]+(?:_[A-Z]+)+")
+# Two colons or more, with the zone of a link address. A word before it, as in `std::string`, is no address.
+IPV6_FORM = re.compile(r"(?<!\w)[0-9a-fA-F.]*:[0-9a-fA-F.]*:[0-9a-fA-F.:]*(?:%[\w.-]*\w)?(?!\w)")
+# Four numbers, also with a port behind them. Five numbers are no address.
+IPV4_FORM = re.compile(r"(?<!\d)(?<!\d\.)(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)")
+
+
+def hidden_address(match):
+    """`<address>` for an IP address. A time looks alike, and it stays.
+
+    A dot or a colon can follow the address in a sentence, so the longest part that is an address counts.
+    """
+    text = match.group(0)
+    for end in range(len(text), len(text.rstrip(".:")) - 1, -1):
+        try:
+            ipaddress.ip_address(text[:end])
+        except ValueError:
+            continue
+        return "<address>" + text[end:]
+    return text
+
+
+def record_text(text):
+    """A text as a record keeps it: without a credential and without an IP address.
+
+    The name of a variable, such as `DISCORD_BOT_TOKEN`, stays.
+    """
+    def hidden(match):
+        value = match.group(0)[len(match.group(1)):]
+        return match.group(0) if VARIABLE_NAME.fullmatch(value) else match.group(1) + "***"
+
+    safe = DISCORD_TOKEN.sub("***", TOKENS.sub("***", RECORD_SECRET.sub(hidden, scrub(str(text)))))
+    # SSH names the address that a host name led to, and no saved value holds it.
+    for form in (IPV6_FORM, IPV4_FORM):      # IPv6 first: it can end in an IPv4 address
+        safe = form.sub(hidden_address, safe)
+    return safe
+
+
+def write_record(home, kind, request, change, starts=False):
+    """Write the record of `kind` after `change(record)` changed it.
+
+    A record of an earlier run is replaced. A caller without a `run` starts a new one when `starts` is true.
+    Raises OSError when the file cannot be written.
+    """
+    slug, run_id = request["slug"], matching(request.get("run"), RECORD_RUN)
+    record = read_record(home, slug, kind)
+    if record is None or record.get("run") != run_id or (run_id is None and starts):
+        # A caller of an older version names no machine. This machine still knows its own name.
+        names = {"given": (short_host_name(), request.get("target")), "received": (None, short_host_name())}[kind]
+        record = {"version": 1, "slug": slug, "run": run_id,
+                  "from": machine_name_of(request.get("from", names[0])),
+                  "to": machine_name_of(request.get("to", names[1])),
+                  "startedAt": matching(request.get("startedAt"), RECORD_TIME), "at": None, "state": "running",
+                  "steps": {}, "warnings": [], "todo": [], "key": None}
+    change(record)
+    record.update(at=now(), key=local_key(home, slug) or record["key"])
+    write_json_atomic(record_path(home, slug, kind), record)
+
+
+def merged_steps(record, request, own=None):
+    """The end times of the steps: the ones that the caller told, then the ones that ran here."""
+    told = request.get("steps") if isinstance(request.get("steps"), dict) else {}
+    known = {**{step: matching(told.get(step), RECORD_TIME) for step in told}, **record["steps"]}
+    if own:
+        known[own] = now()
+    return {step: known[step] for step in RECORD_STEPS if known.get(step)}
+
+
+def record_step(home, kind, step, request, out, board=None):
+    """Note in the record that `step` ran here. A failure is a warning in `out`, and the move goes on."""
+    def change(record):
+        record["steps"] = merged_steps(record, request, step)
+        record["warnings"] += [record_text(text) for text in out["warnings"]]
+        if board:
+            record["board"] = board
+
+    try:
+        write_record(home, kind, request, change, starts=step != "back")     # `back` adds to the record of `take`
+    except OSError as error:
+        out["warnings"] = [*out["warnings"], NOT_WRITTEN.format(error.strerror)]
+    return out
+
+
+def step_note(home, request):
+    """Finish the record of one side: the `todo` of the whole move, its warnings there, and the state `done`."""
+    kind = {"source": "given", "target": "received"}.get(request.get("side"))
+    if kind is None:
+        raise ProjectsError("the request of the step `note` names no side")
+
+    def change(record):
+        record.update(state="done", steps=merged_steps(record, request),
+                      todo=[{key: record_text(text) for key, text in item.items()} for item in request["todo"]],
+                      warnings=[record_text(text) for text in request["warnings"]])
+        if request.get("board"):
+            record["board"] = request["board"]
+
+    try:
+        write_record(home, kind, request, change)
+    except OSError as error:
+        raise ProjectsError(NOT_WRITTEN.format(error.strerror))
+    return {"warnings": []}
+
+
+def move_todo(names, gateways, moved):
+    """What somebody still has to do after a move. `names` and `gateways` are by side."""
+    items = [{"machine": names[side], "who": "operator", "what": RESTART_ITEM.format(gateways[side]["command"])}
+             for side in ("source", "target") if gateways[side]]
+    items.append({"machine": names["source"], "who": "operator", "what": COPY_FILES})
+    left = (moved or {}).get("leftOnOldBoard")
+    if left:
+        items.append({"machine": names["target"], "who": "agent", "what": OLD_BOARD_ITEM.format(len(left))})
+    return items
+
+
+def without_address(text, machine):
+    """`text` without the address and the key path of the saved machine. A record holds neither.
+
+    Only a whole host name counts. `box` stays in `sandbox`, in `box-2` and in `box.example.net`.
+    """
+    if machine["key"]:
+        text = text.replace(machine["key"], "<key>")
+    for value in (ssh_address(machine), machine["host"]):
+        text = re.sub(rf"(?i)(?<![\w-])(?<!\w\.){re.escape(value)}(?![\w-])(?!\.\w)", "<address>", text)
+    return text
 
 
 TRANSFER_STEPS = {"inspect": step_inspect, "push": step_push, "board-out": step_board_out, "board-in": step_board_in,
-                  "take": step_take, "release": step_release, "back": step_back}
+                  "take": step_take, "release": step_release, "back": step_back, "note": step_note}
 
 
 def cmd_transfer_step(home, args):
@@ -6025,14 +6226,15 @@ def cmd_transfer(home, args):
     if args.dry_run:
         last_key = take_stored_options(home, args, slug, ends) if args.go_on else None
         return run_move(args, slug, source, target, ends, name or target_name(args), last_key,
-                        lambda step, side, key=None: None)
+                        lambda step, side, key=None: None, machine)
     with transfer_lock(home, slug):
         # With the lock, so that no other move changes the file now.
         last_key = take_stored_options(home, args, slug, ends) if args.go_on else None
         name = name or target_name(args)
         record = MoveRecord(home, slug, ends, args, last_key)
         try:
-            out = run_move(args, slug, source, target, ends, name, last_key, record.enter)
+            out = run_move(args, slug, source, target, ends, name, last_key, record.enter, machine,
+                           {key: record.data[key] for key in ("run", "startedAt")})
         except ProjectsError as error:
             record.write(state="failed", message=str(error).replace("\n", " "))
             raise
@@ -6055,14 +6257,19 @@ def given_folder(text):
     return text if text.startswith(("/", "~")) else str(absolute(text))
 
 
-def run_move(args, slug, source, target, ends, name, last_key, enter):
+def run_move(args, slug, source, target, ends, name, last_key, enter, machine, run_of=None):
     """Run the steps of a transfer and return its output.
 
     `last_key` is the key of the run whose options `args` has, when only the source can compare it, or None.
     `enter(step, side)` is called before each step. The second call also has the key of the project on the source.
+    `run_of` holds `run` and `startedAt` of this run. A dry run has none, and it writes no record.
     """
+    names = {"source": short_host_name() if ends[0] == "local" else ends[0], "target": name}
+    # Each request names both machines and the run, for the records of the two sides (contract 12.190).
+    move = {"from": names["source"], "to": names["target"], **run_of} if run_of else {}
+    ran = {}        # the end time of each step that a record names
     enter("inspect", "source")
-    ask = {"side": "source", "slug": slug, "target": name}
+    ask = {"side": "source", "slug": slug, "target": name, **move}
     found = source("inspect", ask if args.no_cards else {**ask, "cards": True})
     # Before `enter` stores the new key: a next --continue must not take the options of the other project either.
     if last_key and is_key(found.get("key")) and found["key"] != last_key:
@@ -6073,7 +6280,7 @@ def run_move(args, slug, source, target, ends, name, last_key, enter):
     cards, retired = found.get("cards"), found.get("boardRetired") is True
     asked = {"boardRetired": True} if retired else {"cards": {**place, **target_checks(cards["open"])}} if cards else {}
     checked = target("inspect", {"side": "target", "slug": slug, "origin": found["origin"],
-                                 "board": board, "given": found["given"], **asked})
+                                 "board": board, "given": found["given"], **asked, **move})
     arrived = checked.get("arrived")
     if retired and not checked["done"] and not arrived:
         raise ProjectsError(f"the board {board!r} on the source machine is archived, and the target machine does not have "
@@ -6123,7 +6330,10 @@ def run_move(args, slug, source, target, ends, name, last_key, enter):
         shown = step.partition("-")[0]          # `board-out` and `board-in` are the two halves of the step `board`
         enter(shown, where)
         try:
-            return side(step, {"slug": slug, **request})
+            out = side(step, {"slug": slug, **request, **move, **({"steps": dict(ran)} if ran else {})})
+            if step in RECORD_STEPS:
+                ran[step] = now()
+            return out
         except (ProjectsError, OSError) as error:
             # These errors end with the words that follow here, or with the first of them.
             reason = str(error).removesuffix(f", {AGAIN}").removesuffix("; " + AGAIN.removesuffix(" to continue"))
@@ -6148,20 +6358,43 @@ def run_move(args, slug, source, target, ends, name, last_key, enter):
         arrived_board(released.get("retired"), arrived and arrived["retired"])
     # Only now is the source silent, so the `Back:` comments come here (contract 12.185). A target of an older
     # version wrote them in `take`, and it does not know the step `back`.
+    short = {}      # a warning with a reason that this caller wrote, and the same one for the record of the side
     if taken.get("backLater") is True:
         # No call of `enter`: the move is complete, and the pages read `release` as its last step.
         try:
-            back = target("back", {"slug": slug})
+            back = target("back", {"slug": slug, **move, **({"steps": dict(ran)} if ran else {})})
+            ran["back"] = now()
         except (ProjectsError, OSError) as error:
-            back = {"commentedBack": [], "warnings": [f"the cards of board {board} {NOT_SAID_BACK}: {error}"]}
+            said = f"the cards of board {board} {NOT_SAID_BACK}"
+            back = {"commentedBack": [], "warnings": [f"{said}: {error}"]}
+            # The reason can name a file of this machine, and the record of the target must not hold one.
+            short[f"target: {said}: {error}"] = f"target: {said}"
     else:
         back = {"commentedBack": taken.get("commentedBack", []), "warnings": []}     # 12.177: older ones give none
     warnings += [f"target: {text}" for text in [*taken["warnings"], *back["warnings"]]]
     warnings += [f"source: {text}" for text in released["warnings"]]
+    gateways = {"source": released["gateway"], "target": taken["gateway"]}
+    todo = move_todo(names, gateways, moved)
+    unfinished = []
+    for where, side, answer in (("source", source, found), ("target", target, checked)):
+        if answer.get("keepsRecord") is not True:       # an older version has no step `note`
+            continue
+        mine = [without_address(short.get(text, text)[len(where) + 2:], machine)
+                for text in warnings if text.startswith(f"{where}: ")]
+        request = {"slug": slug, **move, "side": where, "steps": dict(ran), "todo": todo, "warnings": mine}
+        if moved:       # each record has only the retired folder of its own machine
+            request["board"] = {"retired": (moved["retired"] or {}).get(where),
+                                "leftOnOldBoard": moved["leftOnOldBoard"]}
+        # No call of `enter`: the move is complete, and the pages read `release` as its last step.
+        try:
+            side("note", request)
+        except (ProjectsError, OSError) as error:
+            unfinished.append(NOT_FINISHED.format(where, error))
+    warnings += unfinished
     return {**out, "pushed": pushed["pushed"], "target": taken["target"], "commented": released["commented"],
             "commentedBack": back["commentedBack"], "board": moved,
             "left": found["left"], "replaces": replaces, "hold": held,
-            "gateway": {"source": released["gateway"], "target": taken["gateway"]}, "warnings": warnings}
+            "gateway": gateways, "warnings": warnings}
 
 
 # ---- the state of a move, for the Projects page (contract 12.91) -----------------------------
@@ -6322,8 +6555,8 @@ def cmd_transfer_status(home, args):
     slug = check_name(args.slug, "slug")
     stored = move_state(home, slug)
     if stored is None or of_another_project(home, slug, stored):
-        return {"slug": slug, "state": "none"}
-    return stored
+        stored = {"slug": slug, "state": "none"}
+    return {**stored, "last": last_record(home, slug)}
 
 
 def move_state(home, slug):
@@ -6412,6 +6645,19 @@ def forget_move(home, slug):
     return []
 
 
+def forget_records(home, slug):
+    """Delete both records of the project. Returns the warnings."""
+    warnings = []
+    for kind in RECORD_KINDS:
+        try:
+            record_path(home, slug, kind).unlink()
+        except NO_MOVE:
+            pass
+        except OSError as error:
+            warnings.append(f"the record of the last move could not be deleted: {error.strerror}")
+    return warnings
+
+
 def move_kept(error):
     return f"the state of the last move could not be deleted: {error.strerror}"
 
@@ -6459,7 +6705,7 @@ def cmd_remove(home, args):
             data["projects"] = [e for e in data["projects"] if e is not entry]
             left = note_left(data, entry.get("discordChannel"), entry.get("discordGuide"))
             write_json_atomic(registry_path(home), data)
-            forgotten = forget_move(home, entry["slug"])
+            forgotten = [*forget_move(home, entry["slug"]), *forget_records(home, entry["slug"])]
             forget_board_note(home, entry["slug"])
         warnings = [*retire_guide(home, entry["slug"], left), *forgotten]
     out = add_gateway(home, {"removed": args.slug, "boardArchived": archived}, change)

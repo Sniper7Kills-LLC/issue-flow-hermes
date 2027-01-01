@@ -1022,7 +1022,14 @@ worktree that has changes or commits that are not pushed.
    files without a commit, and the open cards when the board did not move. It lists under `replaces` the client, the channel and the notify target
    that the transfer writes over on the target. During a transfer, `set` and `remove` of the project are
    refused on this machine. `python3 $P transfer-status --slug widgets` shows the step of a transfer
-   that runs, or how the last one ended. `python3 $P machine-projects --machine thebeast` lists the projects in
+   that runs, or how the last one ended.
+
+   **Both machines keep a record of the move.** `transfer-status` on each one shows it under `last`, also on the machine
+   that did not call. It has the two machine names, the times, the warnings of that machine and under `todo` what is
+   left to do. The state `running` means that the move did not finish that record. `python3 $P show --slug widgets` on
+   the new machine names the old one under `movedFrom`. `remove` deletes the records.
+
+   `python3 $P machine-projects --machine thebeast` lists the projects in
    the registry of the other machine and says which of them it owns.
 
    **The board moves with the project.** Each card keeps its id, its state, its comments and its attachments. The
