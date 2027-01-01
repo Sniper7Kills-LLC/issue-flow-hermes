@@ -22246,7 +22246,31 @@ another plugin in the same profile comes into use, too.
 #### The run with the real gateway
 
 `spikes/project-channels/run.sh routes` now enables the plugin in `if-pm`, too, and runs
-`hermes -p if-pm issue-flow-use-routes` after the new route.
+`hermes -p if-pm issue-flow-use-routes` after the new route. It printed this on 2027-01-01:
+
+```
+Hermes: 1.1.2
+
+== routes: a running gateway with the plugin issue-flow-projects in the default home and in if-pm
+before the route: #project -> #project; new threads: 0
+   the model got: profile default; channel prompt no; messages of the person ['m1']
+$ hermes issue-flow-use-routes: {"applied": true, "routes": 1} [exit 0]
+at once after the new route: #project -> #project; new threads: 0
+   the model got: profile if-pm; channel prompt no; messages of the person ['m2']
+$ hermes -p if-pm issue-flow-use-routes: {"applied": false, "reason": "other_home"} [exit 0]
+after the call of if-pm: #project -> #project; new threads: 0
+   the model got: profile if-pm; channel prompt no; messages of the person ['m2', 'm3']
+another channel: #free -> #free; new threads: 0
+   the model got: profile default; channel prompt no; messages of the person ['m4']
+$ hermes issue-flow-use-routes: {"applied": true, "routes": 0} [exit 0]
+at once after the route is removed: #project -> #project; new threads: 0
+   the model got: profile default; channel prompt no; messages of the person ['m1', 'm5']
+at once after the channel is ignored: #project -> no answer; new threads: 0
+processes of `gateway run`: 1
+the gateway is stopped. processes of `gateway run`: 0
+$ hermes issue-flow-use-routes: {"applied": false, "reason": "absent"} [exit 0]
+5 seconds later. processes of `gateway run`: 0
+```
 
 #### Tests
 
