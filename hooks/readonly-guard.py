@@ -627,11 +627,13 @@ PROGRAM_OPTIONS = {
     "python": {"value": "WX", "program": "cm", "info": "Vh?", "prompt": "i", "long_value": ("--check-hash-based-pycs",)},
     "node": {"value": "rC", "program": "ep", "info": "vh", "prompt": "i", "long_prompt": ("--interactive",),
              "long_value": ("--require", "--import", "--loader", "--experimental-loader", "--conditions"),
-             "long_program": ("--eval", "--print", "--test", "--run")},
+             "long_program": ("--eval", "--print", "--test", "--run"), "file": "r",
+             "long_file": ("--require", "--import", "--loader", "--experimental-loader")},
     "perl": {"value": "I", "attached": "MmiFDlx0C", "program": "eE", "info": "vVh?"},
-    "ruby": {"value": "rICE", "attached": "KWTxi0F", "program": "e", "info": "vh"},
+    "ruby": {"value": "rICE", "attached": "KWTxi0F", "program": "e", "info": "vh", "file": "r"},
     "php": {"value": "cdz", "program": "rflswSBRFE", "info": "vimh?", "prompt": "a", "long_prompt": ("--interactive",),
-            "long_program": ("--run", "--file", "--syntax-check", "--server", "--ini")},
+            "long_program": ("--run", "--file", "--process-file", "--syntax-check", "--server", "--ini"), "file": "fF",
+            "long_file": ("--file", "--process-file")},
     "lua": {"value": "l", "program": "e", "info": "v", "prompt": "i"},
 }
 STDIN_MODULES = {"code", "asyncio", "pdb"}   # `python -m` with one of them runs the Python text that it reads
@@ -650,6 +652,125 @@ def is_stdin(path, cwd):
     return parts in (["dev", "stdin"], ["dev", "fd", "0"]) or (parts[0] == "proc" and parts[-2:] == ["fd", "0"])
 
 
+def shell_arguments(name, words):
+    """The options of the shell `name` as (`-c`, `-s`, the words after the options, the files of `--rcfile`).
+
+    An option with a value takes the next word, so that word is no script (contract 12.200).
+    """
+    code = from_stdin = False
+    rcfiles = []
+    i = 0
+    while i < len(words):
+        t = words[i]
+        if t in ("-", "--"):
+            i += 1
+            break
+        if t.startswith("--"):
+            option, eq, value = t.partition("=")
+            i += 1
+            if option in ("--rcfile", "--init-file"):
+                if not eq:
+                    value = words[i] if i < len(words) else ""
+                    i += 1
+                rcfiles.append(value)
+            continue
+        if len(t) < 2 or t[0] not in "-+":
+            break
+        i += 1
+        for k, letter in enumerate(t[1:], 2):
+            if letter == "c" and t[0] == "-":
+                code = True
+            elif letter == "s" and t[0] == "-":
+                from_stdin = True
+            elif letter == "o" and name == "zsh" and t[k:]:
+                break   # the rest of the word is the name of the option
+            elif letter == "o" or letter == "O" and name in ("bash", "sh"):
+                i += 1
+    return code, from_stdin, words[i:], rcfiles
+
+
+# The options of `xargs` (contract 12.200). A short option of `XARGS_ATTACHED` takes only the rest of its own word.
+XARGS_VALUE = "adEILnPs"
+XARGS_ATTACHED = "iel"
+XARGS_LONG_VALUE = ("arg-file", "delimiter", "max-args", "max-chars", "max-procs", "process-slot-var")
+XARGS_LONG = XARGS_LONG_VALUE + ("replace", "eof", "max-lines", "null", "no-run-if-empty", "verbose", "interactive", "exit",
+                                 "open-tty", "show-limits", "help", "version")
+
+
+def xargs_options(words):
+    """(the index of the command of `xargs`, the texts that `xargs` replaces in it). `words` are `Word` objects."""
+    i, replaced = 1, []
+    while i < len(words):
+        t = words[i].lit()
+        if not t.startswith("-"):
+            break
+        i += 1
+        if t == "--":
+            break
+        if t.startswith("--"):
+            name, eq, value = t[2:].partition("=")
+            # GNU takes each start of a long name that only one option has.
+            names = [name] if name in XARGS_LONG else [n for n in XARGS_LONG if n.startswith(name)]
+            if names == ["replace"]:
+                replaced.append(value or "{}")
+            elif len(names) == 1 and names[0] in XARGS_LONG_VALUE and not eq:
+                i += 1
+            continue
+        for k, letter in enumerate(t[1:], 2):
+            if letter in XARGS_VALUE:
+                value = t[k:]
+                if not value and i < len(words):
+                    value = words[i].lit()
+                    i += 1
+                if letter == "I":
+                    replaced.append(value)
+                break
+            if letter in XARGS_ATTACHED:
+                if letter == "i":
+                    replaced.append(t[k:] or "{}")
+                break
+    return i, replaced
+
+
+# `bun` and `deno` (contract 12.200). `file` options load a file, `value` options take the next word.
+JS_RUNTIMES = {
+    "bun": {"info": ("-v", "--version", "--revision", "-h", "--help"), "program": ("-e", "--eval", "-p", "--print"),
+            "file": ("-r", "--preload", "--require", "--import"), "value": ("--cwd",)},
+    "deno": {"info": ("-V", "--version", "-h", "--help"), "program": (), "file": (), "value": ("-L", "--log-level")},
+}
+
+
+def runtime_from_stdin(name, words, cwd):
+    """True when `bun` or `deno` opens a prompt or reads its program from stdin with these arguments."""
+    options = JS_RUNTIMES[name]
+    operands = []
+    program = False
+    i = 0
+    while i < len(words):
+        t = words[i]
+        i += 1
+        if t.startswith("-") and t not in ("-", "--"):
+            option, eq, value = t.partition("=")
+            if option in options["info"]:
+                program = True
+            elif option in options["program"] or t[:2] in options["program"]:
+                program = True
+                i += 0 if eq or len(option) > 2 and t[:2] in options["program"] else 1
+            elif option in options["file"] or option in options["value"]:
+                if not eq:
+                    value = words[i] if i < len(words) else ""
+                    i += 1
+                if option in options["file"] and value and is_stdin(value, cwd):
+                    return True
+        elif t != "--":
+            operands.append(t)
+            if operands != ["run"]:
+                break   # the words after the file or the subcommand belong to it
+    if not operands:
+        return not program
+    return operands[0] == "repl" or is_stdin(operands[-1], cwd)
+
+
 def program_from_stdin(name, words, cwd):
     """True when the interpreter `name` reads its program from stdin with these arguments in the directory `cwd`."""
     options = PROGRAM_OPTIONS[name]
@@ -666,7 +787,11 @@ def program_from_stdin(name, words, cwd):
             script = t
             break
         if t.startswith("--"):
-            option, eq, _ = t.partition("=")
+            option, eq, value = t.partition("=")
+            if option in options.get("long_file", ()):
+                value = value if eq else (words[i] if i < len(words) else "")
+                if value and is_stdin(value, cwd):
+                    return True
             if option in options.get("long_prompt", ()):
                 return True
             if option == "--version" or option.startswith("--help"):
@@ -687,6 +812,9 @@ def program_from_stdin(name, words, cwd):
             elif letter in options["program"] or letter in options["value"]:
                 value = t[k:] or (words[i] if i < len(words) else "")
                 i += 0 if t[k:] else 1
+                # `php -f=<file>` is the file without the `=`.
+                if letter in options.get("file", "") and value and is_stdin(value[value.startswith("="):], cwd):
+                    return True
                 if letter in options["program"]:
                     program = True
                     if name == "python":   # the words after it belong to the program
@@ -905,6 +1033,7 @@ class Guard:
     # -- command dispatch
     def run_argv(self, words, st, depth, seg=None, xargs=False):
         # strip wrappers
+        replaced = []   # the texts that `xargs` replaces in the command
         while words:
             head = words[0]
             if UNKNOWN in head.text or (head.text.startswith("$") and not head.quoted):
@@ -958,9 +1087,8 @@ class Guard:
                 words = words[i:]
             elif name == "xargs":
                 xargs = True
-                i = 1
-                while i < len(words) and words[i].lit().startswith("-"):
-                    i += 2 if words[i].lit() in ("-I", "-n", "-P", "-d", "-a", "-E", "-s", "-L", "-i") else 1
+                i, more = xargs_options(words)
+                replaced += more
                 words = words[i:]
             else:
                 break
@@ -977,17 +1105,14 @@ class Guard:
         self.check_write_scripts(cmd, args)
 
         if cmd == "eval":
-            inner = st.copy()
-            self.analyze_text(" ".join(argt), inner, depth + 1)
-            # The guard does not follow the text of `eval` for relative paths, so it cannot name `$PWD` after it.
-            if inner.cwd != st.cwd or "PWD" in inner.vars:
-                st.vars["PWD"] = UNKNOWN
-            if seg is not None and not seg.sub:
-                st.tmpdir = inner.tmpdir
-            return
+            return self.run_in_this_shell(" ".join(argt), st, depth, seg)
+        if cmd in ("source", "."):
+            return self.run_source(argt, st, depth, seg)
         if cmd in SHELLS:
-            self.run_shell(args, st, depth, seg)
+            self.run_shell(cmd, args, st, depth, seg, xargs, replaced)
             return
+        if cmd in JS_RUNTIMES:
+            return self.run_runtime(cmd, argt, st, seg, xargs)
         if cmd == "cd":
             i = 0
             while i < len(argt) and argt[i] in ("-L", "-P", "-e", "-@", "--"):
@@ -1166,29 +1291,93 @@ class Guard:
                     "[--board B] show|list|runs` are allowed" % (t[0] if t else ""))
 
     # -- shells and interpreters
-    def run_shell(self, args, st, depth, seg):
+    SHELL_STDIN = "a shell reading commands from stdin cannot be inspected"
+
+    def run_in_this_shell(self, text, st, depth, seg):
+        """Check a text that the shell of the command runs itself, as with `eval`."""
+        inner = st.copy()
+        self.analyze_text(text, inner, depth + 1)
+        # The guard does not follow the text for relative paths, so it cannot name `$PWD` after it.
+        if inner.cwd != st.cwd or "PWD" in inner.vars:
+            st.vars["PWD"] = UNKNOWN
+        if seg is not None and not seg.sub:
+            st.tmpdir = inner.tmpdir
+
+    def fed_texts(self, seg):
+        """The texts of the here-documents and the here-strings of a command."""
+        if seg is None:
+            return []
+        texts = [r.heredoc.body for r in seg.redirs if r.heredoc is not None and r.heredoc.body]
+        return texts + [r.target.lit() for r in seg.redirs if r.op == "<<<" and r.target is not None]
+
+    def run_source(self, argt, st, depth, seg):
+        """`source` and `.` with stdin as the file run the text of stdin (contract 12.200)."""
+        i = 0
+        while i < len(argt) and len(argt[i]) > 1 and argt[i].startswith("-"):
+            i += 2 if argt[i] == "-p" else 1
+            if argt[i - 1] == "--":
+                break
+        if i >= len(argt) or not is_stdin(argt[i], st.cwd):
+            return
+        texts = self.fed_texts(seg)
+        if not texts:
+            raise Block(self.SHELL_STDIN)
+        for text in texts:
+            self.run_in_this_shell(text, st, depth, seg)
+
+    def run_shell(self, name, args, st, depth, seg, xargs=False, replaced=()):
         fl, vals, pos = split_opts(args, "o", ())
         cflag = any(isinstance(a, Word) and re.match(r"^-[A-Za-z]*c[A-Za-z]*$", a.lit()) for a in args)
-        if cflag and pos:
+        code, from_stdin, operands, rcfiles = shell_arguments(name, [a.lit() for a in args])
+        # `xargs` appends words after the last one, and it puts them in place of the text of `-I`.
+        if xargs and code and (not operands or any(r and r in operands[0] for r in replaced)):
+            raise Block("a shell that gets its commands from xargs cannot be inspected")
+        if code:
+            stdin = not operands
+        else:
+            stdin = from_stdin or not operands or is_stdin(operands[0], st.cwd)
+        stdin = stdin or any(f and is_stdin(f, st.cwd) for f in rcfiles)
+        if code and operands:
+            self.analyze_text(operands[0], st.copy(), depth + 1)
+        elif cflag and pos:
             self.analyze_text(pos[0].lit(), st.copy(), depth + 1)
+        if (code and operands or cflag and pos) and not stdin:
             return
-        if seg is not None:
-            body = False
-            for r in seg.redirs:
-                if r.heredoc is not None and r.heredoc.body:
-                    body = True
-                    self.analyze_text(r.heredoc.body, st.copy(), depth + 1)
-            for r in seg.redirs:
-                if r.op == "<<<" and r.target is not None:
-                    body = True
-                    self.analyze_text(r.target.lit(), st.copy(), depth + 1)
-            if not pos and not body:
-                raise Block("a shell reading commands from stdin cannot be inspected")
+        texts = self.fed_texts(seg)
+        for text in texts:
+            self.analyze_text(text, st.copy(), depth + 1)
+        if stdin and not texts:
+            raise Block(self.SHELL_STDIN)
         if pos and posixpath.basename(pos[0].lit()) in WRITE_SCRIPTS:
             raise Block("%s writes to the forge or to Kanban; the checker must not run it" % pos[0].lit())
 
+    def program_texts(self, seg):
+        """(the texts to check, the text of stdin) of the here-documents and here-strings of a program."""
+        texts, stdin = [], ""
+        for r in seg.redirs if seg is not None else []:
+            if r.op.startswith("<"):
+                stdin = ""   # the last one counts
+            if r.heredoc is not None and r.heredoc.body:
+                stdin = r.heredoc.body
+            elif r.op == "<<<" and r.target is not None and UNKNOWN not in r.target.text:
+                stdin = r.target.lit()
+            if stdin:
+                texts.append(stdin)
+        return texts, stdin
+
+    def check_inline_code(self, cmd, texts):
+        for c in texts:
+            m = INLINE_CODE.search(c)
+            if m:
+                raise Block("inline %s code that writes files or runs commands (%r); put a read-only check in the test command instead" % (cmd, m.group(0)))
+
+    def run_runtime(self, cmd, argt, st, seg, xargs=False):
+        texts, stdin = self.program_texts(seg)
+        self.check_inline_code(cmd, texts)
+        if not stdin and not xargs and runtime_from_stdin(cmd, argt, st.cwd):
+            raise Block("%s reading its program from stdin cannot be inspected" % cmd)
+
     def run_interp(self, cmd, args, st, seg, xargs=False):
-        stdin = ""   # the text that a here-document or a here-string gives to the program
         codeflags = {"python": "c", "node": "e", "nodejs": "e", "perl": "e", "ruby": "e", "php": "r", "lua": "e"}
         base = "python" if (cmd.startswith("python") or cmd.startswith("pypy")) else cmd
         flag = codeflags.get(base)
@@ -1211,20 +1400,8 @@ class Guard:
             elif not t.startswith("-"):
                 break
             i += 1
-        if seg is not None:
-            for r in seg.redirs:
-                if r.op.startswith("<"):
-                    stdin = ""   # the last one counts
-                if r.heredoc is not None and r.heredoc.body:
-                    stdin = r.heredoc.body
-                elif r.op == "<<<" and r.target is not None and UNKNOWN not in r.target.text:
-                    stdin = r.target.lit()
-                if stdin:
-                    code.append(stdin)
-        for c in code:
-            m = INLINE_CODE.search(c)
-            if m:
-                raise Block("inline %s code that writes files or runs commands (%r); put a read-only check in the test command instead" % (cmd, m.group(0)))
+        texts, stdin = self.program_texts(seg)
+        self.check_inline_code(cmd, code + texts)
         name = "node" if cmd == "nodejs" else base
         known = name in PROGRAM_OPTIONS and (base != "python" or PYTHON.match(cmd))
         # Under xargs, more arguments follow, and the program gets no stdin.
