@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fake `hermes` for the projects tests: `kanban boards ...`, `kanban --board B list --json`, and
+"""Fake `hermes` for the projects tests: `kanban boards ...` with `export`, `import` and `rm`, `kanban --board B list
+--json`, and
 `config get|set|unset` (see the comment at the `config` branch), and `project show|create|bind-board`
 (state "projects": {profile home: {slug: {"primary", "board"}}}, one set for each $HERMES_HOME as the real
 CLI shows a project only to the agents it is attached to), `plugins list` and the command `issue-flow-file-chat` of the
@@ -42,6 +43,45 @@ for words in state.get("fail", []):
 
 def save():
     json.dump(state, open(state_file, "w"))
+
+
+# -- the folders of the boards (contract 12.188) --
+# As the real Hermes, a board has a folder with `board.json` and `kanban.db`. `boards rm` moves it to `_archived/` and
+# leaves a marker: a folder with only `board.json`, where `archived` is true. The cards of an active board stay in the
+# state file. A retired board has them in the `kanban.db` of its folder, and so has an archive. That file is JSON here.
+
+def board_folder(slug):
+    home = os.path.normpath(os.environ["HERMES_HOME"])
+    return os.path.join(home if default_home else os.path.dirname(os.path.dirname(home)), "kanban", "boards", slug)
+
+
+def write_json(folder, name, data):
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, name), "w") as handle:
+        json.dump(data, handle)
+
+
+def has_marker(slug):
+    folder = board_folder(slug)
+    try:
+        return not os.path.exists(os.path.join(folder, "kanban.db")) and json.load(
+            open(os.path.join(folder, "board.json"))).get("archived") is True
+    except (OSError, ValueError):
+        return False
+
+
+def make_folder(slug):
+    if not os.path.exists(board_folder(slug)):
+        write_json(board_folder(slug), "board.json", {"slug": slug, "archived": False})
+        write_json(board_folder(slug), "kanban.db", "the cards are in the state file")
+
+
+def count(cards, files):
+    found = {"tasks": len(cards), "task_links": sum(len(c.get("parents", [])) for c in cards),
+             "task_comments": sum(len(c.get("comments", [])) for c in cards),
+             "task_events": sum(1 + c.get("events", 0) + len(c.get("comments", [])) for c in cards),
+             "task_runs": 0, "task_attachments": sum(len(c.get("attachments", [])) for c in cards)}
+    return {**found, "attachment_files": found["task_attachments"] if files else 0, "log_files": 0}
 
 
 def config_file():
@@ -251,9 +291,14 @@ if rest[:1] == ["--board"]:
         print(f"kanban: board {board!r} does not exist", file=sys.stderr)
         sys.exit(1)
     cards = state["cards"].get(board, [])
-    if rest[:2] == ["list", "--json"]:
+    if has_marker(board):
+        print(f"kanban: could not initialize database: kanban board {board!r} is archived; refusing to recreate its "
+              "database", file=sys.stderr)
+        sys.exit(1)
+    if rest[:1] == ["list"]:
         # The real CLI leaves archived cards out unless `--archived` is given.
-        print(json.dumps([c for c in cards if c.get("status") != "archived"]))
+        assert rest in (["list", "--json"], ["list", "--archived", "--json"]), rest
+        print(json.dumps([c for c in cards if "--archived" in rest or c.get("status") != "archived"]))
         sys.exit(0)
     # `show ID --json`, `comment ID TEXT` and `complete ID --result TEXT`, with the messages of the real CLI.
     # A card keeps its comments in "comments": [{"author", "body", "created_at"}].
@@ -264,8 +309,9 @@ if rest[:1] == ["--board"]:
         if card is None:
             print(f"no such task: {card_id}", file=sys.stderr)
             sys.exit(1)
-        task = {key: value for key, value in card.items() if key != "comments"}
-        print(json.dumps({"task": task, "comments": card.get("comments", [])}, indent=2, ensure_ascii=False))
+        task = {key: value for key, value in card.items() if key not in ("comments", "parents")}
+        print(json.dumps({"task": task, "parents": card.get("parents", []), "comments": card.get("comments", [])},
+                         indent=2, ensure_ascii=False))
     elif action == "comment":
         assert len(rest) == 3, rest
         if card is None:
@@ -296,14 +342,80 @@ elif action == "create":
     slug = rest[0]
     state["boards"].setdefault(slug, {"slug": slug, "name": slug.title(), "archived": False,
                                       "default_workdir": None})
+    if state.get("folders"):        # the tests that move a board; the others write their own board files
+        make_folder(slug)
     save()
     print(f"Board {slug!r} created.")
 elif action == "set-default-workdir":
     state["boards"][rest[0]]["default_workdir"] = rest[1] if len(rest) > 1 else None
     save()
 elif action == "rm":
-    state["boards"][rest[0]]["archived"] = True
+    import shutil
+    import time
+    delete, slug = rest[0] == "--delete", rest[-1]
+    assert rest == (["--delete"] if delete else []) + [slug], rest
+    if slug not in state["boards"] and not os.path.exists(board_folder(slug)):
+        print(f"kanban boards rm: board {slug!r} does not exist", file=sys.stderr)
+        sys.exit(1)
+    make_folder(slug)
+    cards = state["cards"].pop(slug, [])
+    if delete:
+        shutil.rmtree(board_folder(slug))
+        state["boards"].pop(slug, None)
+        save()
+        print(f"Board {slug!r} deleted.")
+        sys.exit(0)
+    write_json(board_folder(slug), "kanban.db", cards)
+    stem = os.path.join(os.path.dirname(board_folder(slug)), "_archived", f"{slug}-{int(time.time())}")
+    target, number = stem, 1
+    while os.path.exists(target):
+        target, number = f"{stem}-{number}", number + 1
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    os.rename(board_folder(slug), target)
+    write_json(board_folder(slug), "board.json", {"slug": slug, "archived": True})
+    if state.get("keepsDatabase"):      # a process that made the file again after the folder had moved
+        write_json(board_folder(slug), "kanban.db", [])
+    state["boards"].setdefault(slug, {"slug": slug, "name": slug.title(), "default_workdir": None})["archived"] = True
     save()
+    print(f"Board {slug!r} archived \u2192 {target}\nRecover by moving the directory back")
+elif action == "export":
+    import tarfile
+    slug, files = rest[0], "--no-attachments" not in rest
+    assert rest == [slug, "-o", rest[2], *([] if files else ["--no-attachments"]), "--json"], rest
+    if state.get("exportFails"):
+        print(f"kanban boards export: no space for {rest[2]} token=secret", file=sys.stderr)
+        sys.exit(1)
+    cards, work = state["cards"].get(slug, []), rest[2] + ".staged"
+    write_json(work, "manifest.json", {"format": "hermes-kanban-board", "board": slug})
+    write_json(work, "kanban.db", cards)
+    with tarfile.open(rest[2], "w:gz") as archive:
+        archive.add(work, arcname=slug)
+    print(json.dumps({"board": slug, "archive": rest[2], "size": 1, "counts": count(cards, files)}, indent=2))
+elif action == "import":
+    import tarfile
+    file, slug = rest[0], rest[2]
+    assert rest == [file, "--as", slug, "--json"], rest
+    with tarfile.open(file, "r:gz") as archive:
+        name = next(n for n in archive.getnames() if n.endswith("/kanban.db"))
+        cards = json.load(archive.extractfile(name))
+    # An import never writes into a folder that is there. state["importAs"]: a name that Hermes chose itself.
+    taken, number = slug, 2
+    while os.path.exists(board_folder(slug)):
+        slug, number = f"{taken}-{number}", number + 1
+    slug = state.get("importAs", slug)
+    for card in cards:
+        if card["status"] == "running":
+            card["status"] = "ready"
+        if card.get("workspace_kind") in ("dir", "worktree") and card["status"] in ("ready", "todo", "scheduled"):
+            card["status"] = "triage"
+        card.update({key: None for key in ("workspace_path", "branch_name") if key in card})
+        card["events"] = card.get("events", 0) + 1
+    make_folder(slug)
+    state["boards"][slug] = {"slug": slug, "name": slug.title(), "archived": False, "default_workdir": None}
+    state["cards"][slug] = cards
+    save()
+    print(json.dumps({"board": slug, "requested_board": taken, "renamed": slug != taken, "counts": count(cards, True)},
+                     indent=2))
 else:
     print("fake hermes: unsupported " + joined, file=sys.stderr)
     sys.exit(2)

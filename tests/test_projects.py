@@ -1544,7 +1544,7 @@ class LaterMoveOfTheOtherMachine(Base):
         """laptop moves the project to thebeast, and the step `take` fails there. Gives the state on laptop."""
         state = self.tmp / "thebeast.json"
         before = json.loads(state.read_text()) if state.exists() else {}
-        state.write_text(json.dumps({**before, "fail": ["boards create"]}))
+        state.write_text(json.dumps({**before, "fail": ["boards set-default-workdir"]}))
         r = self.run_on("laptop", "transfer", "--slug", "widgets", "--to", "thebeast")
         self.assertEqual((r.returncode, r.stdout), (1, ""))
         state.write_text(json.dumps({**json.loads(state.read_text()), "fail": []}))
