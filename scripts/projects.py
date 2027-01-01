@@ -5963,13 +5963,13 @@ def run_move(args, slug, source, target, ends, name, last_key, enter):
     out = {"slug": slug, "from": ends[0], "to": ends[1]}
     replaces = written_over(found, checked)     # before `take`, which changes the entry of the target
 
-    def arrived_board(source_folder):
+    def arrived_board(source_folder, target_folder):
         """The key `board` for a run that goes on after the source retired its board, or None."""
         return arrived and board_output(arrived["cards"], arrived["open"], {}, arrived["noProfile"], source_folder,
-                                        arrived["retired"], arrived["left"])
+                                        target_folder, arrived["left"])
 
     if args.dry_run:
-        moved = arrived_board(None)
+        moved = arrived_board(None, None)       # a dry run names no retired folder, also after a run that stopped
         if carries:
             here = set(cards["ids"])
             old = [card for card in checked["oldOpen"] if card not in here]
@@ -6002,7 +6002,8 @@ def run_move(args, slug, source, target, ends, name, last_key, enter):
                                           "keep": checked["done"], "backLater": True})
     released = do("release", source, "source", {"target": name, **({"counts": sent["counts"]} if sent else {})})
     moved = board_output(landed["cards"], sent["open"], landed["lands"], landed["noProfile"], released["retired"],
-                         landed["retired"], landed["left"]) if sent else arrived_board(released.get("retired"))
+                         landed["retired"], landed["left"]) if sent else \
+        arrived_board(released.get("retired"), arrived and arrived["retired"])
     # Only now is the source silent, so the `Back:` comments come here (contract 12.185). A target of an older
     # version wrote them in `take`, and it does not know the step `back`.
     if taken.get("backLater") is True:

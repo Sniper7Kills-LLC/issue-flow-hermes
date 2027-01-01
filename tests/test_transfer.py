@@ -3633,7 +3633,7 @@ class BoardGoesOn(BoardBase):
                 target = self.retired(self.target)[0] if old else None
                 board = self.moved_board(leftOnOldBoard=["t_old"] if old else [],
                                          retired={"source": self.retired(self.source)[0], "target": target})
-                self.assertEqual(look["board"], {**board, "retired": {"source": None, "target": target}})
+                self.assertEqual(look["board"], {**board, "retired": {"source": None, "target": None}})
                 self.assertEqual((out["board"], out["commented"]), (board, []))
                 self.assertEqual(out["warnings"], [*([OLD_CARDS.format("t_old", target)] if old else []), f"target: {NO_TOKEN}"])
                 self.assertEqual(self.ok("transfer-status", "--slug", "widgets")["state"], "done")

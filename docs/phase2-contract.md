@@ -22089,12 +22089,15 @@ refusal. `--dry-run` runs the look of step 1, so it gives the same text before a
 | `triage` | when `kanban.auto_decompose` of the source is not `false` | set it to false |
 | `review` | when `kanban.review_dispatch` of the source is not `false` | set it to false |
 | `todo` | always. Since section 12.188, not when the board moves and a parent of the card is open | archive it |
+| `blocked`, and only the count of its failed runs holds it | when the board moves (section 12.188) | hold it with `hermes kanban --board <board> schedule <card>` |
+| `blocked` for another reason | no | |
 
 The settings are those of the default profile of the source (section 12.44). A setting is read only when a card needs
 it.
 
 **Text.** One line. A part is there only when it has a card. The parts have the order of the table. The ids of a part
-are joined with `, `, and the parts with `. `. This text has each part:
+are joined with `, `, and the parts with `. `. This text has each part of this section. When the board moves, section
+12.188 adds the part `blocked after failed runs` at the end, and it has the text of that part:
 
 ```
 projects.py: Hermes can start cards of board if-widgets on the source machine. running: t_a (wait for them). ready: t_b (block them). scheduled with a deadline: t_c (take the deadline away as the README says under "Two machines", or archive them). triage: t_d (set kanban.auto_decompose to false there). review: t_e (set kanban.review_dispatch to false there). todo: t_f (archive them)
@@ -22155,15 +22158,19 @@ moved by hand, and lost their ids, their events and their runs. The owner decide
 - `hermes kanban boards export <board> -o <file> --json` writes a whole board to an archive.
   `hermes kanban boards import <file> --as <board> --json` makes a board of it. So nobody writes to a board database.
 - Each card travels, also in `done` and `archived`: the title, the body, the comments with their authors, the events,
-  the runs, the links, the attachments, the assignee, the priority and the status. The ids stay.
+  the runs, the links, the attachments, the assignee, the priority and the status. The ids stay, so no map of old and new
+  ids is needed.
 - No workspace travels. `workspace_path` and `branch_name` of each card are empty after the import. Claims and chat
   subscriptions do not travel.
 - `blocked`, `review`, `done` and `archived` stay. `todo` keeps its parents, and `scheduled` keeps its deadline. A card in
   `todo` or `scheduled` whose workspace is a folder or a worktree lands in `triage`.
 - An import never writes into a board that is there. With a taken name it makes `<board>-2`.
-- `boards rm <board>` moves the whole folder of the board to `boards/_archived/<board>-<time>/`. It leaves a marker in
-  the old place: a folder with only `board.json`, where `archived` is true. The marker counts as a taken name.
-  `boards rm --delete <board>` then deletes only the marker.
+- `boards rm <board>` moves the whole folder of the board, with its workspaces, to `boards/_archived/<board>-<time>/`. It
+  deletes nothing. It leaves a marker in the old place: a folder with only `board.json`, where `archived` is true. The
+  marker counts as a taken name. `boards rm --delete <board>` then deletes only the marker. So these two commands free
+  the name and keep the old board.
+- `hermes kanban archive <card>` deletes the workspace and the worktree of the card (section 12.187 has the conditions).
+  So a move retires the board of the source with `boards rm`, and it archives no card.
 - An assignee that is no profile of the target stays as a name on the card. Hermes starts nothing for it.
 - An export sets the count of failed runs of each card to 0. Hermes blocks a card after too many failed runs, with the
   event `gave_up`. Without the key `sticky` in that event, only the count holds the card. So Hermes makes such a card
@@ -22264,7 +22271,9 @@ projects.py: Hermes can start cards of board if-widgets on the source machine. b
 ```
 
 **7. `release`** exports the board once more, without attachments, and compares the `counts` with the ones of
-`board-out`. When they differ, somebody wrote on the board in the meantime. Then it stops before it changes anything:
+`board-out`. It leaves out `attachment_files` and `log_files`, because these two depend on the options of the export.
+An attachment also has a row, and that one counts. When the `counts` differ, somebody wrote on the board in the
+meantime. Then it stops before it changes anything:
 
 ```
 projects.py: step release failed on the source machine: the board changed while it moved; run the same command again to continue
@@ -22282,7 +22291,9 @@ projects.py: the board 'if-widgets' on the source machine is archived, and the t
 **8. A run that stops** between two calls is repaired by the same command. It exports again, and retires what the earlier
 run left on the target.
 
-**9. The output** has the key `board`. It is null when the board did not move in this run:
+**9. The output** has the key `board`. It is null when the cards stay on the source, and when an earlier move was complete.
+A run that goes on after the source retired its board has the key, too. It reads the cards on the target, so `status`
+there is the status on the target:
 
 ```
 {"cards": 12,
@@ -22303,12 +22314,15 @@ run left on the target.
 
 - `commented` and `left.cards` are `[]` when the board moved.
 
-**10. `--dry-run`** has the same key `board`. `retired` is null for both sides, because nothing is retired yet. It exports
-nothing and writes nothing on either machine. It reads the list of the cards. Its warning on an old board is:
+**10. `--dry-run`** has the same key `board`. `retired` is null for both sides in each dry run, also when a run that
+stopped has retired a board already. The real run names the folders. A dry run exports nothing and writes nothing on
+either machine. It reads the list of the cards. Its warning on an old board is:
 
 ```
 target: these open cards are only on the old board of the target: t_x. The move retires that board
 ```
+
+It gives no warning for a board that a run that stopped has retired. The real run gives the one of point 9.
 
 **11. `--no-cards`** does as before this section. The target gets a new board, or it keeps its old board and the cards on
 it (section 12.23, limits). The open cards of the source get `Moved:` comments. The state file has `noCards`, and
@@ -22335,6 +22349,17 @@ findings. The pull request and the branch stay.
   of the source is retired.
 - "A card whose assignee does not exist on the target moves blocked" is not needed. No card can start by the move, so the
   status stays, and `assigneeHere` names the card.
+
+This section says more than the text of the issue, or something else, in these places:
+
+- `board-out` looks at the cards after the export, and not before it (point 3). A look before the export does not see a
+  card that became startable in between.
+- `board-in` also looks at the settings again, and it stops for a folder at another place and for a card that runs on the
+  old board. It accepts two empty lock files beside the marker (point 4).
+- A card that only the count of its failed runs holds is refused, because the export sets that count to 0 (point 6).
+- The text of `release` in point 7 is the whole line of the command, with the step, the side and the last words of
+  section 12.23.
+- With `--no-cards`, a target that had the project before keeps its old board (point 11).
 
 #### Named limits
 
@@ -22367,7 +22392,7 @@ findings. The pull request and the branch stay.
   - `BoardRefusals`: each text of points 5, 6 and 7 before a write.
   - `BoardIn`: each error of point 4, and that no board was deleted.
   - `BoardGoesOn`: a comment during the move, a kill at each call of `board-in`, and a kill in `release` after
-    `boards rm`.
+    `boards rm`, with a dry run after it that names no retired folder.
   - `CardsStay`: an older source, an older target, `--no-cards` and `--continue`.
   - `BoardMoveState`: the state file before each step, and a failure in each half.
 - `tests/test_projects.py` `RealHermesBoardMove`: a move there and back with the real Hermes in two temporary homes, and a
