@@ -116,5 +116,6 @@ Write `export TMPDIR=<the full path> && ` in front of it. Do not delete the dire
 
 Call `kanban_complete(summary="<one line: the outcome and the url>", metadata=<the verdict
 object>)`. `metadata` is the object itself, not a string. Keep the object under 4096
-characters, because Hermes truncates a longer one: shorten `detail` and the error strings
+characters, because Hermes cuts a longer one in a large card context (more than 100,000
+characters): shorten `detail` and the error strings
 before you drop a field. After `kanban_complete`, make no further tool call.

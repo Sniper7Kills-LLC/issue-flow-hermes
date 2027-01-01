@@ -350,13 +350,63 @@ class UnreadableDatabase(Base):
 
 # --------------------------------------------------------------------------- 2. tools
 
+NEW_BLOCKED_TOOLS = {   # contract 12.193, and the old name of cronjob_manage
+    "cronjob_manage": "cronjob_manage is blocked in a planning room: cronjob_manage schedules work outside the room",
+    "cronjob": "cronjob is blocked in a planning room: cronjob schedules work outside the room",
+    "browser_exec": "browser_exec is blocked in a planning room: browser_exec runs code this guard cannot inspect",
+    "browser_cdp": "browser_cdp is blocked in a planning room: browser_cdp sends browser commands this guard cannot inspect",
+}
+
+
 class Tools(Base):
+    def test_the_matcher_of_each_guard_has_each_tool_that_the_guard_knows(self):
+        install = (ROOT / "install.sh").read_text(encoding="utf-8")
+        for key, known in (("GUARD_MATCHER", ro.GUARDED_TOOLS), ("PLANNING_MATCHER", pg.CHECKED_TOOLS | set(pg.BLOCKED_TOOLS))):
+            with self.subTest(key=key):
+                self.assertEqual(sorted(re.search("^%s='([^']+)'" % key, install, re.M)[1].split("|")), sorted(known))
+
     def test_each_blocked_tool(self):
         for tool in ("execute_code", "skill_manage", "delegate_task", "cronjob"):
             with self.subTest(tool=tool):
                 out = self.ev(tool, code="print(1)")
                 self.assertIsNotNone(out)
                 self.assertIn(tool, out)
+
+    def test_the_text_of_each_tool_of_hermes_1_1_2(self):
+        for interview in (False, True):
+            for tool, reason in NEW_BLOCKED_TOOLS.items():
+                with self.subTest(tool=tool, interview=interview):
+                    self.assertEqual(self.ask(tool, interview), reason)
+
+    def test_input_for_a_running_program_is_blocked(self):
+        for interview in (False, True):
+            for tool in ("process_manage", "process"):
+                for action in ("write", "submit"):
+                    with self.subTest(tool=tool, action=action, interview=interview):
+                        self.assertEqual(self.ask(tool, interview, action=action, session_id="p", data="x"),
+                                         "%s %s sends input to a program that this guard cannot inspect" % (tool, action))
+
+    def test_the_other_actions_of_process_manage_pass(self):
+        for interview in (False, True):
+            for tool in ("process_manage", "process"):
+                for action in ("list", "poll", "log", "wait", "kill", "close"):
+                    with self.subTest(tool=tool, action=action, interview=interview):
+                        self.assertIsNone(self.ask(tool, interview, action=action, session_id="p"))
+
+    def test_process_manage_without_arguments_is_blocked(self):
+        for interview in (False, True):
+            payload = dict(self.payload("process_manage"), tool_input=None)
+            self.assertEqual(pg.evaluate(payload, environ=self.env, roots=[], profile_home=str(self.profile), interview=interview),
+                             "tool_input missing or not an object for process_manage")
+
+    def test_each_of_them_passes_outside_a_room(self):
+        for tool in [*NEW_BLOCKED_TOOLS, "process_manage", "process"]:
+            with self.subTest(tool=tool):
+                self.assertIsNone(self.ev(tool, session="cli-1", action="submit", session_id="p", data="x"))
+
+    def ask(self, tool, interview, **tool_input):
+        return pg.evaluate(self.payload(tool, **tool_input), environ=self.env, roots=[str(self.scratch)],
+                           profile_home=str(self.profile), interview=interview)
 
     def test_tools_the_hook_is_not_registered_for_are_not_checked(self):
         for tool in ("read_file", "search_files", "web_search", "browser_navigate"):
@@ -990,6 +1040,18 @@ class Wire(Base):
         r = self.run_hook(self.payload("write_file", path=str(self.F / "docs/specs/a.md"), content="x"))
         self.assertEqual(r.returncode, 0, r.stdout)
 
+    def test_the_whole_message_of_each_tool_of_hermes_1_1_2(self):
+        calls = [(tool, {}, reason) for tool, reason in NEW_BLOCKED_TOOLS.items()]
+        calls += [("process_manage", dict(action=action),
+                   "process_manage %s sends input to a program that this guard cannot inspect" % action) for action in ("write", "submit")]
+        for tool, args, reason in calls:
+            with self.subTest(tool=tool, args=args):
+                r = self.run_hook(self.payload(tool, **args))
+                message = "issue-flow planning guard: %s. %s" % (reason, TAIL)
+                self.assertEqual((r.returncode, json.loads(r.stdout)), (2, {"action": "block", "message": message}))
+                r = self.run_hook(self.payload(tool, session="cli-1", **args))
+                self.assertEqual((r.returncode, r.stdout), (0, ""))
+
     def test_garbage_input_blocks(self):
         for raw in ("", "not json", "[1]"):
             with self.subTest(raw=raw):
@@ -1143,6 +1205,14 @@ class InterviewWire(Base):
         self.assertTrue(out["message"].endswith(". An interview writes idea.md only. It never plans and never builds."),
                         out["message"])
         self.assertNotIn("planning room", out["message"])
+
+    def test_the_whole_message_for_input_for_a_running_program(self):
+        for action in ("write", "submit"):
+            with self.subTest(action=action):
+                r = self.run_interview(self.payload("process_manage", session="cli-1", action=action, session_id="p", data="x"))
+                message = ("issue-flow planning guard: process_manage %s sends input to a program that this guard cannot inspect. "
+                           "An interview writes idea.md only. It never plans and never builds." % action)
+                self.assertEqual((r.returncode, json.loads(r.stdout)), (2, {"action": "block", "message": message}))
 
     def test_without_the_flag_the_message_is_the_room_message(self):
         r = self.run_hook(self.payload("terminal", command="npm install"))

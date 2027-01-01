@@ -124,7 +124,9 @@ These paragraphs are short forms. The contract sections have the exceptions.
 
 "Guarded" means a `pre_tool_call` hook ([`hooks/readonly-guard.py`](hooks/readonly-guard.py))
 blocks file writes outside scratch directories, git state changes, forge writes and
-`hermes` CLI writes. The guard is best effort, not a sandbox: it cannot see what a script
+`hermes` CLI writes. It also blocks the tools that run code or start other work, and input for a
+program that runs. `browser_exec` stays open for `if-verifier` and `if-explorer`, which work with it.
+The guard is best effort, not a sandbox: it cannot see what a script
 or a test suite does when it runs.
 
 The `if-pm` profile also gets the planning skills: `project-planner`, `project-inherit`,
@@ -159,7 +161,8 @@ python3 scripts/models_check.py --project <your repository>
 ## Install and stay current
 
 This way installs issue-flow as a plugin of Hermes. Hermes then keeps it current from the branch
-`main`. It was built and tested with Hermes 1.1.0. The other requirements are the ones of
+`main`. It needs Hermes 1.1.2 or newer. Section 12.196 of [the contract](docs/phase2-contract.md) says what an
+older Hermes does. The other requirements are the ones of
 [the install by hand](#install-by-hand).
 
 issue-flow has a version, for example `0.1.0`. It is the `version` line of the file `plugin.yaml` at the
@@ -270,7 +273,8 @@ You see it at four places:
   project gets no message. `projects.py update` by hand (points 6 and 7) prints its result and posts nothing.
 - The pinned message of each project channel shows the version in use, a version that waits and a restart that
   is needed. The plugin edits this message.
-- This command says which commit is in use, and whether `main` is ahead:
+- This command says which commit is in use, whether `main` is ahead, and when an update waits for a newer
+  Hermes:
 
 ```bash
 python3 ~/.hermes/issue-flow/projects.py version
@@ -405,7 +409,7 @@ write access should use a second factor. If you do not want to rely on these rul
 
 Use this for a machine without the plugin way. Such an install does not follow `main`.
 
-Requirements: Hermes Agent 0.23.5 (the version this was built and tested on), Python 3.11
+Requirements: Hermes Agent 1.1.2 or newer, Python 3.11
 or later, `git`, and `gh` (GitHub) or `tea` (Gitea) logged in as the account the agents
 act as.
 

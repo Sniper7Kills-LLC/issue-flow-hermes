@@ -3611,7 +3611,8 @@ class WaitHeldTest(WaitCase):
         return self.result("--card", "t_one", "--timeout", "0", *args)["reason"]
 
     def held_entry(self):
-        return {**self.named("t_one", "ready", "#19 demo", False), "held": True}
+        return {**self.named("t_one", "ready", "#19 demo", False), "held": True,
+                "heldReason": "active_pr"}
 
     def test_a_held_card_ends_it(self):
         self.url_comment()
@@ -3684,6 +3685,147 @@ class WaitHeldTest(WaitCase):
         self.assertEqual((out["reason"], out["cards"][0]["held"]), ("card", True))
 
 
+# contract 12.195: the events and the metadata of a run, as Hermes 1.1.2 writes them
+def hermes_event(kind, age, payload=None, run=None):
+    return {"kind": kind, "payload": payload, "created_at": int(time.time()) - age, "run_id": run}
+
+
+def guarded(reason, age=30):
+    return hermes_event("respawn_guarded", age, {"reason": reason})
+
+
+def ended_run(outcome, age=90, run=1, **metadata):
+    ended = int(time.time()) - age
+    return {"id": run, "profile": "if-worker", "step_key": None, "status": outcome,
+            "outcome": outcome, "summary": None, "error": "HTTP 429 for key sk-secret",
+            "metadata": metadata, "worker_pid": 4242, "started_at": ended - 60, "ended_at": ended}
+
+
+def quota_run(resets_at=None, age=90, run=1):
+    reset = {} if resets_at is None else {"quota_resets_at": resets_at}
+    return ended_run("rate_limited", age, run, pid=4242, claimer="host:1", exit_code=75,
+                     rate_limit_agent="if-worker", retry_status="ready", **reset)
+
+
+def held_events(reason, before="rate_limited"):
+    return [hermes_event("created", 600), hermes_event(before, 90, {}, 1), guarded(reason, 90),
+            hermes_event("commented", 20, {}), hermes_event("heartbeat", 10), guarded(reason)]
+
+
+def utc(epoch):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+
+
+class WaitReasonTest(WaitCase):
+    def setUp(self):
+        super().setUp()
+        self.card("t_one", "ready", "#19 demo")
+
+    def board(self, events, *runs):
+        self.patch_card("t_one", events=events, runs=list(runs))
+
+    def look(self, *args):
+        self.pauses = []
+        return self.result("--card", "t_one", "--timeout", "0", *args)
+
+    def output(self, reason, **keys):
+        return {"reason": reason, "cards": [{**self.named("t_one", "ready", "#19 demo", False), **keys}],
+                "parked": [], "seen": "", "waited": 0}
+
+    def held(self, reason, **keys):
+        return self.output("held", held=True, heldReason=reason, **keys)
+
+    def test_each_reason_of_hermes_and_an_unknown_one(self):
+        for reason, before, run in (
+                ("infrastructure_cooldown", "spawn_failed",
+                 ended_run("spawn_failed", infrastructure=True)),
+                ("blocker_auth", "crashed", ended_run("spawn_failed", failures=1)),
+                ("recent_success", "completed", ended_run("completed")),
+                ("active_pr", "review_requested", ended_run("review_requested")),
+                ("a_new_reason", "reclaimed", ended_run("reclaimed"))):
+            with self.subTest(reason):
+                self.board(held_events(reason, before), run)
+                self.assertEqual(self.look(), self.held(reason))
+                self.assertEqual(self.hermes_writes(), [])
+
+    def test_a_quota_with_a_time_in_the_future_names_it(self):
+        resets = int(time.time()) + 7200
+        self.board(held_events("rate_limit_cooldown"), quota_run(resets))
+        self.assertEqual(self.look(), self.held("rate_limit_cooldown", heldUntil=utc(resets)))
+
+    def test_a_quota_with_a_time_in_the_past_or_with_none_names_no_time(self):
+        for name, resets in (("past", int(time.time()) - 5), ("none", None)):
+            with self.subTest(name):
+                self.board(held_events("rate_limit_cooldown"), quota_run(resets))
+                self.assertEqual(self.look(), self.held("rate_limit_cooldown"))
+
+    def test_the_time_comes_from_the_newest_run_that_ended(self):
+        resets = int(time.time()) + 7200
+        running = {**quota_run(resets, run=3), "outcome": None, "ended_at": None}
+        # The newest run that ended is no quota wall, so the time of the older one does not count.
+        self.board(held_events("blocker_auth"), quota_run(resets, age=300),
+                   ended_run("crashed", run=2), running)
+        self.assertEqual(self.look(), self.held("blocker_auth"))
+        self.board(held_events("rate_limit_cooldown"), ended_run("crashed", age=300),
+                   quota_run(resets, run=2), running)
+        self.assertEqual(self.look(), self.held("rate_limit_cooldown", heldUntil=utc(resets)))
+
+    def test_an_old_guard_event_is_no_hold(self):
+        self.board([hermes_event("created", 600), guarded("rate_limit_cooldown", 181)], quota_run())
+        self.assertEqual(self.look(), self.output("timeout"))
+        self.board([hermes_event("created", 600), guarded("rate_limit_cooldown", 170)], quota_run())
+        self.assertEqual(self.look(), self.held("rate_limit_cooldown"))
+
+    def test_a_later_event_ends_the_hold(self):
+        for kind, payload in (("unblocked", {}),
+                              ("assigned", {"assignee": "if-worker", "from": None}),
+                              ("claimed", {"lock": "host:1", "run_id": 2})):
+            with self.subTest(kind):
+                # The same second as the guard event: the order of the list decides.
+                self.board(held_events("rate_limit_cooldown") + [hermes_event(kind, 30, payload)],
+                           quota_run())
+                self.assertEqual(self.look(), self.output("timeout"))
+
+    def test_an_older_hermes_without_these_events_is_as_before(self):
+        self.board([hermes_event("created", 600), hermes_event("claimed", 100, {}, 1)],
+                   ended_run("crashed"))
+        self.assertEqual(self.look(), self.output("timeout"))
+
+    def test_a_url_comment_holds_before_the_first_tick(self):
+        self.patch_card("t_one", comments=[{"author": "w", "body": f"opened {PR_URL}",
+                                            "created_at": int(time.time()) - 60}])
+        self.assertEqual(self.look(), self.held("active_pr"))
+
+    def test_the_reason_that_hermes_writes_comes_before_the_url_rule(self):
+        self.patch_card("t_one", comments=[{"author": "w", "body": f"opened {PR_URL}",
+                                            "created_at": int(time.time()) - 60}])
+        self.board(held_events("rate_limit_cooldown"), quota_run())
+        self.assertEqual(self.look(), self.held("rate_limit_cooldown"))
+
+    def test_a_hold_that_the_caller_knows_does_not_end_the_wait(self):
+        self.board(held_events("rate_limit_cooldown"), quota_run())
+        keys = {"held": True, "heldReason": "rate_limit_cooldown"}
+        self.assertEqual(self.look("--held", "t_one:rate_limit_cooldown"),
+                         self.output("timeout", **keys))
+        self.assertEqual(self.look("--held", "t_two:x", "--held", "t_one:rate_limit_cooldown"),
+                         self.output("timeout", **keys))
+
+    def test_a_known_hold_with_another_reason_or_card_ends_the_wait(self):
+        self.board(held_events("blocker_auth", "crashed"), ended_run("crashed"))
+        for known in ("t_one:rate_limit_cooldown", "t_two:blocker_auth"):
+            with self.subTest(known):
+                self.assertEqual(self.look("--held", known), self.held("blocker_auth"))
+
+    def test_a_held_text_of_another_form_is_refused(self):
+        for text in ("t_one", "t_one:", ":rate_limit_cooldown", "one:rate_limit_cooldown",
+                     "t_one:rate_limit_cooldown,t_two:blocker_auth", "t_one:a b", ""):
+            with self.subTest(text):
+                self.assertEqual(
+                    self.wait("--card", "t_one", "--held", "t_one:x", "--held", text),
+                    (1, "", f"cards.py: wait: --held is not <card id>:<reason>: {text!r}\n"))
+                self.assertEqual(self.hermes_calls(), [])
+
+
 class RequeueCommandTest(GuardCase):
     def make(self, age=0, url=True, **task):
         self.set_hermes(cards={}, keys={})
@@ -3705,6 +3847,38 @@ class RequeueCommandTest(GuardCase):
         self.assertEqual(self.gh_calls(), [])
         out = self.ok("wait", "--card", card, "--timeout", "0")
         self.assertEqual(out["reason"], "timeout")
+
+    def test_refuses_a_card_that_hermes_holds_for_another_reason(self):
+        # contract 12.195
+        for reason in ("rate_limit_cooldown", "infrastructure_cooldown", "recent_success",
+                       "a_new_reason"):
+            with self.subTest(reason):
+                card = self.make()
+                self.patch_card(card, events=held_events(reason))
+                before = self.hermes()
+                self.assert_fails(
+                    self.cli("requeue", "--card", card),
+                    f"requeue: card {card} is held by Hermes: {reason}; requeue does not lift it")
+                self.assertEqual(self.hermes_writes(), [])
+                self.assertEqual(self.hermes(), before)
+                self.assertEqual(self.gh_calls(), [])
+
+    def test_assigns_again_a_card_that_hermes_holds_for_a_login(self):
+        # contract 12.195: with and without a PR URL, and with no other reason to assign
+        for url in (False, True):
+            with self.subTest(url=url):
+                card = self.make(url=url)
+                self.patch_card(card, events=held_events("blocker_auth", "spawn_failed"))
+                self.assertEqual(self.ok("requeue", "--card", card), {"card": card, "requeued": True})
+                self.assertEqual(self.hermes_writes(), [["assign", card, "none"],
+                                                        ["assign", card, "if-worker"]])
+
+    def test_frees_a_card_that_hermes_holds_for_the_url(self):
+        card = self.make()
+        self.patch_card(card, events=held_events("active_pr", "review_requested"))
+        self.assertEqual(self.ok("requeue", "--card", card), {"card": card, "requeued": True})
+        self.assertEqual(self.hermes_writes(), [["assign", card, "none"],
+                                                ["assign", card, "if-worker"]])
 
     def test_uses_the_profile_of_the_last_run_for_a_card_without_an_assignee(self):
         card = self.make(assignee=None)
@@ -5755,7 +5929,7 @@ class TriageTest(TriageCase):
                      ["checkpoint", "--issue", "19", "--card", card, "--remaining", "the tests"]):
             with self.subTest(argv=argv):
                 self.assert_refused(argv, (
-                    f"show: card {card} is triage; a second block for the same reason put it there, "
+                    f"show: card {card} is triage; a second block of the same kind put it there, "
                     "so use cards.py answer"), 2)
 
 
