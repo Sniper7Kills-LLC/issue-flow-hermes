@@ -2167,7 +2167,7 @@ class MoveOverRpc(PluginBase, BoardBase):
         looked = self.api.rpc_call(call)
         self.assertEqual((looked["status"], looked["body"]["dryRun"]), (200, True))
         self.assertEqual(self.api.dispatch("GET", "/projects/widgets/transfer"),
-                         (200, {"slug": "widgets", "state": "none"}))
+                         (200, {"slug": "widgets", "state": "none", "last": None}))
         self.assertEqual(self.entry(self.here)["owner"], "local")
         # The page asks once, does not wait, and never fetches the answer of its job.
         first = self.api.rpc_call({**call, "body": {"to": "thebeast", "dryRun": False}, "wait": 0})

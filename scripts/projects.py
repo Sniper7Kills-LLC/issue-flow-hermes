@@ -74,7 +74,9 @@ the source (contract 12.188). A second run continues after a failure. With `--co
 run by the `run` of `transfer-status`. When another move ran after it, the command moves nothing.
 Before each step and at its end, a move writes its state to `<hermes home>/issue-flow/transfers/<slug>.json` (contract
 12.91). `transfer-status` prints that state. `machine-projects` prints the slugs in the registry of a saved SSH
-machine, and which of them that machine owns. Both only read. While a move runs on this machine, `set` and `remove` of
+machine, and which of them that machine owns. Both only read. Each side of a move also keeps its own record in
+`transfers/<slug>.given.json` or `<slug>.received.json`. `transfer-status` prints the newer one as `last`, and `show`
+names the earlier machine as `movedFrom` (contract 12.190). While a move runs on this machine, `set` and `remove` of
 the project are refused (contract 12.95). `list` and `machine-projects` give the `key` of each project, because two
 machines can use one slug for two projects. `remove` deletes the state of the last move (contract 12.106).
 So do the steps `take` and `release` of a later move that the other machine calls (contract 12.109).

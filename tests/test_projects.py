@@ -1528,6 +1528,9 @@ class LaterMoveOfTheOtherMachine(Base):
     def status(self, name):
         return self.on(name, "transfer-status", "--slug", "widgets")
 
+    def record(self, name, kind):
+        return json.loads((self.tmp / name / "issue-flow" / "transfers" / f"widgets.{kind}.json").read_text())
+
     def owners(self):
         """The owner of the project in the registry of each machine."""
         return [json.loads((self.tmp / name / "issue-flow" / "projects.json").read_text())["projects"][0]["owner"]
@@ -1557,10 +1560,12 @@ class LaterMoveOfTheOtherMachine(Base):
         run = self.fails_in_take()["run"]
         self.on("thebeast", "transfer", "--slug", "widgets", "--from", "laptop", "--as", "thebeast")
         self.assertEqual(self.owners(), ["thebeast", "local"])
-        self.assertEqual(self.status("laptop"), {"slug": "widgets", "state": "none"})
+        # `last` is the record of the move that the other machine called (contract 12.190).
+        self.assertEqual(self.status("laptop"), {"slug": "widgets", "state": "none", "last": self.record("laptop", "given")})
         self.on("thebeast", "transfer", "--slug", "widgets", "--to", "laptop")
         self.assertEqual(self.owners(), ["local", "laptop"])
-        self.assertEqual(self.status("laptop"), {"slug": "widgets", "state": "none"})
+        self.assertEqual(self.status("laptop"),
+                         {"slug": "widgets", "state": "none", "last": self.record("laptop", "received")})
         # The machine that called both moves keeps the state of the last one.
         stored = self.status("thebeast")
         self.assertEqual((stored["state"], stored["from"], stored["to"]), ("done", "local", "laptop"))

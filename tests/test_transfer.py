@@ -452,8 +452,12 @@ class TransferTo(TransferBase):
         self.assert_moved()
         after = self.without_move(self.photo())
         fetched = str(self.copy / ".git" / "FETCH_HEAD")
-        self.assertEqual({k: v for k, v in after.items() if k != fetched},
-                         {k: v for k, v in before.items() if k != fetched})
+        # Each run writes the records of the move, as it writes the state of the move (contract 12.190).
+        record = str(self.box.home / "issue-flow" / "transfers" / "widgets.received.json")
+        self.assertNotEqual(json.loads(after[record])["run"], json.loads(before[record])["run"])
+        self.assertEqual(json.loads(after[record])["state"], "done")
+        self.assertEqual({k: v for k, v in after.items() if k not in (fetched, record)},
+                         {k: v for k, v in before.items() if k not in (fetched, record)})
 
     def test_a_second_run_keeps_a_later_channel_of_the_target(self):
         self.begin("to")
@@ -598,11 +602,24 @@ class TransferTo(TransferBase):
         hermes = {"hermes": str(FIX / "hermes")}
         project = {"client": "acme", "board": "if-widgets", "discordChannel": CHANNEL,
                    "notifyTarget": f"discord:{CHANNEL}"}
+        # Each request names the move, for the records of the two machines (contract 12.190).
+        state = json.loads((self.here.home / "issue-flow" / "transfers" / "widgets.json").read_text())
+        move = {"from": socket.gethostname().split(".")[0].lower(), "to": "thebeast", "run": state["run"],
+                "startedAt": state["startedAt"]}
+        sent = [json.loads(shlex.split(call[-1].split(" --request ")[1])[0]) for call in calls]
+        steps = [request.get("steps", {}) for request in sent]
+        self.assertEqual([list(times) for times in steps], [[], [], ["take", "release"], ["take", "release", "back"]])
+        for text in [text for times in steps for text in times.values()]:
+            self.assertRegex(text, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         requests = [("inspect", {"side": "target", "slug": "widgets", "origin": str(self.origin),
-                                 "board": "if-widgets", "given": False}),
+                                 "board": "if-widgets", "given": False, **move}),
                     ("take", {"slug": "widgets", "origin": str(self.origin), "project": project, "dest": None,
-                              "keep": False, "backLater": True}),
-                    ("back", {"slug": "widgets"})]
+                              "keep": False, "backLater": True, **move}),
+                    ("back", {"slug": "widgets", **move, "steps": steps[2]}),
+                    ("note", {"slug": "widgets", **move, "side": "target", "steps": steps[3],
+                              "todo": [{"machine": move["from"], "who": "operator",
+                                        "what": "copy the files that git does not hold, such as .env"}],
+                              "warnings": [NO_TOKEN]})]
         self.assertEqual(calls, [options + [f"{script}{step} --request {shlex.quote(json.dumps(dict(r, **hermes)))}"]
                                  for step, r in requests])
 
@@ -2131,8 +2148,9 @@ class MoveBase(TransferBase):
         return [(step, self.state_of(step, side)) for step, side in steps]
 
     def all_steps(self):
-        """`running` of each step, and of `back`, which the file does not name (contract 12.185)."""
-        return [*self.running(MOVE_STEPS), ("back", self.state_of("release", "source"))]
+        """`running` of each step, and of `back` and the two `note`, which the file does not name (12.185, 12.190)."""
+        unnamed = [(step, self.state_of("release", "source")) for step in ("back", "note", "note")]
+        return [*self.running(MOVE_STEPS), *unnamed]
 
     def hook(self, name, text):
         hook = self.origin / "hooks" / name
@@ -2166,12 +2184,26 @@ class MoveBase(TransferBase):
         child.communicate()
 
     def status(self):
-        """The output of `transfer-status`, which changes no file and makes no call."""
+        """The output of `transfer-status`, which changes no file and makes no call, without its key `last`.
+
+        These tests leave this machine one record at most (contract 12.190), and `last` is that record or null.
+        """
         before, calls = self.photo(), self.ssh_log.read_bytes() if self.ssh_log.exists() else None
         out = self.ok("transfer-status", "--slug", "widgets")
         self.assertEqual(self.photo(), before)
         self.assertEqual(self.ssh_log.read_bytes() if self.ssh_log.exists() else None, calls)
+        self.assertEqual(out.pop("last"), self.only_record())
         return out
+
+    def only_record(self):
+        """The one record of `widgets` on this machine, or None."""
+        found = []
+        for kind in ("given", "received"):
+            file = self.move_file().with_name(f"widgets.{kind}.json")
+            if os.access(file, os.R_OK) and file.is_file():
+                found.append(json.loads(file.read_text()))
+        self.assertLessEqual(len(found), 1)
+        return found[0] if found else None
 
 
 class MoveState(MoveBase):
@@ -2270,8 +2302,15 @@ class MoveState(MoveBase):
             folder.write_text("a file is in the place of the folder")
             here = "source" if way == "to" else "target"
             expected = self.expected()
-            expected["warnings"].append(
-                f"{here}: the state of the move cannot be written to {self.move_file()}: File exists")
+            # The record cannot be written in that folder either (contract 12.190). The state stays the last one.
+            record = "the record of the move cannot be written: File exists"
+            if way == "to":
+                expected["warnings"].append(f"source: {record}")
+            else:       # the steps `take` and `back` run here, and the warning of the source comes after them
+                expected["warnings"][1:1] = [f"target: {record}"] * 2
+            expected["warnings"] += [
+                f"{here}: the record of the move was not finished there: {record}",
+                f"{here}: the state of the move cannot be written to {self.move_file()}: File exists"]
             self.assertEqual(self.transfer(), expected)
             self.assert_moved()
             self.assertEqual(folder.read_text(), "a file is in the place of the folder")
@@ -2500,7 +2539,8 @@ class TransferStatus(MoveBase):
         done = json.loads(self.move_file().read_text())
         module = load_module()
         with mock.patch.object(module, "read_move", side_effect=[{**done, "state": "running", "result": None}, done]):
-            self.assertEqual(module.cmd_transfer_status(self.home, SimpleNamespace(slug="widgets")), done)
+            self.assertEqual(module.cmd_transfer_status(self.home, SimpleNamespace(slug="widgets")),
+                             {**done, "last": self.only_record()})
 
     def test_failed(self):
         self.begin("to")
@@ -2787,7 +2827,8 @@ class StepsOfTheOtherMachine(MoveBase):
                     self.addCleanup(folder.chmod, 0o700)
                     folder.chmod(mode)
                     try:
-                        self.succeeds(name, self.UNDELETED)
+                        self.succeeds(name, "the record of the move cannot be written: Permission denied",
+                                      self.UNDELETED)
                     finally:
                         folder.chmod(0o700)
                     self.assertEqual(self.move_file().read_bytes(), before)
@@ -2795,7 +2836,7 @@ class StepsOfTheOtherMachine(MoveBase):
     def test_a_file_in_the_place_of_the_folder_is_no_state(self):
         self.move_file().parent.write_text("a file is in the place of the folder")
         for name in ("take", "release"):
-            self.succeeds(name)
+            self.succeeds(name, "the record of the move cannot be written: File exists")
             self.assertFalse((self.here.home / "issue-flow" / "transfer-widgets.lock").exists())
         self.assertEqual(self.status(), {"slug": "widgets", "state": "none"})
 
@@ -2807,12 +2848,14 @@ class StepsOfTheOtherMachine(MoveBase):
         folder.chmod(0o500)
         self.addCleanup(folder.chmod, 0o700)
         expected = self.expected()
-        expected["warnings"].append(f"target: {self.UNDELETED}")
+        record = "the record of the move cannot be written: Permission denied"       # contract 12.190
+        expected["warnings"][1:1] = [f"target: {record}", f"target: {self.UNDELETED}", f"target: {record}"]
+        expected["warnings"].append(f"target: the record of the move was not finished there: {record}")
         self.assertEqual(self.transfer(), expected)
 
     def test_a_state_that_goes_away_during_a_look_is_none(self):
         self.store("running")
-        module, none = load_module(), {"slug": "widgets", "state": "none"}
+        module, none = load_module(), {"slug": "widgets", "state": "none", "last": None}
         look = SimpleNamespace(slug="widgets")
         (self.here.home / "issue-flow" / "transfer-widgets.lock").write_text("")
         with mock.patch.object(module, "read_move", side_effect=[json.loads(self.move_file().read_text()), None]):
@@ -3285,7 +3328,10 @@ class BoardMoves(BoardBase):
         steps = [json.loads(line)[-1] for line in self.ssh_log.read_text().splitlines()]
         (sent,) = [text for text in steps if "transfer-step board-in " in text]
         request = json.loads(shlex.split(sent.split(" --request ")[1])[0])
+        state = json.loads((self.here.home / "issue-flow" / "transfers" / "widgets.json").read_text())
         self.assertEqual(request, {
+            "from": socket.gethostname().split(".")[0].lower(), "to": "thebeast", "run": state["run"],
+            "startedAt": state["startedAt"],      # contract 12.190
             "slug": "widgets", "board": "if-widgets", "client": "acme", "dest": None, "sha256": request["sha256"],
             "tasks": 6, "cards": {"review": ["t_b"], "triage": [], "assignees": ["default", "if-pm", "if-worker"]},
             "hermes": str(FIX / "hermes")})
@@ -3746,7 +3792,8 @@ class BoardMoveState(BoardBase, MoveBase):
 
     STEPS = [("inspect", "inspect", "source"), ("inspect", "inspect", "target"), ("push", "push", "source"),
              ("board-out", "board", "source"), ("board-in", "board", "target"), ("take", "take", "target"),
-             ("release", "release", "source"), ("back", "release", "source")]
+             ("release", "release", "source"), ("back", "release", "source"), ("note", "release", "source"),
+             ("note", "release", "source")]
 
     def steps(self, count):
         return [(step, self.state_of(shown, side)) for step, shown, side in self.STEPS[:count]]
@@ -3755,7 +3802,7 @@ class BoardMoveState(BoardBase, MoveBase):
         for _ in self.both_ways():
             seen, code, out, err = self.watched()
             self.assertEqual((code, err), (0, ""))
-            self.assertEqual(seen, self.steps(8))
+            self.assertEqual(seen, self.steps(10))
             self.assertEqual(json.loads(out), self.expected())
             self.assertEqual(self.moving(), self.state_of("release", "source", "done", result=self.expected()))
             self.assert_moved()
