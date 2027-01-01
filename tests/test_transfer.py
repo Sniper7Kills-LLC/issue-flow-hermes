@@ -268,6 +268,48 @@ class TransferTo(TransferBase):
         self.assertEqual(self.transfer(), self.expected())
         self.assert_moved()
 
+    def test_the_own_message_of_a_machine_does_not_travel(self):
+        """Contract 12.186: each machine keeps its own `discordGuideOwn`."""
+        source_own = {"channel": CHANNEL, "message": "500000000000000001"}
+        target_own = {"channel": CHANNEL, "message": "500000000000000002"}
+        for had_it in (False, True):
+            with self.subTest(had_it=had_it):
+                self.setUp()
+                self.begin("to")
+                if had_it:
+                    self.on(self.source, "set", "--slug", "widgets", "--owner", "thebeast")
+                    self.had_before(discordGuideOwn=target_own)
+                    self.on(self.source, "set", "--slug", "widgets", "--owner", "local")
+                self.set_entry(self.source, discordGuideOwn=source_own)
+                self.transfer()
+                self.assertEqual(target_own if had_it else None, self.entry(self.target).get("discordGuideOwn"))
+                self.assertEqual(source_own, self.entry(self.source)["discordGuideOwn"])
+
+    def test_a_move_there_and_back_with_two_bots_pins_the_message_of_the_machine_that_has_the_project(self):
+        """Contract 12.186: each bot keeps one message, and only the one of the owner is pinned."""
+        discord = FakeDiscord([{"id": GUILD, "name": "Acme HQ"}], {GUILD: []})
+        self.addCleanup(discord.stop)
+        discord.bots = ["token-of-thebeast"]
+        self.env.pop("DISCORD_BOT_TOKEN", None)
+        self.env.update(ISSUE_FLOW_DISCORD_API=discord.url)
+        for side, token, machine in ((self.here, TOKEN, "laptop"), (self.box, "token-of-thebeast", "thebeast")):
+            (side.home / ".env").write_text(f"DISCORD_BOT_TOKEN={token}\n")
+            self.on(side, "settings", "set", "--key", "machineName", "--value", machine)
+
+        def pinned():
+            return [(discord.authors[id_], re.search(r"\*\*Machine:\*\* (\S+)", m["content"])[1])
+                    for id_, m in discord.messages.items() if m["pinned"]]
+
+        self.begin("to")
+        self.assertEqual([("Bot " + TOKEN, "laptop")], pinned())
+        self.transfer()
+        self.assertEqual([("Bot token-of-thebeast", "thebeast")], pinned())
+        self.assertEqual(2, len(discord.messages))
+        self.ok("transfer", "--slug", "widgets", "--from", "thebeast", "--as", "laptop")
+        self.assertEqual("local", self.entry(self.here)["owner"])
+        self.assertEqual([("Bot " + TOKEN, "laptop")], pinned())
+        self.assertEqual(2, len(discord.messages))
+
     def test_the_message_of_the_channel_goes_with_the_project(self):
         """Contract 12.84: the target keeps `discordGuide`, so it posts no second message."""
         guide = {"message": "500000000000000001", "topic": "a topic"}

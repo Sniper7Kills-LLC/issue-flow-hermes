@@ -3120,6 +3120,8 @@ class FakeDiscord:
         self.counter = 500000000000000000
         self.topics = {}
         self.messages = {}
+        self.bots = []          # the tokens of other bots that the fake takes
+        self.authors = {}       # message id -> the Authorization of its author. Only the author edits a message.
         self.slow = 0           # seconds before a post is stored, so that two runs can meet
         fake = self
 
@@ -3149,7 +3151,7 @@ class FakeDiscord:
                         self.close_connection = True
                         return None
                     return self.answer(status, payload, headers)
-                if self.headers.get("Authorization") != "Bot " + TOKEN:
+                if self.headers.get("Authorization") not in ["Bot " + token for token in (TOKEN, *fake.bots)]:
                     return self.answer(401, {"message": "401: Unauthorized", "code": 0})
                 parts = self.path.strip("/").split("/")
                 if method == "GET" and parts == ["users", "@me", "guilds"]:
@@ -3179,6 +3181,7 @@ class FakeDiscord:
                     fake.counter += 1
                     made = str(fake.counter)
                     fake.messages[made] = {"channel": parts[1], "content": (body or {}).get("content"), "pinned": False}
+                    fake.authors[made] = self.headers.get("Authorization")
                     return self.answer(200, dict(body or {}, id=made, channel_id=parts[1]))
                 if parts[0] == "channels" and len(parts) == 2:
                     if method == "PATCH":
@@ -3192,6 +3195,10 @@ class FakeDiscord:
                         message["pinned"] = method == "PUT"
                         return self.answer(204, None)
                     if method == "PATCH":
+                        who = self.headers.get("Authorization")
+                        if fake.authors.get(parts[-1], who) != who:
+                            return self.answer(403, {"message": "Cannot edit a message authored by another user",
+                                                     "code": 50005})
                         message["content"] = body["content"]
                     return self.answer(200, {"id": parts[3], "content": message["content"], "pinned": message["pinned"]})
                 self.answer(404, {"message": "Unknown route", "code": 0})
@@ -3830,7 +3837,8 @@ class Guide(DiscordBase):
         entry = {"slug": "widgets", "client": "acme", "path": str(self.repo), "board": "if-widgets",
                  "forge": {"type": "github", "owner": "acme", "repo": "widgets"}, "discordChannel": CHANNEL,
                  "notifyTarget": f"discord:{CHANNEL}", "addedAt": out["project"]["addedAt"], "owner": "local",
-                 "hermesProject": "p_fake", "discordGuide": self.stored()}
+                 "hermesProject": "p_fake", "discordGuide": self.stored(),
+                 "discordGuideOwn": {"channel": CHANNEL, "message": self.ID}}
         self.assertEqual(entry, out["project"])
         self.assertEqual([entry], self.entries())
         self.assertNotIn("warnings", out)
@@ -4060,6 +4068,126 @@ class Guide(DiscordBase):
         self.assertEqual([NO_TOKEN], self.bind()["warnings"])
         self.assertEqual(([], None), (self.discord.requests, self.guide()))
         self.fails("discord", "describe", "--slug", "widgets", text=NO_TOKEN)
+
+    # -- a message of another bot, after a move (contract 12.186) --
+    ID2 = "500000000000000002"
+    OTHER_BOT = "Bot the-other-machine"
+    STAYS = f"the old pinned message {ID} of widgets is of another bot and stays pinned"
+
+    def of_another_bot(self, **own):
+        """The stored message is of another bot, and the machine has another name than its text says."""
+        self.bound()
+        self.discord.authors[self.ID] = self.OTHER_BOT
+        self.edit_entry(discordGuideOwn=own or None)
+        self.ok("settings", "set", "--key", "machineName", "--value", "other")
+
+    def edit_entry(self, **changes):
+        """Set keys of the entry. A key with None goes."""
+        data = json.loads(self.registry.read_text())
+        entry = data["projects"][0]
+        entry.update(changes)
+        for key, value in changes.items():
+            if value is None:
+                del entry[key]
+        self.registry.write_text(json.dumps(data))
+
+    def own(self):
+        return self.entries()[0].get("discordGuideOwn")
+
+    def takeover_calls(self, *between):
+        body = {"content": self.message(machine="other"), "allowed_mentions": {"parse": []}}
+        return [("GET", self.CH, None), ("GET", f"{self.POSTS}/{self.ID}", None),
+                ("PATCH", f"{self.POSTS}/{self.ID}", body), *between]
+
+    def posted_calls(self):
+        body = {"content": self.message(machine="other"), "allowed_mentions": {"parse": []}}
+        return [("POST", self.POSTS, body), ("PUT", f"{self.POSTS}/pins/{self.ID2}", None),
+                ("DELETE", f"{self.POSTS}/pins/{self.ID}", None)]
+
+    def assert_new_message(self):
+        self.assertEqual(self.stored(self.message(machine="other"), self.ID2), self.guide())
+        self.assertEqual({"channel": CHANNEL, "message": self.ID2}, self.own())
+
+    def test_a_message_of_another_bot_gets_a_message_of_this_machine_and_loses_its_pin(self):
+        self.of_another_bot()
+        r = self.cli("discord", "describe", "--slug", "widgets")
+        self.assertEqual((0, ""), (r.returncode, r.stderr))
+        self.assertEqual(self.result(message="posted"), json.loads(r.stdout))
+        self.assertEqual(self.takeover_calls(*self.posted_calls()), timeless(self.discord.calls()))
+        self.assert_new_message()
+        self.assertEqual([False, True], [m["pinned"] for m in self.discord.messages.values()])
+
+    def test_a_second_run_after_a_takeover_writes_nothing(self):
+        self.of_another_bot()
+        self.describe()
+        self.discord.requests.clear()
+        self.assertEqual(self.result(), self.describe())
+        self.assertEqual([("GET", self.CH, None), ("GET", f"{self.POSTS}/{self.ID2}", None)], self.discord.calls())
+
+    def test_a_refused_post_after_a_message_of_another_bot_changes_no_pin(self):
+        self.of_another_bot()
+        stored = self.guide()
+        self.refuse("POST", self.POSTS)
+        error = "the message of widgets was not posted: 403"
+        self.part(error, self.result(message="failed", warnings=[error]))
+        self.assertEqual(["GET", "GET", "PATCH", "POST"], [method for method, _, _ in self.discord.calls()])
+        del stored["hash"]      # so that the next `update --tell` tries again
+        self.assertEqual((stored, None), (self.guide(), self.own()))
+
+    def test_each_answer_to_the_unpin_of_the_old_message(self):
+        for status, warnings in ((403, [f"{self.STAYS}: the bot needs the right Pin Messages"]),
+                                 (500, [f"{self.STAYS}: 500"]), (404, [])):
+            with self.subTest(status=status):
+                self.setUp()
+                self.of_another_bot()
+                self.refuse("DELETE", f"{self.POSTS}/pins/{self.ID}", status)
+                r = self.cli("discord", "describe", "--slug", "widgets")
+                self.assertEqual((0, ""), (r.returncode, r.stderr))
+                self.assertEqual(self.result(message="posted", warnings=warnings), json.loads(r.stdout))
+                self.assert_new_message()
+                self.assert_token_nowhere(r)
+
+    def test_an_own_message_that_is_gone_is_posted_again(self):
+        gone = "500000000000000009"
+        self.of_another_bot(channel=CHANNEL, message=gone)
+        self.assertEqual(self.result(message="posted"), self.describe())
+        self.assertEqual(self.takeover_calls(("GET", f"{self.POSTS}/{gone}", None), *self.posted_calls()),
+                         timeless(self.discord.calls()))
+        self.assert_new_message()
+
+    def test_an_own_message_of_another_channel_is_not_read(self):
+        self.of_another_bot(channel=CHANNEL2, message="500000000000000009")
+        self.assertEqual(self.result(message="posted"), self.describe())
+        self.assertEqual(self.takeover_calls(*self.posted_calls()), timeless(self.discord.calls()))
+        self.assert_new_message()
+
+    def test_an_own_message_that_cannot_be_read_gets_no_second_one(self):
+        for status in (403, 500):
+            with self.subTest(status=status):
+                self.setUp()
+                own = "500000000000000009"
+                self.of_another_bot(channel=CHANNEL, message=own)
+                self.refuse("GET", f"{self.POSTS}/{own}", status)
+                error = f"the message of widgets was not posted: {status}"
+                self.part(error, self.result(message="failed", warnings=[error]))
+                self.assertEqual(["GET", "GET", "PATCH", "GET"], [method for method, _, _ in self.discord.calls()])
+                self.assertEqual(self.ID, self.guide()["message"])
+
+    def test_a_message_without_the_key_of_an_older_version_is_edited_and_gets_none(self):
+        self.bound()
+        self.edit_entry(discordGuideOwn=None)
+        self.ok("settings", "set", "--key", "machineName", "--value", "other")
+        self.assertEqual(self.result(message="edited"), self.describe())
+        self.assertIsNone(self.own())
+
+    def test_another_channel_or_none_removes_the_own_message(self):
+        for value, own in ((CHANNEL2, {"channel": CHANNEL2, "message": self.ID2}), ("none", None)):
+            with self.subTest(value=value):
+                self.setUp()
+                self.bound()
+                self.assertEqual({"channel": CHANNEL, "message": self.ID}, self.own())
+                self.ok("set", "--slug", "widgets", "--discord-channel", value)
+                self.assertEqual(own, self.own())
 
     # -- the channel is left --
     def leave_calls(self):
