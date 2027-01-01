@@ -126,6 +126,12 @@ class ProductPlugin(unittest.TestCase):
         module.register(context)
         self.assertEqual(["spike-archive", "spike-tree"], context.commands)
 
+    def test_the_part_routes_uses_the_plugin_and_the_command_of_the_product(self):
+        probe = (SPIKE / "probe.py").read_text(encoding="utf-8")
+        self.assertIn('PROJECTS_PLUGIN = HERE.parent.parent / "plugins" / "issue-flow-projects"\n', probe)
+        self.assertIn('run_cli("-p", "default", "issue-flow-use-routes")', probe)
+        self.assertIn('set -- settings plugin project routes\n', (SPIKE / "run.sh").read_text(encoding="utf-8"))
+
     def test_the_run_uses_the_plugin_and_the_command_of_the_product(self):
         probe = (SPIKE / "probe.py").read_text(encoding="utf-8")
         self.assertIn('PRODUCT = HERE.parent.parent / "plugins" / "issue-flow-channels"\n', probe)

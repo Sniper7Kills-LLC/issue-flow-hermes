@@ -2,7 +2,7 @@
 # Show what the gateway of Hermes does with the Discord channels of a project (issue #152, contract 12.76).
 #
 # Usage: TMPDIR=<folder outside /home/hermes> bash spikes/project-channels/run.sh [part ...]
-# Parts: settings, plugin, project. Without a part, all of them run.
+# Parts: settings, plugin, project, routes. Without a part, all of them run.
 #
 # HERMES_HOME of the calling shell can be a live profile. So the script makes a new folder below TMPDIR,
 # puts HOME and HERMES_HOME into it, and refuses a folder below /home/hermes. The run has an empty
@@ -16,6 +16,7 @@ set -euo pipefail
 live=/home/hermes
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 plugin="$(cd "$here/../../plugins/issue-flow-channels" && pwd)"     # the plugin of the product makes the threads (12.79) and files the chats (12.83)
+projects="$(cd "$here/../../plugins/issue-flow-projects" && pwd)"   # the plugin of the product sets the routes (12.180)
 
 # The real path counts: a link can lead into the live folder.
 refuse_live() { # name path
@@ -54,9 +55,10 @@ done
 [ ! -d "$live/.hermes/profiles" ] || hide+=(--tmpfs "$live/.hermes/profiles")
 
 echo "folder: $spike"
-[ $# -gt 0 ] || set -- settings plugin project
+[ $# -gt 0 ] || set -- settings plugin project routes
 # The gateway puts its control socket into /tmp, so the run has a /tmp of its own.
 bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --ro-bind "$here" "$here" --ro-bind "$plugin" "$plugin" \
+  --ro-bind "$projects" "$projects" \
   "${hide[@]}" --bind "$spike" "$spike" --chdir "$spike" \
   --unshare-net --unshare-pid --die-with-parent \
   env -i PATH="$(dirname "$python"):/usr/bin:/bin" HOME="$spike/home" HERMES_HOME="$spike/home/.hermes" \
