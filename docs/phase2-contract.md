@@ -383,6 +383,7 @@ lists, no shell). Options for every command: `--hermes-home DIR`. Executables fr
 | `version` | Print the commit in use, the one of the checkout, and whether `main` is ahead (section 12.67). After an uninstall it says so (section 12.72). | the object of section 12.67 |
 | `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID \| --discord-create \| --no-discord] [--notify-target T]` | Makes a channel by default (section 12.168). 1. Validate names; refuse a slug that exists (the message names another owner, section 12.20). 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry, with `"owner": "local"` (section 12.20). A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
 | `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Refuse a project of another owner (section 12.20). Update the entry, the local file and the channel prompt. With `--discord-channel`, the topic and the message of the channel follow (section 12.84). With `--client`, they do so too (section 12.88). | `{"project": {...}}` |
+| `set --slug S --hold REASON [--hold-by NAME] \| --release-hold` | Put the project on hold, or release the hold (section 12.189). A Kanban card cannot release it. | `{"project": {...}}` |
 | `set --slug S --owner local\|M` | Change the owner, for every owner; no other option (section 12.20). | `{"project": {...}}`, with `gateway` and `warnings` when they apply |
 | `transfer --slug S (--to M \| --from M) [--dest DIR] [--as NAME] [--dry-run]` | Move the project to or from a saved SSH machine: inspect both sides, push the branches, take the project on the target, release it on the source (section 12.23). Without `--dry-run`, write the state of the move before each step (section 12.91). | the object of section 12.23 |
 | `transfer-status --slug S` | Print the state of the last move of the project, and change nothing (section 12.91). | the object of section 12.91 |
@@ -412,6 +413,8 @@ is empty) or `project-inherit` (the repository has code). Otherwise load the ski
 When a spec under `docs/specs/` is ready for review, say that it can be read and
 commented on in the Projects page, under the project's "Spec" control.
 ```
+
+The prompt of a project on hold has one more line after these (section 12.189).
 
 How the key is written (the `hermes config set` form for a mapping keyed by a numeric
 string, or a direct YAML edit when the CLI cannot express it) is decided from the real
@@ -2191,7 +2194,7 @@ object stops the command before any write. Then the function does these steps in
    channel, it makes the three writes of section 11.3, and the channel leaves the ignored ones.
 2. The local file. When the clone is there, it writes `"owner": "M"` to
    `.issue-flow.hermes.local.json`, or removes `owner` for `local`. It also writes `board` and
-   `notifyTarget` of the entry, as `set` does.
+   `notifyTarget` of the entry, and `hold` with `slug` for a project on hold (section 12.189), as `set` does.
 3. The registry. It stores `owner`. `discordChannel` and `notifyTarget` stay in the entry. With another
    machine, the entry can get `discordIgnored`. That key is stored before step 1 (section 12.88).
 
@@ -2230,6 +2233,7 @@ The allowed commands are the constant `OWNER_FREE_COMMANDS`. `sweep` is one of t
 removes scratch directories of finished cards on this machine. After a transfer they are still here.
 `requeue` is refused, because it can start work on this machine.
 `preflight.py`, `plan-state.py` and six skills stop for such a project, too (12.51).
+A project on hold has a second refusal in `cards.py`, after this one (section 12.189).
 
 **Plugin.** `status_for` gives 409 for the two texts with `is owned by machine`. The plugin
 version is `0.4.0` in `plugin.yaml` and `dashboard/manifest.json` (12.32 raises it to `0.5.0`). This one change of the
@@ -2279,7 +2283,7 @@ a saved machine and returns its JSON answer. The argument list is, in this order
 - A failure raises `RemoteError` with one line: no `ssh`, a nonzero exit, no answer in time, or no
   JSON object.
 
-The script of this section reads the file of the board, and else runs `hermes kanban --board B list --json` (section 12.98). It does nothing else. It installs
+The script of this section reads the file of the board, and else runs `hermes kanban --board B list --json` (section 12.98). Since section 12.189, it also reads the entry of the board in the registry there, for `hold`. It does nothing else. It installs
 and writes nothing on the other machine. `parked show` and `parked answer` (section 12.22) use the
 same function. The script of `parked answer` writes on the board there. `transfer` (section 12.23)
 uses its inner function `ssh_json(machine, command, script="", timeout=None, limit=300)`, which takes
@@ -2293,6 +2297,8 @@ any last argument and does write there.
  "cards": [{"id", "title", "assignee", "status", "createdAt", "startedAt", "parked"}],
  "digest": {"text", "url", "updatedAt"} or null, "digestError": null or text}
 ```
+
+A project on hold has the key `hold`, too (section 12.189).
 
 - The board is the `board` of the registry entry.
 - `counts` holds every status except `archived`, as `list --cards` counts a local board.
@@ -2565,7 +2571,8 @@ the state of the move on the calling machine before each step (section 12.91).
    The answer of the target has `"keepsIdea": true`. The answer of the source holds `idea` and
    `component` of the entry when it has them, and `take` stores them on the target (section 12.35). `discordGuide` goes
    the same way (section 12.84), and so do `discordStatus` and `discordQuestions` (section 12.167) and the id in `discordFirst` (section 12.168). Both answers have `values`, for the list `replaces` (section 12.95). The answer of the
-   source has `key`, for the state file (section 12.106).
+   source has `key`, for the state file (section 12.106). Since section 12.189, the source sends `hold`, also as null,
+   and the target answers `"keepsHold": true`, and `hold` when it has an entry.
 2. **`push`**, on the source. It pushes each local branch with commits that no branch of `origin`
    has, to the same name. It never uses force. It never pushes the default branch, `main`, `master`, `dev`,
    `develop` or `development` (section 12.47), and it never pushes the further shared branches of section
@@ -2613,7 +2620,7 @@ Moved: this project now runs on machine 'thebeast'. This card stays here as a re
  "target": {"path", "board", "created": {...}}, "commented": ["t_a"], "commentedBack": [],
  "left": {"dirty": [{"worktree", "count": 1, "files": ["..."]}], "detached": [{"worktree", "commit"}],
           "cards": ["t_a"]},
- "replaces": [{"field", "old", "new"}],
+ "replaces": [{"field", "old", "new"}], "hold": {"reason", "by", "since"} or null,
  "gateway": {"source": {...} or null, "target": {...} or null}, "warnings": [...]}
 ```
 
@@ -2634,8 +2641,8 @@ Moved: this project now runs on machine 'thebeast'. This card stays here as a re
 - Each text of `warnings` starts with `source: ` or `target: `.
 
 With `--dry-run` only step 1 runs. The output is `{"slug", "from", "to", "dryRun": true, "pushed",
-"left", "replaces", "warnings"}`. `pushed` holds the branches that a run would push. `replaces` holds the values that a run
-would write over (section 12.95).
+"left", "replaces", "hold", "warnings"}`. `pushed` holds the branches that a run would push. `replaces` holds the values that a run
+would write over (section 12.95). `hold` is that of section 12.189.
 
 **Messages.** Each one is an error with exit 1. The refusals of step 1:
 
@@ -19759,6 +19766,7 @@ The pinned message starts with this part. It stands above `**How this channel wo
 - **Machine:** <machine>
 - **Folder:** `<folder>`
 - **Version:** issue-flow v<version> (<commit>)
+- **On hold:** <reason>
 - **Waits:** issue-flow v<version> (<commit>) is on this machine and not in use yet
 - **Restart:** the gateway of this machine needs a restart to finish the last update
 - **Written:** <t:<seconds>:f>
@@ -19774,6 +19782,7 @@ The pinned message starts with this part. It stands above `**How this channel wo
 - The line **Version** has the commit of `applied.json` with the name of 12.146: `issue-flow v<version> (<commit>)`, or
   `issue-flow <commit>` when the commit has no version. When `applied.json` has no commit that can be read, the line is
   `- **Version:** not known`.
+- The line **On hold** is there only for a project on hold (section 12.189).
 - The line **Waits** is there only when the checkout has another commit than `applied.json`, and both can be read. It has the
   same form of the name.
 - The line **Restart** is there only when `restartSince` of `update.json` is later than the start of the running gateway of the
@@ -22122,7 +22131,125 @@ Reserved for issue #472.
 
 ### 12.189 A project on hold
 
-Reserved for issue #473.
+Issue #473, part of #481. It changes sections 10.3, 12.20, 12.21, 12.23 and 12.166. Each place names it.
+
+**Readers:** the members of one project channel (the pinned message has the reason), the PM and the operator; must not
+see: anything of another project.
+
+**Cause.** A project that was held on the source was not held on the target after `transfer`. The hold was a stopped
+service, blocked cards and a hand-off file. None of that is a field of the registry, so none of it moved. The channel
+prompt of the target then started a PM that knew nothing of the hold.
+
+#### Behaviour
+
+**1. The mark.** An entry of the registry can have `hold`: `{"reason": "<text>", "by": "<text>", "since": "<ISO
+time>"}`. Without a hold, the key is not there.
+
+```
+projects.py set --slug S --hold "<reason>" [--hold-by "<who may release it>"]
+projects.py set --slug S --release-hold
+```
+
+- `<reason>` has 1 to 300 characters and no line break. `--hold-by` has 1 to 80, and its default is `the operator`. A
+  text of blanks only counts as empty.
+- A second `--hold` writes the new reason and keeps `since`. It writes `by` from its own `--hold-by`, so without the
+  option `by` is `the operator` again.
+- `--release-hold` without a hold is no error and changes nothing.
+- In a process of a Kanban card (`HERMES_KANBAN_TASK` is set), `--release-hold` is refused before anything is written,
+  also without a hold. A card may set a hold.
+- The refusal for another owner (12.20) and the one during a move (12.95) hold for both options.
+- `--help` of `set` says that the pinned message of the channel shows the reason.
+
+The refusals, each with exit code 1:
+
+```
+projects.py: a card cannot release the hold of S; <by> does it in a normal session
+projects.py: --hold and --release-hold exclude each other
+projects.py: --hold-by goes with --hold
+projects.py: give --owner without other options
+projects.py: --hold takes a reason of 1 to 300 characters, with no line break
+projects.py: --hold-by takes a name of 1 to 80 characters, with no line break
+```
+
+**2. `cards.py` reads it at run time.** `set` writes `hold` and `slug` into `.issue-flow.hermes.local.json`, beside
+`owner`. Without a hold, neither key is there. `set --hold` writes the file before the channel, and `--release-hold`
+writes it after the channel. So a run that fails in between stays held. Each command of `cards.py` that the refusal
+for another owner guards (12.20) refuses, except `finish`. So no card starts and no member merges, and a member that a
+person merged can still be closed. The refusal comes before any Kanban, git or forge call:
+
+```
+cards.py: hold: this project is on hold: <reason>. <by> releases it with: projects.py set --slug <slug> --release-hold
+```
+
+**3. The PM knows it.** The channel prompt of a held project ends with this line. Each write of the prompt has it:
+
+```
+This project is ON HOLD: <reason>. Answer questions. Start no card and no run, merge nothing and deploy nothing. <by> releases the hold.
+```
+
+A new prompt is in use within about 30 seconds (12.180), so the refusal of point 2 is the guard and not the prompt.
+Phase 0 of `skills/issue-flow-pm/SKILL.md` has this step directly after "Another owner":
+
+```
+**A project on hold.** When `.issue-flow.hermes.local.json` has `hold`, say its `reason` and who releases it (`by`), start nothing, and end the run.
+```
+
+**4. A move carries it.** `hold` is in `TRANSFER_KEYS`. The source sends it in `inspect`, also as null. So `take`
+writes it into the entry, the local file and the prompt of the target, and takes away a hold that was released on the
+source. `take` writes the local file before it binds the channel. The output and the dry run have `"hold"`: the object,
+or null. It is the hold that the project has on the target after the move. For a target that has the project already, it
+is the one of the entry there.
+
+The target says `"keepsHold": true` in `inspect`. Without it, its `projects.py` is older and drops the key. The caller
+then has `"hold"` of the source in its output, and this warning:
+
+```
+target: the hold of the project did not move: the projects.py there is older
+```
+
+A source with an older `projects.py` sends no key. The target then keeps the hold that its entry has.
+
+The source keeps `hold` in its entry and in its local file after the move, as it keeps the other values.
+
+**5. It is shown.** `list` and `show` have the key `hold` of the entry, only when there is one. `remote-status` has the
+key `hold` of the owner: its script reads the entry of the board in the registry there. When the machine does not
+answer, or its registry has no entry for the board, the entry here counts. `machine-projects` does not change. The
+pinned message of the channel has the line `- **On hold:** <reason>` after the line **Version** (12.166). `<reason>` is
+written as plain text, as a name of 12.84. `set --hold` and `--release-hold` write the message at once.
+
+#### Named limits
+
+- The hold stops `cards.py` and the PM that reads its runbook. It does not stop a `hermes kanban` command of a person.
+- The release does not check who gives it. It only refuses a card. A card that removes the project and adds it again,
+  or that edits the files, is not stopped.
+- `add` of a project writes the local file without a hold, as it does without an `owner`.
+- A service that starts runs by itself must look at the local file.
+- `preflight.py` and `plan-state.py` do not read the hold.
+- A machine that gave the project away shows in `list` and `show` the hold that the project had when it left. A release
+  on the other machine reaches it with the next move back.
+- A caller with an older `projects.py` cannot give the warning.
+- The two pages are of section 12.192. No version of a plugin changes here.
+- Not run live: a move of a held project between two machines.
+
+#### Tests
+
+No test opens a connection, and no test posts to the real Discord.
+
+- `tests/test_projects.py` `Hold`: the whole entry, the whole local file and the whole prompt after a hold with and
+  without `--hold-by`, a second `--hold`, a release and a release without a hold; each refusal with its whole text;
+  `list` and `show`.
+- `tests/test_projects.py` `RemoteHold`: `remote-status` with a hold there, without one there, and without an entry
+  there.
+- `tests/test_projects.py` `WhoAnswers`: the whole pinned message with the line, and after the release.
+- `tests/test_cards.py` `HoldTest`: each writing command but `finish` with its whole refusal and no call; `wait` and
+  `finish`.
+- `tests/test_transfer.py` `HeldProject`: `--to` and `--from`, with and without an entry on the target; the way back;
+  a release and the way back; an older target and an older source.
+- `tests/test_skill_texts.py` `ProjectOnHoldTest`: the step of Phase 0, whole and at its place.
+
+Older tests that changed, because the output of `transfer` has the new key `hold`: the expected object of
+`tests/test_transfer.py` `TransferBase.expected`, and the two dry runs in `DryRun` and `Replaces`. The helper
+`who_part` of `tests/test_projects.py` takes the new line.
 
 ### 12.190 Both machines have a record of a move
 
