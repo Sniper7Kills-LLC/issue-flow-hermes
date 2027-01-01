@@ -4641,7 +4641,7 @@ The rule is the rule of 12.27, from the comments and the events of the card:
 `wait` then ends with the reason `held`. The entry of that card in `cards` has `"held": true`.
 No other entry has the key. When a named card is ready, the reason is `card`. `held` comes
 before `parked`. Section 12.195 adds the other reasons of a hold, the keys `heldReason` and
-`heldUntil`, `--held`, and the refusal of `requeue`.
+`heldUntil`, `--held`, and the refusal of `requeue`. It makes `requeue` the step for `blocker_auth`, too.
 
 **`requeue`.**
 
