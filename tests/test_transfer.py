@@ -900,12 +900,187 @@ class SaysBack(TransferBase):
 
     def test_a_target_of_an_older_version_gives_an_empty_list(self):
         self.begin("to")
-        key = '"commentedBack": out.get("commentedBack", []), '
-        text = SCRIPT.read_text()
-        self.assertIn(key, text)
-        (self.box.home / "issue-flow" / "projects.py").write_text(text.replace(key, ""))
+        # Such a target ignores `backLater`, and its output has no key `commentedBack` (contract 12.185).
+        script, text = self.box.home / "issue-flow" / "projects.py", SCRIPT.read_text()
+        for old, new in (('later = request.get("backLater") is True', "later = False"),
+                         ('{"commentedBack": out.get("commentedBack", [])}', "{}")):
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        script.write_text(text)
         self.assertEqual(self.transfer(), self.expected())
+        self.assertNotIn("transfer-step back", self.ssh_log.read_text())
         self.assert_moved()
+
+
+class SourceSilentFirst(TransferBase):
+    """Contract 12.185: the `Back:` comments of a transfer come after the source is silent."""
+
+    marked = SaysBack.marked
+    calls_of = SaysBack.calls_of
+    TOOK = {"clone": False, "board": False}
+
+    def wrap(self, side, words, action):
+        """Give one machine a `hermes` that runs the shell text `action` at each call with `words`."""
+        script = self.tmp / "wrapped-hermes"
+        script.write_text(f'#!/bin/sh\ncase "$*" in *"{words}"*) {action};; esac\nexec "{FIX / "hermes"}" "$@"\n')
+        script.chmod(0o755)
+        if side is self.here:
+            self.env["ISSUE_FLOW_HERMES_BIN"] = str(script)
+        else:
+            file = self.home / "gateway-connections.json"
+            data = json.loads(file.read_text())
+            data["connections"][0]["remoteHermesPath"] = str(script)
+            file.write_text(json.dumps(data))
+
+    def back_ssh(self, action):
+        """Give `ssh` the shell text `action` for the step `back`, and the fake for each other call."""
+        script = self.tmp / "wrapped-ssh"
+        script.write_text(f'#!/bin/sh\ncase "$*" in *"transfer-step back "*) {action};; esac\n'
+                          f'exec "{FIX / "ssh"}" "$@"\n')
+        script.chmod(0o755)
+        self.env["ISSUE_FLOW_SSH_BIN"] = str(script)
+
+    def box_script(self, old, new):
+        """Change one line of the installed projects.py of the other machine."""
+        script = self.box.home / "issue-flow" / "projects.py"
+        text = script.read_text()
+        self.assertEqual(text.count(old), 1)
+        script.write_text(text.replace(old, new))
+
+    def came_back(self, way, *cards):
+        """A target with an entry, whose cards say that the project moved."""
+        self.begin(way)
+        self.had_before()
+        self.marked(self.target, **{card: ("blocked", moved(self.name)) for card in cards})
+
+    def moved_back(self, commented, *warnings):
+        """The output of a move to a target with an entry. `warnings` follow the one of `take`."""
+        out = self.expected(target={"path": str(self.copy), "board": "if-widgets", "created": self.TOOK},
+                            commentedBack=commented)
+        out["warnings"][1:1] = warnings
+        return out
+
+    def assert_silent_before_the_first_comment(self, way):
+        self.came_back(way, "t_a", "t_b")
+        # Both machines write one log, so that it has the order of their calls.
+        self.env["FAKE_SSH_HERMES_LOG"] = str(self.here.log)
+        self.here.log.write_text("")
+        cp, source = shutil.which("cp"), self.source.home
+        self.wrap(self.target, "comment t_a Back:",
+                  f"{cp} '{source}/issue-flow/projects.json' '{self.tmp}/registry'; "
+                  f"{cp} '{source}/fake-config.json' '{self.tmp}/config'")
+        self.assertEqual(self.transfer(), self.moved_back(["t_a", "t_b"]))
+        # What the source had when the first `Back:` comment was written.
+        (entry,) = json.loads((self.tmp / "registry").read_text())["projects"]
+        self.assertEqual((entry["owner"], entry["discordIgnored"]), (self.name, True))
+        self.assertEqual(json.loads((self.tmp / "config").read_text()), IGNORES)
+        calls = [(record["home"], " ".join(record["argv"]))
+                 for record in map(json.loads, self.here.log.read_text().splitlines())]
+        ignored = next(n for n, (home, call) in enumerate(calls)
+                       if home == str(source) and call.startswith("config set discord.ignored_channels "))
+        said = next(n for n, (home, call) in enumerate(calls)
+                    if home == str(self.target.home) and " comment t_a Back:" in call)
+        self.assertLess(ignored, said)
+        self.assertEqual(self.comments(self.target), {card: [moved(self.name), BACK] for card in ("t_a", "t_b")})
+
+    def test_to_a_target_with_an_entry_the_source_is_silent_before_the_first_back_comment(self):
+        self.assert_silent_before_the_first_comment("to")
+
+    def test_from_a_source_that_is_silent_before_the_first_back_comment(self):
+        self.assert_silent_before_the_first_comment("from")
+
+    def test_a_target_without_an_entry_gets_the_back_comments_after_release(self):
+        self.begin("to")
+        self.marked(self.target, t_a=("blocked", moved("thebeast")))
+        self.env["FAKE_SSH_HERMES_LOG"] = str(self.here.log)
+        self.here.log.write_text("")
+        self.assertEqual(self.transfer(), self.expected(commentedBack=["t_a"]))
+        calls = self.calls_of(self.here)
+        ignored = next(n for n, call in enumerate(calls)
+                       if call.startswith("config set discord.ignored_channels "))
+        said = next(n for n, call in enumerate(calls) if " comment t_a Back:" in call)
+        self.assertLess(ignored, said)
+        self.assertEqual(self.comments(self.target), {"t_a": [moved("thebeast"), BACK]})
+
+    def take(self, **more):
+        """Run the step `take` on the target, as a caller does. Gives its output."""
+        found = self.on(self.source, "transfer-step", "inspect", "--request",
+                        json.dumps({"side": "source", "slug": "widgets", "target": self.name}))
+        return self.on(self.target, "transfer-step", "take", "--request", json.dumps(
+            {"slug": "widgets", "origin": found["origin"], "project": found["project"], "dest": None,
+             "keep": False, **more}))
+
+    def taken(self, created, **said):
+        return {"target": {"path": str(self.copy), "board": "if-widgets", "created": created}, **said,
+                "gateway": None, "warnings": [NO_TOKEN]}
+
+    def test_a_caller_without_backLater_gets_the_comments_from_take(self):
+        self.came_back("to", "t_a")
+        self.assertEqual(self.take(), self.taken(self.TOOK, commentedBack=["t_a"]))
+        self.assertEqual(self.comments(self.target), {"t_a": [moved("thebeast"), BACK]})
+
+    def test_take_with_backLater_reads_and_writes_no_comment(self):
+        for entry in (True, False):
+            with self.subTest(entry=entry):
+                self.setUp()
+                self.begin("to")
+                if entry:
+                    self.had_before()
+                self.marked(self.target, t_a=("blocked", moved("thebeast")))
+                self.target.log.write_text("")
+                created = self.TOOK if entry else self.created()
+                self.assertEqual(self.take(backLater=True), self.taken(created, backLater=True))
+                self.assertEqual(self.comments(self.target), {"t_a": [moved("thebeast")]})
+                self.assertEqual([call for call in self.calls_of(self.target)
+                                  if call.startswith("kanban --board ")], [])
+
+    def test_a_target_that_ignores_backLater_is_asked_for_no_step_back(self):
+        self.came_back("to", "t_a")
+        self.box_script('later = request.get("backLater") is True', "later = False")
+        self.assertEqual(self.transfer(), self.moved_back(["t_a"]))
+        self.assertNotIn("transfer-step back", self.ssh_log.read_text())
+        self.assertEqual(self.comments(self.target), {"t_a": [moved("thebeast"), BACK]})
+
+    def failed_back(self, reason):
+        """The move is done, and the comments that did not come are one warning."""
+        self.assertEqual(self.transfer(), self.moved_back(
+            [], f"target: the cards of board if-widgets {NO_BACK}{reason}"))
+        self.assertEqual(self.ok("transfer-status", "--slug", "widgets")["state"], "done")
+        self.assertEqual(self.comments(self.target), {"t_a": [moved("thebeast")]})
+
+    def test_a_machine_that_does_not_answer_the_step_back_is_a_warning(self):
+        self.came_back("to", "t_a")
+        self.back_ssh("echo 'Connection refused' >&2; exit 255")
+        self.failed_back("machine 'thebeast' gave no answer: Connection refused")
+
+    def test_a_step_back_that_ends_with_an_error_is_a_warning(self):
+        self.came_back("to", "t_a")
+        self.box_script('out = say_back(home, {"project": find(load_registry(home), request["slug"])})',
+                        'raise ProjectsError("the registry is broken")')
+        self.failed_back("the registry is broken")
+
+    def killed_and_run_again(self, *extra):
+        """A move that is killed during the comments, and the run after it, which writes only the missing ones."""
+        cards = ("t_a", "t_b", "t_c")
+        self.came_back("from", *cards)
+        real = self.env["ISSUE_FLOW_HERMES_BIN"]
+        # In a move from box, the step `back` runs in the process of the move, which is the parent of `hermes`.
+        self.wrap(self.here, "comment t_b Back:", "kill -9 $PPID; exit 1")
+        self.assertEqual(self.cli(*self.args).returncode, -9)
+        self.env["ISSUE_FLOW_HERMES_BIN"] = real
+        status = self.ok("transfer-status", "--slug", "widgets")
+        self.assertEqual((status["state"], status["step"], status["side"]), ("stopped", "release", "source"))
+        self.assertEqual(self.comments(self.target),
+                         {"t_a": [moved("laptop"), BACK], "t_b": [moved("laptop")], "t_c": [moved("laptop")]})
+        self.assertEqual(self.transfer(*extra)["commentedBack"], ["t_b", "t_c"])
+        self.assertEqual(self.comments(self.target), {card: [moved("laptop"), BACK] for card in cards})
+        self.assertEqual(self.ok("transfer-status", "--slug", "widgets")["state"], "done")
+
+    def test_the_same_command_after_a_killed_move_writes_only_the_missing_comments(self):
+        self.killed_and_run_again()
+
+    def test_continue_after_a_killed_move_writes_only_the_missing_comments(self):
+        self.killed_and_run_again("--continue")
 
 
 class HermesPath(TransferBase):
@@ -1803,6 +1978,10 @@ class MoveBase(TransferBase):
     def running(self, steps):
         return [(step, self.state_of(step, side)) for step, side in steps]
 
+    def all_steps(self):
+        """`running` of each step, and of `back`, which the file does not name (contract 12.185)."""
+        return [*self.running(MOVE_STEPS), ("back", self.state_of("release", "source"))]
+
     def hook(self, name, text):
         hook = self.origin / "hooks" / name
         hook.parent.mkdir(exist_ok=True)
@@ -1849,7 +2028,7 @@ class MoveState(MoveBase):
         for _ in self.both_ways():
             seen, code, out, err = self.watched()
             self.assertEqual((code, err), (0, ""))
-            self.assertEqual(seen, self.running(MOVE_STEPS))
+            self.assertEqual(seen, self.all_steps())
             self.assertEqual(json.loads(out), self.expected())
             self.assertEqual(self.moving(), self.state_of("release", "source", "done", result=self.expected()))
             self.assert_moved()
@@ -1867,7 +2046,7 @@ class MoveState(MoveBase):
                 repair()
                 seen, code, out, err = self.watched()
                 self.assertEqual((code, err), (0, ""))
-                self.assertEqual(seen, self.running(MOVE_STEPS))
+                self.assertEqual(seen, self.all_steps())
                 self.assertEqual(self.moving(), self.state_of("release", "source", "done", result=json.loads(out)))
                 self.assert_moved()
 

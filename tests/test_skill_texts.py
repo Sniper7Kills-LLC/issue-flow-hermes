@@ -7345,8 +7345,9 @@ class RulesOfTheLaterPmRunsTest(TextCase):
         self.assertIn(
             "the named tests are what the C1 gate's pre-patch check verifies. **Find the test modules with a "
             "search, not from memory.** Search the test folder for the name of each file that the plan "
-            "changes, documents included. Each module that reads such a file belongs into the criterion that "
-            "names the modules. **Name the worker's model tier in the plan, with a one-line reason**",
+            "changes, documents included. Name each module that reads such a file in the plan. When a criterion "
+            "of the issue names test modules, name it there, too. **Name the worker's model tier in the plan, "
+            "with a one-line reason**",
             flat(step))
 
     def test_the_pm_puts_no_refused_step_into_a_script(self):
