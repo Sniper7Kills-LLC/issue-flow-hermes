@@ -1876,11 +1876,16 @@ truncate silently). In the channel, the final digest is a state (`discord status
 (repeatable) and `--since <ISO date>` narrow it. `--format json`, the default, prints the
 same numbers as one JSON object. `--hermes-home <dir>` names the Hermes home when it is not
 `$HERMES_HOME` or `~/.hermes`. `--board-db <path>` reads a board database directly, read
-only. The script is read only. It reads the board's cards and runs and the session of each
-run, and reports requests, tokens and cost per card, per role and per model. The cost is
-Hermes's own estimate; there is no price table. A run that you completed by hand has no
-session: it is listed as `missing` and counts as zero. Only the session of the run counts. The
-`delegate_task` children of the run and its auxiliary calls are not in the numbers.
+only. The script is read only. It reads the board's cards and runs, and in the state database the
+session of each run, the sessions of its `delegate_task` children (also children of children) and
+the usage rows of its auxiliary calls. It reports requests, tokens and cost per card, per role and
+per model. The cost is Hermes's own estimate; there is no price table. The numbers of a run are
+those of its own session. The children and the auxiliary calls stand apart: the rows `+children`
+and `+auxiliary` of the text, and the keys `children` and `auxiliary` of the JSON object. The row
+`ALL` (`total.all`) has all three. A last line (`note`) says when the database has no such rows or
+has another form. Not counted: a child that runs under another profile, a call that Hermes books
+on no session, and a second session that an older compression made. A run that you completed by
+hand has no session: it is listed as `missing` and counts as zero.
 `--jobs N` sets how many card reads run at the same time. The command can still take a
 minute or more on a large board. Run it with a `terminal` timeout of at least 300 seconds,
 or in the background.
