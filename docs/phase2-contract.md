@@ -22522,7 +22522,9 @@ checkout has the worktrees of the cards below it, and the scan then does not end
 - `tests/test_update_command.py`, `HostMode`: the message of `version` with both sentences, with one, and with none.
 - `tests/test_project_channels_spike.py`: the part `isolation` uses the four plugins of the product.
 
-Two older tests of `tests/test_channels_plugin.py` changed. `test_names_its_version_and_its_hooks` has the version 0.4.0.
+Three older tests changed, each for a new value and none for less. In `tests/test_projects_plugin.py`,
+`test_the_version_is_the_same_in_both_files` has the version 0.19.0. In `tests/test_channels_plugin.py`,
+`test_names_its_version_and_its_hooks` has the version 0.4.0, and
 `test_uses_only_the_standard_library_outside_of_a_call` has the import of `hermes_cli.config`, which reads the setting.
 
 ### 12.199 What the review of v0.4.0 found
