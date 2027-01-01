@@ -8692,12 +8692,13 @@ def hand_off(home, args):
                     record_copy(home, idea["slug"], name, commit)
                 waits = waits_for(project)
                 if waits and waits == send_to:      # an earlier run stopped in the transfer
-                    send(name, project["slug"])
+                    restart = send(name, project["slug"])       # the answer of the target, as in the first run
                 if waits == send_to if waits else waits_for_first(project):
-                    # The earlier run wrote the route, and it can have stopped before it asked. So the gateway is asked
-                    # again. This machine cannot ask the gateway of another one: the line on the restart stays there.
-                    mine = owner_of(find(load_registry(home), project["slug"])) == "local"
-                    start(name, project["slug"], not mine or routes_refused(home) is not None, again=True)
+                    if not waits:
+                        # The earlier run wrote the route, and it can have stopped before it asked. So the own gateway
+                        # is asked again. This machine cannot ask for a project that another machine owns already.
+                        restart = owner_of(project) != "local" or routes_refused(home) is not None
+                    start(name, project["slug"], restart, again=True)
                 elif waits:
                     out["warnings"].append(f"{name}: the project was made for machine {waits!r} and is still here; "
                                            f"run the hand-off again with --machine {waits}, or keep it here with: "

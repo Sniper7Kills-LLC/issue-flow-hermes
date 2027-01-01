@@ -20133,8 +20133,9 @@ starts with `To start, name me here and write: ` when `discord.freeResponse` is 
 
 - The entry keeps the id of the message as `discordFirst`. It is `null` from the write of the entry until the message is posted. The
   next hand-off posts the message for an entry with `null`, and none for an entry with an id. So a run that stopped in between makes
-  no second channel and no second message. That run asks the gateway of this machine again (section 12.180). For a
-  project of another machine, it cannot ask, so its message has the last line.
+  no second channel and no second message. That run asks the gateway of this machine again (section 12.180). When it
+  finishes a transfer, it takes the answer of the target. For a project that another machine owns already, and that the
+  run does not move, it cannot ask, so its message has the last line.
   The earlier run can have posted the message and stopped before the write of the id. So the next run first reads the newest 100
   messages of the channel. It takes the id of a message that starts with the first line of the text, and posts none.
 - With `--machine`, this machine posts the message after the transfer of the project is complete. A transfer takes an id to the
@@ -21381,8 +21382,11 @@ the running gateway did not take the new routes: <reason>; they apply after `her
 - The question never stops a command and never changes its exit code.
 - The first message of a new project has the line `I answer after the next restart of the gateway of this machine.` only
   when the gateway did not take the routes. The state `waits for a restart of the gateway` follows the same rule.
-- A repeated hand-off asks the gateway of this machine again. It has no way to ask the gateway of another machine, so
-  for a project of another machine the line and the state stay.
+- A repeated hand-off asks the gateway of this machine again, for a project of this machine.
+- A repeated hand-off with `--machine` that finishes the transfer takes the answer of the target from that transfer, as
+  the first run does.
+- A project that another machine owns already, and that the run does not move, keeps the line and the state. This
+  machine cannot ask there.
 
 #### A transfer
 
@@ -21439,6 +21443,9 @@ The plugin `issue-flow-projects` is `0.17.0`. The top `plugin.yaml` is `0.4.0`.
 - A change that a person makes in `config.yaml` by hand needs a restart.
 - A command that stops with an error after the write of a route does not ask. The route applies with the next question
   of the gateway or with a restart.
+- A transfer asks the target only when the step `take` changes a route. An earlier run can have completed that step and
+  stopped later. Then the repeated transfer does not ask the target, also when the target did not take the routes in the
+  earlier run. So the repeated hand-off gives no line on the restart then.
 
 #### Tests
 
@@ -21449,4 +21456,6 @@ The plugin `issue-flow-projects` is `0.17.0`. The top `plugin.yaml` is `0.4.0`.
 - `tests/test_transfer.py`, `TransferTo`: one question on each side, both answers, and the channel in the ignored ones
   before the first comment, with the owner written after the last one.
 - `tests/test_handoff.py`, `NewChannels`: a repeated hand-off asks the gateway again.
+- `tests/test_handoff.py`, `OtherMachine`: a repeated hand-off that finishes the transfer takes the answer of the
+  target. A project that the other machine owns already keeps the line on the restart.
 - `tests/test_project_channels_spike.py`: the part `routes` uses the plugin and the command of the product.

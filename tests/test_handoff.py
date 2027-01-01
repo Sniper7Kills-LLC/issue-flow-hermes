@@ -1499,21 +1499,56 @@ class OtherMachine(WriteBase):
         self.assertEqual(self.ok(*self.CHANNELS_TO), self.channel_output(done=[], moved=[], skipped=NAMES[:1], handedOver=[]))
         self.assertEqual(discord.calls(), [])
 
+    # FIRST without its line on the restart.
+    FIRST_IN_USE = NewChannels.FIRST.rsplit("\n", 1)[0]
+
+    def first_contents(self, discord):
+        return [m["content"] for m in discord.messages.values()
+                if m["content"].startswith("**This project starts here.**")]
+
     def test_a_failed_transfer_posts_no_first_message_and_the_next_run_does(self):
+        """Contract 12.180: the run that finishes the transfer takes the answer of the target, not of this machine."""
+        applied, refused = {"applied": True, "routes": 1}, projects_tests.REFUSED
+        for here, there, warned, state, message in (
+                (applied, applied, [], "waits for the first message", self.FIRST_IN_USE),
+                (refused, applied, ["source"], "waits for the first message", self.FIRST_IN_USE),
+                (applied, refused, ["target"], NewChannels.RESTART, NewChannels.FIRST)):
+            with self.subTest(warned=warned):
+                self.setUp()
+                discord = self.fake_discord()
+                used = self.box_src / REPOSITORIES[0]
+                used.mkdir(parents=True)
+                (used / "keep.txt").write_text("x")
+                r = self.cli(*self.CHANNELS_TO)
+                out = json.loads(r.stdout)
+                self.assertEqual((r.returncode, out["failed"]["name"], out["handedOver"], discord.messages),
+                                 (1, NAMES[0], [], {}))
+                self.assertEqual(len(discord.posts()), 2)
+                (used / "keep.txt").unlink()
+                self.fake_state(useRoutes=here)
+                (self.tmp / "box-state.json").write_text(json.dumps({"useRoutes": there}))
+                self.assertEqual(self.ok(*self.CHANNELS_TO), self.channel_output(
+                    *[f"inventory-api: {side}: {projects_tests.NOT_TAKEN}" for side in warned], done=[],
+                    skipped=NAMES[:1],
+                    handedOver=[self.handed(NAMES[0], "thebeast", NewChannels.MADE, state)]))
+                self.ok(*self.CHANNELS_TO)
+                self.assertEqual(len(discord.posts()), 2)
+                self.assertEqual(self.first_contents(discord), [message])
+
+    def test_a_project_that_the_other_machine_owns_already_keeps_the_line_on_the_restart(self):
+        """Contract 12.180: this run moves nothing, and this machine cannot ask the gateway there."""
         discord = self.fake_discord()
-        used = self.box_src / REPOSITORIES[0]
-        used.mkdir(parents=True)
-        (used / "keep.txt").write_text("x")
-        r = self.cli(*self.CHANNELS_TO)
-        out = json.loads(r.stdout)
-        self.assertEqual((r.returncode, out["failed"]["name"], out["handedOver"], discord.messages), (1, NAMES[0], [], {}))
-        self.assertEqual(len(discord.posts()), 2)
-        (used / "keep.txt").unlink()
-        out = self.ok(*self.CHANNELS_TO)
-        self.assertEqual(out["handedOver"], [self.handed(NAMES[0], "thebeast", NewChannels.MADE, NewChannels.RESTART)])
         self.ok(*self.CHANNELS_TO)
-        self.assertEqual(len(discord.posts()), 2)
-        self.assertEqual([m["content"] for m in discord.messages.values()].count(NewChannels.FIRST), 1)
+        data = json.loads(self.registry.read_text())
+        data["projects"][0]["discordFirst"] = None      # as after a run that stopped before the post
+        self.registry.write_text(json.dumps(data))
+        discord.messages.clear()
+        self.log.unlink()
+        self.assertEqual(self.ok(*self.CHANNELS_TO), self.channel_output(
+            done=[], moved=[], skipped=NAMES[:1],
+            handedOver=[self.handed(NAMES[0], "thebeast", NewChannels.MADE, NewChannels.RESTART)]))
+        self.assertEqual(self.calls().count(projects_tests.USE_ROUTES), 0)
+        self.assertEqual(self.first_contents(discord), [NewChannels.FIRST])
 
     def test_a_machine_that_cannot_bind_a_channel_gets_the_project_without_one(self):
         discord = self.fake_discord()
