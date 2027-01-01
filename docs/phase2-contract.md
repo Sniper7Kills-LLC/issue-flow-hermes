@@ -2192,9 +2192,9 @@ object stops the command before any write. Then the function does these steps in
 3. The registry. It stores `owner`. `discordChannel` and `notifyTarget` stay in the entry. With another
    machine, the entry can get `discordIgnored`. That key is stored before step 1 (section 12.88).
 
-After these steps, `set --owner local` does the ones of sections 12.88 and 12.177 for a project that comes back: the
-comments `Back:` on the cards, the Hermes project, the chats and the description of the channel. Each failure there is a
-warning.
+After these steps, `set --owner local` does the ones of sections 12.88, 12.177 and 12.179 for a project that comes back:
+the Hermes project, the chats, the description of the channel, and then the comments `Back:` on the cards. Each failure
+there is a warning.
 
 The function writes the owner last. After a failure the old owner stays, and the same command
 completes the change. The same owner again gives the same end state and exit 0.
@@ -2581,9 +2581,9 @@ the state of the move on the calling machine before each step (section 12.91).
    - With an entry it makes the clone and the board again when they are missing. It runs `git fetch
      origin` in the clone. It takes the client, the channel and the notify target of the source,
      because an old entry can name an old channel. Then it does the steps of `set --owner local`.
-     When an earlier transfer was complete, the target keeps its own three values. Then each open card with a `Moved:`
-     comment gets the comment `Back:` (section 12.177). After the comments, it gives the entry its `hermesProject`, files
-     the chats of the channel or names them, and describes the channel (section 12.88).
+     When an earlier transfer was complete, the target keeps its own three values. Then it gives the entry its
+     `hermesProject`, files the chats of the channel or names them, and describes the channel (section 12.88). After these
+     steps, each open card with a `Moved:` comment gets the comment `Back:` (sections 12.177 and 12.179).
    - A clone that is there already gets `git fetch origin` in both cases.
    - Without an entry, the comments `Back:` come after the steps of `add` (section 12.177).
 4. **`release`**, on the source. It refuses cards that can start again, with the texts of step 1: a
@@ -2666,7 +2666,7 @@ projects.py: step take failed on the target machine: <reason>; run the same comm
 projects.py: step release failed on the source machine: <reason>; run the same command again to continue
 ```
 
-The warnings of this section, next to those of `add` and `set` and the ones of sections 12.91, 12.109 and 12.177:
+The warnings of this section, next to those of `add` and `set` and the ones of sections 12.91, 12.109, 12.177 and 12.179:
 
 ```
 source: <worktree> has 51 changed files; the list holds the first 50
@@ -11657,15 +11657,15 @@ channel without a project, the warnings are in the key `warnings` beside `projec
 #### A project that comes back
 
 A transfer to a machine that has an entry, and `set --owner local`, do these steps after the entry is written, outside of the
-registry lock. Since 12.177, they first comment `Back:` on each open card with a `Moved:` comment, also without a
-channel.
+registry lock. Since 12.179, the comments of step 4 are last.
 
 1. An entry without `hermesProject` gets it. The Hermes project is found or made as `add` does it (12.17).
 2. The chats of the channel are filed (12.83), when the entry was of another machine and had this channel. So they are the
    project's own. Else the chats can be of another project, and the warning of "Chats from before the binding" names them.
 3. The channel is described (12.84). Since 12.166, the pinned message then names this machine and this folder.
+4. Since 12.177, each open card with a `Moved:` comment gets the comment `Back:`, also without a channel (12.179).
 
-Without a channel, only the comments of 12.177 and the first step run. Each failure is a warning with the text of its
+Without a channel, only the first step and the comments of step 4 run. Each failure is a warning with the text of its
 section, and the owner stays `local`. When the topic of the channel names another project, step 3 writes nothing there (12.93). `set --owner local` for
 a project of this machine does the steps again, and so does a second run of a transfer.
 The second run files no chat: a run before it can have added the entry, and then the channel is new on this machine.
@@ -21043,7 +21043,8 @@ In step 6, at the end of the point `unclear`:
 >   - **They fail only at this commit:** each criterion that they belong to is `unmet`. When you cannot tell which one that is, it is each criterion that the change delivers code for.
 >   - **The base does not have the test:** it fails only at this commit.
 
-The point `They fail at the base, too:` has the text of 12.178.
+The point `They fail at the base, too:` has the text of 12.178. Since 12.179, the point on a red test run and the point
+`They pass at this commit:` each have more text at their end.
 
 The next point begins with:
 
@@ -21123,8 +21124,8 @@ A card in `done` or `archived` gets no comment in each case. No comment is delet
 - "The project comes to this machine" is the step `take` of a move, with and without an entry on the target, and
   `set --owner local`. `set --owner local` for a project that this machine owns does it, too. So it repairs a card
   whose comment failed, and the cards of a project that came back before this section.
-- The `Back:` comments come after the entry is written, outside of the registry lock, and before the Hermes project and
-  the Discord steps of 12.88. A Discord step that fails does not stop them.
+- The `Back:` comments come after the entry is written, outside of the registry lock. Since 12.179, they come after the
+  Hermes project and the Discord steps of 12.88. A step before them that fails is a warning and does not stop them.
 - For a target without an entry, the comments come after the steps of `add`. An error in these steps stops the step
   before the comments, and the next run writes them.
 - A `Back:` comment that fails is a warning, and the rest goes on. The other cards get their comment, the move ends
@@ -21133,8 +21134,9 @@ A card in `done` or `archived` gets no comment in each case. No comment is delet
 
 #### Warnings
 
-One for a card whose comments cannot be read or written, and one for a board whose cards cannot be listed. In the output
-of a transfer, each one starts with `target: `.
+One for a card whose comments cannot be read or written, and one for a board whose cards cannot be listed. Since 12.179,
+a board that is archived or that belongs to another folder has one, too. In the output of a transfer, each one starts with
+`target: `.
 
 ```
 card <id> did not get the comment that the project is back: <reason>
@@ -21218,3 +21220,92 @@ stay:
   old text is gone, because the test compares the whole list of points.
 - Text 2: the point `A red base:` is whole, with its older sentences first. It stands between the point on round 3 and
   the point on the questions for the check brief.
+
+### 12.179 The comments of a way back: last, side by side, and only on the own board
+
+Issue #449. This section changes 12.23 (the step `take`), 12.88 (a project that comes back), 12.176 (two points of Stage C1
+step 1c) and 12.177 (the order, the warnings and the tests). Each place names it. It changes `scripts/projects.py`,
+`skills/issue-flow-pm/SKILL.md` and the version in the top `plugin.yaml`.
+
+**Readers:** the caller of `set` and `transfer`, and a PM; must not see: anything beyond card ids, the name of the board,
+its folder and the reason of a failed command.
+
+#### Cause
+
+The review of `v0.3.2` had three findings.
+
+1. The script read the comments of one open card after the other, before the Hermes project and the Discord steps. One
+   start of `hermes` took 2.3 seconds on one machine, and a board there had 87 open cards. A caller that stops after 180
+   seconds then left out the later steps.
+2. `set --owner local` did not look whose board it was. A board that somebody gave to another folder by hand got `Back:`
+   on its cards. `transfer` refuses that board (12.44).
+3. The PM had no rule for a test with a time limit. Under load, it can hit its limit at this commit and at the base. Then
+   the base looks red, and a fix worker starts for correct code. Nothing said what holds when a new check shows the same
+   red test again.
+
+#### Behaviour
+
+**The order.** On the way back of a project with an entry, the `Back:` comments come after the Hermes project, the chats
+and the description of the channel. A step before them that fails is a warning and does not stop them. So their warnings
+come after the warnings of these steps. A target without an entry does not change: the comments are the last step there.
+
+**The reads.** The script reads the comments of the open cards with at most `KANBAN_JOBS` commands at the same time. It
+writes the comments one after the other, in the order of the board. The warnings of the cards have the order of the board,
+too. `release` does not change.
+
+**The board.** Before the first `Back:` comment, the script looks at the board, with the look of `take` (12.44). It looks
+only when a card needs the comment. When the board is archived or belongs to another folder, no card gets the comment.
+When the list of the boards cannot be read, no card gets it either. The owner stays `local`, and the exit code is 0.
+`set` then has no `commentedBack`, and a transfer has `[]`.
+
+**The runbook.** Each text stands word for word at its place in `skills/issue-flow-pm/SKILL.md`, Stage C1 step 1c. Line
+breaks may differ.
+
+At the end of the point "A verdict names a red test run, and its failed tests did not pass alone after it":
+
+> When a test fails with a time limit, run it once more in a moment with a low load, here and at the base. Only that run counts.
+
+At the end of the point "They pass at this commit:":
+
+> When the new check has the same red test again, the test is not stable. Create an issue for the test. Then check once more, with this failure named as known in the brief.
+
+**The version.** The top `plugin.yaml` has `0.3.3`.
+
+#### Texts
+
+One warning for the board, after the warnings of the cards. In the output of a transfer, it starts with `target: `.
+`<reason>` for a list of the boards that cannot be read is the text of the failed command.
+
+```
+the cards of board <board> did not get the comment that the project is back: the board is archived
+the cards of board <board> did not get the comment that the project is back: the board belongs to another folder: <folder>
+the cards of board <board> did not get the comment that the project is back: <reason>
+```
+
+A board that is archived and belongs to another folder gets the first one.
+
+#### Named limits
+
+- The reads still start `hermes` once for each open card. A board with many cards still needs time, and a caller can stop
+  before the comments. The other steps are then done. `set --owner local` writes the missing comments.
+- Hermes can refuse to list the cards of an archived board. Then the warning of the board has the reason of Hermes, as in
+  12.177, and no card gets the comment.
+- A board without a default folder counts as the own board, as in 12.44.
+- No script enforces the two rules of the runbook. The PM decides when the load is low.
+- A change of `release`, a read of the comments from the board file and the Projects page are not part of this section.
+
+#### Tests
+
+`tests/test_transfer.py`, `SaysBack`:
+
+- `set --owner local`, and a transfer to a target with an entry: each `comment` call comes after the last call for the
+  Hermes project, and the `Back:` comment is there when the description of the channel gives a warning.
+- With twice `KANBAN_JOBS` cards, `KANBAN_JOBS` reads run at the same time, and no more. A later read ends first.
+  `commentedBack`, the writes and the warnings have the order of the board.
+- A board of another folder and an archived board: the whole warnings, no comment, the owner `local` and exit code 0.
+- A list of the boards that fails is the warning of the board.
+- No card needs the comment: no call of `hermes kanban boards`.
+
+Two older tests changed for the new order of the warnings.
+
+`tests/test_skill_texts.py`, `RedRunTest`: the two texts end their points. The test compares the whole list of points.

@@ -19,6 +19,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -702,8 +703,8 @@ class SaysBack(TransferBase):
         self.edit_state(self.target, fail=["comment t_b", "show t_c"])
         out = self.transfer()
         self.assertEqual(out["commentedBack"], ["t_a", "t_d"])
-        self.assertEqual(out["warnings"], [f"target: card t_b {NO_BACK}{BOOM}", f"target: card t_c {NO_BACK}{BOOM}",
-                                           f"target: {NO_TOKEN}", UNSAVED])
+        self.assertEqual(out["warnings"], [f"target: {NO_TOKEN}", f"target: card t_b {NO_BACK}{BOOM}",
+                                           f"target: card t_c {NO_BACK}{BOOM}", UNSAVED])
         self.assertEqual(self.entry(self.target)["owner"], "local")
         self.assertEqual(self.ok("transfer-status", "--slug", "widgets")["state"], "done")
 
@@ -714,8 +715,8 @@ class SaysBack(TransferBase):
         self.edit_state(self.target, fail=["--board if-widgets list"])
         out = self.transfer()
         self.assertEqual(out["commentedBack"], [])
-        self.assertEqual(out["warnings"], [f"target: the cards of board if-widgets {NO_BACK}{BOOM}",
-                                           f"target: {NO_TOKEN}", UNSAVED])
+        self.assertEqual(out["warnings"], [f"target: {NO_TOKEN}",
+                                           f"target: the cards of board if-widgets {NO_BACK}{BOOM}", UNSAVED])
         self.assertEqual(self.entry(self.target)["owner"], "local")
         self.assertEqual(self.ok("transfer-status", "--slug", "widgets")["state"], "done")
 
@@ -725,7 +726,136 @@ class SaysBack(TransferBase):
         self.edit_state(self.here, fail=["--board if-widgets list"])
         out = self.set_local()
         self.assertNotIn("commentedBack", out)
-        self.assertEqual(out["warnings"][0], f"the cards of board if-widgets {NO_BACK}{BOOM}")
+        self.assertEqual(out["warnings"], [NO_TOKEN, f"the cards of board if-widgets {NO_BACK}{BOOM}"])
+
+    # -- contract 12.179 --
+
+    def calls_of(self, side):
+        """The words of each call of the fake `hermes` on one machine, in order."""
+        return [" ".join(json.loads(line)["argv"]) for line in side.log.read_text().splitlines()]
+
+    def drop_project(self, side):
+        """Take `hermesProject` out of the entry, so that the way back asks Hermes for the project."""
+        file = side.home / "issue-flow" / "projects.json"
+        data = json.loads(file.read_text())
+        del data["projects"][0]["hermesProject"]
+        file.write_text(json.dumps(data))
+
+    def board_meta(self, side, **changes):
+        state = json.loads(side.state.read_text())
+        state["boards"]["if-widgets"].update(changes)
+        side.state.write_text(json.dumps(state))
+
+    def assert_comments_last(self, side):
+        calls = self.calls_of(side)
+        project = [n for n, call in enumerate(calls) if call.startswith("project ")]
+        comments = [n for n, call in enumerate(calls) if call.startswith("kanban --board if-widgets comment ")]
+        self.assertTrue(project and comments, calls)
+        self.assertLess(max(project), min(comments), calls)
+
+    def test_set_owner_local_comments_after_the_hermes_project_and_the_channel(self):
+        self.begin("to")
+        self.on(self.here, "set", "--slug", "widgets", "--owner", "elsewhere")
+        self.drop_project(self.here)
+        self.marked(self.here, t_a=("blocked", moved("elsewhere")))
+        self.here.log.write_text("")
+        out = self.set_local()
+        self.assert_comments_last(self.here)
+        self.assertEqual((out["commentedBack"], out["warnings"]), (["t_a"], [NO_TOKEN]))
+        self.assertEqual(self.comments(self.here), {"t_a": [moved("elsewhere"), BACK]})
+
+    def test_a_transfer_to_a_target_with_an_entry_comments_after_the_hermes_project_and_the_channel(self):
+        self.begin("from")
+        self.had_before()
+        self.drop_project(self.target)
+        self.marked(self.target, t_a=("blocked", moved("laptop")))
+        self.target.log.write_text("")
+        out = self.transfer()
+        self.assert_comments_last(self.target)
+        self.assertEqual((out["commentedBack"], out["warnings"]), (["t_a"], [f"target: {NO_TOKEN}", UNSAVED]))
+
+    def test_the_comments_are_read_side_by_side_and_written_in_the_order_of_the_board(self):
+        module = load_module()
+        jobs = module.KANBAN_JOBS
+        cards = [f"t_{n:02}" for n in range(2 * jobs)]
+        # Each read waits for `jobs` reads. So one read after the other breaks the barrier.
+        together = threading.Barrier(jobs, timeout=10)
+        later_ended = threading.Event()
+        lock, running, peak, events = threading.Lock(), [0], [0], []
+
+        def read(home, board, card):
+            with lock:
+                running[0] += 1
+                peak[0] = max(peak[0], running[0])
+            together.wait()
+            if card == cards[0]:        # the first card ends after the second one
+                later_ended.wait(10)
+            with lock:
+                running[0] -= 1
+                events.append(("read", card))
+            if card == cards[1]:
+                later_ended.set()
+            if card in (cards[0], cards[1]):
+                raise module.ProjectsError(f"no {card}")
+            return [moved("elsewhere")]
+
+        def write(home, board, card, text):
+            self.assertIs(threading.current_thread(), threading.main_thread())
+            events.append(("write", card))
+            if card == cards[3]:
+                raise module.ProjectsError(f"no {card}")
+
+        with mock.patch.object(module, "open_cards", lambda home, board: [{"id": card} for card in cards]), \
+                mock.patch.object(module, "card_comments", read), \
+                mock.patch.object(module, "add_comment", write), \
+                mock.patch.object(module, "list_boards", lambda home: {}):
+            out = module.say_back(None, {"project": {"board": "if-widgets", "path": "/w"}})
+        self.assertEqual(peak[0], jobs)
+        self.assertLess(events.index(("read", cards[1])), events.index(("read", cards[0])))
+        self.assertEqual([card for kind, card in events if kind == "write"], cards[2:])
+        self.assertEqual(out["commentedBack"], [cards[2], *cards[4:]])
+        self.assertEqual(out["warnings"], [f"card {card} {NO_BACK}no {card}"
+                                           for card in (cards[0], cards[1], cards[3])])
+
+    def refused_board(self, reason, **meta):
+        """Come back to a board with these values, and assert that no card gets the comment."""
+        self.begin("to")
+        self.on(self.here, "set", "--slug", "widgets", "--owner", "elsewhere")
+        self.marked(self.here, t_a=("blocked", moved("elsewhere")), t_b=("blocked", moved("elsewhere")))
+        self.board_meta(self.here, **meta)
+        r = self.cli("set", "--slug", "widgets", "--owner", "local")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        out = json.loads(r.stdout)
+        self.assertNotIn("commentedBack", out)
+        self.assertEqual(out["warnings"], [NO_TOKEN, f"the cards of board if-widgets {NO_BACK}{reason}"])
+        self.assertEqual(self.comments(self.here), {"t_a": [moved("elsewhere")], "t_b": [moved("elsewhere")]})
+        self.assertEqual(self.entry(self.here)["owner"], "local")
+
+    def test_a_board_of_another_folder_gets_no_comment(self):
+        self.refused_board("the board belongs to another folder: /srv/other", default_workdir="/srv/other")
+
+    def test_an_archived_board_gets_no_comment(self):
+        self.refused_board("the board is archived", archived=True, default_workdir="/srv/other")
+
+    def test_a_list_of_the_boards_that_fails_is_the_warning_of_the_board(self):
+        self.begin("to")
+        self.marked(self.here, t_a=("blocked", moved("elsewhere")))
+        self.edit_state(self.here, fail=["kanban boards list"])
+        out = self.set_local()
+        self.assertNotIn("commentedBack", out)
+        self.assertEqual(out["warnings"], [
+            NO_TOKEN, f"the cards of board if-widgets {NO_BACK}{FIX / 'hermes'} kanban boards failed: boom"])
+        self.assertEqual(self.comments(self.here), {"t_a": [moved("elsewhere")]})
+
+    def test_no_card_that_needs_the_comment_means_no_look_at_the_boards(self):
+        self.begin("to")
+        self.marked(self.here, t_a=("blocked",), t_b=("blocked", moved("elsewhere"), BACK),
+                    t_c=("done", moved("elsewhere")))
+        self.here.log.write_text("")
+        self.set_local()
+        calls = self.calls_of(self.here)
+        self.assertIn("kanban --board if-widgets show t_b --json", calls)
+        self.assertEqual([call for call in calls if call.startswith("kanban boards ")], [])
 
     def test_a_target_of_an_older_version_gives_an_empty_list(self):
         self.begin("to")
