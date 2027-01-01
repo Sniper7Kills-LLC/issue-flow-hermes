@@ -22058,7 +22058,13 @@ provider with `hermes kanban set-model`. "Long" is more than one hour. The diges
 for a quota, with the time. `references/worktrees.md` names `set-model` as the one step outside the commands of
 `cards.py` that changes the model of a card.
 
+Section 4.3 of `docs/design.md` said that `cards.py escalate` is the only path that changes the model of a card. It
+names the exception now.
+
 **Named limits.**
+
+- `profiles/if-pm/SOUL.md` still says that the PM changes the model of a card only through `cards.py escalate`. This
+  contradicts the step for a long wait on a quota.
 
 - `requeue` reads the reason as `wait` does. When the newest `respawn_guarded` is older than 180 seconds, it does not
   see `blocker_auth`, and it assigns nothing for that reason.

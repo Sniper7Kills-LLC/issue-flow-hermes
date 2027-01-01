@@ -122,7 +122,7 @@ The reused scripts (`state_cas.py`, `verify_ci_ran.py`, `verify_claim.py`, `gite
 ### 4.3 Hooks
 
 - `preflight.py` (SessionStart): becomes a script the PM runs as the first step of Phase 0. The digest format is unchanged. Only the hook wrapper is removed.
-- `guard-spawn.py` (PreToolUse on `Agent`): three of its four rules guard Claude Code behaviours that do not exist in Hermes (fork spawns, named peers). The model rule moves into `cards.py escalate`, the only path that changes a card's model.
+- `guard-spawn.py` (PreToolUse on `Agent`): three of its four rules guard Claude Code behaviours that do not exist in Hermes (fork spawns, named peers). The model rule moves into `cards.py`, which changes the model of a card. The one change by hand is for a worker card that waits long for a quota (contract 12.195).
 
 ### 4.4 A new guard: read-only roles
 
