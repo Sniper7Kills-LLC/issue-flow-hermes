@@ -867,6 +867,31 @@ python3 $P discord channels
 `add` and `idea hand-off` make a Discord channel for each new project. With `--no-discord` they make none. With
 `--discord-create`, a channel that cannot be made stops the command.
 
+### A project on hold
+
+A hold says that no work may start on a project for now. It is a field of the registry, so the PM, `cards.py` and a
+move know it:
+
+```bash
+P=~/.hermes/issue-flow/projects.py
+python3 $P set --slug widgets --hold "the audit runs" --hold-by "Ada"
+python3 $P set --slug widgets --release-hold
+```
+
+The reason has at most 300 characters in one line. The pinned message of the channel shows it, so write it for each
+member of the channel. Without `--hold-by`, `the operator` releases the hold.
+
+While the hold is there:
+
+- `cards.py` starts no card and merges nothing. `finish` still runs, so a member that a person merged can be closed.
+- The PM of the channel answers questions and starts nothing.
+- A transfer takes the hold to the other machine.
+- A Kanban card can set a hold and cannot release one.
+
+The hold does not stop a `hermes kanban` command of a person. A service that starts runs by itself must look for
+`hold` in `.issue-flow.hermes.local.json` of the clone. The details are in section 12.189 of
+[the contract](docs/phase2-contract.md).
+
 ### Two machines
 
 A project has one owner: the machine whose PM and board work on it. Open **Projects** in the
@@ -1045,6 +1070,10 @@ worktree that has changes or commits that are not pushed.
    ```
 
 The limits of a transfer are in sections 12.23 and 12.188 of [the contract](docs/phase2-contract.md).
+
+A [hold](#a-project-on-hold) on the project goes with it. The output and the dry run show it under `hold`. When the
+`projects.py` on the other machine is older, the output warns that the hold did not move. Then install this version
+there and set the hold there.
 
 ### The oversight agent
 

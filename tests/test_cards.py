@@ -1937,6 +1937,53 @@ class OwnerTest(CardExtras, CardsTest):
         self.assertEqual(self.launch().returncode, 0)
 
 
+class HoldTest(CardExtras, CardsTest):
+    """A project on hold (contract 12.189)."""
+
+    REFUSAL = ("cards.py: hold: this project is on hold: the audit runs. the owner releases it with: "
+               "projects.py set --slug widgets --release-hold\n")
+
+    def hold(self):
+        (self.project / ".issue-flow.hermes.local.json").write_text(json.dumps(
+            {"board": BOARD, "slug": "widgets",
+             "hold": {"reason": "the audit runs", "by": "the owner", "since": "2027-01-01T00:00:00Z"}}))
+
+    def test_each_command_that_works_is_refused_before_any_call(self):
+        self.hold()
+        self.add_card()
+        state, refs = self.hermes(), git(self.project, "for-each-ref")
+        commands = [c for c in OwnerTest.writing_commands(self) if c[0] != "finish"]
+        self.assertLessEqual({"launch", "check", "rework", "answer", "merge"}, {c[0] for c in commands})
+        for command in commands:
+            with self.subTest(command=command):
+                result = self.cli(*command)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", self.REFUSAL))
+        self.assertEqual((self.hermes_calls(), self.gh_calls()), ([], []))
+        self.assertEqual((self.hermes(), git(self.project, "for-each-ref")), (state, refs))
+
+    def test_wait_still_runs(self):
+        self.hold()
+        done = self.add_card("t_done", status="done", title="#19 demo")
+        result = self.cli("wait", "--card", done)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(json.loads(result.stdout)["reason"], "card")
+
+    def test_finish_still_runs(self):
+        launched = self.ok("launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
+                           "--brief-file", str(self.brief))
+        git(Path(launched["worktree"]), "push", "-q", "origin", BRANCH)
+        self.hold()
+        self.assertEqual(self.ok("finish", "--issue", "19", "--card", launched["card"]),
+                         {"card": launched["card"], "issue": 19, "worktreeRemoved": False,
+                          "branchDeleted": False, "remoteBranchDeleted": False,
+                          "status": None, "scratchRemoved": False})
+        self.assertEqual(self.hermes()["cards"][launched["card"]]["task"]["status"], "done")
+
+    def test_without_the_key_a_launch_runs(self):
+        (self.project / ".issue-flow.hermes.local.json").write_text(json.dumps({"board": BOARD}))
+        self.assertEqual(self.launch().returncode, 0)
+
+
 class WaitCase(CardExtras, CardsTest):
     """`wait` with a replaced clock and pause: each pause applies the next board change."""
 

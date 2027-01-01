@@ -3531,6 +3531,18 @@ class OtherOwnerTest(TextCase):
                 self.assert_rules(between(read(f"{name}/SKILL.md"), start, end), [self.RULE])
 
 
+class ProjectOnHoldTest(TextCase):
+    """Phase 0 of the PM for a project on hold (12.189)."""
+
+    def test_the_step_stands_directly_after_another_owner(self):
+        phase = between(read("issue-flow-pm/SKILL.md"), "# Phase 0", "1. **Repo and forge check.**")
+        parts = [flat(part).strip() for part in phase.split("\n\n")]
+        (place,) = [n for n, part in enumerate(parts) if part.startswith("**Another owner.**")]
+        self.assertEqual(parts[place + 1], (
+            "**A project on hold.** When `.issue-flow.hermes.local.json` has `hold`, say its `reason` and who "
+            "releases it (`by`), start nothing, and end the run."))
+
+
 class ReadmeHandOffTest(TextCase):
     """README names what the hand-off needs before its first push (12.51)."""
 
