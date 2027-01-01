@@ -8332,5 +8332,146 @@ class OwnerSpec(SpecBase, OwnerBase):
         self.assertEqual(self.page("spec.html")["path"], "spec.html")
 
 
+class HermesVersionFloor(unittest.TestCase):
+    """Contract 12.196: which `plugin.yaml` names the oldest Hermes, and that the README names the same one."""
+
+    def test_only_the_file_that_hermes_checks_has_the_field(self):
+        field = re.compile(r"(?m)^requires_hermes:.*$")
+        found = {str(path.relative_to(ROOT)): field.findall(path.read_text(encoding="utf-8"))
+                 for path in (ROOT / "plugin.yaml", *sorted(ROOT.glob("plugins/*/plugin.yaml")))}
+        # install.sh copies the three plugins of plugins/ and looks at no field. A gateway on an older Hermes would
+        # then skip the copy.
+        self.assertEqual(found, {"plugin.yaml": ['requires_hermes: ">=1.1.2"'],
+                                 "plugins/issue-flow-channels/plugin.yaml": [],
+                                 "plugins/issue-flow-oversight/plugin.yaml": [],
+                                 "plugins/issue-flow-projects/plugin.yaml": []})
+
+    def test_the_readme_names_the_oldest_hermes(self):
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("It needs Hermes 1.1.2 or newer.", text)
+        self.assertIn("Requirements: Hermes Agent 1.1.2 or newer, Python 3.11", text)
+
+
+@unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
+class RealHermesRequires(unittest.TestCase):
+    """Contract 12.196: what the REAL Hermes does with `requires_hermes` of the top `plugin.yaml`.
+
+    Each test has a temporary home and a plugin repository in it. Hermes runs from its source folder, because the
+    copy in its Python environment does not know its version there. An older Hermes is simulated by a floor that no
+    Hermes meets."""
+
+    TOO_NEW = 'requires_hermes: ">=99.0.0"'
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="requires-real-hermes-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.python = Path(hermes_for_a_new_home()).parent / "python"
+        asked = subprocess.run([shutil.which("hermes"), "--print-runtime-command"], capture_output=True, text=True)
+        self.source = re.search(r"sys\.path\.insert\(0, '([^']+)'\)", asked.stdout)[1]
+        self.home, self.origin, user = self.tmp / "home", self.tmp / "origin", self.tmp / "user"
+        for folder in (self.home, self.origin, user):
+            folder.mkdir()
+        (user / ".gitconfig").write_text("[user]\n\tname = T\n\temail = t@example.com\n")
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith(("HERMES_", "_HERMES_", "GIT_", "XDG_"))}
+        self.env.update(HOME=str(user), HERMES_HOME=str(self.home), HERMES_DISABLE_LAZY_INSTALLS="1",
+                        PYTHONDONTWRITEBYTECODE="1")
+        self.git("init", "-q", "-b", "main")
+        shutil.copy2(ROOT / "__init__.py", self.origin / "__init__.py")
+        self.field = (ROOT / "plugin.yaml").read_text(encoding="utf-8")
+
+    def git(self, *args, cwd=None):
+        done = subprocess.run(["git", *args], cwd=cwd or self.origin, env=self.env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def release(self, manifest):
+        (self.origin / "plugin.yaml").write_text(manifest, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "release")
+        return self.git("rev-parse", "HEAD")
+
+    def too_new(self):
+        changed, count = re.subn(r"(?m)^requires_hermes:.*$", self.TOO_NEW, self.field)
+        self.assertEqual(count, 1)
+        return changed
+
+    def run_python(self, script, *args):
+        done = subprocess.run([self.python, "-B", FIX.parent / script, self.source, *args], capture_output=True,
+                              text=True, env=self.env, cwd=self.tmp, stdin=subprocess.DEVNULL)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done.stdout
+
+    def hermes(self, *args):
+        """(exit code, the words of the output). Hermes wraps its lines at the width of a terminal."""
+        done = subprocess.run([self.python, "-B", FIX.parent / "hermes_from_source.py", self.source, *args],
+                              capture_output=True, text=True, env=self.env, cwd=self.tmp, stdin=subprocess.DEVNULL)
+        return done.returncode, " ".join((done.stdout + done.stderr).split())
+
+    def ask(self, action):
+        return json.loads(self.run_python("hermes_requires.py", str(self.home), action).splitlines()[-1])
+
+    def install(self, *more):
+        return self.hermes("plugins", "install", f"file://{self.origin}", "--no-deps", "--no-enable", *more)
+
+    def installed(self):
+        return self.git("rev-parse", "HEAD", cwd=self.home / "plugins" / "issue-flow")
+
+    def refusal(self):
+        return (f"Plugin 'issue-flow' requires hermes >=99.0.0, running {self.ask('versions')['running']} "
+                "Run hermes update to update Hermes.")
+
+    def enable(self):
+        (self.home / "config.yaml").write_text("plugins:\n  enabled:\n    - issue-flow\n")
+
+    def test_the_floor_of_the_repository_is_accepted(self):
+        commit = self.release(self.field)
+        code, out = self.install()
+        self.assertEqual((code, self.installed()), (0, commit), out)
+        self.enable()
+        self.assertEqual(self.ask("load"), {"issue-flow": None})
+
+    def test_a_refused_install_leaves_nothing(self):
+        self.release(self.too_new())
+        code, out = self.install()
+        self.assertEqual((code, out.partition("Error: ")[2]), (1, self.refusal()), out)
+        self.assertFalse((self.home / "plugins" / "issue-flow").exists())
+
+    def test_a_refused_update_keeps_the_version_in_use(self):
+        commit = self.release(self.field)
+        self.assertEqual(self.install()[0], 0)
+        self.release(self.too_new())
+        code, out = self.hermes("plugins", "update", "issue-flow")
+        self.assertEqual((code, out.partition("Error: ")[2]), (1, self.refusal()), out)
+        self.assertEqual(self.installed(), commit)
+        self.assertEqual((self.home / "plugins" / "issue-flow" / "plugin.yaml").read_text(), self.field)
+
+    def test_version_says_that_an_unattended_update_waits(self):
+        commit = self.release(self.field)
+        self.assertEqual(self.install()[0], 0)
+        newer = self.release(self.too_new())
+        self.ask("check")
+        self.assertEqual(self.installed(), commit)
+        done = subprocess.run([sys.executable, SCRIPT, "--hermes-home", self.home, "version"], capture_output=True,
+                              text=True, env=self.env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout)["message"],
+                         f"The commit in use is not known. The checkout has v0.4.0 ({commit[:7]}), which is not in use "
+                         f"yet. main is ahead: {newer[:7]}. The update waits for a newer Hermes: it needs >=99.0.0, "
+                         f"and Hermes was {self.ask('versions')['running']} at the last try.")
+
+    def test_a_start_skips_an_installed_version_that_does_not_fit(self):
+        self.release(self.field)
+        self.assertEqual(self.install()[0], 0)
+        (self.home / "plugins" / "issue-flow" / "plugin.yaml").write_text(self.too_new())
+        self.enable()
+        self.assertEqual(self.ask("load"),
+                         {"issue-flow": f"requires hermes >=99.0.0, running {self.ask('versions')['running']}"})
+
+    def test_an_unknown_version_passes_and_the_fourth_number_does_not_count(self):
+        answer = self.ask("versions")
+        self.assertEqual((answer["unknownPasses"], answer["fourthNumber"], answer["older"]), (True, True, False))
+
+
 if __name__ == "__main__":
     unittest.main()

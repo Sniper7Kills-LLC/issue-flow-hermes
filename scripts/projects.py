@@ -8781,6 +8781,11 @@ CARD_STARTED = "The card {} on the board {} started during the update; look at i
 NEED_RESTART = ("Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
                 "a plugin of issue-flow still runs the old version.")
 INSTALL_OPEN = "OPEN: "         # a line on stdout for each point that needs a person (contract 12.71)
+# What Hermes writes into its error log when it refuses an update of this plugin, and the reason in it (contract
+# 12.196). The two values of the reason come from a plugin.yaml of `main`, so only the characters of a version pass.
+REFUSED_UPDATE = f"auto-apply of {PLUGIN} not applied: "
+NEEDS_HERMES = re.compile(r"requires hermes ([<>=!]{0,2}[0-9][0-9A-Za-z.,<>=! ]{0,40}), running ([0-9][0-9A-Za-z.+?]{0,30}) ")
+WAITS_FOR_HERMES = "The update waits for a newer Hermes: it needs {}, and Hermes was {} at the last try."
 RELOAD_PLUGINS = "issue-flow-reload-plugins"    # a command of the plugin issue-flow-projects (contract 12.181)
 RELOAD_SECONDS = 90          # it asks the gateway to load the plugins of each home, one after the other
 OVERSIGHT = "issue-flow-oversight"
@@ -9453,6 +9458,26 @@ def main_state(home, record, commit):
     return None, None
 
 
+def waits_for_hermes(home, latest):
+    """The sentence for an update to `latest` that Hermes refused because it is too old, else None (contract 12.196).
+
+    Hermes keeps the refused commit in `auto-apply.json` and the reason only in its error log. Both are read, and
+    nothing is asked of Hermes or of the network."""
+    told = read_quiet(home / "plugin-update-checks" / "auto-apply.json").get(PLUGIN)
+    if told != ["failed", latest]:
+        return None
+    for name in ("errors.log", "errors.log.1"):          # the newer file first: Hermes rotates the log
+        try:
+            lines = (home / "logs" / name).read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in reversed(lines):
+            if REFUSED_UPDATE in line:                   # the last refusal of this plugin decides
+                found = NEEDS_HERMES.search(line)
+                return WAITS_FOR_HERMES.format(found[1], found[2]) if found else None
+    return None
+
+
 def cmd_version(home, args):
     applied, commit = applied_commit(home), checkout_commit(home)
     pinned = ahead = latest = None
@@ -9474,6 +9499,9 @@ def cmd_version(home, args):
             message.append("Hermes has not looked at main for this version yet.")
         else:
             message.append(f"main is ahead: {commit_name(home, latest)}." if ahead else "main is not ahead.")
+            waits = waits_for_hermes(home, latest) if ahead else None
+            if waits:
+                message.append(waits)
     return {"applied": applied, "checkout": commit, "pinned": pinned, "mainAhead": ahead, "latest": latest,
             "message": " ".join(message), "update": read_quiet(home / "issue-flow" / "update.json") or None,
             "restartDue": restart_due(home)}
