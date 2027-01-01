@@ -250,8 +250,11 @@ copy. After it, the updates keep each `SOUL.md` current that you do not edit.
    it from the profile. A skill of your own, with a name that issue-flow does not use, is never touched.
    An update deletes no skill of issue-flow that was changed. It moves the old folder (point 4).
 3. The gateway is never restarted by an update. When the Python files of the Projects page, of the
-   oversight plugin or of the enabled plugin for the Discord channels changed, the message says
-   `a plugin of issue-flow still runs the old version.` That is so until you restart the gateway.
+   oversight plugin or of the enabled plugin for the Discord channels changed, the update loads them into
+   the running gateway by itself. It asks for a restart only when that did not work. The message then says
+   why, and `a plugin of issue-flow still runs the old version.` That is so until you restart the gateway.
+   The first update to this version still needs one restart, because the gateway before it has no method
+   `code`.
    Before a restart of the gateway, look that projects.py version names no version that waits. When one waits,
    run projects.py update first and wait for its end. When update answers that the version still waits, a card
    runs or a board cannot be read: let the card end, or repair the board, and run projects.py update again.
@@ -292,7 +295,7 @@ python3 ~/.hermes/issue-flow/projects.py version
 | A new version has no role for a profile any more | The profile stays with everything in it, and this is a point that needs a person: `the profile <name> belongs to no role any more and stays` | Delete the profile when you do not need it. Or leave it |
 | The board of a project was deleted or archived | The update goes on, and this is a point that needs a person: `the board <board> of the project <project> is not there` | Remove the project on the Projects page when you do not need it. Or leave it |
 | The page, the oversight plugin or the plugin for the Discord channels declares something new | The update stops: `plugins/<plugin>/plugin.yaml declares something new; run install.sh --all by hand` | Read that file in the checkout. Then run `bash ~/.hermes/plugins/issue-flow/install.sh --all` |
-| The Python files of a plugin changed: the page, the oversight plugin, or the plugin for the Discord channels when it is enabled | The new version is in use, and the page asks for a restart | Run `hermes -p default gateway restart` at a quiet moment. Also restart `hermes serve` or `hermes dashboard` when one runs |
+| The Python files of a plugin changed: the page, the oversight plugin, or the plugin for the Discord channels when it is enabled | The new version is in use. The update loads the files into the running gateway by itself. Only when that did not work, the message says why and asks for a restart. A changed tool of the oversight plugin is in use in a new chat | Nothing. When the message asks, run `hermes -p default gateway restart` at a quiet moment, and restart `hermes serve` or `hermes dashboard` when one runs |
 | The plugin itself asks for more rights, or the scan does not give `safe` | Hermes keeps the old version and tells you once | Run `hermes -p default plugins update issue-flow` and read what it says. No option takes a version with the verdict `dangerous` |
 
 The message of `projects.py update` and a notice on the page name each point that needs a person, for
@@ -564,7 +567,7 @@ gateway:
 
 ```bash
 hermes -p default plugins enable issue-flow-projects
-hermes gateway restart
+hermes -p default gateway restart
 ```
 
 Then switch the page on:
@@ -577,7 +580,9 @@ Then switch the page on:
   and the usage view. It does not have the settings, clients, Discord or new-repository
   functions below.
 
-After an update of the plugin, press **Rescan** again and restart the gateway.
+After an update of the plugin, press **Rescan** again. `projects.py update` loads the changed Python files into the
+running gateway by itself, and it asks for a restart only when that did not work. After a run of `install.sh` by
+hand, restart the gateway when it says so.
 
 ![The Projects page: what needs you, what runs, and one row for each project](docs/images/projects-in-app.png)
 
@@ -648,8 +653,12 @@ profile's `config.yaml`: a `gateway.profile_routes` entry that sends the channel
 profile, a channel prompt that names the project's repository and board, and the channel id
 in `discord.free_response_channels` so that the PM answers without an @mention.
 
-- **Restart the gateway after you bind or unbind a channel.** Hermes reads the routes once,
-  when it starts. The page says when a restart is needed.
+- **A bound channel needs no restart of the gateway, as a rule.** Hermes takes the channel lists with the next
+  message, and a channel prompt within about 30 seconds. It reads the routes only at its start. So after a changed
+  route, `projects.py` asks the running gateway to take the new routes, with the plugin `issue-flow-projects`.
+- **Restart the gateway only when the command or the page asks for it.** It does so, for example, when the plugin is
+  not enabled in the default profile, when the gateway still runs an older plugin, or when the gateway gives no
+  answer. A change that you make in `config.yaml` by hand needs a restart, too.
 - The bot needs **View Channels** to list channels and **Manage Channels** to create one.
 - The bot token is taken from the gateway's environment or from `~/.hermes/.env`. It is
   never printed or stored anywhere else.
@@ -880,8 +889,8 @@ After setup (below), use the page on the machine with the saved SSH connection. 
   If the move ended while the page was closed, the page shows the result, its time, the warnings and the
   gateways to restart. They stay there until you choose **Close**.
   If the connection is lost, the move can still run. The page says so and asks again.
-  If the move stops, fix the problem and choose **Continue**. After the handover, restart the gateways
-  that the page names, in the order shown. To undo a finished move, move the project back.
+  If the move stops, fix the problem and choose **Continue**. When the page names a gateway after the handover,
+  restart it, in the order shown. To undo a finished move, move the project back.
 
 Before the first transfer, do these steps in this order.
 
@@ -899,12 +908,13 @@ Before the first transfer, do these steps in this order.
 2. **A project that was moved by hand.** Do this after step 1 and before the first transfer. On
    the machine that does not run the project any more, use **It runs on thebeast** if the connection is ready.
    Otherwise use these commands. Run `set` once for each
-   such project. `<machine>` is the id of the machine that runs the project now:
+   such project. `<machine>` is the id of the machine that runs the project now. Run the restart only when `set`
+   asks for it:
 
    ```bash
    P=~/.hermes/issue-flow/projects.py
    python3 $P set --slug <slug> --owner <machine>
-   hermes gateway restart
+   hermes -p default gateway restart
    ```
 
    A move before `transfer` existed left the old entry without an owner. No owner counts as
@@ -965,16 +975,17 @@ Before the first transfer, do these steps in this order.
    that runs, or how the last one ended. `python3 $P machine-projects --machine thebeast` lists the projects in
    the registry of the other machine and says which of them it owns.
 
-6. **Restart both gateways, the source first.** A gateway reads its routes only when it starts.
-   Until then, both machines can answer in the Discord channel. The machine that gave the project away then ignores this
-   channel and its threads, and its gateway needs the restart for that:
+6. **Restart a gateway only when the output names it.** Under `gateway`, the output has `source` and `target`. A
+   side with `null` needs nothing. For each other side, restart the gateway of that machine, the source first. The
+   machine that gave the project away ignores the channel and its threads before the cards get their comments, and
+   that needs no restart:
 
    ```bash
-   hermes gateway restart
+   hermes -p default gateway restart
    ```
 
-7. **To go back**, transfer in the other direction from the same machine. Then restart both
-   gateways again, the source first. Each open card that the first move marked with "Moved: ..."
+7. **To go back**, transfer in the other direction from the same machine. Restart a gateway only when the output
+   names it, as in step 6. Each open card that the first move marked with "Moved: ..."
    then gets the comment "Back: ...", because the project runs there again.
    The source is now `thebeast`:
 
@@ -1007,7 +1018,7 @@ mkdir -p ~/.hermes/profiles/planner/plugins
 ln -s ~/.hermes/plugins/issue-flow-oversight ~/.hermes/profiles/planner/plugins/issue-flow-oversight
 hermes -p planner plugins enable issue-flow-oversight
 hermes -p planner config set plugins.entries.issue-flow-oversight.settings.profile planner
-hermes gateway restart
+hermes -p default gateway restart
 ```
 
 The default profile needs no link. Leave out the first two commands, and write `default` in place of

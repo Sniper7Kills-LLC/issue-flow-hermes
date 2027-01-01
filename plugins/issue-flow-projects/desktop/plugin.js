@@ -142,7 +142,7 @@ function answerIn(raw) {
   return { status: body === cut ? 0 : Number(cut.slice(0, 3)), body, detail }
 }
 
-const OLD_BACKEND = 'The backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.'
+const OLD_BACKEND = 'The backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes -p default gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes -p default plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.'
 
 // True for a 404 of the backend itself. A 404 of projects.py names projects.py in its detail.
 function isOldBackend(error) {
@@ -3156,12 +3156,14 @@ function LocalProject(props) {
     if (!done) return false
     setError('')
     const warned = (answer?.warnings || []).map(text => ' Warning: ' + text).join('')
+    // The gateway takes a route without a restart. The answer has `gateway` only when it did not (contract 12.180).
+    const restart = answer?.gateway ? ' Restart the gateway of this machine.' : ''
     // The row of a removed project is gone, so the list says the warnings of its removal (contract 12.175).
     if (kind === 'remove') {
-      if (warned) drafts.removed.set(p.slug, { slug: p.slug, text: p.slug + ' was removed.' + warned })
+      if (restart || warned) drafts.removed.set(p.slug, { slug: p.slug, text: p.slug + ' was removed.' + restart + warned })
       else drafts.removed.drop(p.slug)
     }
-    drafts.notes.set(place, message + (kind === 'channel' ? warned : ''))
+    drafts.notes.set(place, message + (kind === 'channel' ? restart + warned : ''))
     onChanged()
     return true
   }
@@ -3187,11 +3189,11 @@ function LocalProject(props) {
   let actions
   if (mode === 'channel') {
     actions = h(ChannelEditor, { project: p, api, draft, focus: clicked.current, onKeep: keep, refusal: () => drafts.refusal(draft),
-      onSend: request => send('channel', 'Channel changed. A new or removed Discord route applies after the gateway is restarted.', request), onCancel: () => setMode('') })
+      onSend: request => send('channel', 'Channel changed.', request), onCancel: () => setMode('') })
   } else if (mode === 'remove') {
     actions = div(
       S.box,
-      span(null, 'Remove ' + p.slug + ' from the registry and unbind its channel? ' + (draft.archive ? 'The clone stays. The board is archived.' : 'The clone and the board stay.') + (p.discordChannel ? ' The route of the channel is dropped after the gateway is restarted.' : '')),
+      span(null, 'Remove ' + p.slug + ' from the registry and unbind its channel? ' + (draft.archive ? 'The clone stays. The board is archived.' : 'The clone and the board stay.') + (p.discordChannel ? ' The route of the channel goes, too.' : '')),
       h('label', { style: S.row },
         h('input', { type: 'checkbox', checked: !!draft.archive, disabled: working, onChange: e => keep({ archive: e.target.checked }) }),
         'Also archive the board'),

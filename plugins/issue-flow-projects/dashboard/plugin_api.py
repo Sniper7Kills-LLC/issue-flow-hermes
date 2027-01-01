@@ -303,8 +303,12 @@ class TicketServer:
 
     def _start(self):
         env = child_env()
-        env["HERMES_HOME"] = str(hermes_home())
-        argv = [env.get("ISSUE_FLOW_HERMES_BIN") or "hermes", "gateway", "tickets", "--serve"]
+        home = hermes_home()
+        env["HERMES_HOME"] = str(home)
+        # With the default home, `hermes` takes the profile of `hermes profile use` without `-p default` (12.182).
+        path = home.resolve() if ".." in home.parts else home
+        profile = [] if path.parent.name == "profiles" else ["-p", "default"]
+        argv = [env.get("ISSUE_FLOW_HERMES_BIN") or "hermes", *profile, "gateway", "tickets", "--serve"]
         # its own stdin pipe: the child ends when this process ends (the pipe closes)
         child = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                  text=True, env=env)

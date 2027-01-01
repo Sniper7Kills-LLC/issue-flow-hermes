@@ -564,9 +564,11 @@ Unbinding (`set --discord-channel none`, `remove`) removes exactly those three. 
 channel itself is never deleted. How each key is written (the `hermes config` CLI where it
 can express the value, else the fail-closed text edit of 10.3 extended to these keys) is
 decided on a temporary Hermes home with the real CLI, and every write is read back through
-`hermes config get` and rolled back when the read-back differs. The command output says
-whether the gateway must be restarted for a new route (from the source, cited). It says so for a change
-of the ignored channels, too (section 12.88).
+`hermes config get` and rolled back when the read-back differs. Since section 12.182, each of these calls for the default
+home is `hermes -p default config …`. Without `-p default`, `hermes` writes and reads the keys of the profile that
+`hermes profile use` made the active one. Since section 12.180, a command that changed a route
+asks the running gateway to use it. The output says that the gateway must be restarted only when the gateway did not
+take the route. A change of only the ignored channels, the prompt or the free channels needs no restart.
 
 ### 11.4 New repositories
 
@@ -767,7 +769,8 @@ call(home, method, params, timeout=30.0) -> dict      # the JSON-RPC result
 
 One `call` is one ticket and one connection (a ticket is single-use and lasts 30 seconds):
 
-1. Ticket (run live). Run `[hermes, "gateway", "tickets", "--serve"]` (executable from
+1. Ticket (run live). Run `[hermes, "-p", "default", "gateway", "tickets", "--serve"]` for the default home, and
+   `[hermes, "gateway", "tickets", "--serve"]` for the home of a profile (section 12.182) (executable from
    `ISSUE_FLOW_HERMES_BIN`, environment `HERMES_HOME=<home>`) with the stdin line
    `{"id":1,"purpose":"interactive"}` and then end of file. Stdout holds JSON lines:
    `{"type":"hello","protocol":1,"endpoint":{"api_origin":"http://127.0.0.1:9121",...}}` and
@@ -2587,11 +2590,12 @@ the state of the move on the calling machine before each step (section 12.91).
    - A clone that is there already gets `git fetch origin` in both cases.
    - Without an entry, the comments `Back:` come after the steps of `add` (section 12.177).
 4. **`release`**, on the source. It refuses cards that can start again, with the texts of step 1: a
-   card can have started since, and `kanban.review_dispatch` can have changed. It comments on each
-   card that is not `done` or `archived`. A card
+   card can have started since, and `kanban.review_dispatch` can have changed. Since section 12.180, it then puts the
+   channel into the ignored ones of the source, so the source gives no answer there while the comments are written. It
+   comments on each card that is not `done` or `archived`. A card
    whose newest mark is this comment gets no second one (section 12.177). Then it does the steps of `set --owner M`.
    It writes
-   the owner last, so the owner marks the end of the transfer. From then on, the source ignores the channel
+   the owner last, so the owner marks the end of the transfer. The source ignores the channel
    (section 12.88). The comment is:
 
 ```
@@ -2620,8 +2624,8 @@ Moved: this project now runs on machine 'thebeast'. This card stays here as a re
 - `detached` holds each worktree with a detached `HEAD` whose commit is on no branch of `origin`
   and on no branch that this command pushes.
 - `replaces` holds the values of the target that `take` writes over (section 12.95).
-- `gateway` holds the `gateway` object of `set` for each side. It is null when neither a route nor the list of the
-  ignored channels changed (section 12.88).
+- `gateway` holds the `gateway` object of `set` for each side. It is null when no route changed, when the gateway
+  of that side took the new routes, and when no gateway runs there (section 12.180).
 - Each text of `warnings` starts with `source: ` or `target: `.
 
 With `--dry-run` only step 1 runs. The output is `{"slug", "from", "to", "dryRun": true, "pushed",
@@ -2680,10 +2684,11 @@ target: the project is at <path> already; --dest was not used
 - `transfer` protects the names of sections 12.47 and 12.55 and the default branch. It does not read the
   branch names of `.issue-flow.json`, and an integration branch (`epic/`, `batch/`) is pushed like any other
   branch.
-- Between step 3 and step 4 both machines hold the channel. A route and the list of the ignored channels (section
-  12.88) apply only after a restart of the gateway, and `gateway` names both sides. Restart the gateway of the source first.
-- After a failed run, restart the gateway on both machines. The next run names only the changes that it makes
-  itself, to a route or to the list of the ignored channels (section 12.88).
+- Between step 3 and step 4 both machines hold the channel. The source ignores it from the start of step 4, with its
+  next message. Each side asks its gateway to use its routes (section 12.180). Only a side that `gateway` names needs
+  a restart, the source first.
+- After a failed run, a side can have a route that its gateway did not take, and the next run does not ask for a route
+  that it does not change. Restart that gateway when the channel gets no answer (section 12.180).
 - An ignored file such as `.env` is neither copied nor listed. Copy it by hand.
 - A stash and a tag are neither pushed nor listed.
 - A target that had the project before keeps its old board and the old cards on it. Look at them
@@ -5292,7 +5297,7 @@ branches again, so a commit that came after step 1 stops it.
 
 **A project that was moved by hand.** README, section "Two machines", has a point on it: on the machine
 that does not run the project any more, run `python3 $P set --slug <slug> --owner <machine>` for each
-such project, then restart the gateway. It comes after the install on both machines and before the first
+such project, then restart the gateway only when `set` asks for it (12.183). It comes after the install on both machines and before the first
 transfer. `docs/HANDOFF.md` says the same for the three projects that it names (section 12.55).
 
 Not in this section: the branch names of `.issue-flow.json`, integration branches (`epic/`, `batch/`) and
@@ -6941,6 +6946,10 @@ keeps it (`plugins/issue-flow-projects/__init__.py:19-34`). Hermes removes only 
 (`plugins.py:892-902`), and this one has a name of its own. When the new `plugin_api.py` does not load, the old HTTP
 routes stay (`web_server_plugin_remount.py:11-14`).
 
+Section 12.181 changes this. `_api()` loads a changed `plugin_api.py` again, and `projects.py update` asks the running
+gateway to load the plugins again and to mount the changed routes. So after an update, the gateway needs a restart only
+when that did not work. `hermes serve` and `hermes dashboard` in a process of their own stay as in the table.
+
 **The desktop half.** Two steps lie between the new file and the app:
 
 - *The copy.* The app reads `desktop-plugins/<name>/` and not `plugins/<name>/desktop/`. It makes the copy again each time
@@ -7091,7 +7100,7 @@ the checkout. No rule about a file is in Python. `--update` does the work of a r
 | A profile is missing | Stop. The message names the profile and the line `install.sh --all --create-profiles` |
 | A `SOUL.md` that the operator edited | It stays. A line `OPEN: ` of `install.sh` names it (12.71). The message of `projects.py update` and a notice of the page show it, and no channel gets it (12.72). `applied.json` holds the checksum of each `SOUL.md` that the installer wrote. Only a file with that checksum is replaced, and one that is empty or has only blanks. Without it, each different `SOUL.md` stays, and a new rule would never arrive. On a machine with an install by hand, a `SOUL.md` that differs at the first run needs `--force-soul` once |
 | A plugin inside declares a new tool, hook, capability or Python package, or gets a desktop half | Stop. Hermes does not see this change (question 4), so `--update` compares both plugins inside with the installed ones |
-| A restart of the gateway | Never done. When a Python file of the page or of the oversight plugin changed (12.71), the page and the channel of each project say it |
+| A restart of the gateway | Never done. When a Python file of the page or of the oversight plugin changed (12.71) and the running gateway did not load it again (12.181), the page and the channel of each project say it |
 
 Section 12.71 adds three cases that do not stop the run. An edited entry of a guard stays, a guard is not registered beside other hooks
 (12.73 says when, for `if-pm` and `if-interviewer`),
@@ -7102,6 +7111,9 @@ operator with the name of a new one stays, a guard is registered and nobody appr
 The restart for the page has two causes (question 7). `install.sh` copies the files of the page, and no process is told, so the HTTP
 routes stay old. And `__init__.py` of the page keeps the old `plugin_api.py` for the RPC methods, whoever brings the
 files. Hermes itself needs no restart for a changed page that it updated and activated in the same process.
+Section 12.181 changes both causes: `_api()` loads a changed `plugin_api.py` again, and `update` asks the running gateway
+to load the plugins again. The message with the restart comes only when that did not work, and it then also has the
+sentence `The gateway did not load them again: <reason>.`
 The message with the restart (its first sentence is the one of section 12.67, the second one is the one of 12.72, and the
 channels get the texts of 12.68 and 12.72):
 
@@ -7779,7 +7791,9 @@ The card <id> on the board <board> started during the update; look at its result
 Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: a plugin of issue-flow still runs the old version.
 ```
 
-`restart` is true when the last line of `install.sh` on stdout has `Restart the gateway: ` (12.65). It is false for each
+`restart` is true when the last line of `install.sh` on stdout has `Restart the gateway: ` (12.65) and the running
+gateway did not load the plugins again (12.181). Then the sentence `The gateway did not load them again: <reason>.`
+stands directly before the sentence for the restart. `restart` is false for each
 other state. Hermes can move the checkout before `install.sh` reads its commit. So after step 4, `<new>` and `checkout`
 are the commit that `applied.json` has.
 
@@ -7809,7 +7823,8 @@ keys `told` and `toTell` of 12.68 beside these, and a run without `--tell` keeps
 
 - `state` is `failed` for step 6. `message` is then the text after `projects.py: `. `checkout` is null when there is none.
 - `restartSince` is the time of the last `applied` with `restart` true. Each later result keeps it, because this command
-  cannot know that somebody restarted the gateway.
+  cannot know that somebody restarted the gateway. One result sets it to null: an `applied` after which the gateway
+  loaded the plugins from the disk (12.181). That load has each earlier change, too.
 - A `waiting` with the `message` and the `open` of the `waiting` before it does not change the file. So a reader can tell a new
   message from an old one. Since section 12.165, the file is written when it has no whole `waitingSince` of this commit.
 - A `waiting` has one more key, `waitingSince` (section 12.165).
@@ -7890,7 +7905,8 @@ new message.
 
 **Cause** (issue #132). After an update, the Projects page runs its old Python code until the gateway starts again. Nobody
 was told. An update that stops, for example because a profile is missing, stopped in silence. The page did not show which
-version of issue-flow is in use.
+version of issue-flow is in use. Section 12.181 changes the first point: the running gateway loads the changed code
+after an update, and it keeps the old page only when that did not work.
 
 #### `projects.py update --tell`
 
@@ -7994,7 +8010,8 @@ count too. The process keeps the checksums from the moment when it loaded the co
 
 The route works over HTTP and over the RPC (12.15). A process has one copy of `plugin_api.py` for each (12.63), and each
 answers for its own copy. The RPC copy loads at the first call, and `__init__.py` loads before that. So `__init__.py` keeps its own checksum
-and gives it to the RPC copy. A `plugin_api.py` of version `0.5.1` that is still loaded does not have the route and answers 404.
+and gives it to the RPC copy. Since section 12.181, the RPC copy loads again after a change of a Python file, so its
+`restart` is true only for a changed `__init__.py` or for a file that does not load. A `plugin_api.py` of version `0.5.1` that is still loaded loads again, too.
 
 #### The page
 
@@ -8739,6 +8756,7 @@ issue-flow <new> is in use on this machine. Please restart the gateway at a quie
 The notice of the page about itself (12.68) stays: `this page still runs the old version.` The output in 12.69 is of a run before this
 section and has the older sentence. Since section 12.75, a channel gets the second text at each restart, also when it is the same text as the
 last time. Since section 12.85, changed Python files of the plugin `issue-flow-channels` give these texts too, when it is enabled.
+Since section 12.181, these texts come only when the running gateway did not load the plugins again.
 
 #### The page
 
@@ -9561,7 +9579,7 @@ each other must not make threads. The case "from a bot" was not run. The tests o
 |---|---|
 | `add`, `set --discord-channel` | Write nothing more than today. The registry entry is enough |
 | `set --discord-channel none`, `remove` | Take away nothing more than today. A thread that is there loses the route with the channel (read, not run) |
-| Restart of the gateway | Once, after the plugin is enabled or gets a new version. A binding needs the restart for its route, as today |
+| Restart of the gateway | Once, after the plugin is enabled or gets a new version. A binding needs the restart for its route only when the gateway did not take the route (12.180) |
 | A channel without a project | No change: the hook returns nothing |
 | `discord.free_response_auto_thread` | Stays off. When it is on, Hermes makes a thread for each message before the hook |
 | `discord.freeResponse` off in the settings of issue-flow | Hermes itself makes a thread for a mention, and gives no answer without one (third row of question 1) |
@@ -9587,7 +9605,7 @@ run changes nothing.
 |---|---|
 | `add`, `set --discord-channel` | Write `hermesProject` into the entry. Then file the chats that are there. A gateway that does not run is a warning, not an error. Since 12.88, only `set` with the channel that the project has files them |
 | `set --discord-channel none`, `remove` | Leave the chats where they are |
-| Restart of the gateway | None for the filing. The route needs it, as today: chats before it are in the default profile, and they stay there (question 9) |
+| Restart of the gateway | None for the filing. The route needs it only when the gateway did not take the route (12.180): chats before it are in the default profile, and they stay there (question 9) |
 | A channel without a project, a project of another machine | No change |
 
 The wanted "the owner sees the chats under the project" depends on the app (question 8). #146 is built although the project
@@ -11588,7 +11606,7 @@ the channel into `discord.ignored_channels` of its default profile, and the entr
 - The list keeps its form, as `discord.free_response_channels` does: a text with commas is written with
   `hermes config set`, and a YAML list is edited as text. Each write is read back. The errors of that list name
   `discord.ignored_channels` here. The other keys stay.
-- `gateway` is in the output of `set` and of a transfer when the list changed, with the same text as for a changed route.
+- A change of the list gives no `gateway`: Hermes takes the list with the next message (section 12.180).
 
 **What Hermes does with the list.** For each message in a server, `adapter.py:5468-5481` collects the id and the name of the
 channel, and for a thread also the ones of its parent channel (`adapter.py:4465-4490`). When one of them is in the list, the
@@ -11702,7 +11720,8 @@ The topic in the cases `thread` and `named`, then the `<mention>` of `thread`, t
 
 #### README
 
-"Two machines" says that the machine that gave a project away ignores its channel, and that its gateway needs a restart.
+"Two machines" says that the machine that gave a project away ignores its channel. Since section 12.180, that needs no
+restart of its gateway.
 "Discord channels" has a sentence on the chats from before the binding.
 
 #### Tests
@@ -12432,6 +12451,7 @@ issue-flow-oversight stays in the list plugins.enabled of default. It does nothi
 - The run reads `hermes config get --json plugins.enabled`. It writes nothing.
 - A home or a profile without `config.yaml` has no list, and the run makes no call of `hermes`.
 - For the default profile the call has `-p default`. Without it, `hermes` reads the profile of `hermes profile use`.
+  Since section 12.182, each call of `hermes` for the default home has it.
 
 No plugin changes, so no version changes.
 
@@ -12445,7 +12465,7 @@ No plugin changes, so no version changes.
   `-p default`. No uninstall of the three kinds names `plugins disable`.
 - `DashboardPlugin` and `OversightPlugin`: the two older tests follow the new behaviour.
 
-The fake `hermes` takes `-p default`. Without it, `config get` follows the file `active_profile`, as the real CLI does.
+The fake `hermes` takes `-p default`. Since section 12.182, it refuses a call for the default home without it.
 
 ### 12.95 remove and set wait for a move, and the preview names what it writes over
 
@@ -13030,10 +13050,9 @@ calls `local_cards`). `parked show` and `parked answer` read their card with the
 - `HERMES_KANBAN_DB` or `HERMES_KANBAN_TASK` is set, because Hermes then chooses the board another way.
 - One of the three names `HERMES_KANBAN_HOME`, `HERMES_KANBAN_DB` and `HERMES_KANBAN_TASK` stands anywhere in a `.env` file that `hermes` loads, also
   in a comment. The read drops the NUL bytes of the file first, so it finds a name in a UTF-16 file. It does not parse the file. A wrong hit costs one
-  second and never gives a wrong count. The read looks at these files (`env_names_boards`), each with the `.op.env` beside it:
+  second and never gives a wrong count. Our calls name the default profile, so `hermes` reads no file of another profile (12.183). The read
+  looks at these files (`env_names_boards`), each with the `.op.env` beside it:
   - The `.env` of the Hermes home.
-  - The `.env` of the profile that `active_profile` in the root of the Hermes home names, in `<Hermes home>/profiles/<name>`. Hermes takes this
-    profile when the Hermes home is a root. A Hermes home that is a profile has no such folder. The name `default` names no profile.
   - The `.env` in `HERMES_MANAGED_DIR`, else in `/etc/hermes`. This one has no `.op.env`.
 - The name of the board is not a valid name of Hermes.
 - The board is not `default`, and `board.json` is not there, cannot be read, or says `archived`.
@@ -13044,7 +13063,6 @@ The way back must stay, because a new version of Hermes can change the table.
 **Limits.** No decision uses the read, so each case changes only what the page shows.
 
 - The read skips the checks of the database that Hermes does. So a damaged file can show counts where the command fails.
-- When `active_profile` names a profile that does not exist, the command fails and the read shows counts.
 - The read does not look at the `.env` in the install directory of Hermes. The `hermes` command is a wrapper, so that directory is not known without
   a start of `hermes`. Hermes ships no such file.
 - The read does not see a secret source outside these files that sets one of the three names.
@@ -13421,6 +13439,7 @@ Remove <slug> from the registry and unbind its channel? The clone stays. The boa
 ```
 
 For a project with a channel, ` The route of the channel is dropped after the gateway is restarted.` follows, as before.
+Section 12.180 replaces that sentence with ` The route of the channel goes, too.`.
 
 #### The clients and the settings are sources
 
@@ -14208,7 +14227,7 @@ A 404 for `GET /machines/{machine}/projects` or `GET /projects/{slug}/transfer` 
 for an older backend already:
 
 ```
-The backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.
+The backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes -p default gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes -p default plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.
 ```
 
 - When the error at the top has the sentence already, for example because the registry gave a 404 as well, it is not there twice.
@@ -20129,7 +20148,9 @@ starts with `To start, name me here and write: ` when `discord.freeResponse` is 
 
 - The entry keeps the id of the message as `discordFirst`. It is `null` from the write of the entry until the message is posted. The
   next hand-off posts the message for an entry with `null`, and none for an entry with an id. So a run that stopped in between makes
-  no second channel and no second message. That run cannot know whether the gateway was restarted, so its message has the last line.
+  no second channel and no second message. That run asks the gateway of this machine again (section 12.180). When it
+  finishes a transfer, it takes the answer of the target. For a project that another machine owns already, and that the
+  run does not move, it cannot ask, so its message has the last line.
   The earlier run can have posted the message and stopped before the write of the id. So the next run first reads the newest 100
   messages of the channel. It takes the id of a message that starts with the first line of the text, and posts none.
 - With `--machine`, this machine posts the message after the transfer of the project is complete. A transfer takes an id to the
@@ -20206,7 +20227,8 @@ Read in Hermes at commit `d8778557d325ba4ad5c7da02ec9717c7e7b72e66`:
 
 **Limits.**
 
-- The PM answers in a new channel only after a restart of the gateway, because Hermes reads the routes at its start.
+- The PM answers in a new channel when the gateway has the route. Hermes reads the routes at its start, and section
+  12.180 gives them to a running gateway. When that fails, the PM answers after a restart of the gateway.
 - A hand-off that stops at a project gives no `handedOver` of the projects before it to the page, because the route then gives only
   the reason. The channels have their first messages.
 - A person can create a card from another chat against the rule. Nothing in this repository stops it.
@@ -20823,7 +20845,7 @@ sends no `PATCH`.
 
 After a change of the channel that ended well, the two pages show each text of `warnings` of the answer.
 
-- Desktop: the note of the row is `Channel changed. A new or removed Discord route applies after the gateway is restarted.`, and
+- Desktop: the note of the row is `Channel changed.` (section 12.180), and
   behind it ` Warning: <text>` for each warning.
 - Web dashboard: the row shows one line `Warning: <text>` for each warning, in an element with `role="status"`. The next action
   of that row removes the lines.
@@ -21309,3 +21331,415 @@ A board that is archived and belongs to another folder gets the first one.
 Two older tests changed for the new order of the warnings.
 
 `tests/test_skill_texts.py`, `RedRunTest`: the two texts end their points. The test compares the whole list of points.
+
+### 12.180 A channel change is in use without a restart of the gateway
+
+Issue #454, part of #453. It changes sections 11.3, 12.23 and 12.88, and the limit of 12.168 on a new channel.
+
+#### Cause
+
+`projects.py` said "restart the gateway" after each change of a route and of the list of the ignored channels. A run of
+the real gateway of Hermes 1.1.2 showed what a running gateway takes from `config.yaml`:
+
+| Key | In use |
+|---|---|
+| `discord.ignored_channels`, `discord.free_response_channels` | with the next message |
+| `discord.channel_prompts` | within about 30 seconds, when Hermes connects Discord again |
+| `gateway.profile_routes` | only at the start |
+
+An RPC method of a plugin runs inside the gateway, so it can set the routes there. In a transfer, `take` binds the
+channel on the target, and `release` then commented on each card of the source before the source ignored the channel.
+Both machines answered there for minutes.
+
+#### The plugin `issue-flow-projects`
+
+The RPC method `plugin.issue-flow-projects.routes` reads the configuration of the gateway again with
+`load_gateway_config(strict=True)`. It sets `profile_routes` of the running configuration, and nothing else. It answers
+`{"applied": true, "routes": <number>}`. In each other case the old routes stay:
+
+| Case | Answer |
+|---|---|
+| The configuration of the gateway does not come from its home (`loaded_from_home` is false) | `{"applied": false, "reason": "other_config"}` |
+| A part of Hermes that the method needs is not there | `{"applied": false, "reason": "other_hermes"}` |
+| The configuration cannot be read | `{"applied": false, "reason": "config_unreadable"}` |
+
+The command `hermes issue-flow-use-routes` calls that method and prints one JSON line. It never starts a gateway: it
+looks for one first. Without a running gateway it prints `{"applied": false, "reason": "absent"}` with exit code 0. An
+error gives `{"failed": "<code>"}` with exit code 1. The code is a code of Hermes or the name of the class of the error,
+and no text of an error comes out. A gateway that is there and takes no call, for example one that starts, is a failure
+with its state as the code.
+
+#### `projects.py`
+
+After its last write to `config.yaml`, a command that changed a route runs
+`hermes -p default issue-flow-use-routes`, one time. `HERMES_HOME` is the home of the default profile, and the limit is
+30 seconds. Without `-p default`, `hermes` takes the profile that `hermes profile use` made the active one. A change of
+only the ignored channels, the prompt or the free channels asks nothing. `idea hand-off` makes its projects one after the
+other. Each project is an `add` of its own, and with `--machine` a transfer of its own, too. So a hand-off asks for each
+of these steps.
+
+| Answer | `gateway` in the output |
+|---|---|
+| `applied` is true | not there |
+| `absent` | not there: a gateway reads the routes when it starts |
+| `unknown_method` | there, with the reason `the plugin issue-flow-projects is older there` |
+| another `reason` or `failed` | there, with the reason `the gateway answered <code>` |
+| no JSON line | there, with the reason `hermes ended with code <n>; the plugin issue-flow-projects is not enabled there, or it is older` |
+| no answer in 30 seconds | there, with the reason `no answer in 30 seconds` |
+
+`gateway` keeps its keys `restartNeeded`, `reason` and `command`. `reason` is:
+
+```
+the running gateway did not take the new routes: <reason>; they apply after `hermes -p default gateway restart`
+```
+
+- This holds for `add`, `set`, `set --owner`, `remove` and each half of a transfer. In a transfer, a side that took its
+  routes is `null` in `gateway`.
+- `remove` gets `gateway` only when a restart is needed.
+- The question never stops a command and never changes its exit code.
+- The first message of a new project has the line `I answer after the next restart of the gateway of this machine.` only
+  when the gateway did not take the routes. The state `waits for a restart of the gateway` follows the same rule.
+- A repeated hand-off asks the gateway of this machine again, for a project of this machine.
+- A repeated hand-off with `--machine` that finishes the transfer takes the answer of the target from that transfer, as
+  the first run does.
+- A project that another machine owns already, and that the run does not move, keeps the line and the state. This
+  machine cannot ask there.
+
+#### A transfer
+
+`release` puts the channel into the ignored ones of the source before it comments on the cards. The entry gets
+`discordIgnored` first, as in section 12.88. The owner is still written last. A repeated `release` finds the channel in
+the list and goes on. When a run stops at a comment and nobody repeats it, `set --owner local` takes the channel out of
+the list again.
+
+#### The page
+
+- After a changed channel, the note of the row is `Channel changed.`
+- `Restart the gateway of this machine.` follows after a change of a channel or a removal only when the answer has
+  `gateway`.
+- The question before a removal says ` The route of the channel goes, too.` for a project with a channel.
+
+#### The run with the real gateway
+
+`spikes/project-channels/run.sh routes` runs the real gateway with the plugin of the product, a fake Discord, a fake
+model and no network. It printed this on 2027-01-01:
+
+```
+Hermes: 1.1.2
+
+== routes: a running gateway with the plugin issue-flow-projects in the default home
+before the route: #project -> #project; new threads: 0
+   the model got: profile default; channel prompt no; messages of the person ['m1']
+$ hermes issue-flow-use-routes: {"applied": true, "routes": 1} [exit 0]
+at once after the new route: #project -> #project; new threads: 0
+   the model got: profile if-pm; channel prompt no; messages of the person ['m2']
+another channel: #free -> #free; new threads: 0
+   the model got: profile default; channel prompt no; messages of the person ['m3']
+$ hermes issue-flow-use-routes: {"applied": true, "routes": 0} [exit 0]
+at once after the route is removed: #project -> #project; new threads: 0
+   the model got: profile default; channel prompt no; messages of the person ['m1', 'm4']
+at once after the channel is ignored: #project -> no answer; new threads: 0
+processes of `gateway run`: 1
+the gateway is stopped. processes of `gateway run`: 0
+$ hermes issue-flow-use-routes: {"applied": false, "reason": "absent"} [exit 0]
+5 seconds later. processes of `gateway run`: 0
+```
+
+#### Versions
+
+The plugin `issue-flow-projects` is `0.17.0`. The top `plugin.yaml` is `0.4.0`.
+
+#### Named limits
+
+- A new channel prompt comes into use within about 30 seconds, when Hermes connects Discord again.
+- The plugin must be enabled in the default profile (`hermes plugins enable issue-flow-projects`). Without it, the
+  restart note stays.
+- A machine with an older version on one side of a transfer answers as before.
+- The method uses parts of Hermes that are no fixed interface. A failure there gives the restart note. Run the part
+  `routes` again after an update of Hermes.
+- A change that a person makes in `config.yaml` by hand needs a restart.
+- A command that stops with an error after the write of a route does not ask. The route applies with the next question
+  of the gateway or with a restart.
+- A transfer asks the target only when the step `take` changes a route. An earlier run can have completed that step and
+  stopped later. Then the repeated transfer does not ask the target, also when the target did not take the routes in the
+  earlier run. So the repeated hand-off gives no line on the restart then.
+
+#### Tests
+
+- `tests/test_projects_plugin.py`, `RoutesMethod` and `UseRoutesCommand`: the whole answers, the old routes that stay,
+  no connection without a gateway, and no text of an error. The page: the note, the restart line and the question.
+- `tests/test_projects.py`, `UsedRoutes`: the whole output for each answer, one question after the last write, no
+  question without a changed route, and `add` and `remove`. `NewChannel`: the first message without the line.
+- `tests/test_projects.py`, `Ignored.test_set_owner_asks_once_after_the_last_write`: `set --owner` asks once after
+  the last write for a saved machine and for `local`.
+- `tests/test_transfer.py`, `TransferTo.test_each_side_asks_its_gateway_one_time`: each side asks once after its last
+  write in both directions. `TransferTo` also checks both answers. The source ignores the channel before the first
+  comment and writes the owner after the last comment.
+- `tests/test_handoff.py`, `NewChannels`: a repeated hand-off asks the gateway again.
+- `tests/test_handoff.py`, `OtherMachine`: a repeated hand-off that finishes the transfer takes the answer of the
+  target. A project that the other machine owns already keeps the line on the restart.
+- `tests/test_project_channels_spike.py`: the part `routes` uses the plugin and the command of the product.
+
+### 12.181 New plugin code is in use without a restart of the gateway
+
+Issue #455, part of #453. It changes sections 12.63, 12.67, 12.68 and 12.72. It uses the parts of section 12.180.
+
+#### Cause
+
+After an update that changed the Python files of a plugin, `projects.py update` asked for a restart of the gateway.
+Hermes can load the plugins of a home again in the running gateway, with its request `reload-plugins`. It does not
+disconnect Discord. Two things stood in the way. Nobody sent the request after `install.sh` had copied the files. And
+`_api()` of `issue-flow-projects` kept the old `plugin_api.py` in `sys.modules`.
+
+#### The plugin `issue-flow-projects`
+
+**`_api()`** loads `dashboard/plugin_api.py` again when a Python file of the plugin differs from the one at the last
+load. Else it gives the same module object. When the changed file does not load, the call raises and the old module
+stays in `sys.modules`. The next call uses the old module, until a Python file changes again. A job of the page that
+runs during a load keeps its answer. The ticket child of the old module ends.
+
+**The RPC method `plugin.issue-flow-projects.code`** answers
+`{"skew": <bool>, "current": <bool>, "pageFailed": <bool>}`.
+
+- `skew`: Hermes was updated after the start of this gateway (`gateway.code_skew.detect_code_skew`). When the read of
+  it raises, `skew` is true. When Hermes finds no revision of itself, for example in an install without git, that
+  function says that there is no skew. Then `skew` is false, as in the plugin update of Hermes itself.
+- `current`: the RPC half runs the files that are on the disk.
+- `pageFailed`: without `skew`, the method mounts the HTTP routes of a changed page again in this process
+  (`remount_updated_plugin_apis` of Hermes). `pageFailed` is true when Hermes names `issue-flow-projects` under
+  `failed`, and when Hermes cannot do this. With `skew`, nothing is mounted and `pageFailed` is false.
+
+**The command `hermes issue-flow-reload-plugins <home> ...`** takes homes of profiles. It never starts a gateway. It
+asks the method `code`, sends `reload-plugins` for each home, and asks the method `code` again. It prints one JSON
+line. The first case that is true counts:
+
+| Case | Line | Exit code |
+|---|---|---|
+| No gateway runs | `{"reloaded": true, "gateway": "absent"}` | 0 |
+| The gateway has no method `code` | `{"reloaded": false, "reason": "the plugin in the gateway is older"}` | 0 |
+| `skew` is true. No home is loaded again | `{"reloaded": false, "reason": "Hermes was updated after the start of the gateway"}` | 0 |
+| `reload-plugins` refuses a home, or gives no answer for it | `{"reloaded": false, "reason": "the gateway did not load the plugins of <name of the profile> again"}` | 0 |
+| After that, `current` is false or `pageFailed` is true | `{"reloaded": false, "reason": "the gateway still runs the old page"}` | 0 |
+| Else | `{"reloaded": true, "gateway": "running"}` | 0 |
+| An error | `{"failed": "<code>"}`, with the code of section 12.180 | 1 |
+
+#### `projects.py update`
+
+When `install.sh` says that the Python files of a plugin changed, `update` first writes `update.json` with the state
+`applied`, `restartSince` and the sentence about the restart (12.183). Then `update` runs
+`hermes -p default issue-flow-reload-plugins` one time, with a limit of 90 seconds. After the answer, it writes
+`update.json` again. It names these homes: the default
+profile, the PM profile (the setting `pmProfile`), and each other profile that has the folder or the link
+`plugins/issue-flow-oversight`.
+
+- With `"reloaded": true`, `restart` is false and the message has no sentence about a restart. `restartSince` of
+  `update.json` is null, also when an earlier update had set it.
+- In each other case, `restart` is true. The message has one more sentence, directly before the sentence about the
+  restart:
+
+```
+The gateway did not load them again: <reason>.
+```
+
+| Answer | `<reason>` |
+|---|---|
+| A line with `reason` | that reason |
+| A line with `failed` | `it answered <code>` |
+| No line with one of these | `hermes ended with code <n>` |
+| No answer in 90 seconds | `no answer in 90 seconds` |
+
+A page in a process of its own (`hermes serve`, `hermes dashboard`) is not told. Its page says by itself that it runs
+the old version (12.68), so the message names it only when `restart` is true. `install.sh` does not change. A run by
+hand still prints `Restart the gateway: ...`.
+
+#### The run with the real gateway
+
+`spikes/project-channels/run.sh reload` runs the real gateway with the plugin of the product, a fake Discord, a fake
+model and no network. It changes one text in `plugin_api.py` of the running plugin. It printed this on 2027-01-01:
+
+```
+Hermes: 1.1.2
+
+== reload: a running gateway with the plugin issue-flow-projects in the default home
+before the change: #project -> #project; new threads: 0
+   the model got: profile if-pm; channel prompt no; messages of the person ['m1']
+an RPC call of the page: 400 owner 'local' is not valid: name another machine
+an HTTP request of the page: 400 owner 'local' is not valid: name another machine
+the text in plugin_api.py is changed
+an HTTP request of the page: 400 owner 'local' is not valid: name another machine
+$ hermes issue-flow-reload-plugins <home> <home of if-pm>: {"reloaded": true, "gateway": "running"} [exit 0]
+an RPC call of the page: 400 owner 'local' is not valid: name another machine (new)
+an HTTP request of the page: 400 owner 'local' is not valid: name another machine (new)
+40 seconds later: #free -> #free; new threads: 0
+   the model got: profile default; channel prompt no; messages of the person ['m2']
+gateway.log: discord connected 1 times, discord disconnected 0 times
+```
+
+#### Versions
+
+The plugin `issue-flow-projects` is `0.18.0`. The top `plugin.yaml` is `0.4.0`.
+
+#### Named limits
+
+- A chat that is open keeps its tools. A changed tool of the oversight plugin is in use in a new chat, as before.
+- A changed entry of a guard in `config.yaml` still needs a restart (12.72).
+- The first update to this version needs one restart. The gateway before it has no method `code`.
+- The plugin must be enabled in the default profile. Without it, the restart note stays.
+- A gateway that does not serve one of the named profiles refuses that home. The restart note then stays.
+- A job of the page that runs during a load can ask for a ticket after it. Then the old module starts one more ticket
+  child, and that child stays until the gateway ends.
+- The method uses parts of Hermes that are no fixed interface. A failure there gives the restart note. Run the part
+  `reload` again after an update of Hermes.
+- While the gateway loads plugins again, Hermes takes all hooks out for a moment and then adds them again. A tool call
+  of an open chat in that moment meets no guard, and a mention can get no thread. Hermes does the same when it updates a
+  plugin by itself (12.183).
+- When the look of Hermes for changed pages fails as a whole, Hermes names no plugin under `failed`. Then the answer is
+  `reloaded` true, and the page says by itself that it runs the old version (12.183).
+- The command looks only at `issue-flow-projects` after the load. Another plugin whose new code does not load is in the
+  log of the gateway. A restart would not load it, either (12.183).
+
+#### Tests
+
+- `tests/test_projects_plugin.py`, `ReloadedApi`: the new module, the same module, a file that does not load, the job
+  and the ticket child. `CodeMethod`: the whole answer for each case. `ReloadPluginsCommand`: each whole line, and no
+  home without the method or with `skew`.
+- `tests/test_update_command.py`, `ReloadedPlugins`: the whole output and `update.json` for each answer, the time
+  limit, and the calls of the fake `hermes`.
+- `tests/test_self_update.py`, `WholeWay`: with the real `install.sh` and no enabled page plugin, the restart stays.
+- `tests/test_project_channels_spike.py`: the part `reload` uses the command of the product and asks over both ways.
+
+### 12.182 A hermes call for the default home names the default profile
+
+Issue #457, part of #453. It changes sections 11.3 and 12.94, and the ticket call of the room client.
+
+#### Cause
+
+`hermes profile use <name>` writes the file `active_profile` into the default Hermes home. From then on, a `hermes`
+command follows that file also when `HERMES_HOME` names the default home (`hermes_cli/main.py:378-396`). Only `-p` or
+a `HERMES_HOME` of a profile wins over it. issue-flow called `hermes` with `HERMES_HOME` as the default home and without
+`-p`. So `projects.py add`, `set`, `remove` and `transfer` wrote the route and the lists of the channel into the other
+profile. The look after the write read the same file, so it said that all was well. The channel had no PM.
+
+#### Behaviour
+
+A home of a profile is a home whose folder is in a folder `profiles` (`<root>/profiles/<name>`). Parts `..` are applied
+first. Each other home is a default home, also a `HERMES_HOME` that is not set.
+
+1. A call of `hermes` with a default home has `-p default` directly after the name of the program. A call with the home
+   of a profile has no profile option.
+2. `scripts/projects.py`: the function `hermes_argv` makes the arguments for a home, and each call uses it. The two
+   scripts for the other machine that call `hermes` hold the source of the function.
+3. `get_ticket` of `scripts/room_client.py` and `TicketServer` of the plugin `issue-flow-projects` follow rule 1.
+4. `install.sh`: `at_home` follows rule 1. The printed commands for the dashboard plugin and for the web dashboard name
+   the root home, and they have `-p default`.
+5. No message and no output of `projects.py` changes. The message of a failed call names the command without
+   `-p default`.
+
+The two fakes of `hermes` (`tests/fixtures/projects/hermes` and `tests/fixtures/install/hermes`) refuse a call with a
+default home and without `-p default`. The exit code is 97, and the line on stderr is:
+
+```
+fake hermes: HERMES_HOME is the default home, and -p default is missing
+```
+
+The log of the fake of the projects tests holds the whole list of arguments as `full`. Its `argv` holds the words of the
+command without `-p default`. The calls of `issue-flow-use-routes` and `issue-flow-reload-plugins` keep `-p default`
+in both.
+
+`cards.py` runs with the home of the PM profile, so it does not change. `usage.py` also runs with the default home,
+from the Projects page, so it follows rule 1 (12.183). No version changes here.
+
+#### Named limits
+
+- A machine on which this happened before keeps the wrong settings in the other profile. Nobody can tell there what a
+  person wrote. After this version, `projects.py set --slug <slug> --discord-channel <id>` writes the right ones.
+- The other profile is not cleaned up.
+
+#### Tests
+
+- `tests/test_projects.py`, `HermesArguments`: both results of `hermes_argv`, a home that is not set, a home with `..`,
+  and a read of the source that finds no other list of arguments that starts with `hermes`.
+- `tests/test_projects.py`, `HermesHomeCalls`: the calls of `add`, the message of a failed call, and the fake that
+  refuses. `RemoteSsh` and `ParkedAnswer`: the calls of the two scripts for the other machine.
+- `tests/test_projects.py`, `RealHermesConfig`: with the real Hermes and `active_profile`, `add` writes the route, the
+  prompt and the free channel into `<root>/config.yaml`. The `config.yaml` of the other profile keeps its bytes.
+- `tests/test_room_client.py`, `CallTests`, and `tests/test_idea_routes.py`, `TicketServer`: the whole list of
+  arguments for a default home and for the home of a profile.
+- `tests/test_install.py`, `HomeOfACall` and `DashboardPlugin`: `at_home` for both homes, and the two printed commands.
+
+### 12.183 What the review of the epic #453 found
+
+Issue #460, part of #453. It changes sections 12.47, 12.98, 12.180, 12.181 and 12.182, and one quoted text of the page.
+
+#### Cause
+
+The batch review and the audit of the parts read 12.180, 12.181 and 12.182 together. They found these faults:
+
+- `update` asks the gateway for up to 90 seconds, after `install.sh` wrote `applied.json`. A run that was killed
+  then left no note. The next run said `current`, and nobody learned that old plugin code still ran.
+- The Projects page starts `usage.py` with the default home. Its calls of `hermes kanban` had no `-p default`.
+- `env_names_boards` still read the `.env` of the profile that `active_profile` names.
+- The texts of the product said `hermes gateway restart`. Without a profile, the command acts on the active profile.
+- The plugin dropped errors, and no log showed them.
+- A test of the README asserted a sentence that the README no longer had.
+- Section 12.47 said to restart the gateway after each move by hand.
+- Section 12.181 did not name three limits.
+
+#### Behaviour
+
+1. **`projects.py update`** writes `update.json` before it asks the gateway to load the plugins: the state `applied`,
+   the message with the sentence about the restart, `restartSince` with the present time, and the open points. After
+   the answer it writes the file again, as 12.181 says. After a load that worked, `restartSince` is null.
+2. **`usage.py`** follows rule 1 of 12.182. The home is the `HERMES_HOME` that `hermes` gets, not `--hermes-home`.
+   Not set means the default home. The start of each call is `hermes -p default kanban --board <board>` for a default
+   home, and `hermes kanban --board <board>` for the home of a profile.
+3. **`env_names_boards`** reads no file of the profile that `active_profile` names. Our calls name the default
+   profile, so `hermes` does not read that file.
+4. **The restart command** is `hermes -p default gateway restart` in each text of the product. The text of the page for
+   an older backend also says `hermes -p default plugins enable issue-flow-projects`. `docs/HANDOFF.md` is a record and
+   stays.
+5. **An error that the plugin drops** leaves one warning in the log of the gateway:
+
+```
+issue-flow-projects: <step> failed: <name of the class of the error>
+```
+
+| Place | `<step>` |
+|---|---|
+| `_routes`, the read of the configuration | `the read of the configuration` |
+| `_code`, the look for a skew | `the look for an update of Hermes` |
+| `_code`, the mount of the page | `the new mount of the page` |
+| `_code`, the read of the files | `the read of the plugin files` |
+
+The warning never has the text of the error or its traceback.
+
+No message of `projects.py` changes, but the restart command. No version changes.
+
+#### Named limits
+
+- A run that is killed during the question posts nothing in the channels. The next run says `current`. The note stays
+  on the page and in the pinned message.
+- The page can show the restart note while the gateway still loads the plugins.
+
+#### Tests
+
+- `tests/test_update_command.py`, `ReloadedPlugins`: a run that is killed during the question, with the whole
+  `update.json`, and the next `update`. A load that worked ends with `restartSince` null.
+- `tests/test_usage.py`: the whole list of arguments for a default home, for a home that is not set and for the home of
+  a profile.
+- `tests/test_projects.py`, `BoardFileHere` and `BoardFileThere`: the file answers, although the `.env` of the active
+  profile names the boards.
+- `tests/test_skill_texts.py`, `RestartCommandTest`: the command in `README.md`, `scripts/projects.py` and
+  `desktop/plugin.js`, and no old command in a file of the product or of the tests.
+- `tests/test_projects_plugin.py`, `RoutesMethod` and `CodeMethod`: each whole warning.
+- `tests/test_skill_texts.py`, `ReadmeInstallTest`: point 3 of "What happens then" of the README.
+
+These older tests changed, because the behaviour changed:
+
+- `BoardFileHere`: the test of the `.env` of the active profile asserted that the command answers. It asserts now that
+  the file answers and that no command runs (point 3).
+- `ReadmeInstallTest` asserted that the message says when a restart is needed, with the words of the README before
+  12.181. It asserts the present sentences, also that the message says why.
+- Each test that compared an old restart command compares the new one.
+- `tests/test_usage.py` sets the home of a profile for the older tests, so that their lists of arguments stay. The fake
+  `hermes` of these tests takes `-p default`.

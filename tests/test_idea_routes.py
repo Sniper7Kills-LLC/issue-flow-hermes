@@ -481,10 +481,11 @@ FAKE_HERMES = textwrap.dedent("""\
     def note(entry):
         with open(log, "a") as handle:
             handle.write(json.dumps(entry) + "\\n")
-    if argv != ["gateway", "tickets", "--serve"]:
+    default_home = os.path.basename(os.path.dirname(os.environ.get("HERMES_HOME") or "")) != "profiles"
+    if argv != (["-p", "default"] if default_home else []) + ["gateway", "tickets", "--serve"]:
         sys.exit(9)
     starts = sum(1 for line in open(log) if json.loads(line)["event"] == "start") if os.path.exists(log) else 0
-    note({"event": "start", "pid": os.getpid(), "home": os.environ.get("HERMES_HOME")})
+    note({"event": "start", "pid": os.getpid(), "home": os.environ.get("HERMES_HOME"), "argv": argv})
     mode = os.environ.get("FAKE_TICKET_MODE", "ok")
     if mode == "die-first" and starts == 0:
         sys.stdin.readline()
@@ -547,6 +548,18 @@ class TicketServerBase(Fake):
 
 
 class TicketServer(TicketServerBase):
+    def test_the_child_names_the_default_profile_for_the_default_home(self):
+        self.assertIsNotNone(self.server().take())
+        self.assertEqual([(e["home"], e["argv"]) for e in self.events("start")],
+                         [(str(self.home), ["-p", "default", "gateway", "tickets", "--serve"])])
+
+    def test_the_child_for_the_home_of_a_profile_has_no_profile_option(self):
+        home = self.home / "profiles" / "if-pm"
+        with mock.patch.dict(os.environ, {"ISSUE_FLOW_HERMES_HOME": str(home)}):
+            self.assertIsNotNone(self.server().take())
+        self.assertEqual([(e["home"], e["argv"]) for e in self.events("start")],
+                         [(str(home), ["gateway", "tickets", "--serve"])])
+
     def test_one_child_serves_many_calls(self):
         server = self.server()
         taken = [server.take() for _ in range(3)]

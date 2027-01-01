@@ -174,7 +174,14 @@ say() { if [ "$DRY" = 1 ]; then echo "[dry-run] $*"; else echo "$*"; fi; }
 
 stop() { echo "install.sh: stopped, nothing was changed: $*" >&2; exit 3; }
 # Descriptors 8 and 9 hold the locks. A process that hermes leaves running must not keep them.
-at_home() { HERMES_HOME="$1" "$HERMES_BIN" "${@:2}" 8<&- 9<&-; } # home, arguments of hermes
+# The default home gets `-p default`: without it, hermes takes the profile of `hermes profile use`. hermes trusts
+# the home of a profile (contract 12.182).
+at_home() { # home, arguments of hermes
+  local profile=(-p default) home="$1"
+  case "/$home/" in */../*) home="$(realpath -m -- "$home")" ;; esac
+  case "$(dirname -- "$home")" in */profiles | profiles) profile=() ;; esac
+  HERMES_HOME="$1" "$HERMES_BIN" ${profile[@]+"${profile[@]}"} "${@:2}" 8<&- 9<&-
+}
 change_at_home() { before_change; at_home "$@"; }                # the same for a call that writes
 
 while [ $# -gt 0 ]; do
@@ -1224,11 +1231,11 @@ PY
 read_pre_tool_call() { read_list "$1" hooks.pre_tool_call; } # profile-dir
 
 # A setting of a profile as a JSON list on stdout ("[]" when not set); fails otherwise.
-read_list() { # profile-dir key, arguments of hermes before `config`
+read_list() { # profile-dir key
   local out rc=0
   # A warning on stderr is no part of the list. Only a call that failed is made again, to see why.
-  out="$(at_home "$1" "${@:3}" config get --json "$2" 2>/dev/null)" || rc=$?
-  if [ "$rc" != 0 ]; then out="$(at_home "$1" "${@:3}" config get --json "$2" 2>&1)" || true; fi
+  out="$(at_home "$1" config get --json "$2" 2>/dev/null)" || rc=$?
+  if [ "$rc" != 0 ]; then out="$(at_home "$1" config get --json "$2" 2>&1)" || true; fi
   python3 - "$rc" "$out" <<'PY'
 import json, sys
 rc, out = int(sys.argv[1]), sys.argv[2]
@@ -1686,10 +1693,10 @@ say_stays_in_list() { # plugin name, profile
 }
 
 # False also when nobody can say it. Without config.yaml there is no list, and a call of hermes can make files.
-lists_plugin() { # profile-dir, plugin name, arguments of hermes before `config`
+lists_plugin() { # profile-dir, plugin name
   local enabled
   [ -f "$1/config.yaml" ] || return 1
-  enabled="$(read_list "$1" plugins.enabled "${@:3}")" || return 1
+  enabled="$(read_list "$1" plugins.enabled)" || return 1
   python3 -c 'import json,sys; sys.exit(0 if sys.argv[1] in json.loads(sys.argv[2]) else 1)' "$2" "$enabled"
 }
 
@@ -1783,12 +1790,12 @@ place_dashboard() { # after build_plugin for both plugins; sets D_LINE and D_DES
 report_dashboard() { # after place_dashboard
   echo "$D_LINE"
   [ "$UPDATE" = 0 ] || return 0   # nobody reads the steps by hand after a run without a person
-  echo "ACTION NEEDED: enable the dashboard plugin (Hermes serves a user plugin only while enabled; config.yaml is not edited here): HERMES_HOME=$HERMES_ROOT $HERMES_BIN plugins enable $PLUGIN_NAME"
+  echo "ACTION NEEDED: enable the dashboard plugin (Hermes serves a user plugin only while enabled; config.yaml is not edited here): HERMES_HOME=$HERMES_ROOT $HERMES_BIN -p default plugins enable $PLUGIN_NAME"
   echo "ACTION NEEDED: in the Hermes desktop app or the Webapp open Capabilities > Plugins, press Rescan, then switch on both columns of the $PLUGIN_NAME row (Desktop: a package's desktop half starts off; Agent: serves its backend), restart the gateway, and open Projects in the sidebar."
   if [ "$D_DESKTOP" = hand-installed ]; then
     echo "ACTION NEEDED: $DESKTOP_COPY holds a plugin.js that Hermes did not put there (no $PACKAGE_MARKER). Hermes never overwrites it, so the Projects page of this package will not load. Remove that folder, then press Rescan."
   fi
-  echo "NOTE: for the web dashboard instead: restart the dashboard (stop it, run: HERMES_HOME=$HERMES_ROOT $HERMES_BIN dashboard) and reload the page; the tab is called Projects."
+  echo "NOTE: for the web dashboard instead: restart the dashboard (stop it, run: HERMES_HOME=$HERMES_ROOT $HERMES_BIN -p default dashboard) and reload the page; the tab is called Projects."
   echo "NOTE: $OVERSIGHT_NAME is installed and not enabled. README.md, \"The oversight agent\", has the steps to enable it for one profile."
 }
 
@@ -1842,9 +1849,8 @@ uninstall_dashboard() {
   local dstate
   dstate="$(desktop_copy_state)"
   echo "SUMMARY dashboard-plugin: plugin=$pstate script=$sstate registry=left-alone desktop=$dstate room_client=$rstate oversight=$ostate"
-  # -p default: without it, hermes reads the profile of `hermes profile use`.
   for name in "$PLUGIN_NAME" "$OVERSIGHT_NAME"; do
-    if lists_plugin "$HERMES_ROOT" "$name" -p default; then say_stays_in_list "$name" default; fi
+    if lists_plugin "$HERMES_ROOT" "$name"; then say_stays_in_list "$name" default; fi
   done
   case "$dstate" in
     copied) echo "NOTE: the desktop copy $DESKTOP_COPY is Hermes' own and is left for Hermes: it drops it at its next scan, now that the package is gone (Capabilities > Plugins > Rescan does it at once)." ;;

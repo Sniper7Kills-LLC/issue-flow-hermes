@@ -8,6 +8,7 @@ One class (RealHermesConfig) runs the real `hermes config set|get|unset` against
 HERMES_HOME and is skipped when `hermes` is not on PATH.
 """
 
+import ast
 import base64
 import contextlib
 import datetime
@@ -40,6 +41,12 @@ FIX = ROOT / "tests" / "fixtures" / "projects"
 CHANNEL = "123456789012345678"
 CHANNEL2 = "223456789012345678"
 PLAN_STATE = ROOT / "skills" / "project-planner" / "scripts" / "plan-state.py"
+USE_ROUTES = ["-p", "default", "issue-flow-use-routes"]
+# A gateway that keeps its old routes (contract 12.180), and what the output of a command says then.
+REFUSED = {"applied": False, "reason": "config_unreadable"}
+NOT_TAKEN = ("the running gateway did not take the new routes: the gateway answered config_unreadable; "
+             "they apply after `hermes -p default gateway restart`")
+GATEWAY = {"restartNeeded": True, "reason": NOT_TAKEN, "command": "hermes -p default gateway restart"}
 
 
 def key_of(*parts):
@@ -145,13 +152,25 @@ class Base(unittest.TestCase):
     def entries(self):
         return json.loads(self.registry.read_text())["projects"]
 
-    def calls(self):
-        return [json.loads(l)["argv"] for l in self.log.read_text().splitlines()] if self.log.exists() else []
+    def calls(self, log=None):
+        if log is None:
+            log = self.log
+        return [json.loads(line)["argv"] for line in log.read_text().splitlines()] if log.exists() else []
+
+    def asked_once_after_the_last_write(self, log=None):
+        calls = self.calls(log)
+        self.assertEqual(1, calls.count(USE_ROUTES), calls)
+        writes = [i for i, call in enumerate(calls) if call[:2] in (["config", "set"], ["config", "unset"])]
+        self.assertTrue(writes, calls)
+        self.assertLess(writes[-1], calls.index(USE_ROUTES), calls)
 
     def fake_state(self, **kw):
         data = json.loads(self.state.read_text()) if self.state.exists() else {}
         data.update(kw)
         self.state.write_text(json.dumps(data))
+
+    def refuse_routes(self):
+        self.fake_state(useRoutes=REFUSED)
 
     def config_text(self):
         f = self.home / "config.yaml"
@@ -422,6 +441,83 @@ class AddFromPath(Base):
         self.add()
         homes = {json.loads(l)["home"] for l in self.log.read_text().splitlines() if json.loads(l)["argv"][0] != "project"}
         self.assertEqual(homes, {str(self.home)})       # `project` calls use the PM profile's home (HermesProject)
+
+
+class HermesArguments(unittest.TestCase):
+    """Contract 12.182: one function makes the arguments of a call of `hermes` for a home."""
+
+    def setUp(self):
+        self.m = load_module()
+        patcher = mock.patch.dict(os.environ, {"ISSUE_FLOW_HERMES_BIN": "/opt/hermes"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_default_home_gets_p_default_directly_after_the_program(self):
+        self.assertEqual(self.m.hermes_argv(Path("/srv/root"), "config", "get", "a"),
+                         ["/opt/hermes", "-p", "default", "config", "get", "a"])
+
+    def test_the_home_of_a_profile_stays_as_it_is(self):
+        self.assertEqual(self.m.hermes_argv(Path("/srv/root/profiles/if-pm"), "config", "get", "a"),
+                         ["/opt/hermes", "config", "get", "a"])
+
+    def test_no_home_is_the_default_home(self):
+        self.assertEqual(self.m.hermes_argv("", "kanban", program="/usr/bin/hermes"),
+                         ["/usr/bin/hermes", "-p", "default", "kanban"])
+
+    def test_two_dots_are_applied_before_the_look_at_the_home(self):
+        self.assertEqual(self.m.hermes_argv("/srv/root/profiles/if-pm/../..", "kanban"),
+                         ["/opt/hermes", "-p", "default", "kanban"])
+
+    def test_no_other_place_puts_hermes_at_the_start_of_a_list(self):
+        # The one place is the function. The two scripts for the other machine hold its source, too.
+        for name, source in (("projects.py", SCRIPT.read_text()), ("REMOTE_BOARD", self.m.REMOTE_BOARD),
+                             ("REMOTE_PARKED", self.m.REMOTE_PARKED)):
+            with self.subTest(name):
+                found = [ast.unparse(node) for node in ast.walk(ast.parse(source))
+                         if isinstance(node, (ast.List, ast.Tuple)) and node.elts
+                         and any(isinstance(part, ast.Name) and part.id in ("hermes", "hermes_bin")
+                                 for part in ast.walk(node.elts[0]))]
+                self.assertEqual(found, ["[program or hermes_bin(), *profile, *words]"])
+
+
+class HermesHomeCalls(Base):
+    """Contract 12.182: the calls of `add`, and the fake `hermes` that refuses a call without `-p default`."""
+
+    def full_calls(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def fake(self, home, *words):
+        env = dict(self.env)
+        if home is not None:
+            env["HERMES_HOME"] = str(home)
+        return subprocess.run([str(FIX / "hermes"), *words], capture_output=True, text=True, env=env)
+
+    def test_add_names_the_default_profile_for_the_default_home_only(self):
+        self.add("widgets", "acme", self.make_repo("w", remote="https://github.com/acme/widgets.git"),
+                 "--discord-channel", CHANNEL)
+        pm = str(self.home / "profiles" / "if-pm")
+        calls = self.full_calls()
+        self.assertEqual({c["home"] for c in calls}, {str(self.home), pm})
+        for call in calls:
+            with self.subTest(call=call["full"]):
+                self.assertEqual(call["full"][:2] == ["-p", "default"], call["home"] == str(self.home))
+
+    def test_a_failed_call_has_the_message_without_the_profile(self):
+        self.fake_state(fail=["boards create if-widgets"])
+        repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
+        err = self.fails("add", "--slug", "widgets", "--client", "acme", "--path", str(repo))
+        self.assertEqual(err, f"projects.py: {FIX / 'hermes'} kanban boards failed: boom\n")
+
+    def test_the_fake_refuses_the_default_home_without_p_default(self):
+        for home in (self.home, None):
+            with self.subTest(home=home):
+                done = self.fake(home, "config", "get", "a")
+                self.assertEqual((done.returncode, done.stdout, done.stderr),
+                                 (97, "", "fake hermes: HERMES_HOME is the default home, and -p default is missing\n"))
+
+    def test_the_fake_takes_the_home_of_a_profile_without_p_default(self):
+        done = self.fake(self.home / "profiles" / "if-pm", "config", "get", "a")
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (1, "Config key not set: a\n", ""))
 
 
 class HermesProject(Base):
@@ -766,7 +862,7 @@ class ChannelPrompt(Base):
     def test_a_prompt_that_does_not_read_back_fails_closed(self):
         repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
         broken = self.tmp / "hermes-broken"     # a `config get` that never sees the written entry
-        broken.write_text(f"#!/bin/sh\nif [ \"$1\" = config ] && [ \"$2\" = get ]; then case \"$*\" in *channel_prompts*)"
+        broken.write_text(f"#!/bin/sh\nif [ \"$3\" = config ] && [ \"$4\" = get ]; then case \"$*\" in *channel_prompts*)"
                           f" echo 'Config key not set: x'; exit 1;; esac; fi\n"
                           f"exec {FIX / 'hermes'} \"$@\"\n")
         broken.chmod(0o755)
@@ -1217,8 +1313,8 @@ class Owner(OwnerBase):
         entry = self.bound()
         bound_config = (self.config_text(), json.loads(store.read_text()))
         warning = NO_MACHINE.format("thebeast")
-        gateway = {"restartNeeded": True, "reason": load_module().GATEWAY_RESTART,
-                   "command": "hermes gateway restart"}
+        self.refuse_routes()
+        gateway = GATEWAY
         away = dict(entry, owner="thebeast", discordIgnored=True)
 
         out = self.ok("set", "--slug", "widgets", "--owner", "thebeast")
@@ -1564,6 +1660,11 @@ class RemoteSsh(RemoteBase):
         self.status()
         calls = [json.loads(l)["argv"] for l in self.remote_log.read_text().splitlines()]
         self.assertEqual(calls, [["kanban", "--board", "if-widgets", "list", "--json"]])
+
+    def test_the_script_for_the_other_machine_names_the_default_profile(self):
+        self.status()
+        calls = [json.loads(l)["full"] for l in self.remote_log.read_text().splitlines()]
+        self.assertEqual(calls, [["-p", "default", "kanban", "--board", "if-widgets", "list", "--json"]])
 
 
 def card(number, status, created, title=None, **more):
@@ -1959,7 +2060,8 @@ class BoardFileHere(Base):
                 self.use_board()
                 self.assert_the_command_answers()
 
-    def test_the_env_file_of_the_active_profile_that_names_the_boards(self):
+    def test_the_env_file_of_the_active_profile_is_not_read(self):
+        """Our calls have `-p default`, so `hermes` does not read that file either (contract 12.183)."""
         self.board_file()
         profile = self.board_home / "profiles" / "if-pm"
         profile.mkdir(parents=True, exist_ok=True)
@@ -1968,7 +2070,8 @@ class BoardFileHere(Base):
             with self.subTest(line=line):
                 (profile / ".env").write_text(f"{line}\n")
                 self.use_board()
-                self.assert_the_command_answers()
+                self.assertEqual(self.read(), (BOARD_COUNTS, BOARD_SHOWN))
+                self.assertEqual(self.command_calls(), [])
 
     def test_an_active_profile_without_these_names_changes_nothing(self):
         self.board_file()
@@ -2288,6 +2391,13 @@ class ParkedAnswer(ParkedBase):
                          [self.show_call(), self.comment_call("Yes, spend it."), self.COMPLETE])
         self.assertEqual(self.cards(), [parked_card(status="done", result=RESULT, comments=[
             note("first"), note(HEADER + "Yes, spend it.", author="user", created=500)])])
+
+    def test_the_card_script_for_the_other_machine_names_the_default_profile(self):
+        self.board(parked_card())
+        self.answered(self.answer("Yes."))
+        calls = [json.loads(l)["full"] for l in self.remote_log.read_text().splitlines()]
+        self.assertEqual(calls, [["-p", "default", *words] for words in
+                                 (self.show_call(), self.comment_call("Yes."), self.COMPLETE)])
 
     def test_a_text_with_shell_characters_arrives_unchanged(self):
         text = "-n \"double\" 'single' $(false) `false` \\ ; | & *\n\tsecond line ü"
@@ -2841,16 +2951,21 @@ class ReadmeTwoMachines(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^(\d)\. \*\*(.+?)\*\*", self.section), [
             ("1", "Install this version on both machines."), ("2", "A project that was moved by hand."),
             ("3", "Prepare the machine that calls."), ("4", "Prepare the target"),
-            ("5", "Look first, then transfer."), ("6", "Restart both gateways, the source first."),
+            ("5", "Look first, then transfer."), ("6", "Restart a gateway only when the output names it."),
             ("7", "To go back")])
 
     def test_the_point_on_a_project_that_was_moved_by_hand(self):
         point = " ".join(self.section.split("2. **A project that was moved by hand.**")[1].split("\n3. **")[0].split())
         for text in ("Do this after step 1 and before the first transfer.",
                      "On the machine that does not run the project any more",
-                     "python3 $P set --slug <slug> --owner <machine> hermes gateway restart",
+                     "python3 $P set --slug <slug> --owner <machine> hermes -p default gateway restart",
                      "No owner counts as `local`. So both machines are owners"):
             self.assertIn(text, point)
+
+    def test_the_source_restarts_first_when_both_sides_need_it(self):
+        point = " ".join(self.section.split("6. **Restart a gateway only when the output names it.**")[1]
+                         .split("\n7. **")[0].split())
+        self.assertIn("For each other side, restart the gateway of that machine, the source first.", point)
 
     def test_each_command_of_projects_py_is_accepted(self):
         module = load_module()
@@ -2871,10 +2986,10 @@ class ReadmeTwoMachines(unittest.TestCase):
         others = [line for line in self.lines if not line.startswith("python3 $P ")]
         self.assertEqual(others, [
             "./install.sh --create-profiles", "./install.sh --dashboard-plugin",
-            "P=~/.hermes/issue-flow/projects.py", "hermes gateway restart",
+            "P=~/.hermes/issue-flow/projects.py", "hermes -p default gateway restart",
             "ssh -o BatchMode=yes will@10.0.0.2 true", "hermes -p default config set kanban.review_dispatch false",
             "hermes -p default config set kanban.auto_decompose false",
-            "P=~/.hermes/issue-flow/projects.py", "P=~/.hermes/issue-flow/projects.py", "hermes gateway restart",
+            "P=~/.hermes/issue-flow/projects.py", "P=~/.hermes/issue-flow/projects.py", "hermes -p default gateway restart",
             "P=~/.hermes/issue-flow/projects.py"])
         for option in ("--create-profiles", "--dashboard-plugin"):
             self.assertIn(f"\n    {option}) ", install)
@@ -3345,6 +3460,7 @@ class DiscordWithAdd(DiscordBase):
         self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD)
 
     def test_add_discord_create_makes_the_channel_and_binds_it(self):
+        self.refuse_routes()
         repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
         out = self.ok("add", "--slug", "widgets", "--client", "acme", "--path", str(repo), "--discord-create")
         channel = out["project"]["discordChannel"]
@@ -3359,8 +3475,7 @@ class DiscordWithAdd(DiscordBase):
             {"name": "issue-flow-widgets", "platform": "discord", "guild_id": GUILD, "chat_id": channel, "profile": "if-pm"}])
         self.assertEqual(store["discord.free_response_channels"], channel)
         self.assertEqual(list(self.fake_config()), [f"discord.channel_prompts.{channel}"])
-        self.assertTrue(out["gateway"]["restartNeeded"])
-        self.assertIn("hermes gateway restart", out["gateway"]["command"])
+        self.assertEqual(GATEWAY, out["gateway"])
         stored = json.loads(self.registry.read_text())["clients"][0]["discordCategory"]
         self.assertIsNotNone(stored)
         self.assertEqual(posts[1]["parent_id"], stored)
@@ -4188,17 +4303,19 @@ class Guide(DiscordBase):
         return json.loads(r.stdout)
 
     def gateway_note(self):
-        return {"restartNeeded": True, "reason": load_module().GATEWAY_RESTART, "command": "hermes gateway restart"}
+        return GATEWAY
 
     def test_set_owner_local_writes_nothing_into_the_channel_of_another_project(self):
         self.bound()
         bound = self.entries()[0]
         self.ok("set", "--slug", "widgets", "--owner", "thebeast")
+        self.refuse_routes()
         out = self.run_kept("set", "--slug", "widgets", "--owner", "local")
         self.assertEqual({"project": bound, "gateway": self.gateway_note(), "warnings": [self.ANOTHER]}, out)
         self.assertEqual([bound], self.entries())
 
     def test_add_writes_nothing_into_the_channel_of_another_project(self):
+        self.refuse_routes()
         out = self.run_kept("add", "--slug", "widgets", "--client", "acme", "--path", str(self.repo),
                             "--discord-channel", CHANNEL)
         entry = {"slug": "widgets", "client": "acme", "path": str(self.repo), "board": "if-widgets",
@@ -4213,6 +4330,7 @@ class Guide(DiscordBase):
 
     def test_set_discord_channel_writes_nothing_into_the_channel_of_another_project(self):
         before = self.add("widgets", "acme", self.repo)["project"]
+        self.refuse_routes()
         out = self.run_kept("set", "--slug", "widgets", "--discord-channel", CHANNEL)
         entry = {**before, "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}
         self.assertEqual({"project": entry, "gateway": self.gateway_note(), "warnings": [self.ANOTHER]}, out)
@@ -4662,11 +4780,12 @@ class NewChannel(DiscordBase):
     LAST = "\nI answer after the next restart of the gateway of this machine."
     FIND = [("GET", "/users/@me/guilds", None), ("GET", f"/guilds/{GUILD}/channels", None)]
     TOPIC = Guide.TOPIC
-    gateway = {"restartNeeded": True, "reason": load_module().GATEWAY_RESTART, "command": "hermes gateway restart"}
+    gateway = GATEWAY
 
     def setUp(self):
         super().setUp()
         self.maxDiff = None
+        self.refuse_routes()
         self.ok("settings", "set", "--key", "machineName", "--value", "box")
         self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
         self.args = ("add", "--slug", "widgets", "--client", "acme", "--path", str(self.repo))
@@ -4977,6 +5096,15 @@ class NewChannel(DiscordBase):
                                       "pinned": False}, first)
                     state = self.RESTART if restart else "waits for the first message"
                     self.assertEqual(self.handed_over(channel=CH_2, pm={"state": state, "step": said}), out["handedOver"])
+
+    def test_the_first_message_of_a_route_that_the_gateway_took_has_no_line_on_the_restart(self):
+        self.fake_state(useRoutes={"applied": True, "routes": 1})
+        self.seed_channels()
+        out = self.ok(*self.args)
+        self.assertNotIn("gateway", out)
+        self.assertEqual(self.handed_over("waits for the first message", channel=CH_2), out["handedOver"])
+        self.assertEqual(self.HEAD + "`Plan this project.`",
+                         self.discord.messages[out["project"]["discordFirst"]]["content"])
 
     def test_a_refused_first_message_is_a_warning(self):
         self.seed_channels()
@@ -6046,9 +6174,10 @@ class FileChats(OwnerBase):
                          (r.returncode, r.stdout, r.stderr))
 
     # -- add and set --
-    GATEWAY = {"restartNeeded": True, "reason": load_module().GATEWAY_RESTART, "command": "hermes gateway restart"}
+    GATEWAY = GATEWAY
 
     def add_bound(self, **env):
+        self.refuse_routes()
         return self.ok("add", "--slug", "widgets", "--client", "acme", "--path", str(self.repo), "--discord-channel", CHANNEL,
                        env=env)
 
@@ -6116,6 +6245,7 @@ class FileChats(OwnerBase):
 
     def test_set_files_the_chats_of_its_own_channel_and_names_those_of_another_one(self):
         entry = self.bound()
+        self.refuse_routes()
         self.make_db(dict(id="a"), dict(id="b", chat_id=CHANNEL2), dict(id="c", chat_id=CHANNEL2))
         new = {**entry, "hermesProject": "p_fake"}
         self.assertEqual({"project": new, "warnings": [NO_TOKEN]},
@@ -6163,7 +6293,9 @@ class FileChats(OwnerBase):
         self.ok("set", "--slug", "widgets", "--client", "globex")
         self.ok("remove", "--slug", "widgets")
         self.assertEqual({"a": None, "b": "p_fake"}, self.projects())
-        self.assertEqual({"config"}, {c[0] for c in self.calls()})
+        # Only `set --discord-channel none` removes a route. So one question to the gateway is the only other call.
+        self.assertEqual([USE_ROUTES], [c for c in self.calls() if c[0] != "config"])
+        self.assertEqual({"config"}, {c[0] for c in self.calls() if c != USE_ROUTES})
 
     def test_an_entry_without_the_key_works_as_before(self):
         entry = self.bound()
@@ -6190,6 +6322,7 @@ class FileChats(OwnerBase):
         entry = self.bound()
         self.make_db(dict(id="a"), self.thread("b"), dict(id="c", project_id="p_other"))
         self.ok("set", "--slug", "widgets", "--owner", "thebeast")
+        self.refuse_routes()
         new = {**entry, "hermesProject": "p_fake"}
         self.assertEqual({"project": new, "gateway": self.GATEWAY, "warnings": [NO_TOKEN]},
                          self.ok("set", "--slug", "widgets", "--owner", "local"))
@@ -6200,6 +6333,7 @@ class FileChats(OwnerBase):
         self.make_db(dict(id="a"))
         here, away = ("set", "--slug", "widgets", "--owner", "local"), ("set", "--slug", "widgets", "--owner", "thebeast")
         self.ok(*away)
+        self.refuse_routes()
         self.fake_state(projects={}, fail=["project create"])
         self.assertEqual({"project": entry, "gateway": self.GATEWAY,
                           "warnings": ["no Hermes project was made: boom", self.NO_PROJECT, NO_TOKEN]}, self.ok(*here))
@@ -6423,6 +6557,7 @@ class Ignored(OwnerBase):
         self.ok("settings", "set", "--key", "discord.guildId", "--value", "3" * 18)
         self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
         self.store = self.home / "fake-config.json"
+        self.refuse_routes()
 
     def bound(self, **config):
         """The project with its channel. `config` holds other keys of the configuration, which must stay."""
@@ -6441,15 +6576,23 @@ class Ignored(OwnerBase):
         data["projects"][0]["owner"] = "local"
         self.registry.write_text(json.dumps(data))
 
+    def test_set_owner_asks_once_after_the_last_write(self):
+        self.bound()
+        for command in (self.AWAY, self.HERE):
+            with self.subTest(owner=command[-1]):
+                self.log.unlink()
+                self.ok(*command)
+                self.asked_once_after_the_last_write()
+
     def test_away_again_and_back(self):
         self.bound()
         bound = self.config()
-        self.assertTrue(self.ok(*self.AWAY)["gateway"]["restartNeeded"])
+        self.assertEqual(GATEWAY, self.ok(*self.AWAY)["gateway"])
         ignored = {**self.keep, "discord.ignored_channels": CHANNEL}
         self.assertEqual(([self.away], ignored), (self.entries(), self.config()))
         self.assertNotIn("gateway", self.ok(*self.AWAY))
         self.assertEqual(([self.away], ignored), (self.entries(), self.config()))
-        self.assertTrue(self.ok(*self.HERE)["gateway"]["restartNeeded"])
+        self.assertEqual(GATEWAY, self.ok(*self.HERE)["gateway"])
         self.assertEqual(([self.entry], bound), (self.entries(), self.config()))
 
     def test_a_project_that_was_given_away_before_gets_what_is_missing(self):
@@ -6459,8 +6602,11 @@ class Ignored(OwnerBase):
         del data["projects"][0]["discordIgnored"]
         self.registry.write_text(json.dumps(data))
         self.store.write_text(json.dumps(self.keep))
+        self.log.unlink()
         out = self.ok(*self.AWAY)
-        self.assertEqual({"project": self.away, "gateway": FileChats.GATEWAY, "warnings": [NO_MACHINE.format("thebeast")]}, out)
+        # Only the list of the ignored channels changes, and Hermes takes it with the next message (contract 12.180).
+        self.assertEqual({"project": self.away, "warnings": [NO_MACHINE.format("thebeast")]}, out)
+        self.assertEqual([], [c for c in self.calls() if c == USE_ROUTES])
         self.assertEqual({**self.keep, "discord.ignored_channels": CHANNEL}, self.config())
 
     def test_a_channel_that_the_operator_had_put_there_stays(self):
@@ -6498,7 +6644,8 @@ class Ignored(OwnerBase):
                 self.assertEqual([] if change is None else [{**self.entry, **change}], self.entries())
                 self.assertEqual(f"111,{CHANNEL2}", self.config()["discord.ignored_channels"])
                 self.assertEqual("x", self.config()["model.default"])
-                self.assertEqual(change is not None, "gateway" in out)
+                # Only a bound channel writes a route here: the route of the other commands was gone already.
+                self.assertEqual(command[-1] in (CHANNEL, CHANNEL2), "gateway" in out)
 
     def test_a_list_in_config_yaml_is_kept_a_list(self):
         self.bound()
@@ -6530,6 +6677,99 @@ class Ignored(OwnerBase):
         self.ok(*self.HERE)
         self.assertEqual([self.entry], self.entries())
         self.assertNotIn("discord.ignored_channels", self.config())
+
+
+class UsedRoutes(Base):
+    """Contract 12.180: a command that changed a route asks the gateway, one time, after its last write."""
+
+    ENDS = "; they apply after `hermes -p default gateway restart`"
+    BEGINS = "the running gateway did not take the new routes: "
+
+    def setUp(self):
+        super().setUp()
+        self.maxDiff = None
+        self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD)
+        self.repo = self.make_repo("widgets", remote="https://github.com/acme/widgets.git")
+
+    def note(self, reason):
+        return {"restartNeeded": True, "reason": self.BEGINS + reason + self.ENDS, "command": "hermes -p default gateway restart"}
+
+    def output_of_set(self, **answer):
+        self.setUp()
+        before = self.add("widgets", "acme", self.repo)["project"]
+        self.fake_state(**answer)
+        self.log.unlink()
+        out = self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL)
+        self.asked_once_after_the_last_write()
+        return out, {**before, "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}
+
+    def test_the_gateway_of_set_for_each_answer(self):
+        older = "the plugin issue-flow-projects is older there"
+        for label, answer, reason in (
+                ("applied", {"applied": True, "routes": 1}, None),
+                ("absent", {"applied": False, "reason": "absent"}, None),
+                ("unknown_method", {"failed": "unknown_method"}, older),
+                ("config_unreadable", REFUSED, "the gateway answered config_unreadable"),
+                ("another failure", {"failed": "GatewayUnavailableError"}, "the gateway answered GatewayUnavailableError"),
+                ("no JSON line", 2, "hermes ended with code 2; the plugin issue-flow-projects is not enabled there, "
+                                    "or it is older")):
+            with self.subTest(label):
+                out, entry = self.output_of_set(useRoutes=answer)
+                gateway = {"gateway": self.note(reason)} if reason else {}
+                self.assertEqual({"project": entry, **gateway, "warnings": [NO_TOKEN]}, out)
+
+    def test_no_answer_in_the_time_limit(self):
+        """The real limit is 30 seconds. The test gives the fake `hermes` half a second instead."""
+        before = self.add("widgets", "acme", self.repo)["project"]
+        self.fake_state(useRoutes="hang")
+        module, real, limits = load_module(), subprocess.run, []
+
+        def short(argv, **how):
+            if argv[1:] == USE_ROUTES:
+                limits.append(how["timeout"])
+                how["timeout"] = 0.5
+            return real(argv, **how)
+
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.object(module.subprocess, "run", short), \
+                contextlib.redirect_stdout(out):
+            code = module.main(["--hermes-home", str(self.home), "set", "--slug", "widgets", "--discord-channel", CHANNEL])
+        self.assertIn(code, (None, 0))
+        self.assertEqual([30], limits)
+        entry = {**before, "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}
+        self.assertEqual({"project": entry, "gateway": self.note("no answer in 30 seconds"), "warnings": [NO_TOKEN]},
+                         json.loads(out.getvalue()))
+
+    def test_add_and_remove_follow_the_same_rule(self):
+        for answer, gateway in (({"applied": True, "routes": 1}, None),
+                                (REFUSED, GATEWAY)):
+            with self.subTest(answer=answer):
+                self.setUp()
+                self.fake_state(useRoutes=answer)
+                out = self.add("widgets", "acme", self.repo, "--discord-channel", CHANNEL)
+                self.assertEqual(gateway, out.get("gateway"))
+                self.asked_once_after_the_last_write()
+                self.log.unlink()
+                out = self.ok("remove", "--slug", "widgets")
+                self.assertEqual({"removed": "widgets", "boardArchived": False,
+                                  **({"gateway": gateway} if gateway else {})}, out)
+                self.asked_once_after_the_last_write()
+
+    def test_a_change_without_a_route_asks_nothing(self):
+        self.add("widgets", "acme", self.repo, "--discord-channel", CHANNEL)
+        self.refuse_routes()
+        store = self.home / "fake-config.json"
+        for label, args, gone in (("nothing", ("--discord-channel", CHANNEL), None),
+                                  ("the prompt", ("--client", "globex"), None),
+                                  ("the free channels", ("--discord-channel", CHANNEL), "discord.free_response_channels")):
+            with self.subTest(label):
+                if gone:
+                    data = json.loads(store.read_text())
+                    del data[gone]
+                    store.write_text(json.dumps(data))
+                self.log.unlink()
+                self.assertNotIn("gateway", self.ok("set", "--slug", "widgets", *args))
+                self.assertNotIn(USE_ROUTES, self.calls())
 
 
 class Binding(Base):
@@ -6635,10 +6875,10 @@ class Binding(Base):
                    text="top level")
 
     def test_the_restart_note_is_given_for_a_new_route_only(self):
+        self.refuse_routes()
         out = self.add("w", "acme", None, "--discord-channel", CHANNEL)
-        self.assertTrue(out["gateway"]["restartNeeded"])
-        self.assertIn("gateway restart", out["gateway"]["command"])
-        self.assertNotIn("gateway", self.ok("set", "--slug", "w", "--discord-channel", "none"))
+        self.assertEqual(GATEWAY, out["gateway"])
+        self.assertEqual(GATEWAY, self.ok("set", "--slug", "w", "--discord-channel", "none")["gateway"])
         self.assertEqual(self.store()["gateway.profile_routes"] if "gateway.profile_routes" in self.store() else [], [])
         self.assertNotIn("gateway", self.add("v", "acme"))
         self.assertNotIn("gateway", self.ok("set", "--slug", "v", "--notify-target", "x:1"))
@@ -6825,6 +7065,43 @@ class RealHermesConfig(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("looks like a list/mapping", r.stdout + r.stderr)
         self.assertFalse(self.config.exists() and CHANNEL in self.config.read_text())
+
+    def test_a_channel_lands_in_the_default_config_after_hermes_profile_use(self):
+        """Contract 12.182: `projects.py` writes the default home, also when another profile is the active one."""
+        other = self.tmp / "profiles" / "other"
+        other.mkdir(parents=True)
+        (self.tmp / "profiles" / "if-pm").mkdir()
+        (other / "config.yaml").write_text("model: {}\n")
+        (self.tmp / "active_profile").write_text("other\n")
+        user = self.tmp / "user"
+        user.mkdir()
+        (user / ".gitconfig").write_text("[user]\n\tname = T\n\temail = t@example.com\n")
+        # No variable of a card or a profile: the real `hermes kanban` writes the board of the temporary home.
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith(("HERMES_", "_HERMES_", "DISCORD_", "GIT_", "XDG_"))
+               or key == "HERMES_DISABLE_LAZY_INSTALLS"}
+        env.update(HOME=str(user), ISSUE_FLOW_GH_BIN=str(FIX / "gh"), FAKE_GH_LOG=str(self.tmp / "gh.log"))
+        (FIX / "gh").chmod(0o755)
+        repo = self.tmp / "widgets"
+        for args in (["init", "-q", str(repo)], ["-C", str(repo), "commit", "-q", "--allow-empty", "-m", "init"],
+                     ["-C", str(repo), "remote", "add", "origin", "https://github.com/acme/widgets.git"]):
+            subprocess.run(["git", *args], env=env, check=True, capture_output=True)
+        before = (other / "config.yaml").read_bytes()
+        done = subprocess.run([sys.executable, str(SCRIPT), "--hermes-home", str(self.tmp), "add", "--slug", "widgets",
+                               "--client", "acme", "--path", str(repo), "--discord-channel", CHANNEL],
+                              capture_output=True, text=True, env=env, cwd=str(self.tmp))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((other / "config.yaml").read_bytes(), before)
+        config = self.config.read_text()
+        self.assertIn(CHANNEL, config)
+        # `-p default`: without it, `hermes config get` follows the other profile.
+        get = lambda key: subprocess.run([self.hermes, "-p", "default", "config", "get", "--json", key],
+                                         capture_output=True, text=True, env=dict(env, HERMES_HOME=str(self.tmp)))
+        self.assertEqual([(r["name"], r["chat_id"], r["profile"]) for r in json.loads(
+            get("gateway.profile_routes").stdout)], [("issue-flow-widgets", CHANNEL, "if-pm")])
+        entry = json.loads(done.stdout)["project"]
+        self.assertEqual(json.loads(get(f"discord.channel_prompts.{CHANNEL}").stdout), self.m.prompt_text(entry))
+        self.assertEqual(json.loads(get("discord.free_response_channels").stdout), CHANNEL)
 
     def test_set_replace_remove_on_an_empty_profile(self):
         m = self.m
