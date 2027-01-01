@@ -891,6 +891,7 @@ After setup (below), use the page on the machine with the saved SSH connection. 
   If the connection is lost, the move can still run. The page says so and asks again.
   If the move stops, fix the problem and choose **Continue**. When the page names a gateway after the handover,
   restart it, in the order shown. To undo a finished move, move the project back.
+  With another bot on the new machine, the channel gets the pinned message of that bot, and the old one loses its pin.
 
 Before the first transfer, do these steps in this order.
 

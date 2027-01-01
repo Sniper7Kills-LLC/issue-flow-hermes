@@ -10919,9 +10919,11 @@ No sentence of issue #175 was changed there. Section 12.88 says why the question
 `discordGuide` is `{"message": "<id>", "topic": "<the topic that was written>"}`. A value that was never written is `null`.
 Since 12.166, it also has the key `hash` of the message. Since 12.171, a failed read of the topic leaves the value as it is.
 The page and the registry show it. No text for Discord has it. A transfer (12.23) takes it to the target, so the target
-edits the message and posts no second one. It does so in the transfer (12.88). A target that puts the project on another
+edits the message and posts no second one. A message of another bot cannot be edited: then section 12.186 says what the
+target does. It does so in the transfer (12.88). A target that puts the project on another
 channel drops it. Since section 12.168, a hand-off
-(12.32) describes the channel of each new project too.
+(12.32) describes the channel of each new project too. Since 12.186, the key `discordGuideOwn` is beside it, and no
+transfer sends that one.
 
 #### A second run
 
@@ -10932,7 +10934,7 @@ three steps: the topic, the message and the pin stay as they are.
 |---|---|
 | The new topic, stored or not | No write of the topic. It is stored as the one of the script |
 | A topic that is not empty, not the stored one, not one of `discordLeft` (12.88) and not the new one | The topic stays, without `--force`. The rest is done. A topic of this script for another project stops the rest too, and a topic of this script for the same project is replaced (12.93) |
-| Another text in the message | It edits the message. Since 12.166, another time in the line **Written** alone is no other text |
+| Another text in the message | It edits the message. Since 12.166, another time in the line **Written** alone is no other text. Since 12.186, an edit that gets 403 makes the command use a message of this machine |
 | The message is gone (404) | It posts a new one |
 | The message is not pinned | It pins it |
 | The message cannot be read (another error) | No new message is posted. The pin is tried |
@@ -10968,8 +10970,9 @@ can leave a second message in a channel:
 - Discord takes the post, and its answer is lost. No id is stored, so the next run posts again.
 - The project leaves a channel and comes back to it. The old message stays there, unpinned, as "The channel is left" says.
 
-A message that another bot wrote cannot be edited. After a transfer to a machine with another bot, each `describe` has the
-warning `the message of <slug> was not posted: 403`.
+A message that another bot wrote cannot be edited. Until section 12.186, each `describe` after a transfer to a machine
+with another bot had the warning `the message of <slug> was not posted: 403`. Since 12.186, the machine uses a message of
+its own, and takes the pin of the other one away.
 
 #### When Discord refuses
 
@@ -10981,7 +10984,7 @@ tried. A limit of Discord (429) is not waited for, and no call is made again.
 | `the topic of the channel of <slug> was not set: the bot needs the right Manage Channels` | 403 for the write of the topic | 0 |
 | `the message of <slug> was not pinned: the bot needs the right Pin Messages` | 403 for the pin | 1 |
 | `the topic of the channel of <slug> was not set: <status or class>` | Another failure of the write. Since 12.171, also each failure of the read, with 403. Then no other step is tried | 1 |
-| `the message of <slug> was not posted: <status or class>` | A failure of the read, the post or the edit | 1 |
+| `the message of <slug> was not posted: <status or class>` | A failure of the read, the post or the edit. Since 12.186, a 403 for the edit alone is no failure | 1 |
 | `the message of <slug> was not pinned: <status or class>` | Another failure of the pin | 1 |
 
 `<status or class>` is the HTTP status, or the name of the class of the error, for example `URLError`. No text of an answer
@@ -10993,8 +10996,8 @@ stderr after `projects.py: `, joined with `; `. A missing token stops the comman
 
 `set --discord-channel none`, a change to another channel and `remove` unpin the message of the old channel and leave it
 there. They empty the topic only when it is still the stored one. They take `discordGuide` out, and what fails stays in
-`discordLeft` and is tried again (section 12.88). Section 12.167 adds `discordStatus` and `discordQuestions`, which leave
-the entry with the channel. A change to another channel
+`discordLeft` and is tried again (section 12.88). Section 12.167 adds `discordStatus` and `discordQuestions`, and section
+12.186 adds `discordGuideOwn`. These leave the entry with the channel. A change to another channel
 does this before it describes the new one. A failure is a warning, and `remove` gets the key `warnings` only then. What is
 gone already (404) gives none.
 
@@ -11699,7 +11702,8 @@ registry lock. Since 12.179, the comments of step 4 are last.
 1. An entry without `hermesProject` gets it. The Hermes project is found or made as `add` does it (12.17).
 2. The chats of the channel are filed (12.83), when the entry was of another machine and had this channel. So they are the
    project's own. Else the chats can be of another project, and the warning of "Chats from before the binding" names them.
-3. The channel is described (12.84). Since 12.166, the pinned message then names this machine and this folder.
+3. The channel is described (12.84). Since 12.166, the pinned message then names this machine and this folder. Since
+   12.186, this holds also when the stored message is of another bot.
 4. Since 12.177, each open card with a `Moved:` comment gets the comment `Back:`, also without a channel (12.179).
 
 Without a channel, only the first step and the comments of step 4 run. Each failure is a warning with the text of its
@@ -19815,7 +19819,8 @@ so does the next `update --tell` that writes pinned messages (below, changed by 
 
 - Each command that describes a channel (12.84, 12.88) writes it: `add`, `set --discord-channel`, `set --client`,
   `client set --name`, `discord describe`, the way back of a project and the target of a transfer. So a transfer names the new
-  machine, in the message of the source.
+  machine, in the message of the source. When the two machines have different bots, section 12.186 says which message
+  names the new machine.
 - `update --tell` writes it at its end, for each project of this machine that has a channel and a `discordGuide`. It also does
   so after an update that failed. A watch of 12.165 that ends without a new run does the same. After an uninstall (12.72),
   none of them writes it (12.169). A try that meets another run of `install.sh` writes none. A watch that ends by its time
@@ -20576,7 +20581,8 @@ message, and its edit gets 403:
   ```
 
 The output of each command has the warning in the list `warnings`. A 403 at the read of the message is an error as before.
-Since 12.174, the skill of the PM puts each warning into the digest.
+Since 12.174, the skill of the PM puts each warning into the digest. The pinned message has its own way for an edit that
+gets 403 (12.186).
 
 #### Before a restart
 
@@ -21962,7 +21968,79 @@ These older tests changed, because the behaviour changed:
 
 ### 12.186 After a move, the pinned message names the machine that has the project
 
-Reserved for issue #469.
+Issue #469. This section changes 12.84, 12.88, 12.166 and 12.171. Each place names it. It changes `scripts/projects.py`
+and `README.md`. The plugin version does not change.
+
+**Readers:** the members of one project channel; must not see: the machine or the folder of another project, or a text
+that names the old machine as the present one.
+
+**Cause.** A transfer takes `discordGuide` to the target (12.84). With another bot there, the stored message is of the
+source. Discord lets only the author edit the content of a message, so each edit of the target got HTTP 403. The pinned
+message went on to name the old machine, the old folder and the old version. `describe` had the warning
+`the message of <slug> was not posted: 403`. 12.171 repaired this for the status message and the questions only.
+
+#### Behaviour
+
+Each bot has at most one message of this kind in the channel. The one of the machine that has the project is pinned. No
+message is deleted.
+
+1. The entry gets the key `discordGuideOwn`: `{"channel": "<id>", "message": "<id>"}`. It is the last message that this
+   machine posted itself for the pinned message. Each post stores it with `discordGuide`. It is not in `TRANSFER_KEYS`,
+   so a transfer neither sends it nor writes over it.
+2. When the edit of the stored message gets 403, the command takes the first of these that works:
+   1. `discordGuideOwn` is of this channel and is another message. The command reads it (`GET`). When the channel has it,
+      the command edits it if its text differs. A 404 goes on to 2. Each other failure is a failure of the message.
+   2. The command posts a new message. It stores the id at once, in `discordGuide` and in `discordGuideOwn`.
+3. Then it pins its own message, and takes the pin of the other one away
+   (`DELETE /channels/<channel>/messages/pins/<old id>`). The output has `"message": "edited"`, `"unchanged"` or
+   `"posted"`, `"pinned": true` and no warning. The exit code is 0.
+4. When that `DELETE` fails, the pin of the old message stays. The exit code stays 0, and the output has this warning:
+
+   ```
+   the old pinned message <id> of <slug> is of another bot and stays pinned: the bot needs the right Pin Messages
+   the old pinned message <id> of <slug> is of another bot and stays pinned: <status or class>
+   ```
+
+   The first one is for 403. A 404 gives no warning: nobody has to act.
+5. When the own message cannot be read, edited or posted, the command fails as before, with
+   `the message of <slug> was not posted: <status or class>` and exit code 1. The stored id does not change, and no pin
+   is taken away.
+6. The machine that gives the project away does nothing with the message. Its own id stays in `discordGuideOwn`. After a
+   move back, it finds its own message and edits it, so the number of messages does not grow.
+7. A second run without a change reads the topic and the message, and writes nothing.
+
+A 403 at the read of a message stays an error, as in 12.171. `set --discord-channel` with another channel or with `none`
+removes `discordGuideOwn` with the other keys of the old channel. What happens to the message there does not change
+(12.88). The step `take` of a transfer leaves the key of the target as it is.
+
+The requests are those of "Edit Message" and "Unpin Message" of the Message resource:
+https://docs.discord.com/developers/resources/message#edit-message and
+https://docs.discord.com/developers/resources/message#unpin-message (read 2027-01-01). The unpin needs the right
+Pin Messages and answers with 204.
+
+#### Named limits
+
+- An entry of an older version has no `discordGuideOwn`. While its stored message can be edited or is unchanged, nothing
+  else happens. The key is written with the next post. So after a move there and back, the first machine can post one
+  more message once.
+- When the stored message has the text of this machine already, no edit is tried. The message of the other bot then stays
+  pinned. Only machines that show no place, or that have the same name, folder and version, can meet this.
+- The command does not try the unpin again. The same holds when a run ends between the post and the unpin. A person
+  removes that pin.
+- The command does not read the author of a message. So each 403 for an edit counts as a message of another bot.
+- Not run live: a move between two bots on a real Discord server.
+
+#### Tests
+
+No test talks to the real Discord. The fake Discord of `tests/test_projects.py` now stores the author of each message,
+and answers the edit of another bot with 403.
+
+- `tests/test_projects.py`, `Guide`: the takeover with all requests, the output and both keys; a second run; a refused
+  post; the unpin with 403, 500 and 404; an own message that is gone, of another channel, or that cannot be read; an
+  entry without the key; another channel and `none`.
+- `tests/test_transfer.py`, `TransferTo`: a move there and back with two bots; `discordGuideOwn` does not travel.
+- One older test changed: `Guide.test_a_new_binding_sends_these_calls_and_stores_the_entry` expects the entry with
+  `discordGuideOwn`, because point 1 adds that key at each post.
 
 ### 12.187 A transfer names a step that Hermes accepts
 
