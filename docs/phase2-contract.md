@@ -22996,3 +22996,11 @@ No assertion of an older test was removed.
 ### 12.202 A setting lets a worker card change the provider for a quota
 
 Reserved for issue #501.
+
+### 12.203 The usage report counts the children and the auxiliary calls of a run
+
+Reserved for issue #505.
+
+### 12.204 A verify card names its workspace
+
+Reserved for issue #506.
