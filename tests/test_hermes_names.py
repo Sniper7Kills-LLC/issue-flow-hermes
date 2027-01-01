@@ -30,8 +30,9 @@ TABLE = ROOT / "tests" / "fixtures" / "hermes_names.json"
 LOOK = ROOT / "tests" / "fixtures" / "hermes_names.py"
 CONTRACT = ROOT / "docs" / "phase2-contract.md"
 FOLDERS = ("plugins", "scripts", "hooks", "skills")
-OTHER = {"fastapi"}         # a package that is no part of Python and no part of Hermes
-OBJECTS = {"ctx", "event", "source", "gateway", "adapter", "client"}      # our plugins call an object of Hermes so
+OTHER = {"fastapi", "pydantic"}     # a package that is no part of Python and no part of Hermes
+# Our plugins call an object of Hermes so. The last four are of its SDK.
+OBJECTS = {"ctx", "event", "source", "gateway", "adapter", "client", "plugin", "services", "session", "settings"}
 NOT_A_TEXT = "(a name that is not a text)"
 MISSING = ("{place} uses {name}, and tests/fixtures/hermes_names.json does not have it. Add one line there and one row to "
            "the table of contract 12.198.")
@@ -162,8 +163,8 @@ def calls_in_the_code(root, table):
 
 
 def calls_in_the_table(table):
-    """The same from the table. A method has its object as the first argument there."""
-    return {row["name"]: {(row["called"], len(call["args"]) - row["name"].split(".")[-2][0].isupper(),
+    """The same from the table. A method has its object as the first argument there, or in `of`."""
+    return {row["name"]: {(row["called"], len(call["args"]) - (row["name"].split(".")[-2][0].isupper() and "of" not in call),
                            *sorted(call.get("kwargs", {}))) for call in row.get("calls", [row])}
             for row in table if row.get("called", "by Hermes") != "by Hermes"}
 
@@ -270,8 +271,9 @@ class HermesNames(unittest.TestCase):
             with self.subTest(name=row["name"]):
                 self.assertEqual((len(cells), all(cells)), (5, True))
                 self.assertEqual(cells[1], ", ".join(row["used"]))
-                # A public name needs no replacement.
-                self.assertEqual(cells[3] == "is public", row["public"])
+                # A public name needs no replacement. A name of the SDK can still change.
+                self.assertEqual(cells[3] in ("is public", "is public, beta"), row["public"])
+                self.assertEqual(cells[3] == "is public, beta", row.get("beta", False))
 
 
 @unittest.skipUnless(shutil.which("hermes") or os.environ.get("HERMES_SOURCE"), "the real `hermes` CLI is not on PATH")
@@ -320,9 +322,10 @@ class RealHermesNames(unittest.TestCase):
         return place
 
     def renamed(self, name, file):
-        """A folder as in `without`. The one file has another name for `name`. `file` defines a member of a class."""
+        """A folder as in `without`. The one file has another name for `name`. `file` defines a class or its member."""
         parts, last = name.split("."), name.split(".")[-1]
-        count = max(n for n in range(1, len(parts) + 1) if self.source.joinpath(*parts[:n]).with_suffix(".py").is_file())
+        count = max((n for n in range(1, len(parts) + 1)
+                     if self.source.joinpath(*parts[:n]).with_suffix(".py").is_file()), default=0)     # 0: a package
         file = Path(file or self.source.joinpath(*parts[:count]).with_suffix(".py"))
         define = re.compile(rf"(?m)^(\s*(?:async def |def |class |self\.)?){last}(?=\(|:| =)")
         place, copy = self.without(file)
@@ -408,18 +411,25 @@ class RealHermesNames(unittest.TestCase):
 
     def waits_otherwise(self, called):
         """{name: why it does not fit} for the names that our code calls so. Each is changed in the other direction."""
+        # The gateway sets the first name again when it is made. A name with `of` is a method of an object that Hermes
+        # makes, and the class of the SDK only describes it.
         names = [row["name"] for row in rows() if row.get("called") in called
-                 and row["name"] != "gateway.run._gateway_runner_ref"]      # the gateway sets this name again when it is made
+                 and row["name"] != "gateway.run._gateway_runner_ref" and "of" not in row]
+        files = self.look(self.source, "--where")
         define = ("    async def other(*args, **kwargs):\n        return old(*args, **kwargs)\n" if called != ["awaited"] else
                   "    def other(*args, **kwargs):\n        return True\n")
 
         def why(name):
             parts = name.split(".")
-            count = max(n for n in range(1, len(parts)) if self.source.joinpath(*parts[:n]).with_suffix(".py").is_file())
+            count = max((n for n in range(1, len(parts)) if self.source.joinpath(*parts[:n]).with_suffix(".py").is_file()),
+                        default=1)      # a package: another file of it defines the name
+            file = Path(*parts[:count]).with_suffix(".py")
+            if not (self.source / file).is_file():
+                file = Path(files[name]).relative_to(self.source)
             inside = ".".join(parts[count:])
             more = ("import functools\n\n\ndef _other(old):\n    @functools.wraps(old)\n"
                     f"{define}    return other\n\n\n{inside} = _other({inside})\n")
-            return self.look(self.with_more(Path(*parts[:count]).with_suffix(".py"), more), name)[name]
+            return self.look(self.with_more(file, more), name)[name]
 
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
             return dict(zip(names, pool.map(why, names)))
@@ -467,6 +477,27 @@ class RealHermesNames(unittest.TestCase):
                 for module, one in listed for count in range(1, len(parts) + 1))
 
         self.assertEqual({row["name"]: public(row["name"]) for row in rows()}, {row["name"]: row["public"] for row in rows()})
+
+    def test_the_table_says_which_names_are_beta(self):
+        """Hermes can change a name of its SDK while the version of the SDK says `beta`."""
+        text = (self.source / "hermes_sdk" / "__init__.py").read_text(encoding="utf-8")
+        beta = "beta" in re.search(r'(?m)^API_VERSION: str = "(.+)"$', text)[1]
+        self.assertEqual({row["name"]: row.get("beta", False) for row in rows()},
+                         {row["name"]: beta and row["name"].startswith("hermes_sdk.") for row in rows()})
+
+    def test_another_answer_of_the_sdk_is_found(self):
+        """The facts on the caller, each with an answer that our code would read as another caller."""
+        for name, more, reason in (
+                ("hermes_sdk.SessionService.in_delegated_child",
+                 "SessionService.in_delegated_child = lambda self, *, include_subprocesses=False: None\n", "the answer is None"),
+                ("hermes_sdk.SessionService.kanban_task_id",
+                 "SessionService.kanban_task_id = property(lambda self: None)\n", "the answer is None"),
+                ("hermes_sdk.Services.process_role",
+                 "Services.process_role = property(lambda self: 'cli')\n", "the answer is 'cli'"),
+                ("hermes_sdk.Services.profile",
+                 "Services.profile = property(lambda self: 'default')\n", "the answer is 'default'")):
+            with self.subTest(name=name):
+                self.assertEqual(self.look(self.with_more("hermes_sdk/services.py", more), name), {name: reason})
 
 
 if __name__ == "__main__":

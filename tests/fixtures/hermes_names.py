@@ -2,10 +2,11 @@
 
 Arguments: the source folder, the JSON file, a new home, then the names to look at (none: each name). The last line of
 the output is JSON: for each name null, or why it does not fit. With `--where` in place of the names, it is the file that
-defines each member of a class. It starts no gateway and sends nothing.
+defines each class and each member of a class. It starts no gateway and sends nothing.
 
 A name is imported, called with `args` and `kwargs`, and its answer is compared with `answer`. A name with `of` is read from
-that object. A name with `calls` is called once for each of them, and `given` names what has to be there for a call.
+that object, and called there when it has `args`. A name with `calls` is called once for each of them, and `given` names
+what has to be there for a call.
 `called` says how our code calls the name: `awaited`, `directly` (without `await`) or `in a thread` (by
 `asyncio.to_thread`). The look calls it in the same way. An error that Hermes makes and our code only reads has
 `by Hermes`. `signature` has the parameters that our code looks for in the signature.
@@ -111,8 +112,24 @@ def adapter():
     return without_network(PlatformConfig(), Platform("discord"))
 
 
+def call_of_a_tool():
+    """What a tool of the SDK gets, for a plugin that Hermes has just loaded."""
+    from hermes_cli.plugin_sdk.activation import Activation
+    from hermes_sdk import ToolCall
+    activation = Activation(special("$CONTEXT"))
+    return ToolCall("", _services=activation.services, _session=activation.session(""))
+
+
+def sdk_plugin():
+    from hermes_sdk import Plugin
+    return Plugin()
+
+
 SPECIAL = {
     "$HOME": lambda: Path(home),                # the new home
+    "$CALL": call_of_a_tool, "$PLUGIN": sdk_plugin,
+    "$SERVICES": lambda: special("$CALL").services, "$SESSION": lambda: special("$CALL").session,
+    "$SETTINGS": lambda: special("$SERVICES").settings,
     "$FUNCTION": lambda: print,
     "$ABSENT": lambda: SimpleNamespace(state="absent", endpoint=None, reason_code=None),       # the look for a gateway
     "$READY": lambda: SimpleNamespace(state="ready", endpoint=object(), reason_code=None),
@@ -150,6 +167,22 @@ async def setting(name, text):
             del os.environ[name]
         else:
             os.environ[name] = before
+
+
+@contextlib.asynccontextmanager
+async def another_home(*place):
+    """A plugin that Hermes loads in another folder below the new home."""
+    def forget():
+        for word in ("$CONTEXT", "$STATE", "$CALL", "$SERVICES", "$SESSION", "$SETTINGS"):
+            made.pop(word, None)
+
+    Path(home, *place).mkdir(parents=True, exist_ok=True)
+    forget()
+    try:
+        async with setting("HERMES_HOME", str(Path(home, *place))):
+            yield
+    finally:
+        forget()
 
 
 @contextlib.asynccontextmanager
@@ -201,8 +234,10 @@ async def turn():
 GIVEN = {
     None: contextlib.nullcontext, "the control socket": control_socket, "a runner": made_runner, "a turn": turn,
     "an allowed person": lambda: setting("DISCORD_ALLOWED_USERS", "2"),
-    "the home of a profile": lambda: setting("HERMES_HOME", str(Path(home, "profiles", "somebody"))),
-    "a home that is no profile": lambda: setting("HERMES_HOME", str(Path(home, "other"))),
+    "the home of a profile": lambda: another_home("profiles", "somebody"),
+    "a home that is no profile": lambda: another_home("other"),
+    "a worker": lambda: setting("HERMES_KANBAN_TASK", "t_1"),
+    "no gateway": lambda: setting("_HERMES_GATEWAY", ""),       # the import of gateway.run sets it
     "a broken configuration": lambda: configuration("gateway: [\n"),
     "the setting host": lambda: configuration("plugins:\n  isolation: host\n"),
     "a delegated agent": delegated_agent,
@@ -240,10 +275,10 @@ def find(name):
 
 
 def where(name):
-    """The file that defines a member of a class, or None for each other name."""
+    """The file that defines a class or its member, or None for each other name."""
     holder, last, found = find(name)
     if not inspect.isclass(holder):
-        return None
+        return inspect.getsourcefile(found) if inspect.isclass(found) else None
     found = inspect.unwrap(getattr(found, "fget", None) or found)
     if inspect.isfunction(found):       # a class can hold a function of another file
         return inspect.getsourcefile(found)
@@ -346,10 +381,12 @@ async def look_at_call(name, call, called, signature):
             return look_at_field(holder, last, wanted)
         if "set in __init__" in wanted:
             return look_at_init(holder, last, wanted)
-        if "of" in call:
+        if "of" in call and "args" not in call:
             return compare(getattr(special(call["of"]), last), wanted)
         if found is Wrong:
             raise Wrong(f"{holder.__name__} has no {last}")
+        if "of" in call:
+            found = getattr(special(call["of"]), last)
         if "args" not in call:
             return compare(found, wanted)
         args, kwargs = [value(one) for one in call["args"]], {key: value(one) for key, one in call.get("kwargs", {}).items()}

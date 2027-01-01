@@ -113,6 +113,7 @@ class Package(RealHermes, unittest.TestCase):
         self.assertEqual(needed, "1.1.2")
         self.assertLessEqual([int(part) for part in first.split(".")], [int(part) for part in needed.split(".")])
         self.assertNotIn("requires_hermes", (PLUGIN / "plugin.yaml").read_text())
+        self.assertIn(f"The oldest Hermes for it is {needed}, as for issue-flow itself.", (ROOT / "README.md").read_text())
 
 
 class WithTestHost(RealHermes, OversightBase):
