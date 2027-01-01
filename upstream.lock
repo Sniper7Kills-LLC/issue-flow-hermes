@@ -1300,3 +1300,9 @@ path = "tests/fixtures/cards/login_card.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/cards/bound_board.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."

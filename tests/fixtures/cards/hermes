@@ -62,7 +62,7 @@ if cmd == "create":
     state["cards"][cid] = {"task": {"id": cid, "status": "ready", "assignee": opt("--assignee"),
                                     "title": rest[0],
                                     "branch_name": opt("--branch"),
-                                    "workspace_path": ws.split(":", 1)[1] if ws else None,
+                                    "workspace_path": ws.partition(":")[2] or None,  # `scratch` has no path
                                     "model_override": opt("--model"),
                                     "provider_override": opt("--provider"),
                                     # As the real CLI, which drops a byte order mark.

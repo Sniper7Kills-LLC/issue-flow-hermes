@@ -1470,15 +1470,14 @@ class VerifyTest(CardExtras, CardsTest):
         return self.cli("verify", "--issue", "19", "--sha", self.SHA, "--url", url or self.URL,
                         "--brief-file", str(self.brief), *extra)
 
-    def test_happy_path_has_no_workspace_flag_and_no_forge_write(self):
+    def test_happy_path_names_a_scratch_workspace_and_writes_nothing_on_the_forge(self):
         out = json.loads(self.verify("--tier", "standard").stdout)
         self.assertEqual(out, {"card": "t_00000001", "issue": 19, "sha": self.SHA,
                                "url": self.URL, "model": "m-std"})
         self.assertEqual(self.hermes_writes(), [[
-            "create", "verify #19 @0123456", "--assignee", "if-verifier", "--body-file",
-            str(self.brief), "--skill", "issue-flow-verifier", "--idempotency-key",
+            "create", "verify #19 @0123456", "--assignee", "if-verifier", "--workspace", "scratch",
+            "--body-file", str(self.brief), "--skill", "issue-flow-verifier", "--idempotency-key",
             f"if-verify:19:{self.SHA}", "--model", "m-std", "--json"]])
-        self.assertNotIn("--workspace", self.hermes_calls()[0])
         self.assertEqual(self.gh_calls(), [])
         self.assertFalse((self.project / ".worktrees").exists())
 

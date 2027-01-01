@@ -267,9 +267,9 @@ class Ctx:
 
     def create_card(self, title, assignee, workspace, brief_file, skill, key, model,
                     branch=None, max_runtime=None, provider=None):
-        argv = ["create", title, "--assignee", assignee]
-        if workspace:  # None: Hermes gives the card a scratch directory
-            argv += ["--workspace", workspace]
+        # Always name the workspace (12.204): on a board that is bound to a project, Hermes
+        # gives a card without one a worktree of that project.
+        argv = ["create", title, "--assignee", assignee, "--workspace", workspace]
         if branch:
             argv += ["--branch", branch]
         argv += ["--body-file", brief_file, "--skill", skill, "--idempotency-key", key]
@@ -1480,7 +1480,7 @@ def cmd_verify(ctx, args):
     model = ctx.model_for(args.tier, args.model)
     title = f"verify #{args.issue} @{args.sha[:7]}"
     ctx.check_no_browser_card(title, "if-verifier")
-    card = ctx.create_card(title, "if-verifier", None,
+    card = ctx.create_card(title, "if-verifier", "scratch",
                            args.brief_file, "issue-flow-verifier",
                            f"if-verify:{args.issue}:{args.sha}", model)
     return {"card": card, "issue": args.issue, "sha": args.sha, "url": args.url, "model": model}
