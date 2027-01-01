@@ -219,7 +219,7 @@ RATE_LIMIT_WAIT_MAX = 10.0
 PM_SESSION_WAIT = 2.0        # seconds a busy state.db is retried before pm-session answers null with a warning
 USE_ROUTES = "issue-flow-use-routes"        # the command of the plugin issue-flow-projects (contract 12.180)
 PLUGIN_SECONDS = 30          # for one command of a plugin; a gateway that hangs must not stop the caller
-GATEWAY_RESTART = "the running gateway did not take the new routes: {}; they apply after `hermes gateway restart`"
+GATEWAY_RESTART = "the running gateway did not take the new routes: {}; they apply after `hermes -p default gateway restart`"
 OLDER_PLUGIN = "the plugin issue-flow-projects is older there"
 NO_PLUGIN_ANSWER = ("hermes ended with code {}; the plugin issue-flow-projects is not enabled there, "
                     "or it is older")
@@ -565,7 +565,8 @@ def ssh_json(machine, command, script="", timeout=None, limit=300):
 
 # ---- the board file (contract 12.98) ---------------------------------------------------------
 
-# `REMOTE_BOARD` holds the source of the next five functions. So they use only their imports and each other.
+# `REMOTE_BOARD` holds the source of functions of this part. So each of them uses only its imports, `hermes_argv`
+# and the other functions of this part.
 
 def hermes_root(home):
     """The root of this HERMES_HOME, as `hermes` finds it. It holds the boards, the profiles and `active_profile`.
@@ -597,15 +598,8 @@ def env_names_boards(home):
     A failed read raises OSError.
     """
     path = Path(os.path.expandvars(str(home).strip())).expanduser() if str(home).strip() else hermes_root("")
-    folders = [path]
-    # With the root as HERMES_HOME, `hermes` takes the profile that `active_profile` names. A profile
-    # as HERMES_HOME has no `profiles` folder, so this adds nothing there.
-    saved = hermes_root(home) / "active_profile"
-    if saved.exists():
-        name = saved.read_text(encoding="utf-8-sig", errors="replace").strip().lower()
-        if name and name != "default":
-            folders.append(path / "profiles" / name)
-    files = [folder / name for folder in folders for name in (".env", ".op.env")]
+    # Not the `.env` of the profile that `active_profile` names: our calls have `-p default` for such a home (12.183).
+    files = [path / name for name in (".env", ".op.env")]
     files.append(Path(os.environ.get("HERMES_MANAGED_DIR", "").strip() or "/etc/hermes") / ".env")
     # A search, not a parser: `hermes` takes quoted keys and UTF-16 files, too. The NUL bytes of
     # UTF-16 go first. A wrong hit only costs the time of the command.
@@ -2228,7 +2222,7 @@ def gateway_note(home, *changes):
         return None
     reason = routes_refused(home)
     return reason and {"restartNeeded": True, "reason": GATEWAY_RESTART.format(reason),
-                       "command": "hermes gateway restart"}
+                       "command": "hermes -p default gateway restart"}
 
 
 def add_gateway(home, out, *changes):
@@ -9409,6 +9403,8 @@ def bring_into_use(home, tell):
         message.append(CARD_STARTED.format(busy["card"], busy["board"]))
     restart, loaded = INSTALL_RESTART in lines[-1], False
     if restart:
+        # A run that is killed during the question leaves this note. The next run says `current` and keeps it (12.183).
+        update_result(home, "applied", commit, " ".join([*message, NEED_RESTART]), restart, [*points, *gone])
         refused = reload_refused(home)
         if refused is None:
             restart, loaded = False, True

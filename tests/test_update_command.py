@@ -640,6 +640,25 @@ class ReloadedPlugins(UpdateCommandBase):
                 self.updates("applied", f"{self.new} is in use.", applied=self.commit, restart=False, since=None,
                              FAKE_INSTALL_MODE="restart")
 
+    def test_a_load_that_worked_ends_without_the_restart_note(self):
+        self.apply(OLD)
+        self.answers({"reloaded": True, "gateway": "running"})
+        self.updates("applied", f"{self.new} is in use.", applied=self.commit, restart=False, since=None,
+                     FAKE_INSTALL_MODE="restart")
+
+    def test_a_run_that_is_killed_during_the_question_keeps_the_restart_note(self):
+        """The fake `hermes` kills `projects.py` at the call that asks the gateway (contract 12.183)."""
+        self.apply(OLD)
+        real, stop = self.env["ISSUE_FLOW_HERMES_BIN"], self.tmp / "stop"
+        stop.write_text(f'#!/bin/sh\ncase "$*" in "{" ".join(RELOAD)}"*) kill -9 $PPID; exit 1;; esac\n'
+                        f'exec "{real}" "$@"\n')
+        stop.chmod(0o755)
+        r = self.cli("update", env={"FAKE_INSTALL_MODE": "restart", "ISSUE_FLOW_HERMES_BIN": str(stop)})
+        self.assertEqual((r.returncode, r.stdout), (-9, ""))
+        self.assert_stored("applied", f"{self.new} is in use." + NEED_RESTART, "now", self.commit)
+        since = self.stored()["restartSince"]
+        self.updates("current", f"{self.new} is in use.", applied=self.commit, since=since)
+
     def test_each_answer_that_did_not_load_them_asks_for_a_restart(self):
         for answer, reason in (
                 ({"reloaded": False, "reason": "the gateway still runs the old page"},

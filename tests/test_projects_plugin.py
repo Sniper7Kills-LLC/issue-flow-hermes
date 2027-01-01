@@ -322,8 +322,8 @@ class SecondVersionRoutes(PluginBase):
         self.assertEqual({
             "restartNeeded": True,
             "reason": "the running gateway did not take the new routes: the gateway answered config_unreadable; "
-                      "they apply after `hermes gateway restart`",
-            "command": "hermes gateway restart"}, out["gateway"])
+                      "they apply after `hermes -p default gateway restart`",
+            "command": "hermes -p default gateway restart"}, out["gateway"])
 
     def test_add_new_fields_are_validated_before_any_process(self):
         base = {"slug": "w", "client": "acme"}
@@ -1331,7 +1331,10 @@ class RoutesMethod(unittest.TestCase):
 
     def test_keeps_the_routes_when_the_configuration_cannot_be_read(self):
         self.fresh = ValueError("token: secret")
-        self.assert_kept("config_unreadable")
+        with self.assertLogs(self.module.log, "DEBUG") as logged:
+            self.assert_kept("config_unreadable")
+        self.assertEqual([("WARNING", "issue-flow-projects: the read of the configuration failed: ValueError", None)],
+                         [(r.levelname, r.getMessage(), r.exc_info) for r in logged.records])
 
 
 class UseRoutesCommand(unittest.TestCase):
@@ -1486,6 +1489,34 @@ class CodeMethod(PluginCopy):
         with fake_modules(gateway__code_skew={"detect_code_skew": detect or (lambda: skew)},
                           hermes_cli__web_server_plugin_remount={"remount_updated_plugin_apis": mount}):
             return self.module._code({}, session_id=None)
+
+    def warnings_of(self, call):
+        """(the answer of `call`, each record of the log of the plugin)."""
+        with self.assertLogs(self.module.log, "DEBUG") as logged:
+            answer = call()
+        return answer, [(r.levelname, r.getMessage(), r.exc_info) for r in logged.records]
+
+    def test_a_dropped_error_of_the_skew_leaves_one_warning_without_its_text(self):
+        def broken():
+            raise RuntimeError("token: secret")
+
+        answer, records = self.warnings_of(lambda: self.answer(detect=broken))
+        self.assertEqual({"skew": True, "current": True, "pageFailed": False}, answer)
+        self.assertEqual([("WARNING", "issue-flow-projects: the look for an update of Hermes failed: RuntimeError",
+                           None)], records)
+
+    def test_a_dropped_error_of_the_mount_leaves_one_warning_without_its_text(self):
+        answer, records = self.warnings_of(lambda: self.answer(remount=AttributeError("token: secret")))
+        self.assertEqual({"skew": False, "current": True, "pageFailed": True}, answer)
+        self.assertEqual([("WARNING", "issue-flow-projects: the new mount of the page failed: AttributeError", None)],
+                         records)
+
+    def test_a_dropped_error_of_the_files_leaves_one_warning_without_its_text(self):
+        self.change("dashboard/plugin_api.py", "raise RuntimeError('token: secret')\n")
+        answer, records = self.warnings_of(self.answer)
+        self.assertEqual({"skew": False, "current": False, "pageFailed": False}, answer)
+        self.assertEqual([("WARNING", "issue-flow-projects: the read of the plugin files failed: RuntimeError", None)],
+                         records)
 
     def test_all_current(self):
         self.assertEqual({"skew": False, "current": True, "pageFailed": False}, self.answer())
@@ -3737,7 +3768,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertTrue(r["busy"])
         self.assertIn("is disabled", r["noSecondRequest"], "one request in flight")
         self.assertIn("Project newone was added.", r["afterAdd"])
-        self.assertIn("applies after the gateway is restarted (hermes gateway restart)", r["afterAdd"])
+        self.assertIn("applies after the gateway is restarted (hermes -p default gateway restart)", r["afterAdd"])
         self.assertIn("a warning", r["afterAdd"])
         self.assertIn("Close", r["afterAdd"])
         self.assertEqual(r["reload"][:1], ["/projects?cards=true&open=true"])

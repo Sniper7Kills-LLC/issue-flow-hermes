@@ -567,7 +567,7 @@ gateway:
 
 ```bash
 hermes -p default plugins enable issue-flow-projects
-hermes gateway restart
+hermes -p default gateway restart
 ```
 
 Then switch the page on:
@@ -914,7 +914,7 @@ Before the first transfer, do these steps in this order.
    ```bash
    P=~/.hermes/issue-flow/projects.py
    python3 $P set --slug <slug> --owner <machine>
-   hermes gateway restart
+   hermes -p default gateway restart
    ```
 
    A move before `transfer` existed left the old entry without an owner. No owner counts as
@@ -981,7 +981,7 @@ Before the first transfer, do these steps in this order.
    that needs no restart:
 
    ```bash
-   hermes gateway restart
+   hermes -p default gateway restart
    ```
 
 7. **To go back**, transfer in the other direction from the same machine. Restart a gateway only when the output
@@ -1018,7 +1018,7 @@ mkdir -p ~/.hermes/profiles/planner/plugins
 ln -s ~/.hermes/plugins/issue-flow-oversight ~/.hermes/profiles/planner/plugins/issue-flow-oversight
 hermes -p planner plugins enable issue-flow-oversight
 hermes -p planner config set plugins.entries.issue-flow-oversight.settings.profile planner
-hermes gateway restart
+hermes -p default gateway restart
 ```
 
 The default profile needs no link. Leave out the first two commands, and write `default` in place of
