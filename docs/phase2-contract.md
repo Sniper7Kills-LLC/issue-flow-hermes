@@ -22150,7 +22150,7 @@ on another machine does not have them.
 
 #### Tests
 
-- `tests/test_planning_guard.py`, `Tools`: the whole text of each blocked tool, in a room turn and with `--interview`; both actions of
+- `tests/test_planning_guard.py`, `Tools`: the whole text of each tool that this section adds, in a room turn and with `--interview`; both actions of
   `process_manage`; the six actions that pass; each tool outside of a room. One test compares the matchers of `install.sh` with the
   tools that the guards know. `Wire`: the whole message on stdout, in a room turn and outside of one. `InterviewWire`: the whole message
   on stdout and the exit code 2 with `--interview`, for both actions of `process_manage`.
@@ -22352,7 +22352,8 @@ Issue #488. Facts read and run with Hermes v1.1.2 (`d8778557d325`) on 2027-01-01
 
 #### What Hermes does with `requires_hermes`
 
-`RealHermesRequires` in `tests/test_projects.py` runs each row with the real Hermes in a temporary home.
+`RealHermesRequires` in `tests/test_projects.py` runs the first four rows with the real Hermes in a temporary home. The option
+`--force` and the row on `install.sh` were read in the source and not run.
 
 | Way | What happens with a Hermes that is too old |
 |---|---|
