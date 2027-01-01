@@ -4855,7 +4855,18 @@ def change_project(home, args):
 
 TRANSFER_SECONDS = 900       # one step on the other machine: it can clone or push a large repository
 TRANSFER_REASON_MAX = 20000  # a refusal names every card it is about; this holds 1000 ids and the text around them
-STARTABLE = ("running", "ready", "scheduled", "triage")   # `kanban.auto_decompose` starts work on a card in `triage`
+# The parts of the refusal for cards that Hermes can start, in their order (contract 12.187): the name of the part,
+# a step that Hermes accepts, and the setting of the source that holds such a card when it is `false`.
+STARTABLE = (
+    ("running", "wait for them", None),
+    ("ready", "block them", None),                  # `block` takes only a card in `running` or `ready`
+    ("scheduled with a deadline",
+     'take the deadline away as the README says under "Two machines", or archive them', None),
+    ("triage", "set kanban.auto_decompose to false there", "kanban.auto_decompose"),
+    ("review", "set kanban.review_dispatch to false there", "kanban.review_dispatch"),
+    # Hermes moves a card in `todo` to `ready` when all of its parents are `done` or `archived`.
+    ("todo", "archive them", None),
+)
 # Pull requests merge into these, and a push to them can start a deploy (contract 12.47 and 12.55).
 SHARED_BRANCHES = ("main", "master", "dev", "develop", "development", "production", "prod", "live", "staging",
                    "stable", "release")
@@ -4884,11 +4895,15 @@ def git_text(path, *args):
 
 
 def open_cards(home, board):
-    """The cards of a local board that are not `done` or `archived`. Raises when the board cannot be read."""
+    """The cards of a local board that are not `done` or `archived`. Raises when the board cannot be read.
+
+    A card has the key `scheduled_until` only when Hermes gives it. An older Hermes does not.
+    """
     text = run(hermes_argv(home, "kanban", "--board", board, "list", "--json"), env=kanban_env(home)).stdout
     try:
-        return [{"id": str(c["id"]), "status": str(c["status"])} for c in json.loads(text)
-                if c["status"] not in CLOSED_STATUSES]
+        return [{"id": str(c["id"]), "status": str(c["status"]),
+                 **({"scheduled_until": c["scheduled_until"]} if "scheduled_until" in c else {})}
+                for c in json.loads(text) if c["status"] not in CLOSED_STATUSES]
     except (ValueError, KeyError, TypeError):
         raise ProjectsError(f"unexpected output from 'hermes kanban --board {board} list'")
 
@@ -5124,23 +5139,24 @@ def left_in_worktrees(path, on_origin):
     return dirty, detached, warnings
 
 
-def refuse_startable(home, cards):
-    """Raise when Hermes can still start one of the cards on this machine."""
-    startable = [c["id"] for c in cards if c["status"] in STARTABLE]
-    if startable:
-        raise ProjectsError(f"these cards are running or can start: {', '.join(startable)}; "
-                            "wait for them or block them first")
-    # Hermes starts a reviewer on such a card unless this setting is false. A missing setting means true.
-    review = [c["id"] for c in cards if c["status"] == "review"]
-    if review and config_get_json(home, "kanban.review_dispatch")[1] is not False:
-        raise ProjectsError(f"these cards are in review and Hermes can start them: {', '.join(review)}; "
-                            "set kanban.review_dispatch to false on the source machine first")
-    # Hermes moves such a card to `ready` when all of its parents are `done` or `archived`. A card in `blocked`
-    # stays until somebody acts on it (contract 12.47).
-    todo = [c["id"] for c in cards if c["status"] == "todo"]
-    if todo:
-        raise ProjectsError(f"these cards are in todo and Hermes starts them when their parents are done: "
-                            f"{', '.join(todo)}; archive them on the source machine first")
+def startable_part(card):
+    """The name in `STARTABLE` for one card, or another text for a card that Hermes does not start."""
+    if card["status"] != "scheduled":
+        return card["status"]
+    # A `scheduled` card without a deadline stays until `unblock`. Without the key, the deadline is not known.
+    return None if card.get("scheduled_until", True) is None else "scheduled with a deadline"
+
+
+def refuse_startable(home, board, cards):
+    """Raise when Hermes can still start one of the cards on this machine. The text names each of them."""
+    parts = []
+    for name, step, setting in STARTABLE:
+        ids = [card["id"] for card in cards if startable_part(card) == name]
+        # Hermes takes a missing setting as true. The setting is read only when a card needs it.
+        if ids and (setting is None or config_get_json(home, setting)[1] is not False):
+            parts.append(f"{name}: {', '.join(ids)} ({step})")
+    if parts:
+        raise ProjectsError(f"Hermes can start cards of board {board} on the source machine. " + ". ".join(parts))
 
 
 HAND_OFF_KEYS = ("idea", "component")     # what a hand-off adds to an entry; a transfer keeps them
@@ -5173,7 +5189,7 @@ def inspect_source(home, request):
     if owner not in ("local", target):
         raise ProjectsError(f"project {slug!r} is not owned by the source machine; its owner there is {owner!r}")
     cards = open_cards(home, entry["board"])
-    refuse_startable(home, cards)
+    refuse_startable(home, entry["board"], cards)
     path = Path(entry["path"])
     forge_of(path)                          # raises for a folder that is not a clone with an `origin`
     refuse_other_push_address(path)
@@ -5356,7 +5372,7 @@ def step_release(home, request):
     slug, target = request["slug"], request["target"]
     board, text, commented = find(load_registry(home), slug)["board"], MOVED.format(target), []
     cards = open_cards(home, board)
-    refuse_startable(home, cards)           # a card can have started while the steps before this one ran
+    refuse_startable(home, board, cards)    # a card can have started while the steps before this one ran
     # First the channel: the target answers there since `take`, and the comments of many cards need minutes.
     with registry_lock(home):
         data = load_registry(home)

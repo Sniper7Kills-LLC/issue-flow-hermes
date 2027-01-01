@@ -40,8 +40,20 @@ IGNORES = {**HELD, "discord.ignored_channels": CHANNEL}      # after a machine g
 AGAIN = "; run the same command again to continue\n"
 UNSAVED = "source: no saved SSH machine 'laptop' on this host; its status cannot be read here"
 OPEN = ["t_a", "t_b", "t_c"]
-TODO = ("these cards are in todo and Hermes starts them when their parents are done: {}; "
-        "archive them on the source machine first")
+TODO = "todo: {} (archive them)"
+
+
+def startable(*parts):
+    """The one refusal for cards that Hermes can start (contract 12.187), with `parts` in their order."""
+    return "Hermes can start cards of board if-widgets on the source machine. " + ". ".join(parts)
+
+
+RUNNING = "running: {} (wait for them)"
+READY = "ready: {} (block them)"
+DEADLINE = ('scheduled with a deadline: {} (take the deadline away as the README says under "Two machines", '
+            'or archive them)')
+TRIAGE = "triage: {} (set kanban.auto_decompose to false there)"
+REVIEW = "review: {} (set kanban.review_dispatch to false there)"
 
 
 def moved(name):
@@ -92,12 +104,20 @@ class TransferBase(Base):
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         return json.loads(r.stdout)
 
-    def dispatch_reviews(self, side, value):
-        """Set `kanban.review_dispatch` on one machine. `None` removes it."""
+    def setting(self, side, key, value):
+        """Set one setting of Hermes on one machine. `None` removes it."""
         file = side.home / "fake-config.json"
         config = json.loads(file.read_text()) if file.exists() else {}
-        config.pop("kanban.review_dispatch", None)
-        file.write_text(json.dumps(config if value is None else dict(config, **{"kanban.review_dispatch": value})))
+        config.pop(key, None)
+        file.write_text(json.dumps(config if value is None else dict(config, **{key: value})))
+
+    def dispatch_reviews(self, side, value):
+        """Set `kanban.review_dispatch` on one machine. `None` removes it."""
+        self.setting(side, "kanban.review_dispatch", value)
+
+    def decompose(self, side, value):
+        """Set `kanban.auto_decompose` on one machine. `None` removes it."""
+        self.setting(side, "kanban.auto_decompose", value)
 
     def begin(self, way, *extra):
         """Put `widgets` on the source of the direction `way`, with a branch to push and five cards."""
@@ -139,7 +159,9 @@ class TransferBase(Base):
         side.state.write_text(json.dumps(data))
 
     def cards(self, side, **statuses):
-        self.edit_state(side, cards={"if-widgets": [{"id": k, "title": k, "status": v} for k, v in statuses.items()]})
+        """The cards of the board. A status can be a dict with the further keys of the card."""
+        cards = [{"id": k, "title": k, **(v if isinstance(v, dict) else {"status": v})} for k, v in statuses.items()]
+        self.edit_state(side, cards={"if-widgets": cards})
 
     def entry(self, side):
         """The registry entry of `widgets` without its time, or None."""
@@ -1119,15 +1141,56 @@ class HermesPath(TransferBase):
 
 
 class StartableCards(TransferBase):
-    """Hermes starts work on a card in `triage` or `review` by itself (contract 12.44)."""
+    """The one refusal for the cards that Hermes can start (contract 12.187)."""
 
-    IN_REVIEW = ("these cards are in review and Hermes can start them: {}; "
-                 "set kanban.review_dispatch to false on the source machine first")
+    IN_REVIEW = startable(REVIEW)
+    DUE = {"status": "scheduled", "scheduled_until": 1893456000}
+    WAITS = {"status": "scheduled", "scheduled_until": None}
+    # One card of each state, and the part of the text that names it. The settings are not set.
+    STATES = (("running", RUNNING), ("ready", READY), (DUE, DEADLINE), ({"status": "scheduled"}, DEADLINE),
+              ("triage", TRIAGE), ("review", REVIEW), ("todo", TODO))
 
-    def test_a_card_in_triage_is_refused(self):
+    def unset(self):
+        """Remove both settings of the source, so that Hermes takes them as true."""
+        self.dispatch_reviews(self.source, None)
+        self.decompose(self.source, None)
+
+    def test_a_card_in_each_state_is_named_with_its_step(self):
+        self.begin("to")
+        self.unset()
+        for status, part in self.STATES:
+            with self.subTest(status=status):
+                self.cards(self.source, t_a=status, t_b="blocked")
+                self.refuses(startable(part.format("t_a")))
+
+    def test_a_board_with_a_card_in_each_state_names_all_of_them_in_one_text(self):
         for _ in self.both_ways():
-            self.cards(self.source, t_a="triage", t_b="todo", t_c="triage")
-            self.refuses("these cards are running or can start: t_a, t_c; wait for them or block them first")
+            self.unset()
+            self.cards(self.source, **{f"t_{number}": status for number, (status, _) in enumerate(self.STATES)})
+            self.refuses(startable(
+                RUNNING.format("t_0"), READY.format("t_1"), DEADLINE.format("t_2, t_3"), TRIAGE.format("t_4"),
+                REVIEW.format("t_5"), TODO.format("t_6")))
+
+    def test_the_parts_keep_their_order_whatever_the_order_of_the_cards(self):
+        self.begin("to")
+        self.unset()
+        self.cards(self.source, t_a="todo", t_b="review", t_c="triage", t_d="ready", t_e="running")
+        self.refuses(startable(RUNNING.format("t_e"), READY.format("t_d"), TRIAGE.format("t_c"), REVIEW.format("t_b"),
+                               TODO.format("t_a")))
+
+    def test_a_scheduled_card_without_a_deadline_is_transferred(self):
+        for _ in self.both_ways():
+            self.cards(self.source, t_a=self.WAITS, t_b="blocked")
+            self.assertEqual(self.transfer()["commented"], ["t_a", "t_b"])
+
+    def test_a_card_in_triage_is_refused_unless_auto_decompose_is_false(self):
+        for _ in self.both_ways():
+            self.cards(self.source, t_a="triage", t_b="blocked", t_c="triage")
+            for value in (None, True, "false"):
+                self.decompose(self.source, value)
+                self.refuses(startable(TRIAGE.format("t_a, t_c")))
+            self.decompose(self.source, False)
+            self.assertEqual(self.transfer()["commented"], ["t_a", "t_b", "t_c"])
 
     def test_a_card_in_review_is_refused_unless_review_dispatch_is_false(self):
         for _ in self.both_ways():
@@ -1139,25 +1202,23 @@ class StartableCards(TransferBase):
             self.dispatch_reviews(self.source, False)
             self.assertEqual(self.transfer()["commented"], ["t_a", "t_b", "t_c"])
 
-    def test_a_card_that_can_start_is_named_before_a_card_in_review(self):
-        self.begin("to")
-        self.dispatch_reviews(self.source, None)
-        self.cards(self.source, t_a="review", t_b="triage")
-        self.refuses("these cards are running or can start: t_b; wait for them or block them first")
-
     def test_a_card_in_todo_is_refused(self):
         for _ in self.both_ways():
             self.cards(self.source, t_a="todo", t_b="blocked", t_c="todo", t_d="done")
-            self.refuses(TODO.format("t_a, t_c"))
-            self.refuses(TODO.format("t_a, t_c"), "--dry-run")
+            self.refuses(startable(TODO.format("t_a, t_c")))
 
-    def test_the_other_refusals_of_cards_come_before_the_one_of_todo(self):
+    def test_the_dry_run_and_the_step_release_give_the_same_text(self):
         self.begin("to")
-        self.cards(self.source, t_a="todo", t_b="ready")
-        self.refuses("these cards are running or can start: t_b; wait for them or block them first")
-        self.dispatch_reviews(self.source, None)
-        self.cards(self.source, t_a="todo", t_b="review")
-        self.refuses(self.IN_REVIEW.format("t_b"))
+        self.unset()
+        self.cards(self.source, t_a="ready", t_b=self.DUE, t_c="triage")
+        text = startable(READY.format("t_a"), DEADLINE.format("t_b"), TRIAGE.format("t_c"))
+        self.refuses(text, "--dry-run")
+        module = load_module()
+        before = self.photo()
+        with mock.patch.dict(os.environ, self.env), self.assertRaises(module.ProjectsError) as caught:
+            module.step_release(self.source.home, {"slug": "widgets", "target": "thebeast"})
+        self.assertEqual(str(caught.exception), text)
+        self.assertEqual(self.photo(), before)
 
     def test_a_project_with_only_blocked_cards_is_transferred(self):
         for _ in self.both_ways():
@@ -1165,12 +1226,14 @@ class StartableCards(TransferBase):
             self.assertEqual(self.transfer(), self.expected())
             self.assert_moved()
 
-    def test_review_dispatch_is_not_read_without_a_card_in_review(self):
+    def test_a_setting_is_not_read_without_a_card_that_needs_it(self):
         for _ in self.both_ways():
-            self.dispatch_reviews(self.source, None)
-            self.cards(self.source, t_a="blocked", t_b="blocked")
+            self.unset()
+            self.cards(self.source, t_a="blocked", t_b=self.WAITS)
             self.assertEqual(self.transfer()["commented"], ["t_a", "t_b"])
-            self.assertNotIn("review_dispatch", self.source.log.read_text())
+            log = self.source.log.read_text()
+            self.assertNotIn("review_dispatch", log)
+            self.assertNotIn("auto_decompose", log)
 
     def changes_during_the_push(self, reason, dispatch, **statuses):
         """The cards get `statuses` after step 1. Step 4 then stops and changes nothing on the source."""
@@ -1203,11 +1266,11 @@ class StartableCards(TransferBase):
             self.assert_moved()
 
     def test_step_4_refuses_a_card_that_came_to_triage(self):
-        self.changes_during_the_push("these cards are running or can start: t_b; wait for them or block them first",
+        self.changes_during_the_push(startable(TRIAGE.format("t_b")),
                                      False, t_a="blocked", t_b="triage")
 
     def test_step_4_refuses_a_card_that_came_to_todo(self):
-        self.changes_during_the_push(TODO.format("t_b, t_c"), False, t_a="blocked", t_b="todo", t_c="todo")
+        self.changes_during_the_push(startable(TODO.format("t_b, t_c")), False, t_a="blocked", t_b="todo", t_c="todo")
 
     def test_step_4_refuses_a_card_in_review_when_the_setting_changed(self):
         self.changes_during_the_push(self.IN_REVIEW.format("t_b"), True, t_a="blocked", t_b="review")
@@ -1220,11 +1283,11 @@ class StartableCards(TransferBase):
         self.refuses(text.format(", ".join(ids)))
 
     def test_a_refusal_of_1000_cards_in_todo_arrives_whole_from_the_other_machine(self):
-        self.refuses_all_of_a_thousand("todo", TODO)
+        self.refuses_all_of_a_thousand("todo", startable(TODO))
 
     def test_a_refusal_of_1000_cards_that_can_start_arrives_whole_from_the_other_machine(self):
         self.refuses_all_of_a_thousand(
-            "ready", "these cards are running or can start: {}; wait for them or block them first")
+            "ready", startable(READY))
 
 
 class BoardErrors(TransferBase):
@@ -1280,7 +1343,7 @@ class Refusals(TransferBase):
     def test_cards_that_run_or_can_start(self):
         for _ in self.both_ways():
             self.cards(self.source, t_a="running", t_b="ready", t_c="blocked", t_d="scheduled")
-            self.refuses("these cards are running or can start: t_a, t_b, t_d; wait for them or block them first")
+            self.refuses(startable(RUNNING.format("t_a"), READY.format("t_b"), DEADLINE.format("t_d")))
 
     def test_a_default_branch_that_is_ahead(self):
         for _ in self.both_ways():
@@ -1669,8 +1732,7 @@ class Continues(TransferBase):
         module = load_module()
         with mock.patch.dict(os.environ, self.env), self.assertRaises(module.ProjectsError) as caught:
             module.step_release(self.source.home, {"slug": "widgets", "target": "thebeast"})
-        self.assertEqual(str(caught.exception), "these cards are running or can start: t_a; "
-                         "wait for them or block them first")
+        self.assertEqual(str(caught.exception), startable(READY.format("t_a")))
         self.assertEqual((self.comments(self.source), self.entry(self.source)["owner"]), ({}, "local"))
 
     def test_after_a_failure_in_the_step_take_with_an_entry(self):
@@ -2354,7 +2416,7 @@ class TransferStatus(MoveBase):
     def test_failed(self):
         self.begin("to")
         self.cards(self.source, t_a="ready")
-        text = "these cards are running or can start: t_a; wait for them or block them first"
+        text = startable(READY.format("t_a"))
         self.refuses(text)
         self.assertEqual(self.status(), json.loads(self.move_file().read_text()))
         self.assertEqual(self.moving(), self.state_of("inspect", "source", "failed", text))

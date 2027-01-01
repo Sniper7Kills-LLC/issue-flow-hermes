@@ -2062,6 +2062,9 @@ class MoveRoutes(PluginBase):
         for message, status in (
                 ("a transfer of project 'widgets' runs already", 409),
                 ("project 'widgets' is not owned by the source machine; its owner there is 'x'", 409),
+                (("Hermes can start cards of board if-widgets on the source machine. running: t_a (wait for them). "
+                  "todo: t_b (archive them)"), 409),
+                # The three texts of a source with an older version.
                 ("these cards are running or can start: t_a, t_b; wait for them or block them first", 409),
                 ("these cards are in review and Hermes can start them: t_a; set kanban.review_dispatch to false on the "
                  "source machine first", 409),
@@ -2199,8 +2202,8 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.18.0")
-        self.assertIn('\nversion: "0.18.0"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.19.0")
+        self.assertIn('\nversion: "0.19.0"\n', (PLUGIN / "plugin.yaml").read_text())
         self.assertIn('\nversion: "0.4.0"\n', (ROOT / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
