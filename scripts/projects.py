@@ -261,6 +261,20 @@ def hermes_bin():
     return os.environ.get("ISSUE_FLOW_HERMES_BIN") or "hermes"
 
 
+# The scripts for the other machine hold the source of this function, too. So they give `program`.
+def hermes_argv(home, *words, program=None):
+    """The arguments of a call of `hermes` with `home` as HERMES_HOME (contract 12.182).
+
+    `home` is empty when HERMES_HOME is not set. A default home gets `-p default`: without it, `hermes` takes the
+    profile that `hermes profile use` made the active one. `hermes` trusts the home of a profile.
+    """
+    path = Path(str(home))
+    if ".." in path.parts:
+        path = path.resolve()
+    profile = [] if path.parent.name == "profiles" else ["-p", "default"]
+    return [program or hermes_bin(), *profile, *words]
+
+
 def gh_bin():
     return os.environ.get("ISSUE_FLOW_GH_BIN") or "gh"
 
@@ -283,7 +297,9 @@ def run(argv, cwd=None, env=None, check=True, errors="replace"):
         raise ProjectsError(scrub(f"cannot run {argv[0]}: {error}"))
     if check and result.returncode != 0:
         detail = (result.stderr.strip() or result.stdout.strip()).splitlines()
-        raise ProjectsError(scrub(f"{' '.join(argv[:3])} failed: {detail[-1] if detail else 'no output'}"))
+        # The message names the command, not the profile of `hermes_argv`.
+        named = [argv[0], *argv[3:]] if list(argv[1:3]) == ["-p", "default"] else argv
+        raise ProjectsError(scrub(f"{' '.join(named[:3])} failed: {detail[-1] if detail else 'no output'}"))
     return result
 
 
@@ -660,7 +676,8 @@ def board_file_rows(home, board):
 # file cannot answer.
 REMOTE_BOARD = "\n\n".join([
     "import datetime, json, os, re, shutil, sqlite3, subprocess, sys\nfrom pathlib import Path",
-    *(inspect.getsource(part) for part in (hermes_root, kanban_root, env_names_boards, card_epoch, board_file_rows)),
+    *(inspect.getsource(part) for part in (hermes_argv, hermes_root, kanban_root, env_names_boards, card_epoch,
+                                           board_file_rows)),
     r'''
 request = json.loads(sys.argv[1])
 hermes = request["hermes"] or shutil.which("hermes") or "~/.local/bin/hermes"
@@ -669,7 +686,8 @@ if hermes.startswith("~/"):
 try:
     cards = board_file_rows(os.environ.get("HERMES_HOME", ""), request["board"])
     if cards is None:
-        done = subprocess.run([hermes, "kanban", "--board", request["board"], "list", "--json"],
+        done = subprocess.run(hermes_argv(os.environ.get("HERMES_HOME", ""), "kanban", "--board", request["board"],
+                                          "list", "--json", program=hermes),
                               capture_output=True, text=True, timeout=20)
         if done.returncode != 0:
             lines = (done.stderr or done.stdout).strip().splitlines()
@@ -806,8 +824,8 @@ def cmd_digest(home, args):
 
 # Runs on the machine that owns the project. With `comment` null it only reads. All checks and writes are in
 # this one run, so the card cannot change between two SSH calls.
-REMOTE_PARKED = r'''
-import json, os, shutil, subprocess, sys
+REMOTE_PARKED = "\n\n".join(["import json, os, shutil, subprocess, sys\nfrom pathlib import Path",
+                             inspect.getsource(hermes_argv), r'''
 request = json.loads(sys.argv[1])
 hermes = request["hermes"] or shutil.which("hermes") or "~/.local/bin/hermes"
 if hermes.startswith("~/"):
@@ -819,7 +837,8 @@ class Failed(Exception):
 
 
 def kanban(*args):
-    done = subprocess.run([hermes, "kanban", "--board", request["board"], *args],
+    done = subprocess.run(hermes_argv(os.environ.get("HERMES_HOME", ""), "kanban", "--board", request["board"], *args,
+                                      program=hermes),
                           capture_output=True, text=True, errors="replace", timeout=20)
     if done.returncode != 0:
         lines = (done.stderr or done.stdout).strip().splitlines()
@@ -857,7 +876,7 @@ except Failed as error:
     print(json.dumps({"error": str(error)}))
 except Exception as error:
     print(json.dumps({"broken": str(error)}))
-'''
+'''])
 
 
 def check_card_id(value):
@@ -1315,7 +1334,7 @@ def kanban_env(home):
 
 
 def list_boards(home):
-    out = run([hermes_bin(), "kanban", "boards", "list", "--all", "--json"], env=kanban_env(home)).stdout
+    out = run(hermes_argv(home, "kanban", "boards", "list", "--all", "--json"), env=kanban_env(home)).stdout
     try:
         boards = json.loads(out)
         return {b["slug"]: b for b in boards}
@@ -1335,7 +1354,7 @@ def ensure_board(home, board, path):
     created = False
     meta = boards.get(board)
     if meta is None:
-        run([hermes_bin(), "kanban", "boards", "create", board], env=kanban_env(home))
+        run(hermes_argv(home, "kanban", "boards", "create", board), env=kanban_env(home))
         created = True
         meta = {}
     elif meta.get("archived"):
@@ -1344,7 +1363,7 @@ def ensure_board(home, board, path):
         raise ProjectsError(f"board {board!r} exists with default workdir {other_workdir(meta, path)}, not {path}; "
                             "choose another --board")
     if created or meta.get("default_workdir") != str(path):
-        run([hermes_bin(), "kanban", "boards", "set-default-workdir", board, str(path)], env=kanban_env(home))
+        run(hermes_argv(home, "kanban", "boards", "set-default-workdir", board, str(path)), env=kanban_env(home))
     return created
 
 
@@ -1352,7 +1371,8 @@ def ensure_board(home, board, path):
 
 def shown_project(home, settings, slug):
     """{"id", "primary", "board"} of the Hermes project `slug` in the PM profile, each a text or None, or None."""
-    shown = run([hermes_bin(), "project", "show", slug], env=config_env(pm_profile_home(home, settings)), check=False)
+    pm_home = pm_profile_home(home, settings)
+    shown = run(hermes_argv(pm_home, "project", "show", slug), env=config_env(pm_home), check=False)
     if shown.returncode != 0:
         return None
     parts = {"id": r"(?m)^\S+\s+\[(p_[^\]\s]+)\]", "primary": r"(?m)^\s+primary:\s+(.+)$", "board": r"(?m)^\s+board:\s+(.+)$"}
@@ -1381,9 +1401,9 @@ def hermes_project(home, settings, slug, path, board):
                 return False, None, (f"the Hermes project {slug} of profile {settings['pmProfile']} has another primary "
                                      f"folder ({found['primary'] or 'none'}); it was not changed")
             if found["board"] != board:
-                run([hermes_bin(), "project", "bind-board", slug, board], env=env)
+                run(hermes_argv(pm_home, "project", "bind-board", slug, board), env=env)
             return False, found["id"], None
-        made = run([hermes_bin(), "project", "create", slug, str(path), "--slug", slug, "--board", board],
+        made = run(hermes_argv(pm_home, "project", "create", slug, str(path), "--slug", slug, "--board", board),
                    env=env, check=False)
         if made.returncode != 0:
             lines = (made.stderr or made.stdout or "").strip().splitlines()
@@ -1437,8 +1457,8 @@ def channel_chats(home, settings, channel):
 
 def channels_plugin_enabled(home, settings):
     """Whether the plugin issue-flow-channels is enabled in the PM profile. The call only reads."""
-    env = config_env(pm_profile_home(home, settings))
-    listed = run([hermes_bin(), "plugins", "list", "--json", "--user"], env=env).stdout
+    pm_home = pm_profile_home(home, settings)
+    listed = run(hermes_argv(pm_home, "plugins", "list", "--json", "--user"), env=config_env(pm_home)).stdout
     try:
         return any(p["name"] == CHANNELS_PLUGIN and p["status"] == "enabled" for p in json.loads(listed))
     except (ValueError, KeyError, TypeError):
@@ -1452,16 +1472,17 @@ def need_channels_plugin(home, settings):
 
 def need_filing(home, settings):
     """Refuse when the PM profile cannot file a chat now. Both calls only read, and neither starts a gateway."""
-    env = config_env(pm_profile_home(home, settings))
+    pm_home = pm_profile_home(home, settings)
     need_channels_plugin(home, settings)
     # `run` gives it no input, so it names the gateway of the profile and ends.
-    if run([hermes_bin(), "gateway", "tickets", "--serve"], env=env, check=False).returncode != 0:
+    if run(hermes_argv(pm_home, "gateway", "tickets", "--serve"), env=config_env(pm_home), check=False).returncode != 0:
         raise ProjectsError("the gateway of this machine does not run; start it and run discord file-chats again")
 
 
 def file_chat(home, settings, chat, project):
     """(the project that the chat has now, None), or (None, why it was not filed). The gateway writes it."""
-    done = run([hermes_bin(), FILE_CHAT, chat, project], env=config_env(pm_profile_home(home, settings)), check=False)
+    pm_home = pm_profile_home(home, settings)
+    done = run(hermes_argv(pm_home, FILE_CHAT, chat, project), env=config_env(pm_home), check=False)
     try:
         answer = json.loads(done.stdout.strip().splitlines()[-1])
         if done.returncode == 0:
@@ -1592,7 +1613,7 @@ def come_back(home, settings, out, own):
 def local_cards(home, board, env=None):
     """(counts by status, the shown cards) from `hermes kanban --board B list --json`; (None, None) when it
     cannot be read."""
-    result = run([hermes_bin(), "kanban", "--board", board, "list", "--json"], env=env or kanban_env(home),
+    result = run(hermes_argv(home, "kanban", "--board", board, "list", "--json"), env=env or kanban_env(home),
                  check=False)
     if result.returncode != 0:
         return None, None
@@ -1706,7 +1727,7 @@ def prompt_text(entry):
 
 def config_get_text(home, key):
     """The value `hermes config get KEY` prints (None: not set)."""
-    result = run([hermes_bin(), "config", "get", key], env=config_env(home), check=False)
+    result = run(hermes_argv(home, "config", "get", key), env=config_env(home), check=False)
     if result.returncode == 0:
         return result.stdout.rstrip("\n")
     if "not set" in (result.stdout + result.stderr):
@@ -1717,7 +1738,7 @@ def config_get_text(home, key):
 
 def config_get_json(home, key):
     """(found, value) of `hermes config get --json KEY`."""
-    result = run([hermes_bin(), "config", "get", "--json", key], env=config_env(home), check=False)
+    result = run(hermes_argv(home, "config", "get", "--json", key), env=config_env(home), check=False)
     if result.returncode == 0:
         try:
             return True, json.loads(result.stdout)
@@ -1939,9 +1960,9 @@ def routes_get(home):
 
 def routes_write(home, routes):
     if routes:
-        run([hermes_bin(), "config", "set", "gateway.profile_routes", json.dumps(routes)], env=config_env(home))
+        run(hermes_argv(home, "config", "set", "gateway.profile_routes", json.dumps(routes)), env=config_env(home))
     else:
-        run([hermes_bin(), "config", "unset", "gateway.profile_routes"], env=config_env(home))
+        run(hermes_argv(home, "config", "unset", "gateway.profile_routes"), env=config_env(home))
 
 
 def route_change(home, name, route):
@@ -2079,10 +2100,10 @@ def free_change(home, channel, add, key=FREE_LIST):
         if isinstance(raw, list):
             write_text_atomic(config, edit_free_list(old or "", channel, add, key))
         elif wanted:
-            run([hermes_bin(), "config", "set", f"discord.{key}", ",".join(wanted)],
+            run(hermes_argv(home, "config", "set", f"discord.{key}", ",".join(wanted)),
                 env=config_env(home))
         else:
-            run([hermes_bin(), "config", "unset", f"discord.{key}"], env=config_env(home))
+            run(hermes_argv(home, "config", "unset", f"discord.{key}"), env=config_env(home))
         ok = free_ids(free_read(home, key), key) == wanted
     except ProjectsError:
         put_back(config, old)
@@ -2161,8 +2182,8 @@ def plugin_command(home, *words):
     None when no answer came in time.
     """
     try:
-        # `-p default`: without it, `hermes` takes the profile that `hermes profile use` made the active one.
-        done = subprocess.run([hermes_bin(), "-p", "default", *words], env=config_env(home), capture_output=True,
+        # `hermes_argv` names the default profile: without it, `hermes` can take another one.
+        done = subprocess.run(hermes_argv(home, *words), env=config_env(home), capture_output=True,
                               text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=PLUGIN_SECONDS)
     except subprocess.TimeoutExpired:
         return None, None
@@ -4866,7 +4887,7 @@ def git_text(path, *args):
 
 def open_cards(home, board):
     """The cards of a local board that are not `done` or `archived`. Raises when the board cannot be read."""
-    text = run([hermes_bin(), "kanban", "--board", board, "list", "--json"], env=kanban_env(home)).stdout
+    text = run(hermes_argv(home, "kanban", "--board", board, "list", "--json"), env=kanban_env(home)).stdout
     try:
         return [{"id": str(c["id"]), "status": str(c["status"])} for c in json.loads(text)
                 if c["status"] not in CLOSED_STATUSES]
@@ -4875,7 +4896,7 @@ def open_cards(home, board):
 
 
 def card_comments(home, board, card):
-    text = run([hermes_bin(), "kanban", "--board", board, "show", card, "--json"], env=kanban_env(home)).stdout
+    text = run(hermes_argv(home, "kanban", "--board", board, "show", card, "--json"), env=kanban_env(home)).stdout
     try:
         return [str(c["body"]).strip() for c in json.loads(text)["comments"]]
     except (ValueError, KeyError, TypeError):
@@ -4883,7 +4904,7 @@ def card_comments(home, board, card):
 
 
 def add_comment(home, board, card, text):
-    run([hermes_bin(), "kanban", "--board", board, "comment", card, text], env=kanban_env(home))
+    run(hermes_argv(home, "kanban", "--board", board, "comment", card, text), env=kanban_env(home))
 
 
 def newest_mark(comments):
@@ -5781,7 +5802,7 @@ def cmd_remove(home, args):
             if args.archive_board and entry.get("board"):
                 meta = list_boards(home).get(entry["board"])
                 if meta is not None and not meta.get("archived"):
-                    run([hermes_bin(), "kanban", "boards", "rm", entry["board"]], env=kanban_env(home))
+                    run(hermes_argv(home, "kanban", "boards", "rm", entry["board"]), env=kanban_env(home))
                     archived = True
             data["projects"] = [e for e in data["projects"] if e is not entry]
             left = note_left(data, entry.get("discordChannel"), entry.get("discordGuide"))
@@ -8802,7 +8823,7 @@ def live_boards(home):
 
     An archived board is not in the list. Its database is moved away, so no card can run on it (contract 12.72)."""
     try:
-        boards = json.loads(run([hermes_bin(), "kanban", "boards", "list", "--json"], env=look_env(home)).stdout)
+        boards = json.loads(run(hermes_argv(home, "kanban", "boards", "list", "--json"), env=look_env(home)).stdout)
         live = {board["slug"] for board in boards}
     except (ProjectsError, ValueError, KeyError, TypeError):
         return None

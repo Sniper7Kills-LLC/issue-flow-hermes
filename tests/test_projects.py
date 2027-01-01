@@ -8,6 +8,7 @@ One class (RealHermesConfig) runs the real `hermes config set|get|unset` against
 HERMES_HOME and is skipped when `hermes` is not on PATH.
 """
 
+import ast
 import base64
 import contextlib
 import datetime
@@ -442,6 +443,83 @@ class AddFromPath(Base):
         self.assertEqual(homes, {str(self.home)})       # `project` calls use the PM profile's home (HermesProject)
 
 
+class HermesArguments(unittest.TestCase):
+    """Contract 12.182: one function makes the arguments of a call of `hermes` for a home."""
+
+    def setUp(self):
+        self.m = load_module()
+        patcher = mock.patch.dict(os.environ, {"ISSUE_FLOW_HERMES_BIN": "/opt/hermes"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_default_home_gets_p_default_directly_after_the_program(self):
+        self.assertEqual(self.m.hermes_argv(Path("/srv/root"), "config", "get", "a"),
+                         ["/opt/hermes", "-p", "default", "config", "get", "a"])
+
+    def test_the_home_of_a_profile_stays_as_it_is(self):
+        self.assertEqual(self.m.hermes_argv(Path("/srv/root/profiles/if-pm"), "config", "get", "a"),
+                         ["/opt/hermes", "config", "get", "a"])
+
+    def test_no_home_is_the_default_home(self):
+        self.assertEqual(self.m.hermes_argv("", "kanban", program="/usr/bin/hermes"),
+                         ["/usr/bin/hermes", "-p", "default", "kanban"])
+
+    def test_two_dots_are_applied_before_the_look_at_the_home(self):
+        self.assertEqual(self.m.hermes_argv("/srv/root/profiles/if-pm/../..", "kanban"),
+                         ["/opt/hermes", "-p", "default", "kanban"])
+
+    def test_no_other_place_puts_hermes_at_the_start_of_a_list(self):
+        # The one place is the function. The two scripts for the other machine hold its source, too.
+        for name, source in (("projects.py", SCRIPT.read_text()), ("REMOTE_BOARD", self.m.REMOTE_BOARD),
+                             ("REMOTE_PARKED", self.m.REMOTE_PARKED)):
+            with self.subTest(name):
+                found = [ast.unparse(node) for node in ast.walk(ast.parse(source))
+                         if isinstance(node, (ast.List, ast.Tuple)) and node.elts
+                         and any(isinstance(part, ast.Name) and part.id in ("hermes", "hermes_bin")
+                                 for part in ast.walk(node.elts[0]))]
+                self.assertEqual(found, ["[program or hermes_bin(), *profile, *words]"])
+
+
+class HermesHomeCalls(Base):
+    """Contract 12.182: the calls of `add`, and the fake `hermes` that refuses a call without `-p default`."""
+
+    def full_calls(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def fake(self, home, *words):
+        env = dict(self.env)
+        if home is not None:
+            env["HERMES_HOME"] = str(home)
+        return subprocess.run([str(FIX / "hermes"), *words], capture_output=True, text=True, env=env)
+
+    def test_add_names_the_default_profile_for_the_default_home_only(self):
+        self.add("widgets", "acme", self.make_repo("w", remote="https://github.com/acme/widgets.git"),
+                 "--discord-channel", CHANNEL)
+        pm = str(self.home / "profiles" / "if-pm")
+        calls = self.full_calls()
+        self.assertEqual({c["home"] for c in calls}, {str(self.home), pm})
+        for call in calls:
+            with self.subTest(call=call["full"]):
+                self.assertEqual(call["full"][:2] == ["-p", "default"], call["home"] == str(self.home))
+
+    def test_a_failed_call_has_the_message_without_the_profile(self):
+        self.fake_state(fail=["boards create if-widgets"])
+        repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
+        err = self.fails("add", "--slug", "widgets", "--client", "acme", "--path", str(repo))
+        self.assertEqual(err, f"projects.py: {FIX / 'hermes'} kanban boards failed: boom\n")
+
+    def test_the_fake_refuses_the_default_home_without_p_default(self):
+        for home in (self.home, None):
+            with self.subTest(home=home):
+                done = self.fake(home, "config", "get", "a")
+                self.assertEqual((done.returncode, done.stdout, done.stderr),
+                                 (97, "", "fake hermes: HERMES_HOME is the default home, and -p default is missing\n"))
+
+    def test_the_fake_takes_the_home_of_a_profile_without_p_default(self):
+        done = self.fake(self.home / "profiles" / "if-pm", "config", "get", "a")
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (1, "Config key not set: a\n", ""))
+
+
 class HermesProject(Base):
     """Contract 12.17: `add` gives the PM profile a Hermes project for the folder."""
 
@@ -784,7 +862,7 @@ class ChannelPrompt(Base):
     def test_a_prompt_that_does_not_read_back_fails_closed(self):
         repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
         broken = self.tmp / "hermes-broken"     # a `config get` that never sees the written entry
-        broken.write_text(f"#!/bin/sh\nif [ \"$1\" = config ] && [ \"$2\" = get ]; then case \"$*\" in *channel_prompts*)"
+        broken.write_text(f"#!/bin/sh\nif [ \"$3\" = config ] && [ \"$4\" = get ]; then case \"$*\" in *channel_prompts*)"
                           f" echo 'Config key not set: x'; exit 1;; esac; fi\n"
                           f"exec {FIX / 'hermes'} \"$@\"\n")
         broken.chmod(0o755)
@@ -1583,6 +1661,11 @@ class RemoteSsh(RemoteBase):
         calls = [json.loads(l)["argv"] for l in self.remote_log.read_text().splitlines()]
         self.assertEqual(calls, [["kanban", "--board", "if-widgets", "list", "--json"]])
 
+    def test_the_script_for_the_other_machine_names_the_default_profile(self):
+        self.status()
+        calls = [json.loads(l)["full"] for l in self.remote_log.read_text().splitlines()]
+        self.assertEqual(calls, [["-p", "default", "kanban", "--board", "if-widgets", "list", "--json"]])
+
 
 def card(number, status, created, title=None, **more):
     return dict({"id": f"t_{number}", "title": title or f"card {number}", "assignee": "if-worker",
@@ -2306,6 +2389,13 @@ class ParkedAnswer(ParkedBase):
                          [self.show_call(), self.comment_call("Yes, spend it."), self.COMPLETE])
         self.assertEqual(self.cards(), [parked_card(status="done", result=RESULT, comments=[
             note("first"), note(HEADER + "Yes, spend it.", author="user", created=500)])])
+
+    def test_the_card_script_for_the_other_machine_names_the_default_profile(self):
+        self.board(parked_card())
+        self.answered(self.answer("Yes."))
+        calls = [json.loads(l)["full"] for l in self.remote_log.read_text().splitlines()]
+        self.assertEqual(calls, [["-p", "default", *words] for words in
+                                 (self.show_call(), self.comment_call("Yes."), self.COMPLETE)])
 
     def test_a_text_with_shell_characters_arrives_unchanged(self):
         text = "-n \"double\" 'single' $(false) `false` \\ ; | & *\n\tsecond line ü"
@@ -6968,6 +7058,43 @@ class RealHermesConfig(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("looks like a list/mapping", r.stdout + r.stderr)
         self.assertFalse(self.config.exists() and CHANNEL in self.config.read_text())
+
+    def test_a_channel_lands_in_the_default_config_after_hermes_profile_use(self):
+        """Contract 12.182: `projects.py` writes the default home, also when another profile is the active one."""
+        other = self.tmp / "profiles" / "other"
+        other.mkdir(parents=True)
+        (self.tmp / "profiles" / "if-pm").mkdir()
+        (other / "config.yaml").write_text("model: {}\n")
+        (self.tmp / "active_profile").write_text("other\n")
+        user = self.tmp / "user"
+        user.mkdir()
+        (user / ".gitconfig").write_text("[user]\n\tname = T\n\temail = t@example.com\n")
+        # No variable of a card or a profile: the real `hermes kanban` writes the board of the temporary home.
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith(("HERMES_", "_HERMES_", "DISCORD_", "GIT_", "XDG_"))
+               or key == "HERMES_DISABLE_LAZY_INSTALLS"}
+        env.update(HOME=str(user), ISSUE_FLOW_GH_BIN=str(FIX / "gh"), FAKE_GH_LOG=str(self.tmp / "gh.log"))
+        (FIX / "gh").chmod(0o755)
+        repo = self.tmp / "widgets"
+        for args in (["init", "-q", str(repo)], ["-C", str(repo), "commit", "-q", "--allow-empty", "-m", "init"],
+                     ["-C", str(repo), "remote", "add", "origin", "https://github.com/acme/widgets.git"]):
+            subprocess.run(["git", *args], env=env, check=True, capture_output=True)
+        before = (other / "config.yaml").read_bytes()
+        done = subprocess.run([sys.executable, str(SCRIPT), "--hermes-home", str(self.tmp), "add", "--slug", "widgets",
+                               "--client", "acme", "--path", str(repo), "--discord-channel", CHANNEL],
+                              capture_output=True, text=True, env=env, cwd=str(self.tmp))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((other / "config.yaml").read_bytes(), before)
+        config = self.config.read_text()
+        self.assertIn(CHANNEL, config)
+        # `-p default`: without it, `hermes config get` follows the other profile.
+        get = lambda key: subprocess.run([self.hermes, "-p", "default", "config", "get", "--json", key],
+                                         capture_output=True, text=True, env=dict(env, HERMES_HOME=str(self.tmp)))
+        self.assertEqual([(r["name"], r["chat_id"], r["profile"]) for r in json.loads(
+            get("gateway.profile_routes").stdout)], [("issue-flow-widgets", CHANNEL, "if-pm")])
+        entry = json.loads(done.stdout)["project"]
+        self.assertEqual(json.loads(get(f"discord.channel_prompts.{CHANNEL}").stdout), self.m.prompt_text(entry))
+        self.assertEqual(json.loads(get("discord.free_response_channels").stdout), CHANNEL)
 
     def test_set_replace_remove_on_an_empty_profile(self):
         m = self.m

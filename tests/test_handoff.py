@@ -991,7 +991,7 @@ class NewChannels(WriteBase):
             with self.subTest(at=at):
                 self.setUp()
                 real, stop = self.env["ISSUE_FLOW_HERMES_BIN"], self.tmp / "stop"
-                stop.write_text(f'#!/bin/sh\ncase "$*" in "{at}"*) kill -9 $PPID; exit 1;; esac\nexec "{real}" "$@"\n')
+                stop.write_text(f'#!/bin/sh\ncase "$*" in "{at}"*|"-p default {at}"*) kill -9 $PPID; exit 1;; esac\nexec "{real}" "$@"\n')
                 stop.chmod(0o755)
                 self.assertEqual(self.cli(*self.ONE, env={"ISSUE_FLOW_HERMES_BIN": str(stop)}).returncode, -9)
                 self.assertEqual(self.discord.posts(), [body for _, _, body in self.MAKE])

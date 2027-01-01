@@ -379,7 +379,7 @@ class BoardGone(UpdateCommandBase):
         spy = self.tmp / "spy"
         for answer in ("", "no json", "{}", "[]", "[1]", '[{"name": "x"}]'):
             with self.subTest(answer):
-                spy.write_text(f"#!/bin/sh\n[ \"$2\" != boards ] || {{ echo '{answer}'; exit 0; }}\n"
+                spy.write_text(f"#!/bin/sh\ncase \"$*\" in *\"kanban boards\"*) echo '{answer}'; exit 0;; esac\n"
                                f"exec '{self.env['ISSUE_FLOW_HERMES_BIN']}' \"$@\"\n")
                 spy.chmod(0o755)
                 self.updates("waiting", message, ISSUE_FLOW_HERMES_BIN=str(spy))
