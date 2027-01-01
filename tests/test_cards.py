@@ -2903,6 +2903,20 @@ class CheckBriefTest(GuardCase):
         self.assertEqual(second["warnings"], warnings)
         self.assertEqual(len(self.hermes()["cards"]), 2)
 
+    def check_warnings(self, criterion):
+        """Return the warnings of `check` for a brief with the one criterion."""
+        self.write_check_brief(criteria=f"  1. {criterion}\n")
+        return self.ok("check", "--issue", "19", "--head-sha", self.sha,
+                       "--brief-file", str(self.brief)).get("warnings")
+
+    def test_above_and_below_before_a_text_in_backquotes_are_no_pointer(self):
+        self.assertIsNone(self.check_warnings("The files below `src/` and above `lib/` stay."))
+
+    def test_above_and_below_before_other_words_stay_pointers(self):
+        self.assertEqual(self.check_warnings("The `demo` cases below and above pass."), [
+            f"criterion 1 points at text that the checker does not have: \"{word}\""
+            for word in ("above", "below")])
+
     def test_warns_about_a_numbered_item_point_or_step_and_the_finding(self):
         self.write_check_brief(criteria=(
             "  1. The texts of item 4 are there.\n"
