@@ -22454,8 +22454,10 @@ A larger change is not part of this section. Two are left:
 - `HermesVersionFloor`: which `plugin.yaml` has the field, the README, and the head and the sections of the list.
 - `WaitsForHermes` (`tests/test_update_command.py`): the whole message, the rotated log, the last refusal, each
   missing fact, and `main` not ahead.
-- Older tests that changed: the asserted words on `triage` in `tests/test_skill_texts.py` and `tests/test_cards.py`
-  now say `the same kind`, because the old words were wrong. No other assertion of an older test changed.
+- Older tests that changed, each because its old words or keys are wrong now: the asserted words on `triage` in
+  `tests/test_skill_texts.py` and `tests/test_cards.py` say `the same kind`. The test of the keys of the top
+  `plugin.yaml` in `tests/test_self_update.py` has `requires_hermes`, too, and its name says so. No other assertion
+  of an older test changed.
 
 ### 12.197 `issue-flow-oversight` uses the plugin SDK of Hermes
 

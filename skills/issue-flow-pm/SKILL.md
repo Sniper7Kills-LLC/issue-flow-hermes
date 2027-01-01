@@ -994,7 +994,7 @@ read yourself (point 3). Do not ask: park the question or the operator step (poi
 A worker's result reaches you as an event on its card. The events that matter are
 `review_requested` (the worker called `kanban_request_review` with the verdict
 `ready-to-merge` or `checkpoint`), `blocked` (the verdict `needs-feedback` or `blocked`, or
-Hermes blocked the card after repeated failed runs), `block_loop_detected` (a second block for
+Hermes blocked the card after repeated failed runs), `block_loop_detected` (a second block of
 the same kind: the card is in `triage`) and `completed` (a checker card; a
 worker card completes only through `cards.py merge` or `cards.py finish`). `gave_up`, `crashed` and
 `timed_out` also end a run.
