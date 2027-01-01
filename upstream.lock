@@ -1246,3 +1246,9 @@ path = "tests/test_storybook.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/cards/quota_card.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
