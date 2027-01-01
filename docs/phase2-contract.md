@@ -10918,9 +10918,9 @@ No sentence of issue #175 was changed there. Section 12.88 says why the question
 
 `discordGuide` is `{"message": "<id>", "topic": "<the topic that was written>"}`. A value that was never written is `null`.
 Since 12.166, it also has the key `hash` of the message. Since 12.171, a failed read of the topic leaves the value as it is.
-The page and the registry show it. No text for Discord has it. A transfer (12.23) takes it to the target, so the target
-edits the message and posts no second one. A message of another bot cannot be edited: then section 12.186 says what the
-target does. It does so in the transfer (12.88). A target that puts the project on another
+The page and the registry show it. No text for Discord has it. A transfer (12.23) takes it to the target. With the same
+bot there, the target edits the message and posts no second one. A message of another bot cannot be edited: then section
+12.186 says what the target does. It does so in the transfer (12.88). A target that puts the project on another
 channel drops it. Since section 12.168, a hand-off
 (12.32) describes the channel of each new project too. Since 12.186, the key `discordGuideOwn` is beside it, and no
 transfer sends that one.
@@ -10969,6 +10969,7 @@ can leave a second message in a channel:
 
 - Discord takes the post, and its answer is lost. No id is stored, so the next run posts again.
 - The project leaves a channel and comes back to it. The old message stays there, unpinned, as "The channel is left" says.
+- The project moves to a machine with another bot. Each bot then has a message of its own in the channel (12.186).
 
 A message that another bot wrote cannot be edited. Until section 12.186, each `describe` after a transfer to a machine
 with another bot had the warning `the message of <slug> was not posted: 403`. Since 12.186, the machine uses a message of
@@ -19827,7 +19828,8 @@ so does the next `update --tell` that writes pinned messages (below, changed by 
   after such a try still writes it, as before (12.169).
 - `idea hand-off` writes it for each project that it describes (12.168, named here by 12.169).
 - A change of any line but **Written** is a change. A run without a change makes no write, and **Written** keeps its time.
-  The same message is edited, and no second one is posted.
+  The same message is edited, and no second one is posted. A stored message of another bot is the exception: section
+  12.186 says which message the command then uses or posts.
 - `discordGuide` gets the key `hash`: the SHA-256 of the message without its line **Written**, as UTF-8 text in hex:
   `{"message": "<id>", "topic": "<topic>", "hash": "<64 hex>"}`. `update --tell` compares the new text with it. When both are
   equal, it makes no call to Discord.
@@ -19898,7 +19900,8 @@ limit of 1900 characters stays. The quote is cut first, and the end of the messa
   gateway changes the message at the next `update --tell`, which comes within about an hour.
 - The run of `update` that brings a new version into use has the code from before. A change of the form of this message
   comes with the next run.
-- A message that another bot wrote cannot be edited (12.84). Each change of the text then gives `notDescribed`.
+- A message that another bot wrote cannot be edited (12.84). Since 12.186, the next change of the text makes the machine use
+  and pin a message of its own. `notDescribed` then names the project only when that fails.
 - A pin that fails in `update --tell` is named once. `discord describe` tries it again.
 - `discord describe` on a machine without a new text reads the message and writes nothing.
 
