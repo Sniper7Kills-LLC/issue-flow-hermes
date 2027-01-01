@@ -130,6 +130,7 @@ class ProductPlugin(unittest.TestCase):
         probe = (SPIKE / "probe.py").read_text(encoding="utf-8")
         self.assertIn('PROJECTS_PLUGIN = HERE.parent.parent / "plugins" / "issue-flow-projects"\n', probe)
         self.assertIn('run_cli("-p", "default", "issue-flow-use-routes")', probe)
+        self.assertIn('run_cli("-p", "if-pm", "issue-flow-use-routes")', probe)      # contract 12.199
         self.assertIn('set -- settings plugin project routes reload\n', (SPIKE / "run.sh").read_text(encoding="utf-8"))
 
     def test_the_part_reload_uses_the_command_of_the_product_and_asks_over_both_ways(self):

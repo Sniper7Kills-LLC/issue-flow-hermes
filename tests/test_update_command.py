@@ -631,6 +631,14 @@ class ReloadedPlugins(UpdateCommandBase):
         self.write("update.json", {"version": 1, "at": EARLIER, "state": "applied", "checkout": OLD,
                                    "message": "issue-flow 0123456 is in use.", "restartSince": EARLIER, "open": []})
 
+    def test_the_readme_says_which_plugins_an_update_loads_again(self):
+        """Contract 12.199: the sentence of the row on the Python files of a plugin."""
+        readme = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
+        row = next(line for line in readme.splitlines() if line.startswith("| The Python files of a plugin changed"))
+        self.assertIn("It loads all plugins of the default profile, the PM profile and each profile with the oversight "
+                      "plugin again, and not only those of issue-flow: changed code of another plugin in the same profile "
+                      "comes into use, too.", row)
+
     def test_loaded_plugins_need_no_restart_and_end_an_older_one(self):
         for gateway in ("running", "absent"):
             with self.subTest(gateway=gateway):
