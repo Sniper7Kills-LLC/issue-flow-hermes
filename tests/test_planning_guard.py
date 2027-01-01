@@ -1235,6 +1235,23 @@ class InterviewWire(Base):
         self.assertEqual(r.returncode, 2)
 
 
+class ShellFromStdin(Base):
+    """Contract 12.200: the planning guard has the rules of the engine."""
+
+    def test_one_form_of_each_rule_is_blocked_in_a_room_and_in_an_interview(self):
+        stdin = "a shell reading commands from stdin cannot be inspected"
+        for command, reason in (
+                ("bash -s x", stdin),
+                ("source /dev/stdin", stdin),
+                ("cat S/x | xargs -I{} sh -c '{}'", "a shell that gets its commands from xargs cannot be inspected"),
+                ("php -f /dev/stdin", "php reading its program from stdin cannot be inspected")):
+            for interview in (False, True):
+                with self.subTest(command=command, interview=interview):
+                    payload = self.payload("terminal", command=self.sub(command))
+                    self.assertEqual(pg.evaluate(payload, environ=self.env, roots=[str(self.scratch)],
+                                                 profile_home=str(self.profile), interview=interview), reason)
+
+
 class KeywordAndAssignment(Base):
     """Contract 12.152: the planning guard uses the same start of a command."""
 

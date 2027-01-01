@@ -258,6 +258,7 @@ Facts verified against the real CLI on 2026-12-01 (Hermes v0.23.5):
   outside the scratch roots is blocked.
 - `install.sh` installs it for `if-checker` and `if-verifier`.
 - Section 12.193 has the tools that it blocks, and the rule for a program that comes from stdin.
+- Section 12.200 has the rules for a shell that reads its commands from stdin.
 
 ### 8.3 The verifier
 
@@ -22139,8 +22140,9 @@ on another machine does not have them.
 - **`browser_exec` stays open for `if-verifier` and `if-explorer`.** Their runbooks work with it, so a block would stop their work. It runs
   Python, and no guard sees what that code does. In these two roles, it can write a file or start a program.
 - The guards stay best effort, and no sandbox. They do not see what a file does that an interpreter runs. A program outside the list of
-  point 4 can also read commands from stdin, for example `bun` or a test that asks for input. For such a program that is running,
-  the block of `write` and `submit` holds.
+  point 4 can also read commands from stdin, for example a test that asks for input. For such a program that is running,
+  the block of `write` and `submit` holds. Section 12.200 has the rules for the shells, `source`, `xargs`, `bun`, `deno` and the
+  options that name a file.
 - `python3 $NAME` passes. The guard does not look whether the variable is empty or has the name of stdin.
 - A new tool of Hermes is not seen by a test. A rename of a tool that a guard knows is.
 
@@ -22355,7 +22357,109 @@ Reserved for issue #491.
 
 ### 12.200 A shell that reads its commands from stdin, in each form
 
-Reserved for issue #496.
+Issue #496, part of #503. This section extends 8.2, 12.6, 12.10 and 12.193. It changes `hooks/readonly-guard.py`. The planning guard
+uses the same engine and gets the same rules. `hooks/planning-guard.py` and `install.sh` do not change, and no plugin version changes.
+
+#### Cause
+
+The guard blocked `bash`, `bash -i` and `cat x | sh`. It looked for one thing: a shell with no word that is not an option. So
+these forms of the same thing passed, and the guard did not read the text that came through stdin:
+
+- A word after `-s` looked like a script.
+- `-` and `/dev/stdin` looked like a script.
+- The value of `--rcfile`, `-O` or `+o` looked like a script.
+- `source` and `.` had no rule.
+- `sh -c` got its code from `xargs`.
+- `bun`, `deno` and `php -f` had no rule for stdin.
+
+The options of `xargs` were read in part, too. The guard took `sh` for the value of `-i`, and `1` of `--max-args 1` for the command.
+
+#### Behaviour
+
+A shell is one of `sh`, `bash`, `zsh`, `dash`, `ksh`, `ash` and `fish`. "Stdin as a file" is one of the names of stdin of 12.193.
+
+1. **The words of a shell.** The options come first. `-` or `--` ends them. Letters can stand together, as in `-es`. `+c` and `+s` count
+   as `-c` and `-s`. `bash` and `sh` take a long option also with one dash, as in `-rcfile`. `-o` takes the next
+   word, and so does `-O` of `bash` and `sh`. In `zsh`, the name of the option can stand in the word of `-o`. `--rcfile` and
+   `--init-file` take the next word. The first word after the options is the script, or the code with `-c`.
+2. **A shell reads its commands from stdin** when one of these is true. Then it is blocked:
+   - It has `-s` and no `-c`.
+   - It has no script and no code.
+   - Its script is stdin as a file.
+   - `--rcfile` or `--init-file` names stdin as a file.
+
+   A here-document or a here-string of stdin passes when the guard finds nothing in its text. The guard checks that text as a script.
+   A text for another file descriptor, such as `3<<<`, is not stdin.
+3. **`source` and `.`** with stdin as a file are the same case. The guard checks the text of a here-document or a here-string as the text
+   of `eval`.
+4. **`xargs`.** A shell with `-c` under `xargs` is blocked when the word of the code has the replacement text of `-I`, `-i` or
+   `--replace`. It is also blocked when there is no word of code, because `xargs` then appends the words that become the code.
+   The guard reads each option of `xargs`, also in a group such as `-0I{}`. `-i`, `-e` and `-l` take only the rest of their own word.
+   This rule for the options holds for each command under `xargs`, so `xargs -i rm {}` is blocked. The other way round,
+   `xargs -i {} rm y` passes now: its command is `{}`, not `rm`. The guard took `{}` for the value of `-i` before.
+5. **An option that names a file** is checked with the names of stdin: `-f`, `-F`, `--file` and `--process-file` of `php`, `-r`,
+   `--require`, `--import`, `--loader` and `--experimental-loader` of `node`, `-r` of `ruby`, and `-r`, `--preload`, `--require` and
+   `--import` of `bun`.
+6. **`bun` and `deno`** are blocked when one of these is true:
+   - The command has no file, no subcommand, no code (`bun -e`, `-p`) and no option such as `--version`.
+   - The subcommand is `repl`.
+   - The file is stdin, directly or after `run`.
+
+   A here-document or a here-string passes when the check of inline code finds nothing in it. Under `xargs`, the rule does not hold,
+   as for the interpreters of 12.193. The planning guard blocks `bun` and `deno` whatever their arguments (12.6).
+
+| Form | Examples | Before | With this section |
+|---|---|---|---|
+| `-s` and a word | `bash -s x`, `bash -s -- x`, `zsh -s x`, `env bash -s x`, `cat x \| bash -s x` | passes | blocked |
+| Stdin as the script | `bash /dev/stdin`, `bash /dev/fd/0`, `sh -`, `cat x \| bash /dev/stdin` | passes | blocked |
+| `source` and `.` | `source /dev/stdin`, `. /dev/stdin` | passes | blocked |
+| A file that is read first | `bash --rcfile x` | passes | blocked |
+| Code from `xargs` | `cat x \| xargs -I{} sh -c '{}'` | passes | blocked |
+| Code from `xargs`, no word of code | `cat x \| xargs sh -c` | blocked, with the text of stdin | blocked, with the text of `xargs` |
+| No program | `bun`, `deno`, `bun repl`, `deno repl` | passes | blocked |
+| An option that names stdin | `php -f /dev/stdin` | passes | blocked |
+| No command from stdin | `bash file.sh`, `bash -c 'ls'`, `xargs -I{} sh -c 'echo "$1"' _ {}`, `bun test`, `deno test` | passes | passes |
+| A text that the guard checks | `bash -s x <<<'ls'`, `source /dev/stdin <<<'ls'` | passes | passes, and the text is checked |
+
+The code after `-c` is now the first word after the options. So `bash --rcfile x -c 'rm y'`, `bash -O extglob -c 'rm y'` and
+`bash +x -c 'rm y'` are blocked for the `rm`. They passed before.
+
+#### Texts
+
+`<program>` is `bun`, `deno`, `node`, `php` or `ruby`, as in the command. The read-only guard puts the reason in its own message, and
+the planning guard in the message of 12.6 or 12.10.
+
+```
+a shell reading commands from stdin cannot be inspected
+a shell that gets its commands from xargs cannot be inspected
+<program> reading its program from stdin cannot be inspected
+```
+
+#### Named limits
+
+The guards stay best effort, and no sandbox.
+
+- A script or code from a variable or from a process substitution passes, for example `bash "$x"` and `bash <(cat x)`.
+- A variable that names a file to read first passes, for example `BASH_ENV=/dev/stdin bash x.sh`.
+- The guard does not follow code that runs its own words or a file, for example `bash -c 'eval "$1"' _ "$x"`.
+- Under `xargs`, a script or a program name that comes from stdin passes, for example `xargs -I{} bash {}` and `xargs -I{} {}`.
+- A here-document of a shell counts also when a later `<` replaces stdin.
+- A file descriptor counts only for the shells, `source` and `.`. The interpreters, `bun` and `deno` take a here-string of each
+  descriptor for stdin.
+- A `file:` URL of stdin passes, for example `node --import file:///dev/stdin x.js`.
+- `bun` and `deno` can have an option with a value that the guard does not know. The guard then takes the value for the file, and the
+  command passes. It knows `--cwd` of `bun`, and `-L` and `--log-level` of `deno`.
+- `bash --version` and `bash --help` are blocked, as before.
+
+#### Tests
+
+- `tests/test_readonly_guard.py`, `ShellFromStdin`: the whole text of each form, in the foreground, and without a pipe also with
+  `background` and `pty`. It has the commands that pass, the checked texts, and the commands of the runbooks of the checker, the
+  verifier, the auditor and the explorer.
+- `tests/test_planning_guard.py`, `ShellFromStdin`: `bash -s x`, `source /dev/stdin`, `sh -c` under `xargs` and `php -f /dev/stdin`,
+  in a room turn and with `--interview`.
+
+No older test changed. No assertion of an older test was removed or changed.
 
 ### 12.201 A planning room changes no board and no account
 
