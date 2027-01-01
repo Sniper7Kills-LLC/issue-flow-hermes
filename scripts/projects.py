@@ -8784,7 +8784,8 @@ INSTALL_OPEN = "OPEN: "         # a line on stdout for each point that needs a p
 # What Hermes writes into its error log when it refuses an update of this plugin, and the reason in it (contract
 # 12.196). The two values of the reason come from a plugin.yaml of `main`, so only the characters of a version pass.
 REFUSED_UPDATE = f"auto-apply of {PLUGIN} not applied: "
-NEEDS_HERMES = re.compile(r"requires hermes ([<>=!]{0,2}[0-9][0-9A-Za-z.,<>=! ]{0,40}), running ([0-9][0-9A-Za-z.+?]{0,30}) ")
+NEEDS_HERMES = re.compile(r"requires hermes ([<>=!]{0,2}[0-9][0-9A-Za-z.,<>=! ]{0,40}), "
+                          r"running ([0-9][0-9A-Za-z.+?]{0,30}) ")
 WAITS_FOR_HERMES = "The update waits for a newer Hermes: it needs {}, and Hermes was {} at the last try."
 RELOAD_PLUGINS = "issue-flow-reload-plugins"    # a command of the plugin issue-flow-projects (contract 12.181)
 RELOAD_SECONDS = 90          # it asks the gateway to load the plugins of each home, one after the other
