@@ -5140,7 +5140,7 @@ def left_in_worktrees(path, on_origin):
 
 
 def startable_part(card):
-    """The name in `STARTABLE` for one card, or another text for a card that Hermes does not start."""
+    """The name in `STARTABLE` for one card. A card that Hermes does not start gets None or a name that is not there."""
     if card["status"] != "scheduled":
         return card["status"]
     # A `scheduled` card without a deadline stays until `unblock`. Without the key, the deadline is not known.
