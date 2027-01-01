@@ -18,6 +18,7 @@ The board is `--board`, else $ISSUE_FLOW_BOARD, else `board` in
 `.issue-flow.hermes.local.json`. $ISSUE_FLOW_HERMES_BIN names the hermes executable.
 When that file has an `owner` other than `local`, only block-reason, check-verdict,
 verify-verdict, wait and sweep run (contract 12.20).
+When it has `hold`, these five and finish run (contract 12.189).
 """
 
 import argparse
@@ -157,6 +158,14 @@ class Ctx:
         owner = read_json_file(self.project / ".issue-flow.hermes.local.json").get("owner")
         if owner and owner != "local":
             fail("owner", f"this project is owned by machine {owner!r}; run its cards there")
+
+    def need_no_hold(self):
+        """Refuse when the local settings file says that the project is on hold (contract 12.189)."""
+        local = read_json_file(self.project / ".issue-flow.hermes.local.json")
+        hold = local.get("hold")
+        if hold:
+            fail("hold", f"this project is on hold: {hold['reason']}. {hold['by']} releases it with: "
+                         f"projects.py set --slug {local['slug']} --release-hold")
 
     def kanban(self, step, *args):
         return run(step, [self.hermes_bin, "kanban", "--board", self.board, *args], self.project)
@@ -2030,6 +2039,8 @@ def main(argv=None):
     try:
         if args.command not in OWNER_FREE_COMMANDS:
             ctx.need_owner()  # before any Kanban, git or forge call
+            if args.command != "finish":     # a member that a person merged can still be closed (contract 12.189)
+                ctx.need_no_hold()
         ctx.board  # every command needs a board; fail before any write
         out = COMMANDS[args.command](ctx, args)
     except CardsError as error:
