@@ -174,9 +174,11 @@ that card.
    empty program. Write a file with `write_file` or `patch`. Put
    logic in a script file, and run it with a plain `bash <file>` or `python3 <file>`. When
    the policy refuses what a command does, such as a delete, do not reach the same result
-   another way. Report it in the digest. When a criterion needs the refused command, Stage C1
-   step 1c has the next step. Write the report with the file tool, because a
-   shell command that quotes a refused command is refused, too.
+   another way. The policy reads the command line and not the script that it starts. So a
+   script of yours never holds a step that the policy refuses in a command line, such as a
+   restart of a service. Park such a step as a card `OPS: <step>`. Report it in the digest. When
+   a criterion needs the refused command, Stage C1 step 1c has the next step. Write the report
+   with the file tool, because a shell command that quotes a refused command is refused, too.
 3. **`delegate_task` answers in the same turn, and its budget is small.**
    `delegation.oneshot_max_children` limits the children of the whole run (default 2). A
    call with more tasks than are left starts none. Use it for the batch review first (Stage
@@ -861,6 +863,9 @@ back in `notesForPM`.
      worker is expected to add, and out-of-scope. The slice order is what makes a
      mid-issue checkpoint hand over working behaviour instead of a half-built layer, and
      the named tests are what the C1 gate's pre-patch check verifies.
+     **Find the test modules with a search, not from memory.** Search the test folder for the
+     name of each file that the plan changes, documents included. Each module that reads such a
+     file belongs into the criterion that names the modules.
      **Name the worker's model tier in the plan, with a one-line reason** (for example
      `tier: light — rename only, no logic change`; see "Model tiers" above). Pass the same
      tier to `cards.py launch --tier` at step 5.
