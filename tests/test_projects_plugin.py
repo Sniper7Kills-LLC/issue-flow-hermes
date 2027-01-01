@@ -1935,8 +1935,9 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.16.2")
-        self.assertIn('\nversion: "0.16.2"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.17.0")
+        self.assertIn('\nversion: "0.17.0"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertIn('\nversion: "0.4.0"\n', (ROOT / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
         m = self.manifest
@@ -3415,7 +3416,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(remove["deleteCall"], [["DELETE", "/projects/widgets?archive_board=true", None, 620000]])
         self.assertTrue(remove["disabledWhileBusy"], "one request in flight: the control is disabled meanwhile")
         self.assertEqual(remove["reloadCalls"], ["/projects?cards=true&open=true", "/clients/full", "/settings", "/ideas", "/version"])
-        self.assertIn("The route of the channel is dropped after the gateway is restarted", remove["confirmShown"])
+        self.assertIn("The route of the channel goes, too.", remove["confirmShown"])
         usage = sc["usage"]
         self.assertTrue(usage["loading"])
         self.assertEqual(usage["call"], [["GET", "/projects/widgets/usage", None, 620000]])
@@ -3433,6 +3434,8 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(s["again"], s["two"])      # the page was left and opened again
         self.assertEqual(s["closed"], [])
         self.assertEqual(s["none"], [])
+        self.assertEqual(self.sc["removeRestart"],    # contract 12.180
+                         {"gateway": ["widgets was removed. Restart the gateway of this machine."]})
         self.assertEqual((s["quiet"], s["after"]), ([], s["before"]))
         self.assertEqual(s["changed"], ["Client changed. Warning: the third one"])
         self.assertTrue(s["inRow"])
@@ -3441,9 +3444,11 @@ class DesktopHalf(unittest.TestCase):
     def check_channel_warnings(self):
         """Contract 12.174: the note of the row has each warning, and a refused `Create channel` stays in the form."""
         s = self.sc["channelWarnings"]
-        changed = "Channel changed. A new or removed Discord route applies after the gateway is restarted."
+        changed = "Channel changed."
         self.assertEqual(s["two"], [changed + " Warning: the first one Warning: the second one"])
         self.assertEqual(s["none"], [changed])
+        # The line on the restart comes only from `gateway` in the answer (contract 12.180).
+        self.assertEqual(s["gateway"], [changed + " Restart the gateway of this machine."])
         self.assertEqual(s["created"], [changed + " Warning: the third one"])
         self.assertEqual(s["refusal"], "projects.py: the channel gadgets says that it belongs to another project; "
                                        "choose another channel, or make one with another name")
@@ -3462,7 +3467,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertIn("discord channel '1' is not valid", c["patchError"])
         self.assertEqual(c["create"], [["POST", "/discord/channels", {"name": "gadgets", "client": "acme"}, 130000]])
         self.assertEqual(c["thenPatch"], [["PATCH", "/projects/gadgets", {"discordChannel": "600000000000000004"}, 620000]])
-        self.assertIn("applies after the gateway is restarted", c["afterCreate"])
+        self.assertIn("Channel changed. Restart the gateway of this machine.", c["afterCreate"])    # contract 12.180
         self.assertEqual(c["unbind"], [["PATCH", "/projects/widgets", {"discordChannel": None}, 620000]])
         f = self.sc["channelFallback"]
         self.assertIn("Discord channels: the bot may not read this server's channels", f["error"])
