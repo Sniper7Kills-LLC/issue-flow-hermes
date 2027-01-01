@@ -9409,6 +9409,8 @@ def bring_into_use(home, tell):
         message.append(CARD_STARTED.format(busy["card"], busy["board"]))
     restart, loaded = INSTALL_RESTART in lines[-1], False
     if restart:
+        # A run that is killed during the question leaves this note. The next run says `current` and keeps it (12.183).
+        update_result(home, "applied", commit, " ".join([*message, NEED_RESTART]), restart, [*points, *gone])
         refused = reload_refused(home)
         if refused is None:
             restart, loaded = False, True
