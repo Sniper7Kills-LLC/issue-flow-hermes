@@ -8398,5 +8398,136 @@ class RealHermesHold(unittest.TestCase):
         self.assertEqual(self.task(card)["status"], "blocked")
 
 
+@unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
+class RealHermesBoardMove(unittest.TestCase):
+    """A board that moves to another machine and back, with the REAL Hermes on both sides (contract 12.188).
+
+    The two machines are two temporary homes, and the fake `ssh` runs the other half. The class follows the rules of
+    `RealHermesConfig` (12.108). It passes no `HERMES_*` variable of the caller on."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="projects-real-board-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.hermes = hermes_for_a_new_home()
+        (FIX / "ssh").chmod(0o755)
+        self.here, self.box, user, path = (self.tmp / name for name in ("here", "box", "user", "bin"))
+        for folder in (user, path):
+            folder.mkdir()
+        (path / "python3").symlink_to(sys.executable)
+        for name in ("git", "realpath", "dirname"):         # the script `hermes` of an environment calls the last two
+            (path / name).symlink_to(shutil.which(name))
+        (user / ".gitconfig").write_text("[user]\n\tname = T\n\temail = t@example.com\n[init]\n\tdefaultBranch = main\n")
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith(("HERMES_", "_HERMES_", "DISCORD_", "GIT_", "XDG_"))}
+        self.env.update(HOME=str(user), HERMES_DISABLE_LAZY_INSTALLS="1", PYTHONDONTWRITEBYTECODE="1",
+                        ISSUE_FLOW_HERMES_BIN=self.hermes, ISSUE_FLOW_SSH_BIN=str(FIX / "ssh"),
+                        FAKE_SSH_LOG=str(self.tmp / "ssh.log"), FAKE_SSH_HOME=str(self.box), FAKE_SSH_PATH=str(path),
+                        FAKE_SSH_STATE="", FAKE_SSH_HERMES_LOG="")
+        self.env.pop("FAKE_SSH_MODE", None)
+        for home in (self.here, self.box):
+            (home / "issue-flow").mkdir(parents=True)
+            (home / "config.yaml").write_text("kanban:\n  review_dispatch: false\n  auto_decompose: false\n")
+            (home / "issue-flow" / "settings.json").write_text(json.dumps({"dataDir": str(self.tmp / f"{home.name}-src")}))
+            shutil.copy(SCRIPT, home / "issue-flow" / "projects.py")
+        (self.here / "gateway-connections.json").write_text(json.dumps({"version": 2, "connections": [
+            {"id": "box", "kind": "ssh", "label": "Box", "host": "box.example", "remoteHermesPath": self.hermes}]}))
+        seed, self.origin = self.tmp / "seed", self.tmp / "remotes" / "acme" / "widgets.git"
+        seed.mkdir()
+        (seed / ".issue-flow.json").write_text(json.dumps({"forge": {"type": "gitea"}}))
+        for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "init"]):
+            self.run_ok(["git", *args], cwd=seed)
+        self.run_ok(["git", "clone", "-q", "--bare", str(seed), str(self.origin)])
+
+    def run_ok(self, argv, cwd=None, home=None):
+        result = subprocess.run(argv, capture_output=True, text=True, cwd=str(cwd or self.tmp),
+                                env=self.env if home is None else dict(self.env, HERMES_HOME=str(home)))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def projects(self, *args):
+        return json.loads(self.run_ok([sys.executable, str(SCRIPT), "--hermes-home", str(self.here), *args]))
+
+    def kanban(self, home, *args):
+        return self.run_ok([self.hermes, "-p", "default", "kanban", *args], home=home)
+
+    def on_board(self, home, *args):
+        return self.kanban(home, "--board", "if-widgets", *args)
+
+    def create(self, *args):
+        return json.loads(self.on_board(self.here, "create", *args, "--json"))["id"]
+
+    def cards(self, home):
+        """What a person sees of each card of the board of one machine."""
+        out = {}
+        for row in json.loads(self.on_board(home, "list", "--archived", "--json")):
+            shown = json.loads(self.on_board(home, "show", row["id"], "--json"))
+            self.assertNotIn(row["id"], out)
+            folder = home / "kanban" / "boards" / "if-widgets" / "attachments" / row["id"]
+            out[row["id"]] = {
+                "title": row["title"], "body": row["body"], "status": row["status"], "assignee": row["assignee"],
+                "comments": [(c["author"], c["body"]) for c in shown["comments"]], "parents": shown["parents"],
+                "attachments": {file.name: file.read_text() for file in folder.glob("*")}}
+        return out
+
+    def boards(self, home):
+        """(the boards of this name that are not archived, the folders of the retired ones)."""
+        boards = json.loads(self.kanban(home, "boards", "list", "--all", "--json"))
+        return ([board["slug"] for board in boards if board["slug"].startswith("if-") and not board["archived"]],
+                [str(path) for path in (home / "kanban" / "boards" / "_archived").glob("*")])
+
+    def test_each_card_goes_there_and_back_and_no_card_starts(self):
+        self.projects("add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin), "--no-discord")
+        blocked = self.create("a blocked card", "--assignee", "if-worker", "--initial-status", "blocked", "--body", "the body")
+        self.on_board(self.here, "comment", blocked, "first comment", "--author", "someone")
+        (self.tmp / "note.txt").write_text("attached\n")
+        self.on_board(self.here, "attach", blocked, str(self.tmp / "note.txt"))
+        review = self.create("a card in review", "--assignee", "default", "--workspace", f"worktree:{self.tmp}/wt",
+                             "--branch", "issue/1-x")
+        self.on_board(self.here, "request-review", review, "--summary", "ready")
+        child = self.create("a child in todo", "--parent", blocked)
+        timer = self.create("scheduled without a deadline", "--assignee", "default")
+        self.on_board(self.here, "schedule", timer, "wait for a person")
+        done = self.create("a card that is done", "--assignee", "default")
+        self.on_board(self.here, "complete", done, "--summary", "done")
+        before = self.cards(self.here)
+        self.assertEqual({card: row["status"] for card, row in before.items()}, {
+            blocked: "blocked", review: "review", child: "todo", timer: "scheduled", done: "done"})
+        self.assertEqual(before[blocked], {
+            "title": "a blocked card", "body": "the body", "status": "blocked", "assignee": "if-worker",
+            "comments": [("someone", "first comment")], "parents": [], "attachments": {"note.txt": "attached\n"}})
+        self.assertEqual(before[child]["parents"], [blocked])
+
+        for args, source, target, retired in (
+                (["--to", "box"], self.here, self.box, [1, 0]), (["--from", "box", "--as", "here"], self.box, self.here, [1, 1])):
+            with self.subTest(args=args):
+                out = self.projects("transfer", "--slug", "widgets", *args)
+                self.assertEqual(self.cards(target), before)
+                (folder,) = self.boards(source)[1]
+                self.assertEqual(out["board"]["retired"], {"source": folder, "target": None})
+                self.assertEqual((out["board"]["cards"], out["board"]["leftOnOldBoard"], out["commented"]), (5, [], []))
+                self.assertEqual(sorted((row["id"], row["status"], row["lands"], row["assigneeHere"])
+                                        for row in out["board"]["open"]),
+                                 sorted([(blocked, "blocked", "blocked", False), (review, "review", "review", True),
+                                         (child, "todo", "todo", True), (timer, "scheduled", "scheduled", True)]))
+                # One pass of the dispatcher: it promotes nothing and starts nothing.
+                text = self.on_board(target, "dispatch", "--dry-run")
+                self.assertRegex(text, r"(?m)^Promoted:\s+0$")
+                self.assertRegex(text, r"(?m)^Spawned:\s+0$")
+                self.assertEqual(self.cards(target), before)
+                self.assertEqual((self.boards(source)[0], self.boards(target)[0]), ([], ["if-widgets"]))
+                self.assertEqual([len(self.boards(home)[1]) for home in (self.here, self.box)], retired)
+
+    def test_an_old_board_of_the_target_is_retired_and_its_card_is_named(self):
+        self.projects("add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin), "--no-discord")
+        card = self.create("a card that moves", "--initial-status", "blocked")
+        self.kanban(self.box, "boards", "create", "if-widgets")
+        old = json.loads(self.on_board(self.box, "create", "an old card", "--initial-status", "blocked", "--json"))["id"]
+        out = self.projects("transfer", "--slug", "widgets", "--to", "box")
+        (folder,) = self.boards(self.box)[1]
+        self.assertEqual((out["board"]["leftOnOldBoard"], out["board"]["retired"]["target"]), ([old], folder))
+        self.assertTrue((Path(folder) / "kanban.db").is_file())
+        self.assertEqual((list(self.cards(self.box)), self.boards(self.box)[0]), ([card], ["if-widgets"]))
+
+
 if __name__ == "__main__":
     unittest.main()
