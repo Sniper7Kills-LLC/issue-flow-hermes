@@ -6006,14 +6006,25 @@ def machine_name_of(value):
     return None if value == "local" else matching(value, MACHINE_ID)
 
 
+# Two colons or more, with the zone of a link address. A word before it, as in `std::string`, is no address.
+IPV6_FORM = re.compile(r"(?<!\w)[0-9a-fA-F.]*:[0-9a-fA-F.]*:[0-9a-fA-F.:]*(?:%[\w.-]*\w)?(?!\w)")
+# Four numbers, also with a port behind them. Five numbers are no address.
+IPV4_FORM = re.compile(r"(?<!\d)(?<!\d\.)(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)")
+
+
 def hidden_address(match):
-    """`<address>` for an IP address. A time and a version number look alike, and they stay."""
-    text = match.group(0).rstrip(".:")
-    try:
-        ipaddress.ip_address(text)
-    except ValueError:
-        return match.group(0)
-    return "<address>" + match.group(0)[len(text):]
+    """`<address>` for an IP address. A time looks alike, and it stays.
+
+    A dot or a colon can follow the address in a sentence, so the longest part that is an address counts.
+    """
+    text = match.group(0)
+    for end in range(len(text), len(text.rstrip(".:")) - 1, -1):
+        try:
+            ipaddress.ip_address(text[:end])
+        except ValueError:
+            continue
+        return "<address>" + text[end:]
+    return text
 
 
 def record_text(text):
@@ -6027,7 +6038,9 @@ def record_text(text):
 
     safe = TOKENS.sub("***", SECRET_VALUES.sub(hidden, scrub(str(text))))
     # SSH names the address that a host name led to, and no saved value holds it.
-    return re.sub(r"(?<![\w.:])[0-9a-fA-F]*(?:[.:][0-9a-fA-F]*){2,}(?![\w])", hidden_address, safe)
+    for form in (IPV6_FORM, IPV4_FORM):      # IPv6 first: it can end in an IPv4 address
+        safe = form.sub(hidden_address, safe)
+    return safe
 
 
 def write_record(home, kind, request, change, starts=False):

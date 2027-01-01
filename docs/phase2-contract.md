@@ -22682,6 +22682,10 @@ the record of the last move could not be deleted: <reason of the system>
 
 #### Named limits
 
+- The reason of a hold is the text of a person. It stands in the record as it was written, without a token and without
+  an IP address, because the registry of both machines has it already (section 12.189).
+- A version number of four numbers, such as `1.2.3.4`, looks like an IPv4 address. It is `<address>` in a record, too.
+  A time and a version number such as `0.19.0` stay.
 - A dry run writes no record.
 - A caller of an older version sends no `run` and no names, and it runs no step `note`. Its records stay `running`. In
   such a record of the target, `from` is null, and `show` has no `movedFrom`.
@@ -22707,7 +22711,8 @@ the record of the last move could not be deleted: <reason of the system>
   - a record that cannot be written;
   - a move there and back, with `last`;
   - `show` with `movedFrom`, `remove` and a new `add`, and a record of another project;
-  - no path of the other machine, no address and no token in a record.
+  - no path of the other machine, no address and no token in a record;
+  - each form of an IPv4 and an IPv6 address, with the whole text before and after.
 - `tests/test_transfer.py` `RecordsOfABoard`: `todo` with cards that are not on the new board, and `todo` with all three
   rows. Both machines have the same list.
 

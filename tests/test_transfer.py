@@ -4217,6 +4217,49 @@ class Records(TransferBase):
             load_module().record_text("closed by 10.0.0.5 port 22, then fe80::1. At 01:02:03 with Hermes 1.1.2."),
             "closed by <address> port 22, then <address>. At 01:02:03 with Hermes 1.1.2.")
 
+    def test_a_record_hides_each_form_of_an_ip_address(self):
+        record_text = load_module().record_text
+        for before, after in (
+                # IPv4
+                ("at 192.0.2.10 now", "at <address> now"),
+                ("at 192.0.2.10:443 now", "at <address>:443 now"),
+                ("closed by 192.0.2.10.", "closed by <address>."),
+                ("192.0.2.10: refused", "<address>: refused"),
+                ("192.0.2.10:443: refused", "<address>:443: refused"),
+                ("will@192.0.2.10: denied", "will@<address>: denied"),
+                ("peer:192.0.2.10", "peer:<address>"),
+                # IPv6
+                ("at 2001:db8:0:0:0:0:2:1 now", "at <address> now"),
+                ("at 2001:0db8:0000:0000:0000:0000:0000:0001.", "at <address>."),
+                ("at 2001:db8::1 now", "at <address> now"),
+                ("from ::1 now", "from <address> now"),
+                ("from 2001:db8:: now", "from <address> now"),
+                ("for 2001:db8::; done", "for <address>; done"),
+                ("for 2001:db8::.", "for <address>."),
+                ("for 2001:db8::: refused", "for <address>: refused"),
+                ("fe80::1: refused", "<address>: refused"),
+                ("to fe80::1%eth0 port 22", "to <address> port 22"),
+                ("to fe80::1%eth0: refused.", "to <address>: refused."),
+                ("to [2001:db8::1]:22 failed", "to [<address>]:22 failed"),
+                ("to [fe80::1%eth0]:22", "to [<address>]:22"),
+                ("will@2001:db8::1: denied", "will@<address>: denied"),
+                ("host:fe80::1", "host:<address>"),
+                ("at ::ffff:192.0.2.10 now", "at <address> now"),
+                ("Waiting for 192.0.2.10:443 and 2001:db8::; token=abc123",
+                 "Waiting for <address>:443 and <address>; token=***"),
+                # A version number of four numbers looks like an IPv4 address.
+                ("with version 1.2.3.4", "with version <address>"),
+                # These stay.
+                ("at 12:30:05 now", "at 12:30:05 now"),
+                ("at 12:30:05.", "at 12:30:05."),
+                ("at 2027-01-01 12:30:05: done", "at 2027-01-01 12:30:05: done"),
+                ("at 2027-01-01T12:30:05Z now", "at 2027-01-01T12:30:05Z now"),
+                ("at 2027-01-01T12:30:05.123+00:00", "at 2027-01-01T12:30:05.123+00:00"),
+                ("Hermes 1.1.2 and 0.19.0.", "Hermes 1.1.2 and 0.19.0."),
+                ("std::string failed", "std::string failed")):
+            with self.subTest(before=before):
+                self.assertEqual(record_text(before), after)
+
     def test_a_record_hides_a_credential_in_a_warning_and_keeps_the_name_of_a_variable(self):
         record_text = load_module().record_text
         self.assertEqual(record_text("refused: token=abc123 and https://u:pw@example.com/a?x=1"),
