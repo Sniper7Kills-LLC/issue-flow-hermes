@@ -23132,7 +23132,7 @@ The lines of Hermes v1.1.2 (`d8778557d325`):
 | Source | What it does |
 |---|---|
 | `hermes_cli/kanban.py`, `_parse_workspace_flag` | A missing flag gives no kind. So Hermes can tell it from an explicit `scratch` |
-| `hermes_cli/kanban_db.py`, `create_task` | `if project_id is None and workspace_kind != "scratch"`: the card takes the project of the board. Only then the missing kind becomes `scratch` |
+| `hermes_cli/kanban_db.py`, `create_task` | `if project_id is None and workspace_kind != "scratch"`: the card takes the project of the board. The missing kind becomes `scratch` after this test |
 | `hermes_cli/kanban_db.py`, `_resolve_project_link` | A card with a project and the kind `scratch` gets the kind `worktree` |
 | `hermes_cli/kanban_db.py`, `create_task` | The path is `<repo>/.worktrees/<card id>`, and the branch is `<project slug>/<card id>-<title slug>` |
 | `hermes_cli/kanban_db_dispatch.py` and `kanban_db_workspace.py`, `_resolve_worktree_workspace` | The dispatcher runs `git worktree add` before it starts the worker. A failure is a failed start of the card |
