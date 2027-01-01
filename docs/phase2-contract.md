@@ -22039,8 +22039,10 @@ and answers the edit of another bot with 403.
   post; the unpin with 403, 500 and 404; an own message that is gone, of another channel, or that cannot be read; an
   entry without the key; another channel and `none`.
 - `tests/test_transfer.py`, `TransferTo`: a move there and back with two bots; `discordGuideOwn` does not travel.
-- One older test changed: `Guide.test_a_new_binding_sends_these_calls_and_stores_the_entry` expects the entry with
-  `discordGuideOwn`, because point 1 adds that key at each post.
+- Three older tests changed, because point 1 adds the key `discordGuideOwn` at each post. Each one expects the whole entry
+  with that key: `Guide.test_a_new_binding_sends_these_calls_and_stores_the_entry`,
+  `NewChannel.test_a_bot_that_may_make_channels` and
+  `NewChannel.test_a_channel_of_this_name_that_is_there_already`.
 
 ### 12.187 A transfer names a step that Hermes accepts
 

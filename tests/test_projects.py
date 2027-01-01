@@ -4957,7 +4957,8 @@ class NewChannel(DiscordBase):
         out = self.ok(*self.args)
         first = "500000000000000004"
         entry = self.entry(out, self.MADE, discordFirst=first,
-                           discordGuide=self.stored("500000000000000003"))
+                           discordGuide=self.stored("500000000000000003"),
+                           discordGuideOwn={"channel": self.MADE, "message": "500000000000000003"})
         made = self.created(board=True, channelPrompt=True, route=True, freeResponse=True, channel=True, category=True)
         self.assertEqual({"project": entry, "created": made, "gateway": self.gateway,
                           "handedOver": self.handed_over(self.RESTART, channel=self.MADE)}, out)
@@ -4982,7 +4983,8 @@ class NewChannel(DiscordBase):
         self.seed_channels()
         out = self.ok(*self.args)
         first = "500000000000000002"
-        entry = self.entry(out, CH_2, discordFirst=first, discordGuide=self.stored(self.CATEGORY))
+        entry = self.entry(out, CH_2, discordFirst=first, discordGuide=self.stored(self.CATEGORY),
+                           discordGuideOwn={"channel": CH_2, "message": self.CATEGORY})
         made = self.created(board=True, channelPrompt=True, route=True, freeResponse=True, channel=False, category=False)
         self.assertEqual({"project": entry, "created": made, "gateway": self.gateway,
                           "handedOver": self.handed_over(self.RESTART, channel=CH_2)}, out)
