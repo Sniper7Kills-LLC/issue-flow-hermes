@@ -7613,6 +7613,74 @@ class CardNotice(unittest.TestCase):
         self.assertEqual((out["subscribed"], out["chats"]), (False, []))
 
 
+@unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
+class CardHold(unittest.TestCase):
+    """Contract 12.195: `cards.py` reads a hold that the REAL Hermes wrote. The dispatcher of Hermes makes one
+    `rate_limit_cooldown` or `blocker_auth` on a board of a new home. No provider, no worker client and no gateway
+    starts."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="card-hold-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        home, user = self.tmp / "home", self.tmp / "user"
+        (home / "profiles" / "if-worker").mkdir(parents=True)
+        user.mkdir()
+        (home / "marker-of-the-test").write_text("")
+        (home / "profiles" / "if-worker" / "config.yaml").write_text("")
+        self.hermes = Path(hermes_for_a_new_home())
+        # No HERMES_KANBAN_* of the shell. A grace of 0 lets the second tick read the end of the worker.
+        self.env = {"PATH": os.environ["PATH"], "HOME": str(user), "HERMES_HOME": str(home),
+                    "HERMES_DISABLE_LAZY_INSTALLS": "1", "PYTHONDONTWRITEBYTECODE": "1",
+                    "HERMES_KANBAN_CRASH_GRACE_SECONDS": "0", "ISSUE_FLOW_HERMES_BIN": str(self.hermes)}
+
+    def run_json(self, *argv):
+        r = subprocess.run(argv, capture_output=True, text=True, env=self.env, cwd=self.tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.splitlines()[-1]
+
+    def fixture(self, name, *args):
+        """Run a script of `tests/fixtures/cards` with the Python and the source of Hermes."""
+        asked = subprocess.run([shutil.which("hermes"), "--print-runtime-command"], capture_output=True, text=True)
+        source = re.search(r"sys\.path\.insert\(0, '([^']+)'\)", asked.stdout)[1]
+        return self.run_json(str(self.hermes.with_name("python")), str(ROOT / "tests" / "fixtures" / "cards" / name),
+                             source, "quota", *args)
+
+    def cards(self, *args):
+        return [sys.executable, str(ROOT / "skills" / "issue-flow-pm" / "scripts" / "cards.py"), "--project", str(self.tmp), "--board", "quota", *args]
+
+    def check(self, resets, until):
+        card = self.fixture("quota_card.py", resets)
+        out = json.loads(self.run_json(*self.cards("wait", "--card", card, "--timeout", "0")))
+        self.assertIsInstance(out.pop("waited"), int)
+        self.assertEqual(out, {"reason": "held", "parked": [], "seen": "", "cards": [
+            {"id": card, "status": "ready", "title": "#19 demo", "ready": False, "held": True,
+             "heldReason": "rate_limit_cooldown", **until}]})
+        r = subprocess.run(self.cards("requeue", "--card", card), capture_output=True, text=True,
+                           env=self.env, cwd=self.tmp)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", f"cards.py: requeue: card {card} is held by "
+                         "Hermes: rate_limit_cooldown; requeue does not lift it\n"))
+
+    def test_wait_names_a_quota_and_the_time_of_the_provider(self):
+        resets = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 7200))
+        self.check(resets, {"heldUntil": resets})
+
+    def test_wait_names_a_quota_without_a_time(self):
+        self.check("", {})
+
+    def test_requeue_lifts_a_failed_login(self):
+        card = self.fixture("login_card.py", "make")
+        out = json.loads(self.run_json(*self.cards("wait", "--card", card, "--timeout", "0")))
+        self.assertIsInstance(out.pop("waited"), int)
+        self.assertEqual(out, {"reason": "held", "parked": [], "seen": "", "cards": [
+            {"id": card, "status": "ready", "title": "#19 demo", "ready": False, "held": True,
+             "heldReason": "blocker_auth"}]})
+        self.assertEqual(json.loads(self.fixture("login_card.py", "look")),
+                         {"held": [[card, "blocker_auth"]], "would_start": []})
+        self.assertEqual(json.loads(self.run_json(*self.cards("requeue", "--card", card))),
+                         {"card": card, "requeued": True})
+        self.assertEqual(json.loads(self.fixture("login_card.py", "look")), {"held": [], "would_start": [card]})
+
+
 class SpecBase(Base):
     """A project whose clone holds a small spec package, rendered by a copy of the real render-spec.py."""
 
