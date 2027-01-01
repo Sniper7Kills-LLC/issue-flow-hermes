@@ -317,8 +317,11 @@ class SecondVersionRoutes(PluginBase):
         calls = [json.loads(l) for l in self.gh_log.read_text().splitlines()]
         self.assertEqual(calls[1], ["repo", "create", "acme-org/widgets", "--internal", "--add-readme",
                                     "--description", "-A description"])
-        self.assertEqual("the running gateway did not take the new routes: the gateway answered config_unreadable; "
-                         "they apply after `hermes gateway restart`", out["gateway"]["reason"])
+        self.assertEqual({
+            "restartNeeded": True,
+            "reason": "the running gateway did not take the new routes: the gateway answered config_unreadable; "
+                      "they apply after `hermes gateway restart`",
+            "command": "hermes gateway restart"}, out["gateway"])
 
     def test_add_new_fields_are_validated_before_any_process(self):
         base = {"slug": "w", "client": "acme"}

@@ -6187,7 +6187,9 @@ class FileChats(OwnerBase):
         self.ok("set", "--slug", "widgets", "--client", "globex")
         self.ok("remove", "--slug", "widgets")
         self.assertEqual({"a": None, "b": "p_fake"}, self.projects())
-        self.assertEqual({"config", "-p"}, {c[0] for c in self.calls()})        # `-p`: the question on the removed route
+        # Only `set --discord-channel none` removes a route. So one question to the gateway is the only other call.
+        self.assertEqual([USE_ROUTES], [c for c in self.calls() if c[0] != "config"])
+        self.assertEqual({"config"}, {c[0] for c in self.calls() if c != USE_ROUTES})
 
     def test_an_entry_without_the_key_works_as_before(self):
         entry = self.bound()

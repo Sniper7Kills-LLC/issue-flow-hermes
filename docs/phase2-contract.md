@@ -21359,7 +21359,9 @@ with its state as the code.
 After its last write to `config.yaml`, a command that changed a route runs
 `hermes -p default issue-flow-use-routes`, one time. `HERMES_HOME` is the home of the default profile, and the limit is
 30 seconds. Without `-p default`, `hermes` takes the profile that `hermes profile use` made the active one. A change of
-only the ignored channels, the prompt or the free channels asks nothing.
+only the ignored channels, the prompt or the free channels asks nothing. `idea hand-off` makes its projects one after the
+other. Each project is an `add` of its own, and with `--machine` a transfer of its own, too. So a hand-off asks for each
+of these steps.
 
 | Answer | `gateway` in the output |
 |---|---|
