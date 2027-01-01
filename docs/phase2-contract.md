@@ -22036,9 +22036,20 @@ So `process_manage` was a way around for a read-only role. This section closes i
 4. **The read-only guard blocks an interpreter that reads its program from stdin**: `python`, `pypy`, `node`, `perl`, `ruby`, `php` and
    `lua`, with and without `background`. That is the case when one of these is true:
    - The command names no program: no file, no code, no module and no option such as `--version`.
-   - The file is `-`, `/dev/stdin`, `/dev/fd/0` or `/proc/self/fd/0`.
+   - The file is stdin. The list of its names is below.
    - An option asks for a prompt: `-i`, `--interactive`, or `-a` of `php`.
    - The module of `python -m` is `code`, `asyncio` or `pdb`.
+
+   **The names of stdin.** `-` counts. For each other name, the guard first makes the path absolute, from the directory of the command.
+   Then it removes `.`, `..` and double slashes, and it follows the links of the folder. It compares the parts of the result:
+   - `/dev/stdin` and `/dev/fd/0` count.
+   - A path counts when its first part is `proc` and its last two parts are `fd` and `0`. The parts between them do not matter.
+     So `/proc/self/fd/0`, `/proc/thread-self/fd/0`, `/proc/1234/fd/0` and `/proc/$$/fd/0` count. A process number that the guard cannot
+     compute counts too, for example in `/proc/$PID/fd/0` and `/proc/$(pgrep -n x)/fd/0`.
+
+   A list of whole paths is not enough, because each process has its own name for the file. Such a list also had a path of `/proc` in the
+   code of the guard. The security scan of Hermes (12.66) gave `high proc_access` for that line and the verdict `caution`, and Hermes then
+   refuses the update. The guard opens nothing in `/proc`. With the comparison by parts, the scan gives `safe`.
 
    `python3 <file>`, `python3 -m unittest` and `python3 --version` pass as before. A program in a here-document or a here-string passes when
    the check of inline code finds nothing in it. That check reads a here-string since this section. Under `xargs`, the rule does not
@@ -22127,16 +22138,18 @@ on another machine does not have them.
 - The guards stay best effort, and no sandbox. They do not see what a file does that an interpreter runs. A program outside the list of
   point 4 can also read commands from stdin, for example `bun` or a test that asks for input. For such a program that is running,
   the block of `write` and `submit` holds.
-- `python3 $NAME` passes when the guard cannot tell that the variable is empty.
+- `python3 $NAME` passes. The guard does not look whether the variable is empty or has the name of stdin.
 - A new tool of Hermes is not seen by a test. A rename of a tool that a guard knows is.
 
 #### Tests
 
 - `tests/test_planning_guard.py`, `Tools`: the whole text of each blocked tool, in a room turn and with `--interview`; both actions of
   `process_manage`; the six actions that pass; each tool outside of a room. One test compares the matchers of `install.sh` with the
-  tools that the guards know. `Wire`: the whole message on stdout, in a room turn and outside of one.
+  tools that the guards know. `Wire`: the whole message on stdout, in a room turn and outside of one. `InterviewWire`: the whole message
+  on stdout and the exit code 2 with `--interview`, for both actions of `process_manage`.
 - `tests/test_readonly_guard.py`, `ToolsOfHermes112`: the same for the read-only guard, for each of the ten roles. `ProgramFromStdin`: each
-  interpreter with and without a program, in the foreground, in the background and with `pty`.
+  interpreter with and without a program, in the foreground, in the background and with `pty`. It has each name of stdin above with
+  each interpreter, and files with a similar path that pass.
 - `tests/test_install.py`, `GuardEntries`: an install with the older matchers and a foreign entry, with `--update`, with `--all` and
   without an option.
 - `tests/test_projects.py`, `RealHermesTools`, with the real Hermes in a temporary home:

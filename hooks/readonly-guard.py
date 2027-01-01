@@ -634,12 +634,24 @@ PROGRAM_OPTIONS = {
             "long_program": ("--run", "--file", "--syntax-check", "--server", "--ini")},
     "lua": {"value": "l", "program": "e", "info": "v", "prompt": "i"},
 }
-STDIN_PATHS = {"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}
 STDIN_MODULES = {"code", "asyncio", "pdb"}   # `python -m` with one of them runs the Python text that it reads
 
 
-def program_from_stdin(name, words):
-    """True when the interpreter `name` reads its program from stdin with these arguments."""
+def is_stdin(path, cwd):
+    """True when the script `path` of an interpreter is stdin. A relative path starts at `cwd`, or at `/` without one.
+
+    The parts of the path count, because each process has its own name for the file in the folder `proc`.
+    """
+    if path == "-":
+        return True
+    # The last part stays as it is: the real path of stdin is a pipe or a terminal of this guard.
+    folder, name = posixpath.split(posixpath.join(cwd or "/", path))
+    parts = real(folder).strip("/").split("/") + [name]
+    return parts in (["dev", "stdin"], ["dev", "fd", "0"]) or (parts[0] == "proc" and parts[-2:] == ["fd", "0"])
+
+
+def program_from_stdin(name, words, cwd):
+    """True when the interpreter `name` reads its program from stdin with these arguments in the directory `cwd`."""
     options = PROGRAM_OPTIONS[name]
     program = info = False
     script = None
@@ -680,7 +692,7 @@ def program_from_stdin(name, words):
                     if name == "python":   # the words after it belong to the program
                         return letter == "m" and value in STDIN_MODULES
                 break
-    return script in STDIN_PATHS or not (program or info or script)
+    return is_stdin(script, cwd) if script else not (program or info)
 
 
 # Commands that run another command or reach the forge/board by a path this guard does not parse.
@@ -1216,7 +1228,7 @@ class Guard:
         name = "node" if cmd == "nodejs" else base
         known = name in PROGRAM_OPTIONS and (base != "python" or PYTHON.match(cmd))
         # Under xargs, more arguments follow, and the program gets no stdin.
-        if known and not stdin and not xargs and program_from_stdin(name, [a.lit() for a in args]):
+        if known and not stdin and not xargs and program_from_stdin(name, [a.lit() for a in args], st.cwd):
             raise Block("%s reading its program from stdin cannot be inspected" % cmd)
         if cmd == "perl":
             fl, vals, pos = split_opts(args, "eEIiMmlxCV", ())

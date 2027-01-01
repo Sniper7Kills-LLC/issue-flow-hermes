@@ -1206,6 +1206,14 @@ class InterviewWire(Base):
                         out["message"])
         self.assertNotIn("planning room", out["message"])
 
+    def test_the_whole_message_for_input_for_a_running_program(self):
+        for action in ("write", "submit"):
+            with self.subTest(action=action):
+                r = self.run_interview(self.payload("process_manage", session="cli-1", action=action, session_id="p", data="x"))
+                message = ("issue-flow planning guard: process_manage %s sends input to a program that this guard cannot inspect. "
+                           "An interview writes idea.md only. It never plans and never builds." % action)
+                self.assertEqual((r.returncode, json.loads(r.stdout)), (2, {"action": "block", "message": message}))
+
     def test_without_the_flag_the_message_is_the_room_message(self):
         r = self.run_hook(self.payload("terminal", command="npm install"))
         self.assertTrue(json.loads(r.stdout)["message"].endswith(". " + TAIL))

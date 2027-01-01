@@ -1273,6 +1273,27 @@ class ProgramFromStdin(GuardCase):
             with self.subTest(command=command):
                 self.assertEqual(self.both(command), ["%s reading its program from stdin cannot be inspected" % name] * 3)
 
+    def test_each_name_of_the_file_stdin_is_blocked(self):
+        for path in (
+                "-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0", "/proc/thread-self/fd/0", "/proc/$$/fd/0", "/proc/1234/fd/0",
+                "/dev/../dev/stdin", "//dev//stdin", "/dev/./fd/0", "/dev/fd/../../self/fd/0", "/proc/self/task/12/fd/0",
+                "/proc/1234/../self/fd/0", "/proc/$PID/fd/0", "\"/proc/${PID}/fd/0\"", "/proc/$(pgrep -n x)/fd/0",
+                "/proc/`pgrep -n x`/fd/0", "../" * 40 + "dev/stdin"):
+            for program in ("python3", "python3 -u", "python3 --", "node", "perl", "ruby", "php", "lua"):
+                command = "%s %s" % (program, path)
+                with self.subTest(command=command):
+                    self.assertEqual(self.both(command),
+                                     ["%s reading its program from stdin cannot be inspected" % program.split()[0]] * 3)
+        for command in ("cd /dev && python3 stdin", "cd /proc/self/fd && python3 0"):
+            with self.subTest(command=command):
+                self.assertEqual(self.both(command), ["python3 reading its program from stdin cannot be inspected"] * 3)
+
+    def test_a_file_with_a_similar_path_passes(self):
+        for path in ("dev/stdin", "proc/self/fd/0", "stdin", "0", "fd/0", "./dev/fd/0", "/srv/proc/1/fd/0", "/dev/stdin.py",
+                     "/proc/self/fd/10"):
+            with self.subTest(path=path):
+                self.assertEqual(self.both("python3 %s" % path), [None] * 3)
+
     def test_an_interpreter_with_a_program_passes(self):
         for command in (
                 "python3 x.py", "python3 -m unittest", "python3 --version", "python3 -V", "python3 -VV", "python3 -h", "python3 --help",
