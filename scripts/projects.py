@@ -94,7 +94,9 @@ command `update-look` is the look at the boards that install.sh runs directly be
 12.68) also posts in the Discord channel of each project of this machine when a restart is needed, and when the new
 version did not come into use. Each text goes to a channel once. After an uninstall, `update` does nothing (contract 12.72).
 With `--watch` (contract 12.165), a version that waits is tried again at the next quiet moment within this time. When it
-waited for more than 12 hours, `--tell` says so once in the channel of the project whose card runs.
+waited for more than 12 hours, `--tell` says so once in the channel of the project whose card runs. When the update
+changed Python files of a plugin, `update` asks the running gateway to load them again, and it says that a restart is
+needed only when that did not work (contract 12.181).
 
 `spec` (contract 11.7) reads the package `<clone>/docs/specs` and writes exactly one file there, `review-comments.md`
 (atomically, existing text kept byte for byte, a file it cannot parse never rewritten), plus `<hermes home>/issue-flow/
@@ -2175,8 +2177,8 @@ def unbind_channel(home, slug, channel, keep_route=False, ignore=None):
     return done
 
 
-def plugin_command(home, *words):
-    """Run a command of a plugin in the default profile, for at most PLUGIN_SECONDS seconds.
+def plugin_command(home, *words, seconds=None):
+    """Run a command of a plugin in the default profile, for at most `seconds` seconds, else PLUGIN_SECONDS.
 
     Returns (the JSON object of its last line, its exit code). The object is None without such a line, and both are
     None when no answer came in time.
@@ -2184,7 +2186,7 @@ def plugin_command(home, *words):
     try:
         # `hermes_argv` names the default profile: without it, `hermes` can take another one.
         done = subprocess.run(hermes_argv(home, *words), env=config_env(home), capture_output=True,
-                              text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=PLUGIN_SECONDS)
+                              text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=seconds or PLUGIN_SECONDS)
     except subprocess.TimeoutExpired:
         return None, None
     except OSError:
@@ -8758,6 +8760,10 @@ CARD_STARTED = "The card {} on the board {} started during the update; look at i
 NEED_RESTART = ("Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
                 "a plugin of issue-flow still runs the old version.")
 INSTALL_OPEN = "OPEN: "         # a line on stdout for each point that needs a person (contract 12.71)
+RELOAD_PLUGINS = "issue-flow-reload-plugins"    # a command of the plugin issue-flow-projects (contract 12.181)
+RELOAD_SECONDS = 90          # it asks the gateway to load the plugins of each home, one after the other
+OVERSIGHT = "issue-flow-oversight"
+NOT_LOADED = "The gateway did not load them again: {}."
 BOARD_GONE = "the board {} of the project {} is not there"
 UNINSTALLED = ("issue-flow was uninstalled on this machine, and nothing is updated. "
                "Remove the plugin: hermes -p default plugins remove issue-flow")
@@ -8975,8 +8981,11 @@ def waiting_since(stored, commit):
     return since if whole else None
 
 
-def save_update(home, state, commit, message, restart=False, points=()):
-    """Write `update.json`, but not for a `waiting` that says the same as before."""
+def save_update(home, state, commit, message, restart=False, points=(), loaded=False):
+    """Write `update.json`, but not for a `waiting` that says the same as before.
+
+    `loaded` says that the gateway loaded the plugin files from the disk. It then has each earlier change, too.
+    """
     path = home / "issue-flow" / "update.json"
     before, at = read_quiet(path), now()
     waits = waiting_since(before, commit)
@@ -8985,7 +8994,8 @@ def save_update(home, state, commit, message, restart=False, points=()):
         return
     since = before.get("restartSince")
     data = {"version": 1, "at": at, "state": state, "checkout": commit, "message": message,
-            "restartSince": at if restart else since if isinstance(since, str) else None, "open": list(points)}
+            "restartSince": at if restart else since if isinstance(since, str) and not loaded else None,
+            "open": list(points)}
     # The version before can come back into use. Its open points are then true again.
     if state in IN_BETWEEN and last_open(home, before):
         data["openBefore"] = last_open(home, before)
@@ -8995,11 +9005,11 @@ def save_update(home, state, commit, message, restart=False, points=()):
     write_json_atomic(path, data)
 
 
-def update_result(home, state, commit, message, restart=False, points=()):
+def update_result(home, state, commit, message, restart=False, points=(), loaded=False):
     points = each_once(points)
     if state not in IN_BETWEEN:         # the page shows the message of these three beside the points
         message = with_open(message, points)
-    save_update(home, state, commit, message, restart, points)
+    save_update(home, state, commit, message, restart, points, loaded)
     return {"state": state, "applied": applied_commit(home), "checkout": commit, "restart": restart,
             "message": message, "open": points}
 
@@ -9042,6 +9052,42 @@ def run_installer(home):
         done = run(["bash", str(tracked_folder(home) / "install.sh"), "--update", "--before-write", str(look)],
                    cwd=home, env=host_env(home), check=False)
         return done, read_quiet(found) or None
+
+
+def plugin_homes(home):
+    """The homes whose plugins an update loads again (contract 12.181).
+
+    They are the default profile, the PM profile, and each other profile that has the oversight plugin.
+    """
+    try:
+        pm = load_settings(home)[1]["pmProfile"]
+    except ProjectsError:
+        pm = SETTINGS["pmProfile"][0]
+    homes = [home, home / "profiles" / pm]
+    for folder in sorted((home / "profiles").glob(f"*/plugins/{OVERSIGHT}")):
+        profile = folder.parent.parent
+        if folder.is_dir() and profile not in homes:
+            homes.append(profile)
+    return homes
+
+
+def reload_refused(home):
+    """Ask the running gateway to load the plugins again. Returns why it did not, or None (contract 12.181).
+
+    Without a running gateway it is None, too: a gateway loads the files when it starts. It never raises.
+    """
+    answer, code = plugin_command(home, RELOAD_PLUGINS, *map(str, plugin_homes(home)), seconds=RELOAD_SECONDS)
+    if code is None:
+        return f"no answer in {RELOAD_SECONDS} seconds"
+    answer = answer or {}
+    if answer.get("reloaded") is True:
+        return None
+    reason, failed = answer.get("reason"), answer.get("failed")
+    if isinstance(reason, str) and reason:
+        return reason
+    if isinstance(failed, str) and re.fullmatch(r"[A-Za-z_]{1,80}", failed):
+        return f"it answered {failed}"
+    return f"hermes ended with code {code}"
 
 
 def cmd_update_look(home, args):
@@ -9361,10 +9407,14 @@ def bring_into_use(home, tell):
         busy, gone = None, []
     if busy:
         message.append(CARD_STARTED.format(busy["card"], busy["board"]))
-    restart = INSTALL_RESTART in lines[-1]
+    restart, loaded = INSTALL_RESTART in lines[-1], False
     if restart:
-        message.append(NEED_RESTART)
-    return update_result(home, "applied", commit, " ".join(message), restart, [*points, *gone])
+        refused = reload_refused(home)
+        if refused is None:
+            restart, loaded = False, True
+        else:
+            message += [NOT_LOADED.format(refused), NEED_RESTART]
+    return update_result(home, "applied", commit, " ".join(message), restart, [*points, *gone], loaded)
 
 
 def main_state(home, record, commit):

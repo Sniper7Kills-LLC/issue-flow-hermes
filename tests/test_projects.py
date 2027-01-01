@@ -2960,6 +2960,11 @@ class ReadmeTwoMachines(unittest.TestCase):
                      "No owner counts as `local`. So both machines are owners"):
             self.assertIn(text, point)
 
+    def test_the_source_restarts_first_when_both_sides_need_it(self):
+        point = " ".join(self.section.split("6. **Restart a gateway only when the output names it.**")[1]
+                         .split("\n7. **")[0].split())
+        self.assertIn("For each other side, restart the gateway of that machine, the source first.", point)
+
     def test_each_command_of_projects_py_is_accepted(self):
         module = load_module()
         calls = [shlex.split(line.replace("<server id>", CHANNEL))[2:] for line in self.lines

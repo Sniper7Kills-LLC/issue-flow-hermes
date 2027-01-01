@@ -5,9 +5,11 @@ that keeps the interface of section 12.65. The fake `hermes` of tests/fixtures/p
 No test runs the real installer, but `LockedRealInstaller`: it stops at its lock, before its first write.
 """
 
+import contextlib
 import datetime
 import fcntl
 import importlib.util
+import io
 import json
 import os
 import re
@@ -73,8 +75,12 @@ OLD = "0123456789abcdef0123456789abcdef01234567"
 NEWER = "fedcba9876543210fedcba9876543210fedcba98"
 TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 EARLIER = "2026-12-01T10:00:00Z"
-RESTART = (" Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
-           "a plugin of issue-flow still runs the old version.")
+NEED_RESTART = (" Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
+                "a plugin of issue-flow still runs the old version.")
+NOT_LOADED = " The gateway did not load them again: {}."
+# What `update` says when the fake `hermes` keeps its default answer to the reload (contract 12.181).
+RESTART = NOT_LOADED.format("the plugin in the gateway is older") + NEED_RESTART
+RELOAD = ["-p", "default", "issue-flow-reload-plugins"]
 NEXT = " It comes into use at the next quiet moment."
 STOPPED = "install.sh: stopped, nothing was changed: "
 SOURCE = "https://github.com/Sniper7Kills-LLC/issue-flow-hermes.git"
@@ -607,6 +613,92 @@ class PointsOfAFailedRun(UpdateCommandBase):
         self.apply(OLD)
         self.update_fails(f"{self.new} is not completely in place: {line}; run projects.py update again",
                           FAKE_INSTALL_MODE=f"1 {line}.")
+
+
+class ReloadedPlugins(UpdateCommandBase):
+    """Contract 12.181: after changed Python files, `update` asks the gateway one time to load them again."""
+
+    def answers(self, answer):
+        self.fake_state(reloadPlugins=answer)
+
+    def asked(self):
+        return [argv[3:] for argv in self.calls() if argv[:3] == RELOAD]
+
+    def homes(self, *profiles):
+        return [str(self.home), *(str(self.home / "profiles" / name) for name in profiles)]
+
+    def earlier_restart(self):
+        self.write("update.json", {"version": 1, "at": EARLIER, "state": "applied", "checkout": OLD,
+                                   "message": "issue-flow 0123456 is in use.", "restartSince": EARLIER, "open": []})
+
+    def test_loaded_plugins_need_no_restart_and_end_an_older_one(self):
+        for gateway in ("running", "absent"):
+            with self.subTest(gateway=gateway):
+                self.apply(OLD)
+                self.earlier_restart()
+                self.answers({"reloaded": True, "gateway": gateway})
+                self.updates("applied", f"{self.new} is in use.", applied=self.commit, restart=False, since=None,
+                             FAKE_INSTALL_MODE="restart")
+
+    def test_each_answer_that_did_not_load_them_asks_for_a_restart(self):
+        for answer, reason in (
+                ({"reloaded": False, "reason": "the gateway still runs the old page"},
+                 "the gateway still runs the old page"),
+                ({"failed": "GatewayUnavailableError"}, "it answered GatewayUnavailableError"),
+                (2, "hermes ended with code 2")):
+            with self.subTest(reason=reason):
+                self.apply(OLD)
+                self.answers(answer)
+                self.updates("applied", f"{self.new} is in use." + NOT_LOADED.format(reason) + NEED_RESTART,
+                             applied=self.commit, restart=True, since="now", FAKE_INSTALL_MODE="restart")
+
+    def test_no_answer_in_the_time_limit(self):
+        """The real limit is 90 seconds. The test gives the fake `hermes` half a second instead."""
+        self.answers("hang")
+        module, real, limits = load_projects(), subprocess.run, []
+
+        def short(argv, **how):
+            if argv[1:4] == RELOAD:
+                limits.append(how["timeout"])
+                how["timeout"] = 0.5
+            return real(argv, **how)
+
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, dict(self.env, FAKE_INSTALL_MODE="restart"), clear=True), \
+                mock.patch.object(module.subprocess, "run", short), contextlib.redirect_stdout(out):
+            code = module.main(["--hermes-home", str(self.home), "update"])
+        self.assertIn(code, (None, 0))
+        self.assertEqual([90], limits)
+        message = f"{self.new} is in use." + NOT_LOADED.format("no answer in 90 seconds") + NEED_RESTART
+        self.assertEqual({"state": "applied", "applied": self.commit, "checkout": self.commit, "restart": True,
+                          "message": message, "open": []}, json.loads(out.getvalue()))
+        self.assert_stored("applied", message, "now", self.commit)
+
+    def test_asks_once_with_the_homes_of_the_default_and_the_pm_profile(self):
+        self.ok("update", env={"FAKE_INSTALL_MODE": "restart"})
+        self.assertEqual([self.homes("if-pm")], self.asked())
+
+    def test_names_the_pm_profile_of_the_settings(self):
+        self.write("settings.json", {"pmProfile": "lead"})
+        self.ok("update", env={"FAKE_INSTALL_MODE": "restart"})
+        self.assertEqual([self.homes("lead")], self.asked())
+
+    def test_names_each_profile_that_has_the_oversight_plugin(self):
+        source = self.home / "plugins" / "issue-flow-oversight"
+        source.mkdir(parents=True)
+        for name in ("planner", "if-pm", "gone"):
+            (self.home / "profiles" / name / "plugins").mkdir(parents=True)
+        (self.home / "profiles" / "planner" / "plugins" / "issue-flow-oversight").symlink_to(source)
+        (self.home / "profiles" / "if-pm" / "plugins" / "issue-flow-oversight").symlink_to(source)
+        (self.home / "profiles" / "gone" / "plugins" / "issue-flow-oversight").symlink_to(self.tmp / "nowhere")
+        self.ok("update", env={"FAKE_INSTALL_MODE": "restart"})
+        self.assertEqual([self.homes("if-pm", "planner")], self.asked())
+
+    def test_does_not_ask_without_changed_python_files(self):
+        self.ok("update")
+        self.assertEqual([], self.asked())
+        self.ok("update", env={"FAKE_INSTALL_MODE": "restart"})     # the commit is in use already
+        self.assertEqual([], self.asked())
 
 
 class Uninstalled(UpdateCommandBase):

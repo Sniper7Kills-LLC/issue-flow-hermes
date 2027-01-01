@@ -18,9 +18,10 @@ argv = sys.argv[1:]
 # So the fake refuses such a call without `-p default`.
 default_home = os.path.basename(os.path.dirname(os.path.normpath(os.environ.get("HERMES_HOME") or ""))) != "profiles"
 named = argv[:2] == ["-p", "default"]
-# "argv" of the log holds the words of the command, and "full" holds the whole list. The call of the plugin command
-# keeps its `-p default` in both.
-words = argv[2:] if default_home and named and argv[2:3] != ["issue-flow-use-routes"] else argv
+# "argv" of the log holds the words of the command, and "full" holds the whole list. The calls of the two plugin
+# commands keep their `-p default` in both.
+plugin_commands = (["issue-flow-use-routes"], ["issue-flow-reload-plugins"])
+words = argv[2:] if default_home and named and argv[2:3] not in plugin_commands else argv
 with open(os.environ["FAKE_HERMES_LOG"], "a") as handle:
     handle.write(json.dumps({"argv": words, "full": argv, "home": os.environ.get("HERMES_HOME")}) + "\n")
 if default_home and not named:
@@ -158,6 +159,21 @@ if argv[:3] == ["-p", "default", "issue-flow-use-routes"]:
     # The command of the plugin issue-flow-projects (contract 12.180). state["useRoutes"]: the object of its line
     # (default: applied), a number: it ends with this code and without a line, or "hang": it gives no answer.
     answer = state.get("useRoutes", {"applied": True, "routes": 1})
+    if answer == "hang":
+        import time
+        time.sleep(30)
+        sys.exit(0)
+    if isinstance(answer, int):
+        print("a text of Hermes", file=sys.stderr)
+        sys.exit(answer)
+    print("a line of Hermes")
+    print(json.dumps(answer))
+    sys.exit(1 if "failed" in answer else 0)
+
+if argv[:3] == ["-p", "default", "issue-flow-reload-plugins"]:
+    # The command of that plugin for changed plugin code (contract 12.181). state["reloadPlugins"]: as "useRoutes".
+    # The default is the line for a gateway whose plugin is older.
+    answer = state.get("reloadPlugins", {"reloaded": False, "reason": "the plugin in the gateway is older"})
     if answer == "hang":
         import time
         time.sleep(30)
