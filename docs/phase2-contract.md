@@ -284,6 +284,8 @@ A rewrite of upstream `scripts/usage.py` for Hermes data. Read only.
   "byModel": {...}, "total": {...}}`. `role` comes from the assignee
   (`if-worker` → `worker` and so on). `issue` comes from the idempotency key or the title.
   A run with no session row is listed with `"missing": true` and counts as zero.
+- The object also has the children of each run and its auxiliary calls, apart from these numbers, and the key `note`.
+  Section 12.203 has the whole object.
 - `text`: the same numbers as a short table, like the upstream report where it applies.
 - It uses Hermes's own cost estimate. `pricing.json` is not ported.
 - The exact table and column names of the board database and of `state.db` come from the
@@ -22461,7 +22463,7 @@ The head of `docs/hermes-capabilities.md` names v1.1.2. Each section says `Check
 | Hermes keeps a worktree only when it is dirty or not pushed | Also with submodule work, an embedded repository or ignored files that it cannot read | `references/worktrees.md`; Stage C and the teardown of the PM runbook |
 | A card has a limit for its children (`delegation.oneshot_max_children`) | A card has none. A PM run with no terminal has it | The worker runbook |
 | The facts of `references/worktrees.md` are of v0.23.5 | Checked with v1.1.2, without the three that it names | `references/worktrees.md` |
-| `usage.py` reports the tokens and cost of a run | Only of the session of the run, without children and auxiliary calls | The PM runbook now names this limit |
+| `usage.py` reports the tokens and cost of a run | Only of the session of the run, without children and auxiliary calls | The PM runbook now names this limit. 12.203 counts them |
 
 Also corrected in the list only, with no user in this repository: the toolset names, and the join of a run to its
 session, which `usage.py` does already.
@@ -22480,7 +22482,7 @@ After the review of the batch, these texts changed, too:
 
 A larger change is not part of this section. Two are left:
 
-- `usage.py` must read the rows of the children and of the auxiliary calls to count them.
+- `usage.py` must read the rows of the children and of the auxiliary calls to count them. Section 12.203 does this.
 - `cards.py` creates the verify card without `--workspace`. On a board that the dashboard bound to a project, Hermes
   gives it a project worktree. This was read in the source and not run.
 
@@ -22999,7 +23001,117 @@ Reserved for issue #501.
 
 ### 12.203 The usage report counts the children and the auxiliary calls of a run
 
-Reserved for issue #505.
+Issue #505.
+
+#### Cause
+
+`usage.py` read one row of `sessions` for each run: the session of the run. Hermes keeps the tokens and the cost of a
+`delegate_task` child and of an auxiliary call in other rows. So the report said less than a run used.
+
+#### Facts on Hermes 1.1.2
+
+Read in the source of v1.1.2 (`d8778557d325`) on 2027-01-01.
+
+| Fact | Source |
+|---|---|
+| A child has its own row in `sessions`. `parent_session_id` names the parent. `model_config` is a JSON object, and its key `_delegate_from` names the parent, too | `agent/subagents/spawn.py`, `agent/subagents/child_run.py`, `persistence/sqlite/workers/_gateway.py` |
+| Hermes finds the children of a session by this rule: `_delegate_from` is the session, or `parent_session_id` is the session and `_delegate_from` is set. It applies the rule again to each child | `_collect_delegate_child_ids` in `persistence/sqlite/conversation/_store/sessions.py` |
+| The counters of a row of `sessions` grow by one main-loop call at a time. They have no tokens and no cost of a child. The parent adds the cost of a child only to a value in memory, and no code writes that value to `state.db` | `agent/turn_usage.py`, `_rollup_children_cost` in `agent/subagents/results.py`, `persistence/sqlite/conversation/_store/usage.py` |
+| An auxiliary call (for example the compression of a context) adds only to a row of `session_model_usage` with a `task`. The row of `sessions` stays as it is | `record_auxiliary_usage` in `persistence/sqlite/conversation/_store/usage.py`, `agent/aux_accounting.py` |
+| A main-loop call adds to `sessions` and to a row of `session_model_usage` with the `task` `''` | `_update_token_counts_in_transaction`, same file as above |
+| A voice turn has the `task` `voice_chat`. Its calls are in `sessions` and in `session_model_usage` | `agent/voice_turn_route.py`, `update_token_counts` |
+| A compression keeps the session id (`compression.in_place` is always true). Older rows can have a second session: a child of a session that ended with `compression`, with no `_delegate_from` of its own | `agent/conversation_compression.py` (`_commit_compaction`), `persistence/conversation/lineage.py` |
+
+So no number is in two of these places, except for `voice_chat`.
+
+#### The tables and columns that are read
+
+Both from the `state.db` that answered for the session of the run, through a read-only URI.
+
+| Table | Columns | Rows |
+|---|---|---|
+| `sessions` | `id`, `model`, `api_call_count`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `estimated_cost_usd`, `actual_cost_usd` | The session of a run |
+| `sessions` | the same, `parent_session_id`, and of `model_config` only the key `_delegate_from` | Rows with that key |
+| `session_model_usage` | `session_id`, `task`, `model`, `api_call_count`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `estimated_cost_usd` | Rows with a `task` that is not `''` and not `voice_chat` |
+
+No message, prompt, title or credential is read or printed.
+
+#### Behaviour
+
+- **Children.** The rows of `sessions` that the rule of Hermes finds below the session of the run, also children of
+  children. The walk takes each session one time, so a loop of parents ends it.
+- **Auxiliary calls.** The rows of `session_model_usage` of the session of the run and of each of its counted children.
+  A call of a child that is auxiliary counts here, not under the children.
+- **No row counts twice.** The session of a reported run counts only at its run. The walk does not take it and does not
+  go below it. This holds for each database file.
+- The cost of a child is `estimated_cost_usd`, or `actual_cost_usd` when the estimate is NULL, as for a run. The cost of
+  an auxiliary call is `estimated_cost_usd`.
+- The present keys and the present rows of the text keep their meaning: the session of the run only.
+- By role, children and auxiliary calls count for the role of the card. By model, they count for their own model. So a
+  model can have an entry with 0 runs.
+- The script stays read only.
+
+#### The JSON object
+
+`usage` below is `{"requests", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "costUsd"}`.
+
+| Object | New keys |
+|---|---|
+| Each run | `children`: usage, `auxiliary`: usage |
+| Each card | `children`: usage, `auxiliary`: usage |
+| Each entry of `byRole` and of `byModel` | `children`: usage, `auxiliary`: usage |
+| `total` | `children`: usage, `auxiliary`: usage, `all`: usage. `all` is the total of the present numbers, `children` and `auxiliary` |
+| The report | `note`: one line of text, or `null` |
+
+Each new key is always there. A run with `"missing": true` has zeros.
+
+#### The text output
+
+- Below a row of a run, a role, a model or `TOTAL` follow the rows `+children` and `+auxiliary`. Each is there only
+  when it has a number that is not 0.
+- Below the rows of `TOTAL` follows the row `ALL`, when one of the two rows of `TOTAL` is there.
+- The line on the cost is now `Board <slug>. Cost is Hermes's own estimate (estimated_cost_usd).`
+- `note` is the last line, when it is not `null`.
+
+#### Texts
+
+`note` is one of these two lines.
+
+The state database of one or more runs has another form (a table or a column of the list above is not there):
+
+```
+The state database has another form: <what> of <N> run(s) are not counted.
+```
+
+`<what>` is `children`, `auxiliary calls` or `children and auxiliary calls`. `<N>` is the number of runs with a
+readable session whose database has another form. The other kind is still counted.
+
+No database has another form, one or more runs have a readable session, and no row of a child or of an auxiliary call
+was found:
+
+```
+Children and auxiliary calls are not counted: the state database has no rows for them.
+```
+
+#### Limits
+
+- A compression that made a second session (the last row of the facts) is not followed. Hermes 1.1.2 makes none in the
+  run of a card.
+- A child that runs under another profile has its row in the database of that profile. It is not counted.
+- A call that Hermes books on no session is not counted.
+- The Projects page and the desktop plugin show the present numbers only.
+
+#### Tests
+
+`tests/test_usage.py`, with a database that has the two tables as Hermes 1.1.2 creates them
+(`tests/fixtures/usage/hermes-state-1.1.2.sql`, copied from `persistence/sqlite/_schema_ddl.py`):
+
+- One child; a child of a child; an auxiliary call. Each asserts the whole JSON and the whole text.
+- A child whose session is also the session of another run, and a loop of parents.
+- A database with no rows of a child or of an auxiliary call, and databases of another form.
+
+Older tests that changed: `test_two_runs_on_different_models` asserts the whole object of a run, so it now has the keys
+`children` and `auxiliary`. No other assertion of an older test changed.
 
 ### 12.204 A verify card names its workspace
 
