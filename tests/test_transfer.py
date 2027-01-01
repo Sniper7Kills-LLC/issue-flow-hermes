@@ -1206,6 +1206,7 @@ class StartableCards(TransferBase):
         for _ in self.both_ways():
             self.cards(self.source, t_a="todo", t_b="blocked", t_c="todo", t_d="done")
             self.refuses(startable(TODO.format("t_a, t_c")))
+            self.refuses(startable(TODO.format("t_a, t_c")), "--dry-run")
 
     def test_the_dry_run_and_the_step_release_give_the_same_text(self):
         self.begin("to")
