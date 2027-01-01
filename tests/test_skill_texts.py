@@ -4671,16 +4671,16 @@ class WeakenedTestsTest(TextCase):
             "- **The `notes` of a verdict name an existing test that the branch deletes, skips or weakens, and no "
             "criterion requires that edit** → treat the edit as an `unmet` criterion, also when every criterion has the "
             "status `met`. It is no side note. An edit that follows from a criterion is no fault.")
-        self.assert_rules(step, [rule, "- **Every criterion `met`, and no such edit** → go on to step 2."])
+        self.assert_rules(step, [rule, "- **Every criterion `met`, no such edit and no such red run** → go on to step 2."])
         ruling = (
             "**When you ruled that a limit in an existing test can be wider (*Unattended run* point 4), write that ruling "
             "into the issue as a criterion before the check.** Without that criterion, the checker gives `unmet` to the "
             "edit. A ruling after the verdict of the worker is no gap in the list of step 1b.")
         self.assert_rules(step, [ruling])
         self.assertLess(step.index(ruling), step.index("Then write the checker's brief to a file"))
-        self.assertLess(step.index(rule), step.index("- **Every criterion `met`, and no such edit**"))
+        self.assertLess(step.index(rule), step.index("- **Every criterion `met`, no such edit and no such red run**"))
         self.assert_rules(between(skill, "  **Standalone/hotfix (`ci: run`)", "  **When this merge into dev"), [
-            "The rule of step 1c on weakened tests holds here, too.",
+            "The rules of step 1c on weakened tests and on a red run hold here, too.",
         ])
         self.assert_rules(read("issue-flow-pm/references/issue-worker.md"), [
             "when the `notes` of a verdict name an existing test that the branch deletes, skips or weakens, and no "
@@ -7220,7 +7220,7 @@ class LookFirstTest(TextCase):
 
 
 class RulesOfThePmRunsTest(TextCase):
-    """Contract 12.173: four texts, each whole and at its place."""
+    """Contracts 12.173 and 12.175: four texts, each whole and at its place."""
 
     def block_after(self, text, start):
         """Return the block that follows the one block that begins with `start`."""
@@ -7235,7 +7235,8 @@ class RulesOfThePmRunsTest(TextCase):
             "- **A commit message comes from a file.** Write it with `write_file` into your scratch directory. "
             "Then run `git commit -F <file>` in a call of its own. The policy reads the whole text of a call, "
             "also the words of a message. When it refuses this commit, too, never change the message to get it "
-            "through: return `blocked` with the text of the refusal."))
+            "through: return `blocked` with the text of the refusal. A commit whose whole message this runbook, "
+            "a reference or your brief gives keeps the command that stands there."))
 
     def test_the_worker_runbook_gives_each_message_that_stands_in_a_command(self):
         # A new command with a message of the worker's own would pass around the rule of 12.173.
@@ -7254,9 +7255,9 @@ class RulesOfThePmRunsTest(TextCase):
         section = between(read("issue-flow-pm/references/criteria.md"), "## After a verdict", "## ")
         part = section[section.index("**The checker could not run something.**"):]
         self.assertEqual(blocks(part)[-1].strip(), (
-            "**A note that asks for old data names the version that wrote it.** Only data of a version that ran "
-            "in a deployment is old data. A record that only an unreleased version wrote is none, and a checker "
-            "that takes one finds a fault that nobody can meet."))
+            "**A note that asks for old data names the version that wrote it.** Only data of a version that was "
+            "released or ran in a deployment is old data. A record that only an unreleased version wrote is none, "
+            "and a checker that takes one finds a fault that nobody can meet."))
 
     def test_the_pm_does_not_call_execute_code_at_all(self):
         section = between(read("issue-flow-pm/SKILL.md"), "## Unattended run", "## ")
@@ -7264,6 +7265,105 @@ class RulesOfThePmRunsTest(TextCase):
             "and a very long shell command. Do not call `execute_code` at all, also not with an empty program. "
             "Write a file with `write_file` or `patch`.",
         ])
+
+
+class RedRunTest(TextCase):
+    """Contract 12.176: a red run needs a cause, and one command at a time writes into a worktree."""
+
+    def blocks_from(self, text, start, count):
+        """Return the one block that begins with `start`, and the `count` blocks that follow it."""
+        found = [block.strip() for block in blocks(text)]
+        places = [i for i, block in enumerate(found) if block.startswith(start)]
+        self.assertEqual(len(places), 1, start)
+        return found[places[0]:places[0] + count + 1]
+
+    def test_the_checker_runs_one_command_at_a_time_and_needs_a_cause_for_a_red_run(self):
+        step = between(read("issue-flow-checker/SKILL.md"), "2. **Run the tests.**", "3. **Run the build.**")
+        found = [block.strip() for block in blocks(step)]
+        self.assertTrue(found[-3].endswith("alone does not contradict the criterion. A test that fails again does."))
+        self.assertEqual(found[-2:], [
+            "**Run one command at a time that writes into the worktree.** A test suite, a build and a browser run "
+            "write there. Start the next one when the one before it has ended. Two of them at the same time can change "
+            "the files of each other, and then correct code fails.",
+            "**A red test run needs a cause before your verdict.** Run the failed tests again, alone, with no other "
+            "command of yours in the worktree. When they pass, they change no status, and the evidence reports both "
+            "runs. When they fail again and belong to a criterion, that criterion is `unmet`. When they fail again and "
+            "you cannot tell which criterion they belong to, each criterion that the change delivers code for is "
+            "`unclear`. This also holds for a test with a time limit. The evidence has the command and the last lines "
+            "of its output. A failure that your brief calls known changes no status. For a failed build, step 3 "
+            "decides.",
+        ])
+
+    def test_the_checker_gives_unclear_to_a_red_run_without_a_cause(self):
+        step = between(read("issue-flow-checker/SKILL.md"), "6. **Give the status.**", "Evidence is concrete")
+        self.assertEqual(self.blocks_from(step, "- `unclear`:", 0), [
+            "- `unclear`: you cannot observe it from the worktree (it needs a deployed environment, a secret or a "
+            "service), or the criterion reads two ways. Say which. When a refused command prevents the check, the "
+            "evidence names the exact command. A red test run without a cause makes a criterion `unclear`, too "
+            "(step 2).",
+        ])
+
+    def test_the_gate_of_the_pm_does_not_merge_on_a_red_run_that_nobody_explained(self):
+        step = between(read("issue-flow-pm/SKILL.md"), "  1c. **Independent criteria check.**",
+                       "  2. **Conflict vs")
+        found = self.blocks_from(step, "- **The `notes` of a verdict name an existing test", 6)
+        self.assertEqual(found[1:6], [
+            "- **A verdict names a red test run, and its failed tests did not pass alone after it** → find the cause "
+            "before you do a point below, whatever status the criteria have. Run the failed tests yourself, alone, in "
+            "a detached worktree at the same commit. When they fail there, run them at the base, too. A failure that "
+            "the check brief calls known does not count, and a failed build is not meant here.",
+            "- **They pass at this commit:** write both results on the issue. The red run stops nothing. When a "
+            "criterion is `unmet` or `unclear` only because of it, check the same commit again, with your output in "
+            "the brief.",
+            # Since 12.178, a test that the member had to repair makes its criterion `unmet`.
+            "- **They fail at the base, too:** when they test what a criterion of this member demands, that criterion "
+            "is `unmet`, because the member had to repair it. Otherwise, the base is red (*What a failed check leads "
+            "to* below), and you start no repair round for them.",
+            "- **They fail only at this commit:** each criterion that they belong to is `unmet`. When you cannot tell "
+            "which one that is, it is each criterion that the change delivers code for.",
+            "- **The base does not have the test:** it fails only at this commit.",
+        ])
+        self.assertTrue(found[6].startswith(
+            "- **Every criterion `met`, no such edit and no such red run** → go on to step 2."), found[6])
+        # The four points are below the point on a red test run, not beside it.
+        self.assertIn("\n     - **A verdict names a red test run", step)
+        for start in ("They pass at this commit", "They fail at the base", "They fail only at this commit",
+                      "The base does not have the test"):
+            self.assertIn(f"\n       - **{start}", step)
+
+    def test_the_point_on_a_red_base_says_who_makes_the_fix(self):
+        # Contract 12.178.
+        step = between(read("issue-flow-pm/SKILL.md"), "  1c. **Independent criteria check.**",
+                       "  2. **Conflict vs")
+        found = self.blocks_from(step, "- **Before round 3, look for a second issue", 2)
+        self.assertEqual(found[1], (
+            "- **A red base:** the fix of the base merges first. It does not wait for a member that calls what the "
+            "fix changes (step 4). Then each waiting member merges the new base. Its checks run at its new head. A "
+            "member that is in its checks does the same. When nobody works on the fix, start it now. For a batch, "
+            "launch a fix worker as Stage C2 step 3 says, with the slug `base-fix` and the failed tests in its "
+            "brief. Without a batch, create an issue with `type:hotfix`, `priority:high` and `status:ready`, and "
+            "launch its worker."))
+        self.assertTrue(found[2].startswith("- **Questions for the check brief, when they fit.**"), found[2])
+
+    def test_the_check_brief_has_the_question_on_a_condition_in_a_transaction(self):
+        step = between(read("issue-flow-pm/SKILL.md"), "  1c. **Independent criteria check.**",
+                       "  2. **Conflict vs")
+        found = self.blocks_from(step, "- **Questions for the check brief, when they fit.**", 4)
+        self.assertEqual(found[1:4], [
+            "- A decision rests on a read directly before a write: is the read consistent, and is there a condition "
+            "in the write?",
+            "- The change adds a storage prefix or a resource: does the role of the function have the right for it?",
+            "- The change puts a condition on a shared item into a transaction: which other writers of that item fail "
+            "then, and do they try again?",
+        ])
+        self.assertTrue(found[4].startswith("`cards.py check-verdict` removes the check worktree"), found[4])
+
+    def test_the_worker_runs_one_command_at_a_time_in_its_worktree(self):
+        step = between(read("issue-flow-worker/SKILL.md"), "5. **Verify.**", "## ")
+        found = self.blocks_from(step, "- `ci: skip` → run the **full local suite**", 1)
+        self.assertEqual(found[1], (
+            "- **Run one command at a time that writes into the worktree.** A test suite, a build and a browser run "
+            "write there. This also holds for a run of a child. Start the next one when the one before it has ended."))
 
 
 if __name__ == "__main__":

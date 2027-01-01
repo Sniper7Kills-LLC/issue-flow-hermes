@@ -225,6 +225,20 @@ class Folder(unittest.TestCase):
         for command in ("npm run storybook", "npm run build", "npm run check"):
             self.assertIn(command, section)
 
+    def test_the_readme_names_the_clone_before_the_commands(self):
+        """Contract 12.175."""
+        section = read(ROOT / "README.md").split("\n### Storybook\n")[1].split("\n## ")[0]
+        self.assertIn("\nUse a clone of your own, never the checkout that Hermes installed. The security scan of Hermes "
+                      "reads each file there. With a build in it, an update without a person is refused.\n",
+                      section.split("```")[0])
+
+    def test_a_story_shows_an_add_without_a_channel(self):
+        """Contract 12.175."""
+        self.assertIn("blocks-dashboard--add-project-without-a-channel", story_ids())
+        story = read(STORYBOOK / "stories" / "dashboard-blocks.stories.js").split(
+            "export const AddProjectWithoutAChannel")[1].split("\nexport const ")[0]
+        self.assertIn("mark(await sees(story, 'shelf-labels: ' + NO_CHANNEL))", story)
+
 
 @unittest.skipUnless(shutil.which("node"), "node is not on PATH: the rules of npm run check are not run")
 class BrowserCheck(unittest.TestCase):

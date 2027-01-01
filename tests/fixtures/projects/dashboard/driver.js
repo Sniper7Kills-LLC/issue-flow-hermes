@@ -4,6 +4,9 @@
 // With a usage report, each Usage button is used after the loads.
 // With steps (contract 12.174), each step runs after that: {"click": label} or {"type": value, "answer": the answer of PATCH}.
 // After each step, the output has the text of each element with role="status" in the tables.
+// Contract 12.175: a step can also be {"click": label, "nth": which, "answer": the answer of the next POST or DELETE} or
+// {"fill": {id: value}}. The output `after` then has, for each step, the text of each role="status" element outside the tables,
+// whether the add form is open, and the paths that the step asked.
 const fs = require('fs')
 
 const states = new Map()
@@ -65,6 +68,7 @@ const usage = JSON.parse(process.argv[5] || 'null')   // the answer of each GET 
 const machines = JSON.parse(process.argv[6] || '[]')  // the saved machines of GET /machines
 const steps = JSON.parse(process.argv[7] || '[]')
 let patched = null
+let written = null
 const asked = []
 let version = null
 const names = ['Card', 'CardHeader', 'CardTitle', 'CardContent', 'Badge', 'Button', 'Input', 'Label']
@@ -77,6 +81,7 @@ global.window = {
     fetchJSON: (url, init) => {
       asked.push(url.replace('/api/plugins/issue-flow-projects', ''))
       if (init && init.method === 'PATCH') return Promise.resolve(patched)
+      if (init && (init.method === 'POST' || init.method === 'DELETE')) return Promise.resolve(written)
       if (url.endsWith('/machines')) return Promise.resolve({ machines })
       if (url.endsWith('/version')) return version ? Promise.resolve(version) : Promise.reject(new Error('404: {"detail":"Not Found"}'))
       if (url.endsWith('/usage')) return Promise.resolve(usage)
@@ -126,15 +131,29 @@ async function main() {
     out.usage = findAll(await settle(), 'div').filter(n => n.props.className === 'ifp-panel' && !n.props.role)
       .map(panel => findAll(findAll([panel], 'tbody'), 'tr').map(row => findAll(row.children, 'td').map(textOf)))
   }
-  if (steps.length) out.steps = []
+  if (steps.length) { out.steps = []; out.after = [] }
   for (const step of steps) {
-    if (step.click) findAll(tree, 'Button').find(n => textOf(n) === step.click).props.onClick()
-    else {
+    asked.length = 0
+    if (step.click) {
+      if ('answer' in step) written = step.answer
+      findAll(tree, 'Button').filter(n => textOf(n) === step.click)[step.nth || 0].props.onClick()
+    } else if (step.fill) {
+      for (const [id, value] of Object.entries(step.fill)) {
+        findAll(tree, 'Input').find(n => n.props.id === id).props.onChange({ target: { value } })
+        tree = await settle()
+      }
+    } else {
       patched = step.answer
       findAll(findAll(tree, 'tbody'), 'Input')[0].props.onChange({ target: { value: step.type } })
     }
     tree = await settle()
-    out.steps.push(findAll(findAll(tree, 'tbody'), 'div').filter(n => n.props.role === 'status').map(textOf))
+    const rows = findAll(findAll(tree, 'tbody'), 'div').filter(n => n.props.role === 'status')
+    out.steps.push(rows.map(textOf))
+    out.after.push({
+      lines: findAll(tree, 'div').filter(n => n.props.role === 'status' && !rows.includes(n)).map(textOf),
+      form: findAll(tree, 'Input').some(n => n.props.id === 'ifp-client'),
+      asked: [...asked]
+    })
   }
   console.log(JSON.stringify(out))
 }

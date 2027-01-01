@@ -974,7 +974,9 @@ Before the first transfer, do these steps in this order.
    ```
 
 7. **To go back**, transfer in the other direction from the same machine. Then restart both
-   gateways again, the source first. The source is now `thebeast`:
+   gateways again, the source first. Each open card that the first move marked with "Moved: ..."
+   then gets the comment "Back: ...", because the project runs there again.
+   The source is now `thebeast`:
 
    ```bash
    P=~/.hermes/issue-flow/projects.py
@@ -1149,6 +1151,9 @@ Documents:
 
 The Storybook is for a review of the pages. It is no part of the installed plugin.
 It shows the desktop page and the page of the web dashboard with sample data, and it asks no gateway.
+
+Use a clone of your own, never the checkout that Hermes installed. The security scan of Hermes reads each file there. With a build in it, an update without a person is refused.
+
 It needs Node 22.12 or later. Run `npm ci` in `storybook/` first. Then run there:
 
 ```bash

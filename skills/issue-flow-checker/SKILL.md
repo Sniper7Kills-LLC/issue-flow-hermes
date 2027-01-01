@@ -120,6 +120,18 @@ Batch independent calls into one request. Chain shell steps with `&&`. A check i
    **When a test fails with a time limit, run that test again alone.** The load of the
    machine alone can cause such a failure. The evidence reports both runs. A test that passes
    alone does not contradict the criterion. A test that fails again does.
+
+   **Run one command at a time that writes into the worktree.** A test suite, a build and a
+   browser run write there. Start the next one when the one before it has ended. Two of them at
+   the same time can change the files of each other, and then correct code fails.
+
+   **A red test run needs a cause before your verdict.** Run the failed tests again, alone, with
+   no other command of yours in the worktree. When they pass, they change no status, and the
+   evidence reports both runs. When they fail again and belong to a criterion, that criterion is
+   `unmet`. When they fail again and you cannot tell which criterion they belong to, each
+   criterion that the change delivers code for is `unclear`. This also holds for a test with a
+   time limit. The evidence has the command and the last lines of its output. A failure that
+   your brief calls known changes no status. For a failed build, step 3 decides.
 3. **Run the build.** When the brief has `buildCommand`, run it once after the tests, in the
    worktree. Keep its result in `testsRun`, after the test line. A build can pass the tests,
    lint and typecheck and still be broken. Without the field, skip this step.
@@ -164,7 +176,8 @@ Batch independent calls into one request. Chain shell steps with `&&`. A check i
      makes a criterion `unmet`, too (step 5).
    - `unclear`: you cannot observe it from the worktree (it needs a deployed environment,
      a secret or a service), or the criterion reads two ways. Say which. When a refused
-     command prevents the check, the evidence names the exact command.
+     command prevents the check, the evidence names the exact command. A red test run without
+     a cause makes a criterion `unclear`, too (step 2).
 
 Evidence is concrete: a test name, a command and the line of its output, a `file:line`.
 "Implemented" or "looks correct" is not evidence. Quote output verbatim.

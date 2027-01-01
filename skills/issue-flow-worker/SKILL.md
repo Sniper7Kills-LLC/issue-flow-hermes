@@ -428,7 +428,8 @@ order, chain them with `&&` in one `terminal` call rather than taking a turn eac
 - **A commit message comes from a file.** Write it with `write_file` into your scratch directory.
   Then run `git commit -F <file>` in a call of its own. The policy reads the whole text of a call,
   also the words of a message. When it refuses this commit, too, never change the message to get it
-  through: return `blocked` with the text of the refusal.
+  through: return `blocked` with the text of the refusal. A commit whose whole message this runbook,
+  a reference or your brief gives keeps the command that stands there.
 - **`execute_code` and inline interpreter code are refused in a headless run** (`python3 -c`,
   `node -e`, a heredoc into an interpreter or into a script). Do not try them, also not for a
   probe. Edit files with `patch` and `write_file`. A test in the suite is the evidence for a
@@ -661,6 +662,9 @@ This section runs on every run of the card, continuation runs included. The brie
      When the suite is long or noisy, delegate the run to a **`delegate_task` child** (standard tier) and take back
      only its summary. You do not need a thousand lines of pytest output resident in your
      context to learn that it passed — and you pay to re-read it on every turn after.
+   - **Run one command at a time that writes into the worktree.** A test suite, a build and a
+     browser run write there. This also holds for a run of a child. Start the next one when the
+     one before it has ended.
    - **Verify the `practices` too**, and say so in `localChecks`: the new tests and (when
      `tdd`) that they came first, the E2E spec when one is required, the coverage number
      against the threshold. A green suite that skipped a required practice is not done.

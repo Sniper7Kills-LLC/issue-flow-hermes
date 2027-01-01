@@ -4836,6 +4836,20 @@ class NewChannel(DiscordBase):
                                  self.ok("discord", "create-channel", "--name", "widgets"))
                 self.assertEqual([*self.FIND, self.LOOK], self.discord.calls())
 
+    def test_create_channel_takes_the_name_in_the_form_of_discord_as_the_same_project(self):
+        """Contract 12.175."""
+        self.found(self.TOPIC)
+        self.assertEqual({"channel": {"id": CH_2, "name": "widgets", "category": None},
+                          "created": {"category": False, "channel": False}},
+                         self.ok("discord", "create-channel", "--name", "Widgets"))
+        self.assertEqual([*self.FIND, self.LOOK], self.discord.calls())
+
+    def test_create_channel_refuses_the_channel_of_another_project_under_any_form_of_the_name(self):
+        self.found(self.OTHER_TOPIC)
+        self.assertEqual(f"projects.py: {self.TAKEN}{self.ADVICE}\n",
+                         self.fails("discord", "create-channel", "--name", "Widgets", code=1))
+        self.assertEqual([*self.FIND, self.LOOK], self.discord.calls())
+
     def test_create_channel_makes_a_new_channel_without_a_read_of_its_topic(self):
         out = self.ok("discord", "create-channel", "--name", "widgets")
         self.assertEqual({"category": False, "channel": True}, out["created"])
@@ -6205,7 +6219,11 @@ class FileChats(OwnerBase):
         entry = self.bound(discordChannel=None, owner="thebeast")
         self.assertEqual({"project": {**entry, "owner": "local", "hermesProject": "p_fake"}},
                          self.ok("set", "--slug", "widgets", "--owner", "local"))
-        self.assertEqual({"project"}, {c[0] for c in self.calls()})
+        calls = self.calls()
+        self.assertEqual({"project", "kanban"}, {c[0] for c in calls})
+        # Since 12.177, the way back reads the cards of the board, also without a channel.
+        self.assertEqual([["kanban", "--board", entry["board"], "list", "--json"]],
+                         [c for c in calls if c[0] == "kanban"])
 
 
 class WhoAnswers(DiscordBase):
