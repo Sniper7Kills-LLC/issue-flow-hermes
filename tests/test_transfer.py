@@ -228,7 +228,7 @@ class TransferBase(Base):
         out = dict({"slug": "widgets", "from": ends[0], "to": ends[1], "pushed": ["issue/5-x"],
                     "target": {"path": str(self.copy), "board": "if-widgets", "created": self.created()},
                     "commented": OPEN, "commentedBack": [], "left": {"dirty": [], "detached": [], "cards": OPEN},
-                    "replaces": [],
+                    "replaces": [], "hold": None,
                     "gateway": {"source": None, "target": None},
                     "warnings": [] if self.way == "to" else [UNSAVED]}, **changes)
         # No machine here has a token. So the target says that it did not describe the channel
@@ -1894,7 +1894,7 @@ class DryRun(TransferBase):
                 "slug": "widgets", "from": ends[0], "to": ends[1], "dryRun": True, "pushed": ["issue/5-x"],
                 "left": {"dirty": [{"worktree": str(self.repo), "count": 1, "files": ["notes.txt"]}], "detached": [],
                          "cards": OPEN},
-                "replaces": [], "warnings": []})
+                "replaces": [], "hold": None, "warnings": []})
             self.assertEqual(self.photo(), before)
 
     def test_refuses_as_a_real_run_does(self):
@@ -1920,7 +1920,7 @@ class Replaces(TransferBase):
         before = self.photo()
         self.assertEqual(self.transfer("--dry-run"), {
             "slug": "widgets", "from": ends[0], "to": ends[1], "dryRun": True, "pushed": ["issue/5-x"],
-            "left": {"dirty": [], "detached": [], "cards": OPEN}, "replaces": replaces, "warnings": []})
+            "left": {"dirty": [], "detached": [], "cards": OPEN}, "replaces": replaces, "hold": None, "warnings": []})
         self.assertEqual(self.photo(), before)
         out = self.transfer()
         changes.setdefault("target", {"path": str(self.copy), "board": "if-widgets",
@@ -3121,6 +3121,96 @@ class MachineProjects(TransferBase):
             self.assertEqual(self.fails("machine-projects", "--machine", name),
                              f"projects.py: no saved SSH machine '{name}' on this host\n")
         self.assertFalse(self.ssh_log.exists())
+
+
+class HeldProject(TransferBase):
+    """Contract 12.189: a hold goes with the project."""
+
+    WARNING = "target: the hold of the project did not move: the projects.py there is older"
+    ON_HOLD = ("This project is ON HOLD: the audit runs. Answer questions. Start no card and no run, merge nothing "
+               "and deploy nothing. Ada releases the hold.")
+
+    def hold_it(self, way, had_before=False):
+        self.begin(way)
+        if had_before:
+            self.had_before()
+        self.on(self.source, "set", "--slug", "widgets", "--hold", "the audit runs", "--hold-by", "Ada")
+        return self.entry(self.source)["hold"]
+
+    def back(self, *extra):
+        """The move in the other direction, from the same machine."""
+        args = (["--from", "thebeast", "--as", "laptop"] if self.way == "to" else ["--to", "thebeast"])
+        return self.ok("transfer", "--slug", "widgets", *args, *extra)
+
+    def local(self, repo):
+        return json.loads((repo / LOCAL).read_text())
+
+    def last_line(self, side):
+        (text,) = re.findall(r"""(?m)^\s+'\d+': (".*")$""", (side.home / "config.yaml").read_text())
+        return json.loads(text).splitlines()[-1]
+
+    def assert_held(self, side, repo, hold):
+        self.assertEqual(self.entry(side)["hold"], hold)
+        self.assertEqual(self.local(repo), {"board": "if-widgets", "notifyTarget": f"discord:{CHANNEL}",
+                                            "hold": hold, "slug": "widgets"})
+        self.assertEqual(self.last_line(side), self.ON_HOLD)
+
+    def test_the_target_has_the_hold_and_the_first_machine_has_it_after_the_way_back(self):
+        for way in ("to", "from"):
+            for had_before in (False, True):
+                with self.subTest(way=way, had_before=had_before):
+                    self.setUp()
+                    hold = self.hold_it(way, had_before)
+                    self.assertEqual(self.transfer("--dry-run")["hold"], hold)
+                    self.assertEqual(self.transfer()["hold"], hold)
+                    self.assert_held(self.target, self.copy, hold)
+                    self.assertEqual(self.transfer()["hold"], hold)       # a second run
+                    self.assertEqual(self.back()["hold"], hold)
+                    self.assert_held(self.source, self.repo, hold)
+
+    def test_a_release_on_the_target_and_the_way_back_leave_no_hold(self):
+        for way in ("to", "from"):
+            with self.subTest(way=way):
+                self.setUp()
+                self.hold_it(way)
+                self.transfer()
+                self.on(self.target, "set", "--slug", "widgets", "--release-hold")
+                self.assertIsNone(self.transfer()["hold"])      # a second run does not bring it back
+                self.assertNotIn("hold", self.entry(self.target))
+                self.assertIsNone(self.back("--dry-run")["hold"])
+                self.assertIsNone(self.back()["hold"])
+                for side, repo in ((self.source, self.repo), (self.target, self.copy)):
+                    self.assertNotIn("hold", self.entry(side))
+                    self.assertNotIn("hold", self.local(repo))
+                    self.assertNotIn("slug", self.local(repo))
+                self.assertNotIn("ON HOLD", self.last_line(self.source))
+
+    def older_box(self, *changes):
+        """Give the other machine a projects.py without the hold."""
+        script = self.box.home / "issue-flow" / "projects.py"
+        text = script.read_text()
+        for old, new in changes:
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        script.write_text(text)
+
+    def test_an_older_target_drops_the_hold_and_the_caller_warns(self):
+        hold = self.hold_it("to")
+        self.older_box(('"discordQuestions", "hold")', '"discordQuestions")'), ('"keepsHold": True', '"older": True'),
+                       ('parsed.held = project.get("hold")', "parsed.held = None"))
+        self.assertEqual(self.transfer("--dry-run")["warnings"], [self.WARNING])
+        self.assertEqual(self.transfer(), self.expected(hold=hold, warnings=[self.WARNING]))
+        self.assertNotIn("hold", self.entry(self.target))
+
+    def test_an_older_source_leaves_the_hold_of_the_target(self):
+        self.begin("from")
+        self.had_before()
+        hold = {"reason": "the audit runs", "by": "Ada", "since": "2027-01-01T00:00:00Z"}
+        self.set_entry(self.target, hold=hold)
+        self.older_box(('"discordQuestions", "hold")', '"discordQuestions")'),
+                       ('"hold": entry.get("hold")},\n            "values"', '},\n            "values"'))
+        self.assertEqual(self.transfer()["hold"], hold)
+        self.assert_held(self.target, self.copy, hold)
 
 
 if __name__ == "__main__":

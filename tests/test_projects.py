@@ -1486,6 +1486,151 @@ class RemoteBase(OwnerBase):
                      "counts": {}, "cards": [], "digest": None, "digestError": None}, **changes)
 
 
+class Hold(OwnerBase):
+    """`set --hold` and `--release-hold` (contract 12.189): the entry, the local file and the prompt."""
+
+    SINCE = r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$"
+
+    def setUp(self):
+        super().setUp()
+        self.ok("settings", "set", "--key", "discord.guildId", "--value", "3" * 18)
+        self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
+        self.entry = self.add("widgets", "acme", self.repo, "--discord-channel", CHANNEL)["project"]
+        self.prompt = self.prompt_now()
+        self.local = {"board": "if-widgets", "notifyTarget": f"discord:{CHANNEL}"}
+
+    def prompt_now(self):
+        return self.fake_config()[f"discord.channel_prompts.{CHANNEL}"]
+
+    def assert_state(self, hold):
+        """The whole entry, the whole local file and the whole prompt, with this hold or without one."""
+        entry, local, prompt = dict(self.entry), dict(self.local), self.prompt
+        stored = {key: value for key, value in self.entries()[0].items() if key != "discordGuide"}
+        if hold:
+            entry["hold"], local["hold"], local["slug"] = hold, hold, "widgets"
+            prompt += (f"\nThis project is ON HOLD: {hold['reason']}. Answer questions. Start no card and no run, "
+                       f"merge nothing and deploy nothing. {hold['by']} releases the hold.")
+        self.assertEqual(stored, {key: value for key, value in entry.items() if key != "discordGuide"})
+        self.assertEqual(json.loads((self.repo / self.LOCAL).read_text()), local)
+        self.assertEqual(self.prompt_now(), prompt)
+
+    def stored_since(self):
+        since = self.entries()[0]["hold"]["since"]
+        self.assertRegex(since, self.SINCE)
+        return since
+
+    def test_a_hold_and_its_release_without_a_name(self):
+        out = self.ok("set", "--slug", "widgets", "--hold", "the audit runs")
+        hold = {"reason": "the audit runs", "by": "the operator", "since": self.stored_since()}
+        self.assertEqual(out["project"]["hold"], hold)
+        self.assert_state(hold)
+        self.assertNotIn("hold", self.ok("set", "--slug", "widgets", "--release-hold")["project"])
+        self.assert_state(None)
+
+    def test_a_hold_with_a_name(self):
+        self.ok("set", "--slug", "widgets", "--hold", "x" * 300, "--hold-by", "y" * 80)
+        self.assert_state({"reason": "x" * 300, "by": "y" * 80, "since": self.stored_since()})
+
+    def test_a_second_hold_writes_the_new_reason_and_keeps_since(self):
+        self.ok("set", "--slug", "widgets", "--hold", "one", "--hold-by", "Ada")
+        data = json.loads(self.registry.read_text())
+        data["projects"][0]["hold"]["since"] = "2026-12-01T00:00:00Z"
+        self.registry.write_text(json.dumps(data))
+        self.ok("set", "--slug", "widgets", "--hold", "two")
+        self.assert_state({"reason": "two", "by": "the operator", "since": "2026-12-01T00:00:00Z"})
+
+    def test_a_release_without_a_hold_changes_nothing(self):
+        before = self.snapshot(self.repo)
+        self.log.unlink()
+        out = self.ok("set", "--slug", "widgets", "--release-hold")
+        self.assertEqual(out, {"project": self.entries()[0]})
+        self.assertEqual(self.snapshot(self.repo), before)
+        self.assertEqual(self.calls(), [])
+
+    def test_another_change_keeps_the_hold(self):
+        self.ok("set", "--slug", "widgets", "--hold", "the audit runs")
+        hold = self.entries()[0]["hold"]
+        self.ok("set", "--slug", "widgets", "--notify-target", f"discord:{CHANNEL}")
+        self.assert_state(hold)
+
+    def refused(self, text, *args, env=None):
+        before = self.snapshot(self.repo)
+        self.log.unlink(missing_ok=True)
+        r = self.cli("set", "--slug", "widgets", *args, env=env)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", f"projects.py: {text}\n"))
+        self.assertEqual(self.snapshot(self.repo), before)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_card_cannot_release_a_hold_and_can_set_one(self):
+        card = {"HERMES_KANBAN_TASK": "t_ab12"}
+        self.ok("set", "--slug", "widgets", "--hold", "the audit runs", "--hold-by", "Ada", env=card)
+        self.refused("a card cannot release the hold of widgets; Ada does it in a normal session",
+                     "--release-hold", env=card)
+
+    def test_a_card_cannot_release_without_a_hold_either(self):
+        self.refused("a card cannot release the hold of widgets; the operator does it in a normal session",
+                     "--release-hold", env={"HERMES_KANBAN_TASK": "t_ab12"})
+
+    def test_the_refusals_of_wrong_options_and_values(self):
+        reason = "--hold takes a reason of 1 to 300 characters, with no line break"
+        name = "--hold-by takes a name of 1 to 80 characters, with no line break"
+        self.refused("--hold and --release-hold exclude each other", "--hold", "x", "--release-hold")
+        self.refused("--hold-by goes with --hold", "--hold-by", "Ada")
+        self.refused("give --owner without other options", "--hold", "x", "--owner", "thebeast")
+        self.refused("give --owner without other options", "--release-hold", "--owner", "thebeast")
+        for value in ("", "  ", "x" * 301, "one\ntwo", "one\rtwo", "one\n"):
+            with self.subTest(reason=value):
+                self.refused(reason, "--hold", value)
+        for value in ("", "y" * 81, "one\ntwo"):
+            with self.subTest(name=value):
+                self.refused(name, "--hold", "x", "--hold-by", value)
+
+    def test_a_project_of_another_machine_is_refused(self):
+        self.give_away(self.repo)
+        self.refused("project 'widgets' is owned by machine 'thebeast'; change it on that machine", "--hold", "x")
+
+    def test_list_and_show_have_the_key_only_with_a_hold(self):
+        def keys():
+            return ("hold" in self.ok("list")["projects"][0], "hold" in self.ok("show", "--slug", "widgets")["project"])
+
+        self.assertEqual(keys(), (False, False))
+        self.ok("set", "--slug", "widgets", "--hold", "the audit runs")
+        hold = self.entries()[0]["hold"]
+        self.assertEqual(self.ok("list")["projects"][0]["hold"], hold)
+        self.assertEqual(self.ok("show", "--slug", "widgets")["project"]["hold"], hold)
+        self.ok("set", "--slug", "widgets", "--release-hold")
+        self.assertEqual(keys(), (False, False))
+
+
+class RemoteHold(RemoteBase):
+    """`remote-status` says what the owner has on hold (contract 12.189)."""
+
+    HOLD = {"reason": "the audit runs", "by": "the operator", "since": "2027-01-01T00:00:00Z"}
+
+    def there(self, **entry):
+        """The registry of the other machine."""
+        folder = self.tmp / "remote-home" / "issue-flow"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "projects.json").write_text(json.dumps(
+            {"version": 1, "projects": [dict({"slug": "widgets", "board": "if-widgets"}, **entry)]}))
+
+    def test_the_hold_of_the_owner_is_there(self):
+        self.there(hold=self.HOLD)
+        out = self.status()
+        self.assertEqual(out, self.expected(out["fetchedAt"], hold=self.HOLD))
+
+    def test_an_owner_without_a_hold_wins_over_an_old_one_here(self):
+        self.there()
+        self.set_entry(hold=self.HOLD)
+        out = self.status()
+        self.assertEqual(out, self.expected(out["fetchedAt"]))
+
+    def test_without_an_entry_there_the_entry_here_counts(self):
+        self.set_entry(hold=self.HOLD)
+        out = self.status()
+        self.assertEqual(out, self.expected(out["fetchedAt"], hold=self.HOLD))
+
+
 class LaterMoveOfTheOtherMachine(Base):
     """Contract 12.109, with two homes. Each one is a machine that calls the other one through the fake `ssh`."""
 
@@ -3583,8 +3728,8 @@ ISSUES = "https://github.com/acme/widgets/issues"
 
 
 def who_part(folder="~/w", head="widgets (acme)", machine="box", profile="if-pm", version="not known", waits=None,
-             restart=False):
-    """The whole part "Who answers here" of contract 12.166, written out here on its own.
+             restart=False, hold=None):
+    """The whole part "Who answers here" of contracts 12.166 and 12.189, written out here on its own.
 
     The time of the line "Written" is `0`, as `timeless` writes it."""
     lines = ["**Who answers here**", "", f"- **Role:** the PM of {head}, profile `{profile}`"]
@@ -3593,6 +3738,8 @@ def who_part(folder="~/w", head="widgets (acme)", machine="box", profile="if-pm"
     if folder:
         lines.append(f"- **Folder:** `{folder}`")
     lines.append(f"- **Version:** {version}")
+    if hold:
+        lines.append(f"- **On hold:** {hold}")
     if waits:
         lines.append(f"- **Waits:** {waits} is on this machine and not in use yet")
     if restart:
@@ -6518,6 +6665,16 @@ class WhoAnswers(DiscordBase):
         self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD, "--key", "machineName", "--value",
                 "box")
         self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
+
+    def test_a_held_project_has_its_line_after_the_version(self):
+        """Contract 12.189. The reason is plain text, so it pings nobody."""
+        self.bound()
+        self.ok("set", "--slug", "widgets", "--hold", "wait for @everyone")
+        held = self.message(hold="wait for @\u200beveryone")
+        self.assertEqual(held, timeless(self.discord.messages[self.ID]["content"]))
+        self.ok("set", "--slug", "widgets", "--release-hold")
+        self.assertEqual(self.message(), timeless(self.discord.messages[self.ID]["content"]))
+        self.assertEqual([self.ID], list(self.discord.messages))
 
     def release(self, version):
         """Commit `plugin.yaml` with this version into the tracked checkout. Returns the commit and its name."""

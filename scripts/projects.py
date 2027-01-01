@@ -11,6 +11,7 @@
     projects.py [--hermes-home DIR] set --slug S [--client C] [--discord-channel ID|none]
                                         [--notify-target T|none]
     projects.py [--hermes-home DIR] set --slug S --owner local|MACHINE
+    projects.py [--hermes-home DIR] set --slug S --hold REASON [--hold-by NAME] | --release-hold
     projects.py [--hermes-home DIR] transfer --slug S (--to MACHINE | --from MACHINE) [--dest DIR]
                                         [--as NAME] [--continue [--run RUN]] [--dry-run]
     projects.py [--hermes-home DIR] transfer-status --slug S
@@ -65,6 +66,10 @@ the prompt and the free channels again without a restart.
 Each project has an owner (contract 12.20): `local` or the id of another machine. A project of
 another owner refuses each write to its entry, its clone and its channel. These commands work for every owner:
 `set --owner`, `request`, `parked answer`, `transfer`, and the internal `transfer-step`.
+
+A project can be on hold (contract 12.189). Its entry and the local file of its clone then have `hold`. `cards.py`
+refuses its work, the channel prompt and the pinned message say it, and a transfer takes the hold with it. A Kanban card
+can set a hold and cannot release one.
 
 `transfer` (contract 12.23) moves a project to or from a saved SSH machine. It runs the other half there as
 the internal command `transfer-step` of the installed projects.py. A second run continues after a failure. With
@@ -237,6 +242,14 @@ PROMPT = (
     "When a spec under `docs/specs/` is ready for review, say that it can be read and\n"
     'commented on in the Projects page, under the project\'s "Spec" control.'
 )
+# The last line of the prompt of a held project (contract 12.189).
+PROMPT_ON_HOLD = ("\nThis project is ON HOLD: {reason}. Answer questions. Start no card and no run, merge nothing and "
+                  "deploy nothing. {by} releases the hold.")
+HOLD_BY = "the operator"
+HOLD_REASON_MAX = 300
+HOLD_BY_MAX = 80
+CARD_RELEASE = "a card cannot release the hold of {}; {} does it in a normal session"
+HOLD_NOT_MOVED = "target: the hold of the project did not move: the projects.py there is older"
 
 
 class ProjectsError(Exception):
@@ -691,14 +704,26 @@ try:
             raise RuntimeError(lines[-1] if lines else "hermes exit %d" % done.returncode)
         keep = ("id", "title", "assignee", "status", "created_at", "started_at")
         cards = [{key: row.get(key) for key in keep} for row in json.loads(done.stdout)]
-    print(json.dumps({"ok": True, "cards": cards}))
+    answer = {"ok": True, "cards": cards}
+    # The hold is a field of the registry there (contract 12.189). Without a readable entry, the key is left out.
+    try:
+        home = Path(os.environ.get("HERMES_HOME") or "~/.hermes").expanduser()
+        entries = json.loads((home / "issue-flow" / "projects.json").read_text(encoding="utf-8"))["projects"]
+        answer["hold"] = next(e for e in entries if e.get("board") == request["board"]).get("hold")
+    except Exception:
+        pass
+    print(json.dumps(answer))
 except Exception as error:
     print(json.dumps({"ok": False, "error": str(error)}))
 '''])
 
 
 def remote_cards(machine, board):
-    """(counts by status, the shown cards) of a board on another machine. Raises RemoteError."""
+    """(counts by status, the shown cards, what the owner says on the hold) of a board on another machine.
+
+    The last one is `{"hold": <object or None>}`, or `{}` when the registry there could not be read. Raises
+    RemoteError.
+    """
     if not board:
         raise RemoteError("the project has no board")
     answer = remote_json(machine, REMOTE_BOARD, {"board": board})
@@ -707,7 +732,7 @@ def remote_cards(machine, board):
     rows = answer.get("cards")
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise RemoteError(NO_ANSWER)
-    return board_view(rows)
+    return (*board_view(rows), {"hold": answer["hold"]} if "hold" in answer else {})
 
 
 def board_view(rows):
@@ -800,10 +825,15 @@ def cmd_remote_status(home, args):
     owner = owner_of(entry)
     out = {"slug": entry.get("slug"), "owner": owner, "ok": True, "error": None, "fetchedAt": now(),
            "counts": None, "cards": []}
+    # The owner says whether the project is on hold. Without its answer, the entry here is what is known.
+    there = {"hold": entry.get("hold")}
     try:
-        out["counts"], out["cards"] = remote_cards(machine, entry.get("board"))
+        out["counts"], out["cards"], said = remote_cards(machine, entry.get("board"))
+        there.update(said)
     except RemoteError as error:
         out.update(ok=False, error=str(error))
+    if there["hold"]:
+        out["hold"] = there["hold"]
     out["digest"], out["digestError"] = (None, None) if args.no_digest else forge_digest(entry.get("forge"))
     return out
 
@@ -1657,10 +1687,11 @@ def with_cards(home, entries, parked=False, include_open=False):
 
 # ---- the local file in the clone ------------------------------------------------------------
 
-def write_local_file(path, board, notify, owner="local"):
-    """Set `board`, `notifyTarget` and `owner` in <path>/.issue-flow.hermes.local.json.
+def write_local_file(path, board, notify, owner="local", slug=None, hold=None):
+    """Set `board`, `notifyTarget`, `owner`, `hold` and `slug` in <path>/.issue-flow.hermes.local.json.
 
-    A `notifyTarget` of None and the owner `local` remove their key.
+    A `notifyTarget` of None and the owner `local` remove their key. Without a hold, `hold` and `slug` leave the file:
+    `cards.py` needs the slug only for the text of its refusal (contract 12.189).
     """
     target = path / LOCAL_FILE
     data = read_json_object(target, "local settings file") if target.exists() else {}
@@ -1674,6 +1705,11 @@ def write_local_file(path, board, notify, owner="local"):
         wanted["owner"] = owner
     else:
         wanted.pop("owner", None)
+    if hold:
+        wanted["hold"], wanted["slug"] = hold, slug
+    else:
+        wanted.pop("hold", None)
+        wanted.pop("slug", None)
     if wanted != data or not target.exists():
         write_json_atomic(target, wanted)
 
@@ -1719,9 +1755,11 @@ def config_env(home):
 
 def prompt_text(entry):
     forge = entry.get("forge") or {}
-    return PROMPT.format(slug=entry["slug"], client=entry["client"], path=entry["path"],
+    text = PROMPT.format(slug=entry["slug"], client=entry["client"], path=entry["path"],
                          board=entry["board"], type=forge.get("type"), owner=forge.get("owner"),
                          repo=forge.get("repo"))
+    hold = entry.get("hold")
+    return text + PROMPT_ON_HOLD.format(reason=hold["reason"], by=hold["by"]) if hold else text
 
 
 def config_get_text(home, key):
@@ -2604,6 +2642,8 @@ def guide_who_lines(name, client, facts):
     if facts["folder"]:
         lines.append("- **Folder:** `{}`".format(facts["folder"].replace("`", "'")))
     lines.append(f"- **Version:** issue-flow {facts['version']}" if facts["version"] else "- **Version:** not known")
+    if facts.get("hold"):
+        lines.append(f"- **On hold:** {guide_name(facts['hold'])}")
     if facts["waits"]:
         lines.append(f"- **Waits:** issue-flow {facts['waits']} is on this machine and not in use yet")
     if facts["restart"]:
@@ -2706,6 +2746,7 @@ def guide_facts(home, settings, entry):
             "version": commit_name(home, applied) if applied else None,
             "waits": commit_name(home, checkout) if applied and checkout and checkout != applied else None,
             "restart": restart_due(home),
+            "hold": (entry.get("hold") or {}).get("reason"),
             "written": int(time.time())}
 
 
@@ -4642,9 +4683,11 @@ def cmd_add(home, args):
             if args.clone or url:
                 created["clone"] = clone_repository(args.clone or url, path)
             guide = getattr(args, "guide", None)    # only a transfer: the message that the channel has already
+            held = getattr(args, "held", None)      # only a transfer: the hold of the project
             result = finish_add(home, data, settings, slug, client, path, board, channel, notify, created,
                                 None if channel or args.no_discord else args.discord_name or slug,
-                                {"discordGuide": guide} if guide else None, not args.discord_create)
+                                {**({"discordGuide": guide} if guide else {}), **({"hold": held} if held else {})},
+                                not args.discord_create)
         except ProjectsError as error:
             if url:
                 raise ProjectsError(f"{error}; the GitHub repository {owner}/{name} was created and is left as it is"
@@ -4704,7 +4747,7 @@ def finish_add(home, data, settings, slug, client, path, board, channel, notify,
             notify = notify or f"discord:{channel}"
     entry = {"slug": slug, "client": client["slug"], "path": str(path), "board": board, "forge": forge,
              "discordChannel": channel, "notifyTarget": notify, "addedAt": now(), "owner": "local", **(more or {})}
-    write_local_file(path, board, notify)
+    write_local_file(path, board, notify, slug=slug, hold=entry.get("hold"))
     ensure_excluded(path)
     if channel:
         if guild is None:
@@ -4717,7 +4760,7 @@ def finish_add(home, data, settings, slug, client, path, board, channel, notify,
                 raise
             refused, channel = str(error), None
             entry.update(discordChannel=None, notifyTarget=given)
-            write_local_file(path, board, given)
+            write_local_file(path, board, given, slug=slug, hold=entry.get("hold"))
     if refused:
         # A project with `sendTo` leaves this machine, and then `set` is refused here (contract 12.167).
         machine = (more or {}).get("sendTo")
@@ -4804,7 +4847,7 @@ def change_owner(home, settings, data, entry, owner):
                 forget_ignored(home, data, entry)
             raise
     if clone:
-        write_local_file(path, entry["board"], entry.get("notifyTarget"), owner)
+        write_local_file(path, entry["board"], entry.get("notifyTarget"), owner, entry["slug"], entry.get("hold"))
         ensure_excluded(path)
     entry["owner"] = owner
     entry.pop("sendTo", None)       # contract 12.35: a new owner ends the wait of a hand-off for its transfer
@@ -4817,12 +4860,27 @@ def change_owner(home, settings, data, entry, owner):
     return out, change
 
 
+def check_hold_text(option, what, value, limit):
+    """Refuse a text of a hold that is blank, too long or more than one line (contract 12.189)."""
+    if not value.strip() or len(value) > limit or value.splitlines() != [value]:
+        raise ProjectsError(f"{option} takes {what} of 1 to {limit} characters, with no line break")
+
+
 def cmd_set(home, args):
+    holds = args.hold is not None or args.release_hold
     others = (args.client, args.discord_channel, args.notify_target)
-    if args.owner is not None and any(o is not None for o in others):
+    if args.hold is not None and args.release_hold:
+        raise ProjectsError("--hold and --release-hold exclude each other")
+    if args.hold_by is not None and args.hold is None:
+        raise ProjectsError("--hold-by goes with --hold")
+    if args.owner is not None and (holds or any(o is not None for o in others)):
         raise ProjectsError("give --owner without other options")
-    if args.owner is None and all(o is None for o in others):
+    if args.owner is None and not holds and all(o is None for o in others):
         raise ProjectsError("nothing to change: give --client, --discord-channel or --notify-target")
+    if args.hold is not None:
+        check_hold_text("--hold", "a reason", args.hold, HOLD_REASON_MAX)
+    if args.hold_by is not None:
+        check_hold_text("--hold-by", "a name", args.hold_by, HOLD_BY_MAX)
     refuse_during_move(home, args.slug)
     return change_project(home, args)
 
@@ -4845,6 +4903,18 @@ def change_project(home, args):
             entry = find(data, args.slug)
             need_owner(entry)
             new = dict(entry)
+            if args.release_hold:
+                # A card works unattended, and the hold is there to stop such work (contract 12.189).
+                if os.environ.get("HERMES_KANBAN_TASK", "").strip():
+                    by = (entry.get("hold") or {}).get("by") or HOLD_BY
+                    raise ProjectsError(CARD_RELEASE.format(args.slug, by))
+                if new.pop("hold", None) is None and all(
+                        o is None for o in (args.client, args.discord_channel, args.notify_target)):
+                    return {"project": entry}
+            if args.hold is not None:
+                new["hold"] = {"reason": args.hold, "by": args.hold_by or HOLD_BY,
+                               "since": (entry.get("hold") or {}).get("since") or now()}
+            held_changed = new.get("hold") != entry.get("hold")
             if args.client is not None:
                 new["client"] = check_name(args.client, "client")
                 ensure_client(data, new["client"])
@@ -4871,7 +4941,14 @@ def change_project(home, args):
                 need_pm_profile(home, settings)
             if not is_git_repo(Path(new["path"])):
                 raise ProjectsError(f"{new['path']} is not a git repository; the local settings file cannot be updated")
-            write_local_file(Path(new["path"]), new["board"], new.get("notifyTarget"))
+
+            def write_local():
+                write_local_file(Path(new["path"]), new["board"], new.get("notifyTarget"), slug=new["slug"],
+                                 hold=new.get("hold"))
+
+            # `cards.py` reads this file. A hold goes in first and comes out last, so a run that fails stays held.
+            if not args.release_hold:
+                write_local()
             ensure_excluded(Path(new["path"]))
             if channel:
                 guild, warning = route_guild(settings)
@@ -4884,6 +4961,8 @@ def change_project(home, args):
             if args.discord_channel is not None and channel and not new.get("hermesProject"):
                 project = hermes_project_id(home, settings, new["slug"], new["path"])
                 new.update({"hermesProject": project} if project else {})
+            if args.release_hold:
+                write_local()
             entry.clear()
             entry.update(new)
             left = note_left(data, old_channel, old_guide)
@@ -4892,7 +4971,7 @@ def change_project(home, args):
     out = add_gateway(home, {"project": new}, *changes)
     if warnings:
         out["warnings"] = warnings
-    if not channel or (args.discord_channel is None and args.client is None):
+    if not channel or (args.discord_channel is None and args.client is None and not held_changed):
         return out
     if args.discord_channel is not None:
         (file_bound_chats if channel == old_channel else name_earlier_chats)(home, settings, out)
@@ -5211,7 +5290,7 @@ def refuse_startable(home, board, cards):
 
 HAND_OFF_KEYS = ("idea", "component")     # what a hand-off adds to an entry; a transfer keeps them
 # A transfer keeps these too. They name the messages that are in the channel already, so no second one is posted.
-TRANSFER_KEYS = (*HAND_OFF_KEYS, "discordGuide", "discordFirst", "discordStatus", "discordQuestions")
+TRANSFER_KEYS = (*HAND_OFF_KEYS, "discordGuide", "discordFirst", "discordStatus", "discordQuestions", "hold")
 TAKEN_FIELDS = ("client", "discordChannel", "notifyTarget")     # `take` writes these over an entry of the target
 
 
@@ -5248,7 +5327,9 @@ def inspect_source(home, request):
     return {"origin": url_without_user(origin_url(path)), "given": owner == target, "push": push,
             "project": {**{key: entry.get(key) for key in ("client", "board", "discordChannel", "notifyTarget")},
                         # Without a null: the first message that is not posted yet stays the work of this machine.
-                        **{key: entry[key] for key in TRANSFER_KEYS if entry.get(key) is not None}},
+                        **{key: entry[key] for key in TRANSFER_KEYS if entry.get(key) is not None},
+                        # Also as null: the target then takes away a hold that was released here (contract 12.189).
+                        "hold": entry.get("hold")},
             "values": taken_values(entry), "key": project_key(entry),
             "left": {"dirty": dirty, "detached": detached, "cards": [c["id"] for c in cards]}, "warnings": warnings}
 
@@ -5276,14 +5357,17 @@ def no_binding(home):
 def inspect_target(home, request):
     """{"done": whether an earlier transfer gave the project to this machine already, "keepsIdea": true, "values"}.
 
-    `keepsIdea` says that the step `take` of this version stores `HAND_OFF_KEYS` (contract 12.35).
-    `values` holds the `TAKEN_FIELDS` of the entry here (contract 12.95). It is missing without an entry.
+    `keepsIdea` says that the step `take` of this version stores `HAND_OFF_KEYS` (contract 12.35), and `keepsHold`
+    that it stores `hold` (contract 12.189).
+    `values` holds the `TAKEN_FIELDS` of the entry here (contract 12.95), and `hold` its hold or null. Both are
+    missing without an entry.
     With `channel` in the request, `noChannel` is the reason why a channel cannot be bound here, or null (contract 12.168).
     """
     slug = request["slug"]
     entry = next((e for e in load_registry(home)["projects"] if e.get("slug") == slug), None)
     if entry is None:
-        return {"done": False, "keepsIdea": True, **({"noChannel": no_binding(home)} if request.get("channel") else {})}
+        return {"done": False, "keepsIdea": True, "keepsHold": True,
+                **({"noChannel": no_binding(home)} if request.get("channel") else {})}
     origin = origin_url(Path(entry["path"])) if is_git_repo(Path(entry["path"])) else None
     if origin:
         same = same_url(url_without_user(origin), request["origin"])
@@ -5296,7 +5380,8 @@ def inspect_target(home, request):
     if request["given"] and owner_of(entry) != "local":
         raise ProjectsError(f"project {slug!r} on the target is owned by {owner_of(entry)!r}; "
                             "the source gave it away before")
-    return {"done": request["given"], "keepsIdea": True, "values": taken_values(entry)}
+    return {"done": request["given"], "keepsIdea": True, "keepsHold": True, "values": taken_values(entry),
+            "hold": entry.get("hold")}
 
 
 def step_inspect(home, request):
@@ -5351,13 +5436,14 @@ def step_take(home, request):
         argv += [] if channel else ["--no-discord"]      # a move makes no channel (contract 12.168)
         parsed = build_parser().parse_args(argv)
         parsed.guide = project.get("discordGuide")
+        parsed.held = project.get("hold")   # before the channel is bound, so that the first prompt has the hold
         out = cmd_add(home, parsed)
         if not out["created"]["clone"]:     # a clone of an earlier run lacks what the source pushed since
             git_text(out["project"]["path"], "fetch", "--quiet", "origin")
         if channel and not notify:          # `add` takes the channel as the notify target when none is given
             change_project(home, build_parser().parse_args(["set", f"--slug={slug}", "--notify-target=none"]))
         # `add` stores `discordGuide`. The other keys of the transfer are written here.
-        kept = {key: project[key] for key in TRANSFER_KEYS if key != "discordGuide" and key in project}
+        kept = {key: project[key] for key in TRANSFER_KEYS if key not in ("discordGuide", "hold") and key in project}
         if kept:
             with registry_lock(home):
                 data = load_registry(home)
@@ -5397,6 +5483,12 @@ def step_take(home, request):
         entry.update(client=project["client"], discordChannel=check_channel(channel) if channel else None,
                      notifyTarget=check_notify(notify) if notify else None,
                      **{key: project[key] for key in TRANSFER_KEYS if key in project})
+        # Null says that the source released it. Without the key, the source is older and the hold here stays.
+        if entry.get("hold") is None:
+            entry.pop("hold", None)
+        elif is_git_repo(path):
+            # `change_owner` binds the channel before it writes the local file, and `cards.py` reads that file.
+            write_local_file(path, entry["board"], entry.get("notifyTarget"), owner_of(entry), slug, entry["hold"])
         settings = load_settings(home)[1]
         # A run before this one can have added the entry and stopped later. Then the channel can be new here.
         own = owner_of(entry) != "local" and old_channel == channel
@@ -5568,9 +5660,18 @@ def run_move(args, slug, source, target, ends, name, last_key, enter):
     out = {"slug": slug, "from": ends[0], "to": ends[1]}
     warnings = [f"source: {text}" for text in found["warnings"]]
     replaces = written_over(found, checked)     # before `take`, which changes the entry of the target
+    sent = found["project"].get("hold")
+    if sent and not checked.get("keepsHold"):
+        held = sent
+        warnings.append(HOLD_NOT_MOVED)
+    # A target that has the project keeps its own entry. An older source says nothing, so the target keeps its hold.
+    elif "hold" in found["project"] and not checked["done"]:
+        held = sent
+    else:
+        held = checked.get("hold")
     if args.dry_run:
         return {**out, "dryRun": True, "pushed": found["push"], "left": found["left"], "replaces": replaces,
-                "warnings": warnings}
+                "hold": held, "warnings": warnings}
 
     def do(step, side, where, request):
         enter(step, where)
@@ -5599,7 +5700,7 @@ def run_move(args, slug, source, target, ends, name, last_key, enter):
     warnings += [f"source: {text}" for text in released["warnings"]]
     return {**out, "pushed": pushed["pushed"], "target": taken["target"], "commented": released["commented"],
             "commentedBack": back["commentedBack"],
-            "left": found["left"], "replaces": replaces,
+            "left": found["left"], "replaces": replaces, "hold": held,
             "gateway": {"source": released["gateway"], "target": taken["gateway"]}, "warnings": warnings}
 
 
@@ -9596,6 +9697,10 @@ def build_parser():
     p.add_argument("--discord-channel")
     p.add_argument("--notify-target")
     p.add_argument("--owner")
+    p.add_argument("--hold", metavar="REASON",
+                   help="put the project on hold; the pinned message of the channel shows the reason")
+    p.add_argument("--hold-by", metavar="NAME", help="who may release the hold; default: the operator")
+    p.add_argument("--release-hold", action="store_true")
     p = command("transfer")
     p.add_argument("--slug", required=True)
     p.add_argument("--to")
