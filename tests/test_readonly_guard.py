@@ -1341,17 +1341,17 @@ class ShellFromStdin(GuardCase):
     def test_a_shell_with_the_option_s_and_an_argument(self):
         self.blocked(SHELL_STDIN, ("bash -s x", "bash -s -- x", "zsh -s x", "env bash -s x", "bash -es x", "sh -s -- -c ls",
                                    "bash -o pipefail -s x", "find . -exec bash -s {} \\;"))
-        self.blocked_with_a_pipe(SHELL_STDIN, ("echo 'rm x' | bash -s x",))
+        self.blocked_with_a_pipe(SHELL_STDIN, ("cat x | bash -s x",))
 
     def test_a_shell_with_stdin_as_its_file(self):
         self.blocked(SHELL_STDIN, ("bash /dev/stdin", "bash /dev/fd/0", "sh -", "bash -- /dev/stdin", "bash /proc/self/fd/0 x",
                                    "bash -x /dev/stdin", "cd /dev && bash stdin", "bash +o posix", "bash -O extglob"))
-        self.blocked_with_a_pipe(SHELL_STDIN, ("echo 'rm x' | bash /dev/stdin", "echo 'rm x' | sh -"))
+        self.blocked_with_a_pipe(SHELL_STDIN, ("cat x | bash /dev/stdin", "cat x | sh -"))
 
     def test_source_of_stdin(self):
         self.blocked(SHELL_STDIN, tuple("%s %s" % (name, path) for name in ("source", ".", "command source", "builtin .")
                                         for path in ("/dev/stdin", "/dev/fd/0", "/proc/self/fd/0", "-", "-- /dev/stdin")))
-        self.blocked_with_a_pipe(SHELL_STDIN, ("echo 'rm x' | source /dev/stdin", "echo 'rm x' | . /dev/stdin"))
+        self.blocked_with_a_pipe(SHELL_STDIN, ("cat x | source /dev/stdin", "cat x | . /dev/stdin"))
 
     def test_a_shell_with_an_rcfile(self):
         self.blocked(SHELL_STDIN, ("bash --rcfile x", "bash --init-file x", "bash --rcfile x -i",
@@ -1398,6 +1398,8 @@ class ShellFromStdin(GuardCase):
                 "bash file.sh", "sh file.sh a b", "bash -x file.sh -s", "bash -- file.sh", "bash - file.sh", "bash -o pipefail file.sh",
                 "bash --norc file.sh", "bash --rcfile x file.sh", "bash --rcfile x -c 'ls'", "bash file.sh /dev/stdin",
                 "bash -c 'ls'", "bash -lc 'ls -s'", "bash -c 'ls' -s", "sh -ec -- 'ls'", "zsh -oerrexit -c 'ls'",
+                # The command of point 5 of the issue: as a shell gets it, and with the backslashes of the issue text.
+                "xargs -I{} sh -c 'echo \"$1\"' _ {}", r"""xargs -I{} sh -c 'echo \"$1\"' _ {}""",
                 "xargs -a x -I{} sh -c 'echo \"$1\"' _ {}", "cat x | xargs -I{} sh -c 'echo \"$1\"' _ {}",
                 "cat x | xargs sh -c 'echo \"$@\"' _", "cat x | xargs -n1 bash file.sh", "cat x | xargs -i echo {}",
                 "bash <<'EOF'\nls\nEOF", "bash -s x <<'EOF'\nls\nEOF", "bash /dev/stdin <<<'ls'", "sh - <<<'ls'",

@@ -22362,7 +22362,7 @@ uses the same engine and gets the same rules. `hooks/planning-guard.py` and `ins
 
 #### Cause
 
-The guard blocked `bash`, `bash -i` and `echo 'rm x' | sh`. It looked for one thing: a shell with no word that is not an option. So
+The guard blocked `bash`, `bash -i` and `cat x | sh`. It looked for one thing: a shell with no word that is not an option. So
 these forms of the same thing passed, and the guard did not read the text that came through stdin:
 
 - A word after `-s` looked like a script.
@@ -22410,8 +22410,8 @@ A shell is one of `sh`, `bash`, `zsh`, `dash`, `ksh`, `ash` and `fish`. "Stdin a
 
 | Form | Examples | Before | With this section |
 |---|---|---|---|
-| `-s` and a word | `bash -s x`, `bash -s -- x`, `zsh -s x`, `env bash -s x`, `echo 'rm x' \| bash -s x` | passes | blocked |
-| Stdin as the script | `bash /dev/stdin`, `bash /dev/fd/0`, `sh -`, `echo 'rm x' \| bash /dev/stdin` | passes | blocked |
+| `-s` and a word | `bash -s x`, `bash -s -- x`, `zsh -s x`, `env bash -s x`, `cat x \| bash -s x` | passes | blocked |
+| Stdin as the script | `bash /dev/stdin`, `bash /dev/fd/0`, `sh -`, `cat x \| bash /dev/stdin` | passes | blocked |
 | `source` and `.` | `source /dev/stdin`, `. /dev/stdin` | passes | blocked |
 | A file that is read first | `bash --rcfile x` | passes | blocked |
 | Code from `xargs` | `cat x \| xargs -I{} sh -c '{}'` | passes | blocked |
