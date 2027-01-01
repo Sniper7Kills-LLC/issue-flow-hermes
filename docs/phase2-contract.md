@@ -257,6 +257,7 @@ Facts verified against the real CLI on 2026-12-01 (Hermes v0.23.5):
 - With no git worktree at the working directory (a scratch workspace), every write
   outside the scratch roots is blocked.
 - `install.sh` installs it for `if-checker` and `if-verifier`.
+- Section 12.193 has the tools that it blocks, and the rule for a program that comes from stdin.
 
 ### 8.3 The verifier
 
@@ -988,8 +989,9 @@ on stdout and exit 2). Standard library only.
      rule: `write_file` and `patch` below `docs/specs/program/` are blocked (12.32). The PM's
      other work outside a room is not this guard's business.
    - The database cannot be read after 3 tries 0.3 seconds apart: block, and say so.
-2. **Tools.** `execute_code`, `skill_manage`, `delegate_task` and `cronjob` are blocked.
-   Tools the hook is not registered for are not checked.
+2. **Tools.** `execute_code`, `skill_manage`, `delegate_task`, `cronjob_manage`, `browser_exec` and
+   `browser_cdp` are blocked. So is `process_manage` with the action `write` or `submit`. Section 12.193
+   has the table of all tools. Tools the hook is not registered for are not checked.
 3. **Planning folders.** The `path` of each entry of `ideas` in
    `<Hermes home>/issue-flow/projects.json` (the Hermes home is two levels above a profile
    home under `profiles/`) whose `status` is not `handed-off`, resolved. No registry or no
@@ -1039,7 +1041,7 @@ Best effort, not a sandbox, as the read-only guard: it does not see what
 `install.sh`: for the PM role, install `hooks/readonly-guard.py` (the engine) and
 `hooks/planning-guard.py` into `<pm profile>/hooks/` (replaced whole, mode 755, unchanged
 when identical) and register one `pre_tool_call` entry: matcher
-`terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob`, command
+`PLANNING_MATCHER` of section 12.193, command
 `python3 <pm profile>/hooks/planning-guard.py`, timeout 10, `fail_closed: true`; other
 entries of the profile's `hooks.pre_tool_call` are kept. When Hermes does not give them as
 they stand in the file, the entry is a step by hand (section 12.73). `--uninstall` removes the entry
@@ -3746,7 +3748,8 @@ inventory-web: <reason>; 2 of 3 repositories are done; run the same command agai
 
 #### The guard
 
-`hooks/planning-guard.py` (12.6) protects `docs/specs/program/` of every folder. The text is:
+`hooks/planning-guard.py` (12.6) protects `docs/specs/program/` of every folder. Section 12.193 has the tools that it
+checks and blocks. The text is:
 
 ```
 docs/specs/program/ is a read-only copy of the main plan; change the plan with idea amend
@@ -8534,7 +8537,7 @@ file (sections 12.73 and 12.74).
 - The lists are read before the file of `--before-write` runs, so the first write follows that file directly. A stop can therefore come after
   these reads. They change nothing.
 - A dry run reads the lists too, and writes nothing.
-- The older runs look for the name of the guard file only, as before. When such an entry is not in the record, `./install.sh` reads the list
+- The older runs look for the name of the guard file only, as before. Since section 12.193, they say when the entry has an older matcher. When such an entry is not in the record, `./install.sh` reads the list
   to see whether it is equal (section 12.75).
 
 The new lines of the output. The label is `guard`, `planning guard` or `interview guard`:
@@ -8868,7 +8871,7 @@ if-pm: config.yaml already has other pre_tool_call hooks; not replacing them.
 if-pm: ACTION NEEDED: add the planning guard to hooks.pre_tool_call in <profile>/config.yaml, keeping the other entries:
     hooks:
       pre_tool_call:
-        - matcher: "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob"
+        - matcher: "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process"
           command: "python3 <profile>/hooks/planning-guard.py"
           timeout: 10
           fail_closed: true
@@ -8968,14 +8971,14 @@ The text search is gone. When the `config.yaml` of the profile has the text `pre
 A `config.yaml` without the text `pre_tool_call` gets no such call. The run does not write the list of hermes back, so a
 `${VARIABLE}` or a masked value cannot damage a hook.
 
-**Other hooks.** The texts do not change:
+**Other hooks.** The texts do not change, but for the matcher of section 12.193:
 
 ```
 if-checker: config.yaml already has other pre_tool_call hooks; not replacing them.
 if-checker: ACTION NEEDED: register the read-only guard in <profile>/config.yaml:
     hooks:
       pre_tool_call:
-        - matcher: "terminal|write_file|patch|execute_code|skill_manage"
+        - matcher: "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process"
           command: "python3 <profile>/hooks/readonly-guard.py"
           timeout: 10
           fail_closed: true
@@ -21990,7 +21993,161 @@ Reserved for issue #482.
 
 ### 12.193 The guards cover the tools that Hermes has now
 
-Reserved for issue #485.
+This section extends 8.2, 12.6, 12.10, 12.32 and 12.71.
+
+**Cause** (issue #485). Hermes 1.1.2 (`d8778557d325`) registers the tool for schedules as `cronjob_manage`. The name `cronjob` is only an
+old name. Hermes changes an old name to the new one before a hook runs, and it compares the whole name with the matcher (`fullmatch` in
+`agent/shell_hooks/spec.py`). The matcher of the planning guard had `cronjob`. So the guard did not run in a planning room for a call
+that it must block. The tests used the old name and stayed green. The same look found three more gaps:
+
+- `browser_exec` runs Python code, as `execute_code` does. No guard ran for it.
+- `process_manage` with the action `write` or `submit` sends text to a running program. No guard ran for it.
+- The read-only guard let `python3`, `python3 -i` and `node` start without a program. They read the program from stdin.
+
+#### The run that shows the way around
+
+A run of the real Hermes on 2027-01-01, in a temporary home, with the guards and the matchers of `3a17ac3`. The entry of the read-only
+guard was registered, and each call went through `handle_function_call` of Hermes:
+
+| Call | Before (`3a17ac3`) | With this section |
+|---|---|---|
+| `cronjob` and `cronjob_manage`, directly, and `cronjob_manage` through `tool_call` | It lists the jobs | Blocked |
+| `terminal` with `python3 -i`, `background` and `pty` | `Background process started` | Blocked |
+| `process_manage` `submit` with `open('<home>/proof.txt', 'w').write('written')` | `{"status": "ok", "bytes_written": 166}`, and the file `proof.txt` is there | Blocked, in the tests below |
+
+So `process_manage` was a way around for a read-only role. This section closes it on both sides: the input and the start.
+
+**The bridge `tool_call` hides no tool.** Hermes takes the real tool out of the call before the hook runs (`_unwrap_tool_search_call` in
+`agent/tool_executor.py`, `handle_function_call` in `tools/calls.py`). The guard gets the name of the real tool.
+
+#### Behaviour
+
+1. **Both matchers are one list.** `GUARD_MATCHER` and `PLANNING_MATCHER` of `install.sh` have this value:
+
+   ```
+   terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process
+   ```
+
+   `cronjob` and `process` are old names. They stay on purpose, because an older Hermes gives them to the hook.
+2. **The planning guard**, in a room turn and with `--interview`, also blocks `cronjob_manage`, `browser_exec` and `browser_cdp`. It blocks
+   `process_manage` with the actions `write` and `submit`. Each other action passes. Outside of a room turn, nothing changes.
+3. **The read-only guard** blocks the same tools, and `delegate_task`. `browser_exec` and `browser_cdp` stay open for `if-verifier` and
+   `if-explorer`. The guard takes the role from the folder of the profile that it is installed in.
+4. **The read-only guard blocks an interpreter that reads its program from stdin**: `python`, `pypy`, `node`, `perl`, `ruby`, `php` and
+   `lua`, with and without `background`. That is the case when one of these is true:
+   - The command names no program: no file, no code, no module and no option such as `--version`.
+   - The file is `-`, `/dev/stdin`, `/dev/fd/0` or `/proc/self/fd/0`.
+   - An option asks for a prompt: `-i`, `--interactive`, or `-a` of `php`.
+   - The module of `python -m` is `code`, `asyncio` or `pdb`.
+
+   `python3 <file>`, `python3 -m unittest` and `python3 --version` pass as before. A program in a here-document or a here-string passes when
+   the check of inline code finds nothing in it. That check reads a here-string since this section. Under `xargs`, the rule does not
+   hold: the file comes from there, and the program gets no stdin.
+   The planning guard uses the same engine, so it has the rule too. Its own rules for `python` and `node` come first.
+
+#### Texts
+
+The reasons of the planning guard. They stand in the message of 12.6, point 7, and with `--interview` in the message of 12.10:
+
+```
+cronjob_manage is blocked in a planning room: cronjob_manage schedules work outside the room
+cronjob is blocked in a planning room: cronjob schedules work outside the room
+browser_exec is blocked in a planning room: browser_exec runs code this guard cannot inspect
+browser_cdp is blocked in a planning room: browser_cdp sends browser commands this guard cannot inspect
+process_manage <action> sends input to a program that this guard cannot inspect
+```
+
+The reasons of the read-only guard, in its own message. `<program>` is the name in the command, for example `python3`:
+
+```
+cronjob_manage is blocked on a read-only role: cronjob_manage schedules work outside the card
+cronjob is blocked on a read-only role: cronjob schedules work outside the card
+delegate_task is blocked on a read-only role: delegate_task starts another agent that this guard may not check
+browser_exec is blocked on a read-only role: browser_exec runs code this guard cannot inspect
+browser_cdp is blocked on a read-only role: browser_cdp sends browser commands this guard cannot inspect
+process_manage <action> sends input to a program that this guard cannot inspect
+<program> reading its program from stdin cannot be inspected
+```
+
+For the old name `process`, the text begins with `process`.
+
+#### The tools of each role
+
+The list comes from the registry and the toolsets of Hermes 1.1.2. A card and a room on this machine have the toolsets of the platform
+`cli`, which `install.sh` sets (`TOOLS_OFF` and `TOOLS_ON`). **A room on another machine has the toolsets of the platform `api_server`**
+(`gateway/hosted_room_execution_policy.py`), and `install.sh` does not set those. There, each role has also `browser`, `code_execution`,
+`connections`, `cronjob`, `delegation`, `image_gen`, `memory` and `session_search`. So a toolset that is off is not enough for a
+read-only role, and the guard blocks these tools itself.
+
+"Planning" is the planning guard, in a room turn of `if-pm` and in each session of `if-interviewer`. "Read-only" is the guard of the
+roles in `GUARDED_ROLES`.
+
+| Tool | Planning | Read-only | Reason |
+|---|---|---|---|
+| `terminal`, `write_file`, `patch` | checked | checked | The rules of 12.6 and of 8.2 |
+| `process_manage` (`process`) | checked | checked | `write` and `submit` are blocked. `list`, `poll`, `log`, `wait`, `kill`, `close` and `handoff` send no text to a program |
+| `execute_code` | blocked | blocked | It runs code |
+| `browser_exec` | blocked | blocked, but open for `if-verifier` and `if-explorer` | It runs Python code |
+| `browser_cdp` | blocked | as `browser_exec` | A raw command can set the folder of a download and run a script in a page |
+| `skill_manage` | blocked | blocked | It writes the files of a skill |
+| `delegate_task` | blocked | blocked | It starts another agent. Hermes can route it to another profile, which has no guard |
+| `cronjob_manage` (`cronjob`) | blocked | blocked | It starts work later, outside the turn |
+| `browser_dialog`, `browser_vault` | harmless | harmless | They answer a dialog, or fill a form, on a page that is open already |
+| `read_file`, `search_files`, `web_search`, `web_extract`, `vision_analyze`, `session_search`, `skills_list`, `skill_view` | harmless | harmless | They only read |
+| `todo_list`, `clarify` | harmless | harmless | They change only the conversation |
+| `memory` | harmless | harmless | It writes only the notes of its own profile. It is off for the read-only roles in a card |
+| `image_generate` | harmless | harmless | It writes a picture into the cache of Hermes. It is off for each role on the platform `cli` |
+| `kanban_*` in a card | no such case | harmless | A read-only role reports with them (8.2) |
+| `kanban_*` in a room | open, issue #493 | no such case | Only `if-pm` has the toolset `kanban` outside a card |
+| `manage_connections` | open, issue #493 | open, issue #493 | It can connect an account and install an MCP server, each only with the consent of the user |
+| `connectors__*`, `mcp__*` | open, issue #493 | open, issue #493 | The names come from the accounts and the servers that an operator adds |
+| `shared_*`, `mobile_*`, `a2a_*` and other tools of a plugin | not checked | not checked | An operator adds the plugin, so the guards do not know its names |
+
+`computer_use`, `text_to_speech`, `video_analyze`, `video_generate` and `x_search` are off for each of these roles on `cli`, and a room
+on another machine does not have them.
+
+#### An update
+
+- `--update` and `--all` replace the whole entry of each guard (section 12.71). So the new matcher comes into the entry that is there. The
+  other entries stay as they are.
+- **No new approval is needed.** Hermes approves a hook by its event and its command (`_consented` in `agent/shell_hooks/consent.py`),
+  and neither of them changes. A running gateway reads the new matcher within about 30 seconds (`sync_from_config` in `registry.py`).
+- `--update` keeps an entry that an operator edited, and its line `OPEN: ` says so (section 12.71).
+- A run without `--all` finds the entry by the name of the file and keeps it. Before this section, that gave no sign. Now the run prints
+  one line for each guard whose `config.yaml` does not have the matcher of this version. `<label>` is the one of 12.71:
+
+  ```
+  ACTION NEEDED: the <label> entry of <profile> in config.yaml does not have the tools of this version, so the guard does not run for all of them. Run install.sh --all to replace it.
+  ```
+
+#### Named limits
+
+- **`browser_exec` stays open for `if-verifier` and `if-explorer`.** Their runbooks work with it, so a block would stop their work. It runs
+  Python, and no guard sees what that code does. In these two roles, it can write a file or start a program.
+- The guards stay best effort, and no sandbox. They do not see what a file does that an interpreter runs. A program outside the list of
+  point 4 can also read commands from stdin, for example `bun` or a test that asks for input. For such a program that is running,
+  the block of `write` and `submit` holds.
+- `python3 $NAME` passes when the guard cannot tell that the variable is empty.
+- A new tool of Hermes is not seen by a test. A rename of a tool that a guard knows is.
+
+#### Tests
+
+- `tests/test_planning_guard.py`, `Tools`: the whole text of each blocked tool, in a room turn and with `--interview`; both actions of
+  `process_manage`; the six actions that pass; each tool outside of a room. One test compares the matchers of `install.sh` with the
+  tools that the guards know. `Wire`: the whole message on stdout, in a room turn and outside of one.
+- `tests/test_readonly_guard.py`, `ToolsOfHermes112`: the same for the read-only guard, for each of the ten roles. `ProgramFromStdin`: each
+  interpreter with and without a program, in the foreground, in the background and with `pty`.
+- `tests/test_install.py`, `GuardEntries`: an install with the older matchers and a foreign entry, with `--update`, with `--all` and
+  without an option.
+- `tests/test_projects.py`, `RealHermesTools`, with the real Hermes in a temporary home:
+  - It reads the registered names. It fails when a name in a matcher or in a guard is not one of them. The list `OLD_TOOL_NAMES` has the
+    two old names, and the test compares them with `LEGACY_TOOL_ALIASES` of Hermes.
+  - `hermes hooks test pre_tool_call --for-tool` runs each guard for `cronjob_manage`, `browser_exec` and `process_manage`.
+  - With the older matcher, no guard runs for `cronjob_manage`.
+  - A call with the old name and a call through `tool_call` give the guard the real name. The approval in the home has no matcher.
+
+**Older tests.** Only the constants `READONLY_MATCHER` and `PLANNING_MATCHER` of `tests/test_install.py` changed, because the
+matchers changed. No assertion of an older test was removed or changed.
 
 ### 12.194 A comment reaches a running worker
 

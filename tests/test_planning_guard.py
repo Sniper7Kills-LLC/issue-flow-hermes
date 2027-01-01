@@ -359,6 +359,12 @@ NEW_BLOCKED_TOOLS = {   # contract 12.193, and the old name of cronjob_manage
 
 
 class Tools(Base):
+    def test_the_matcher_of_each_guard_has_each_tool_that_the_guard_knows(self):
+        install = (ROOT / "install.sh").read_text(encoding="utf-8")
+        for key, known in (("GUARD_MATCHER", ro.GUARDED_TOOLS), ("PLANNING_MATCHER", pg.CHECKED_TOOLS | set(pg.BLOCKED_TOOLS))):
+            with self.subTest(key=key):
+                self.assertEqual(sorted(re.search("^%s='([^']+)'" % key, install, re.M)[1].split("|")), sorted(known))
+
     def test_each_blocked_tool(self):
         for tool in ("execute_code", "skill_manage", "delegate_task", "cronjob"):
             with self.subTest(tool=tool):
