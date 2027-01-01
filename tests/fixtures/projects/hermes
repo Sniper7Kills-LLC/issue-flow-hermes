@@ -158,6 +158,21 @@ if argv[:3] == ["-p", "default", "issue-flow-use-routes"]:
     print(json.dumps(answer))
     sys.exit(1 if "failed" in answer else 0)
 
+if argv[:3] == ["-p", "default", "issue-flow-reload-plugins"]:
+    # The command of that plugin for changed plugin code (contract 12.181). state["reloadPlugins"]: as "useRoutes".
+    # The default is the line for a gateway whose plugin is older.
+    answer = state.get("reloadPlugins", {"reloaded": False, "reason": "the plugin in the gateway is older"})
+    if answer == "hang":
+        import time
+        time.sleep(30)
+        sys.exit(0)
+    if isinstance(answer, int):
+        print("a text of Hermes", file=sys.stderr)
+        sys.exit(answer)
+    print("a line of Hermes")
+    print(json.dumps(answer))
+    sys.exit(1 if "failed" in answer else 0)
+
 if argv == ["plugins", "list", "--json", "--user"]:
     # state["channelsPlugin"]: the status of the plugin issue-flow-channels (default "enabled"), or null: not there.
     status = state.get("channelsPlugin", "enabled")

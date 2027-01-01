@@ -9,6 +9,7 @@ imported by node against stub SDK modules (tests/fixtures/projects/desktop/) and
 test renderer; no Hermes app, gateway or network is involved.
 """
 
+import argparse
 import contextlib
 import fcntl
 import importlib.util
@@ -21,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import types
 import unittest
@@ -1217,14 +1219,17 @@ class VersionRoute(PluginBase):
             out.write("# a new version\n")
 
     def test_the_whole_object_and_restart(self):
-        for load in (self.http, self.rpc):
-            for name in ("dashboard/plugin_api.py", "__init__.py", "dashboard/another.py"):
-                with self.subTest(load.__name__, name=name):
-                    ask = load()
-                    self.assertEqual(ask(), self.answer(False))
-                    self.change(name)
-                    self.assertEqual(ask(), self.answer(True))
-                    self.assertEqual(load()(), self.answer(False))
+        """The RPC copy loads a changed page again (12.181), so only its `__init__.py` needs the reload."""
+        for load, name, restart in ((self.http, "dashboard/plugin_api.py", True), (self.http, "__init__.py", True),
+                                    (self.http, "dashboard/another.py", True),
+                                    (self.rpc, "dashboard/plugin_api.py", False), (self.rpc, "__init__.py", True),
+                                    (self.rpc, "dashboard/another.py", False)):
+            with self.subTest(load.__name__, name=name):
+                ask = load()
+                self.assertEqual(ask(), self.answer(False))
+                self.change(name)
+                self.assertEqual(ask(), self.answer(restart))
+                self.assertEqual(load()(), self.answer(False))
 
     def test_a_file_that_is_not_python_needs_no_restart(self):
         ask = self.http()
@@ -1234,7 +1239,7 @@ class VersionRoute(PluginBase):
     def test_each_copy_answers_for_itself(self):
         rpc = self.rpc()
         self.assertEqual(rpc(), self.answer(False))
-        self.change("dashboard/plugin_api.py")
+        self.change("__init__.py")
         self.assertEqual((self.http()(), rpc()), (self.answer(False), self.answer(True)))
 
     def test_the_python_half_that_changed_before_the_first_call(self):
@@ -1394,10 +1399,235 @@ class UseRoutesCommand(unittest.TestCase):
         ctx.register_rpc.side_effect = methods.__setitem__
         ctx.register_cli_command.side_effect = lambda name, *how: commands.__setitem__(name, how)
         self.module.register(ctx)
-        self.assertEqual(["call", "routes", "wait"], sorted(methods))
+        self.assertEqual(["call", "code", "routes", "wait"], sorted(methods))
         self.assertIs(self.module._routes, methods["routes"])
-        self.assertEqual(["issue-flow-use-routes"], list(commands))
+        self.assertEqual(["issue-flow-use-routes", "issue-flow-reload-plugins"], list(commands))
         self.assertIs(self.module.use_routes_command, commands["issue-flow-use-routes"][2])
+
+
+class PluginCopy(unittest.TestCase):
+    """A copy of the plugin whose files a test changes, with its `__init__.py` loaded."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="reload-test-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.plugin = self.tmp / "plugin"
+        shutil.copytree(PLUGIN, self.plugin, ignore=shutil.ignore_patterns("__pycache__"))
+        keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+        self.addCleanup(setattr, sys, "dont_write_bytecode", keep)
+        self.module = load_api(self.plugin / "__init__.py", "ifp_reload_init")
+        self.addCleanup(sys.modules.pop, "ifp_reload_init", None)
+        self.addCleanup(sys.modules.pop, self.module._MODULE, None)
+        sys.modules.pop(self.module._MODULE, None)
+
+    def change(self, name, text="MARK = 2\n"):
+        with open(self.plugin / name, "a", encoding="utf-8") as out:
+            out.write(text)
+
+
+class ReloadedApi(PluginCopy):
+    """Contract 12.181: `_api()` loads `dashboard/plugin_api.py` again when a Python file of the plugin changed."""
+
+    def test_gives_the_same_module_when_no_python_file_changed(self):
+        first = self.module._api()
+        self.change("dashboard/dist/index.js", "// more\n")
+        self.assertIs(first, self.module._api())
+
+    def test_gives_the_new_module_after_a_change_of_the_file(self):
+        first = self.module._api()
+        self.change("dashboard/plugin_api.py")
+        second = self.module._api()
+        self.assertIsNot(first, second)
+        self.assertEqual(2, second.MARK)
+        self.assertIs(second, sys.modules[self.module._MODULE])
+        self.assertIs(second, self.module._api())
+
+    def test_a_file_that_does_not_load_raises_and_the_old_module_stays(self):
+        first = self.module._api()
+        whole = (self.plugin / "dashboard/plugin_api.py").read_text()
+        self.change("dashboard/plugin_api.py", "raise RuntimeError('broken')\n")
+        with self.assertRaisesRegex(RuntimeError, "broken"):
+            self.module._api()
+        self.assertIs(first, sys.modules[self.module._MODULE])
+        self.assertIs(first, self.module._api(), "the next call uses the old module")
+        (self.plugin / "dashboard/plugin_api.py").write_text(whole + "MARK = 3\n")
+        self.assertEqual(3, self.module._api().MARK)
+
+    def test_a_module_of_an_older_plugin_loads_again(self):
+        first = self.module._api()
+        del first.DISK
+        self.assertIsNot(first, self.module._api())
+
+    def test_a_job_keeps_its_answer_and_the_ticket_child_of_the_old_module_ends(self):
+        first = self.module._api()
+        release = threading.Event()
+        first.JOBS.run = lambda *how: (release.wait(10), (200, {"ok": True}))[1]
+        job = first.JOBS.start("GET", "/settings", None)
+        with mock.patch.object(first.TICKETS, "close") as close:
+            self.change("dashboard/plugin_api.py")
+            second = self.module._api()
+        close.assert_called_once_with()
+        release.set()
+        self.assertEqual({"done": True, "status": 200, "body": {"ok": True}}, second.rpc_wait({"job": job}))
+
+
+class CodeMethod(PluginCopy):
+    """Contract 12.181: the method `code` says whether the gateway runs the files on the disk."""
+
+    def answer(self, skew=None, failed=(), remount=None, detect=None):
+        self.mounted = 0
+
+        def mount():
+            self.mounted += 1
+            if remount:
+                raise remount
+            return {"remounted": [], "failed": list(failed)}
+
+        with fake_modules(gateway__code_skew={"detect_code_skew": detect or (lambda: skew)},
+                          hermes_cli__web_server_plugin_remount={"remount_updated_plugin_apis": mount}):
+            return self.module._code({}, session_id=None)
+
+    def test_all_current(self):
+        self.assertEqual({"skew": False, "current": True, "pageFailed": False}, self.answer())
+        self.assertEqual(1, self.mounted)
+
+    def test_hermes_was_updated_after_the_start_and_no_route_is_mounted_again(self):
+        self.assertEqual({"skew": True, "current": True, "pageFailed": False}, self.answer(skew=("a", "b")))
+        self.assertEqual(0, self.mounted)
+
+    def test_the_skew_cannot_be_read(self):
+        def broken():
+            raise RuntimeError("no git")
+
+        self.assertEqual({"skew": True, "current": True, "pageFailed": False}, self.answer(detect=broken))
+        self.assertEqual(0, self.mounted)
+
+    def test_hermes_names_the_plugin_under_failed(self):
+        self.assertEqual({"skew": False, "current": True, "pageFailed": True},
+                         self.answer(failed=["issue-flow-projects"]))
+
+    def test_another_plugin_under_failed_does_not_count(self):
+        self.assertEqual({"skew": False, "current": True, "pageFailed": False}, self.answer(failed=["other"]))
+
+    def test_a_remount_that_cannot_run_counts_as_failed(self):
+        self.assertEqual({"skew": False, "current": True, "pageFailed": True},
+                         self.answer(remount=AttributeError("secret")))
+
+    def test_the_python_half_that_changed_is_not_current(self):
+        self.change("__init__.py")
+        self.assertEqual({"skew": False, "current": False, "pageFailed": False}, self.answer())
+
+    def test_a_changed_page_that_does_not_load_is_not_current(self):
+        self.module._api()
+        self.change("dashboard/plugin_api.py", "raise RuntimeError('broken')\n")
+        self.assertEqual({"skew": False, "current": False, "pageFailed": False}, self.answer())
+        self.assertEqual({"skew": False, "current": False, "pageFailed": False}, self.answer(), "also the next call")
+
+
+class ReloadPluginsCommand(unittest.TestCase):
+    """Contract 12.181: `hermes issue-flow-reload-plugins` prints one JSON line and never starts a gateway."""
+
+    DEFAULT, PM, WATCH = "/h", "/h/profiles/if-pm", "/h/profiles/planner"
+    GOOD = {"skew": False, "current": True, "pageFailed": False}
+
+    def setUp(self):
+        self.module = load_init()
+
+    def run_command(self, answers=(GOOD, GOOD), state="ready", loaded=None):
+        """(exit code, stdout). `answers` are the ones of the method `code`. `loaded`: the answer for a home."""
+        self.calls, self.homes = [], []
+        found = types.SimpleNamespace(state=state, endpoint="the endpoint" if state == "ready" else None)
+        test, left = self, list(answers)
+
+        class Client:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                return False
+
+            async def rpc(self, method):
+                test.calls.append(method)
+                answer = left.pop(0)
+                if isinstance(answer, BaseException):
+                    raise answer
+                return answer
+
+        def reload(home, *, profile_home):
+            self.assertEqual(Path(self.DEFAULT), home)
+            self.homes.append(str(profile_home))
+            return (loaded or {}).get(str(profile_home), {"reloaded": True})
+
+        out, code = io.StringIO(), 0
+        with fake_modules(hermes_cli__gateway_client={"connect_gateway": lambda endpoint=None: Client()},
+                          hermes_cli__gateway_runtime={"attachable": lambda result: result.endpoint is not None,
+                                                       "discover_gateway_endpoint": lambda home: found},
+                          hermes_constants={"get_hermes_home": lambda: Path(self.DEFAULT)},
+                          gateway__control_socket={"reload_gateway_plugins": reload}):
+            with contextlib.redirect_stdout(out):
+                try:
+                    self.module.reload_plugins_command(
+                        types.SimpleNamespace(homes=[self.DEFAULT, self.PM, self.WATCH]))
+                except SystemExit as stop:
+                    code = stop.code
+        return code, out.getvalue()
+
+    def not_reloaded(self, reason):
+        return 0, '{"reloaded": false, "reason": "%s"}\n' % reason
+
+    def test_success_loads_each_home_between_two_questions(self):
+        self.assertEqual((0, '{"reloaded": true, "gateway": "running"}\n'), self.run_command())
+        self.assertEqual([self.DEFAULT, self.PM, self.WATCH], self.homes)
+        self.assertEqual(["plugin.issue-flow-projects.code"] * 2, self.calls)
+
+    def test_no_gateway(self):
+        self.assertEqual((0, '{"reloaded": true, "gateway": "absent"}\n'), self.run_command(state="absent"))
+        self.assertEqual(([], []), (self.calls, self.homes))
+
+    def test_a_gateway_without_the_method_loads_no_home(self):
+        class GatewayRPCError(ValueError):
+            unknown_method = True
+
+        self.assertEqual(self.not_reloaded("the plugin in the gateway is older"),
+                         self.run_command([GatewayRPCError("unknown_method")]))
+        self.assertEqual([], self.homes)
+
+    def test_skew_loads_no_home(self):
+        self.assertEqual(self.not_reloaded("Hermes was updated after the start of the gateway"),
+                         self.run_command([{**self.GOOD, "skew": True}]))
+        self.assertEqual([], self.homes)
+
+    def test_a_home_that_is_refused_or_has_no_answer(self):
+        for home, name in ((self.DEFAULT, "default"), (self.PM, "if-pm"), (self.WATCH, "planner")):
+            for answer in ({"reloaded": False, "error": "home is not served by this gateway"}, None):
+                with self.subTest(name=name, answer=answer):
+                    self.assertEqual(self.not_reloaded(f"the gateway did not load the plugins of {name} again"),
+                                     self.run_command(loaded={home: answer}))
+                    self.assertEqual(home, self.homes[-1])
+
+    def test_a_page_that_is_still_old(self):
+        for label, after in (("current is false", {**self.GOOD, "current": False}),
+                             ("pageFailed is true", {**self.GOOD, "pageFailed": True})):
+            with self.subTest(label):
+                self.assertEqual(self.not_reloaded("the gateway still runs the old page"),
+                                 self.run_command([self.GOOD, after]))
+
+    def test_an_error_is_a_code_and_exit_1(self):
+        for state, answers, code in (("starting", (), "starting"), ("ready", [OSError("/home/secret")], "OSError"),
+                                     ("ready", [self.GOOD, TimeoutError("secret")], "TimeoutError")):
+            with self.subTest(code=code):
+                self.assertEqual((1, '{"failed": "%s"}\n' % code), self.run_command(answers, state=state))
+
+    def test_the_command_takes_the_homes(self):
+        commands = {}
+        ctx = mock.Mock(spec=["register_cli_command"])
+        ctx.register_cli_command.side_effect = lambda name, *how: commands.__setitem__(name, how)
+        self.module.register(ctx)
+        _, setup, handler = commands["issue-flow-reload-plugins"]
+        parser = argparse.ArgumentParser()
+        setup(parser)
+        self.assertEqual(["/a", "/b"], parser.parse_args(["/a", "/b"]).homes)
+        self.assertIs(self.module.reload_plugins_command, handler)
 
 
 class RpcTransport(PluginBase):
@@ -1522,7 +1752,7 @@ class RpcTransport(PluginBase):
             ctx = mock.Mock(spec=["register_rpc"])
             ctx.register_rpc.side_effect = lambda name, handler: added.__setitem__(name, handler)
             self.assertIsNone(module.register(ctx))
-            self.assertEqual(sorted(added), ["call", "routes", "wait"])
+            self.assertEqual(sorted(added), ["call", "code", "routes", "wait"])
             self.addCleanup(sys.modules.pop, module._MODULE, None)
             answer = added["call"]({"method": "GET", "path": "/settings"}, session_id=None, later="ignored")
             self.assertEqual((answer["done"], answer["status"]), (True, 200))
@@ -1938,8 +2168,8 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.17.0")
-        self.assertIn('\nversion: "0.17.0"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.18.0")
+        self.assertIn('\nversion: "0.18.0"\n', (PLUGIN / "plugin.yaml").read_text())
         self.assertIn('\nversion: "0.4.0"\n', (ROOT / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
