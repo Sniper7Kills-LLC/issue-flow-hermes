@@ -2196,9 +2196,10 @@ def routes_refused(home):
 
 
 def gateway_note(home, *changes):
-    """The `gateway` object of an output: the gateway did not take a changed route. Else None, without a question.
+    """The `gateway` object of an output when the gateway did not take a changed route, else None.
 
-    The list of the ignored channels, the prompt and the free channels need no question: Hermes reads them again.
+    Without a changed route it does not ask. The list of the ignored channels, the prompt and the free channels need no
+    question: Hermes reads them again.
     """
     if not any(change.get("route") for change in changes):
         return None

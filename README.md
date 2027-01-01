@@ -651,9 +651,9 @@ in `discord.free_response_channels` so that the PM answers without an @mention.
 - **A bound channel needs no restart of the gateway, as a rule.** Hermes takes the channel lists with the next
   message, and a channel prompt within about 30 seconds. It reads the routes only at its start. So after a changed
   route, `projects.py` asks the running gateway to take the new routes, with the plugin `issue-flow-projects`.
-- **Restart the gateway only when the command or the page asks for it.** That is so when the page is not enabled in
-  the default profile, when the gateway still runs an older plugin, or when the gateway gives no answer. A change
-  that you make in `config.yaml` by hand needs a restart, too.
+- **Restart the gateway only when the command or the page asks for it.** It does so, for example, when the plugin is
+  not enabled in the default profile, when the gateway still runs an older plugin, or when the gateway gives no
+  answer. A change that you make in `config.yaml` by hand needs a restart, too.
 - The bot needs **View Channels** to list channels and **Manage Channels** to create one.
 - The bot token is taken from the gateway's environment or from `~/.hermes/.env`. It is
   never printed or stored anywhere else.

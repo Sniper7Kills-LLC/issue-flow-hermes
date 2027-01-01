@@ -2621,8 +2621,8 @@ Moved: this project now runs on machine 'thebeast'. This card stays here as a re
 - `detached` holds each worktree with a detached `HEAD` whose commit is on no branch of `origin`
   and on no branch that this command pushes.
 - `replaces` holds the values of the target that `take` writes over (section 12.95).
-- `gateway` holds the `gateway` object of `set` for each side. It is null when no route changed, and when the
-  gateway of that side took the new routes (section 12.180).
+- `gateway` holds the `gateway` object of `set` for each side. It is null when no route changed, when the gateway
+  of that side took the new routes, and when no gateway runs there (section 12.180).
 - Each text of `warnings` starts with `source: ` or `target: `.
 
 With `--dry-run` only step 1 runs. The output is `{"slug", "from", "to", "dryRun": true, "pushed",
