@@ -106,10 +106,23 @@ def issue_of(task):
 DEFAULT_JOBS = 6
 
 
+def kanban_argv(hermes_bin, board):
+    """The start of a call of `hermes kanban` for this board (contract 12.183).
+
+    The home is the HERMES_HOME that `hermes` gets. A default home gets `-p default`, as in `hermes_argv` of
+    `scripts/projects.py` (12.182): without it, `hermes` takes the active profile. Not set means the default home.
+    """
+    path = Path(os.environ.get("HERMES_HOME", ""))
+    if ".." in path.parts:
+        path = path.resolve()
+    profile = [] if path.parent.name == "profiles" else ["-p", "default"]
+    return [hermes_bin, *profile, "kanban", "--board", board]
+
+
 def read_board_cli(hermes_bin, board, jobs=DEFAULT_JOBS, since=None):
     def call(*args):
         try:
-            done = subprocess.run([hermes_bin, "kanban", "--board", board, *args],
+            done = subprocess.run([*kanban_argv(hermes_bin, board), *args],
                                   capture_output=True, text=True,
                               stdin=subprocess.DEVNULL)
         except OSError as error:

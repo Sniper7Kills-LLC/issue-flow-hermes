@@ -2060,7 +2060,8 @@ class BoardFileHere(Base):
                 self.use_board()
                 self.assert_the_command_answers()
 
-    def test_the_env_file_of_the_active_profile_that_names_the_boards(self):
+    def test_the_env_file_of_the_active_profile_is_not_read(self):
+        """Our calls have `-p default`, so `hermes` does not read that file either (contract 12.183)."""
         self.board_file()
         profile = self.board_home / "profiles" / "if-pm"
         profile.mkdir(parents=True, exist_ok=True)
@@ -2069,7 +2070,8 @@ class BoardFileHere(Base):
             with self.subTest(line=line):
                 (profile / ".env").write_text(f"{line}\n")
                 self.use_board()
-                self.assert_the_command_answers()
+                self.assertEqual(self.read(), (BOARD_COUNTS, BOARD_SHOWN))
+                self.assertEqual(self.command_calls(), [])
 
     def test_an_active_profile_without_these_names_changes_nothing(self):
         self.board_file()
