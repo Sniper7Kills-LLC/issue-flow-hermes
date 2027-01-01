@@ -881,8 +881,8 @@ After setup (below), use the page on the machine with the saved SSH connection. 
   - **It runs here** takes the project from `thebeast`. It first shows the preview of that move. The preview also
     shows which values of the entry here will change. When that move is done, only this machine counts as owner.
 - **Move:** Choose **Move to another machine** and select the destination. For the return trip, choose
-  **Bring to this machine**. Select **Show what will happen**. Check the branches and the files, commits
-  and cards that stay behind. The new machine gets a new board. Copy files such as `.env` separately.
+  **Bring to this machine**. Select **Show what will happen**. Check the branches, and the files and commits
+  that stay behind. The board moves with all of its cards. Copy files such as `.env` separately.
   Choose **Move the project**. Read the question and its effects. Open **What will happen** to check the preview again.
   Choose **Confirm** to move the project. After a failure, open **Message** for the full reason.
 - **Check the result:** You can close the page during the move. Open it again to see the current step.
@@ -939,6 +939,7 @@ Before the first transfer, do these steps in this order.
      `gh auth setup-git` gives that login to `git`.
    - Its default profile does not start reviewers, and does not change a card in `triage`. It is
      the profile whose gateway runs the Kanban dispatcher. The source needs both settings too.
+     `transfer` reads them on both machines. A card that lands in `triage` counts, too.
      Without `kanban.review_dispatch: false`, `transfer` refuses a project with a card in
      `review`. Without `kanban.auto_decompose: false`, it refuses a project with a card in `triage`:
 
@@ -956,8 +957,10 @@ Before the first transfer, do these steps in this order.
    ```
 
 **Cards that stop a transfer.** `transfer` refuses while Hermes can start a card of the board on the source. One
-refusal names each such card with its step. A card in `blocked` does not stop a transfer. A card in `scheduled`
-without a deadline does not stop it.
+refusal names each such card with its step. A card in `blocked` does not stop a transfer, unless only the count of its
+failed runs holds it. The move resets that count, so hold the card with the command in the refusal. A card in `scheduled`
+without a deadline does not stop it. A card in `todo` does not stop it while one of its parents is open. With
+`--no-cards`, each card in `todo` stops it.
 
 A card in `scheduled` with a deadline becomes `ready` when the deadline passes, and `block` does not take such a
 card. Run these commands on the source, in this order, to take the deadline away. The card is never `ready` in
@@ -988,19 +991,43 @@ worktree that has changes or commits that are not pushed.
 
    `remote-status` refuses a project of this machine. When the other machine owns no project yet, leave
    it out: the `--dry-run` tests the connection too. After the transfer it shows `widgets`. After a
-   failure, run the same `transfer` command again. You can also give it `--continue` without `--dest` and `--as`: it then takes
-   the values of the run that failed or stopped. **Continue** on the page does the same in the report of such a run. With `--run` and
+   failure, run the same `transfer` command again. You can also give it `--continue` without `--dest`, `--as` and
+   `--no-cards`: it then takes the values of the run that failed or stopped. **Continue** on the page does the same in the report of such a run. With `--run` and
    the `run` of `transfer-status`, `--continue` moves nothing when another move ran after that one. The output lists under `left` what stays behind:
-   files without a commit and open cards. It lists under `replaces` the client, the channel and the notify target
+   files without a commit, and the open cards when the board did not move. It lists under `replaces` the client, the channel and the notify target
    that the transfer writes over on the target. During a transfer, `set` and `remove` of the project are
    refused on this machine. `python3 $P transfer-status --slug widgets` shows the step of a transfer
    that runs, or how the last one ended. `python3 $P machine-projects --machine thebeast` lists the projects in
    the registry of the other machine and says which of them it owns.
 
+   **The board moves with the project.** Each card keeps its id, its state, its comments and its attachments. The
+   output lists the open cards under `board`:
+
+   - `lands` is the state of the card on the new machine. A card in `todo` or `scheduled` with a worktree lands in
+     `triage`.
+   - `assigneeHere` is `false` when the new machine has no profile of this name. Make the profile there, or give
+     the card another assignee.
+   - `retired` names the folder of the old board on each machine. Nothing in it is deleted. The workspaces of the
+     cards stay there, too.
+   - `leftOnOldBoard` names the open cards that only an older board of the new machine had. Look at them in the
+     folder `retired.target`.
+
+   A card of a worker has no worktree after the move. The PM archives such a card and launches its issue again from
+   the branch.
+
+   Nobody works on the board during a move. When `transfer` sees a new row on the old board, it stops. Run the same
+   command again. It does not see a change without a new row, or a write directly before it retires the board. Such a
+   write is only in the folder `retired.source`.
+
+   With `--no-cards`, the cards stay on the old machine, and each open card gets a comment that starts with "Moved:".
+   A new machine without a board of the project gets an empty one. A machine that had the project before keeps its old
+   board and the cards on it. Look at them before the PM starts there. When an earlier move retired that board,
+   `transfer` stops and names the step.
+
 6. **Restart a gateway only when the output names it.** Under `gateway`, the output has `source` and `target`. A
    side with `null` needs nothing. For each other side, restart the gateway of that machine, the source first. The
-   machine that gave the project away ignores the channel and its threads before the cards get their comments, and
-   that needs no restart:
+   machine that gave the project away ignores the channel and its threads before it retires its board, and that needs
+   no restart:
 
    ```bash
    hermes -p default gateway restart
@@ -1017,7 +1044,7 @@ worktree that has changes or commits that are not pushed.
    python3 $P transfer --slug widgets --from thebeast
    ```
 
-The limits of a transfer are in section 12.23 of [the contract](docs/phase2-contract.md).
+The limits of a transfer are in sections 12.23 and 12.188 of [the contract](docs/phase2-contract.md).
 
 ### The oversight agent
 

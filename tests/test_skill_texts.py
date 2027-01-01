@@ -2934,6 +2934,22 @@ class OneLaunchTest(TextCase):
             "the same `cards.py launch` again with the same brief. The brief is the body of the card.",
         ])
 
+    def test_a_worker_card_that_came_with_a_move_gets_a_new_card(self):
+        """Contract 12.188: a board moves without the workspaces of its cards."""
+        recovery = between(self.skill, "12. **State recovery.**", "13. ")
+        self.assert_rules(recovery, [
+            "**A worker card that came with a move of the project** has no worktree on this machine.",
+            "Its signs: the `workspace_path` and the `branch_name` of the card are null, its issue has the comment "
+            "`worker launched: <card id>` (`fix worker launched: <card id>` for a fix worker), and the status is "
+            "`blocked`, `review`, `triage`, `todo` or `scheduled`. Do this before the other points of this step.",
+            "Archive the card on this machine (`hermes kanban --board <slug> archive <card>`). Then launch the issue "
+            "again with `--base <remote>/issue/<n>-<slug>`, and put the findings or the answer into the brief.",
+            "The pull request and the branch stay. Never send such a card back with `cards.py answer` or "
+            "`cards.py rework`.",
+        ])
+        # It stands first, because the later points take a card without a branch for another case.
+        self.assertLess(recovery.index("came with a move of the project"), recovery.index("`git branch -r` entries"))
+
     def test_after_the_comment_the_state_of_the_card_decides(self):
         self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
             "It starts no second card and changes no status of a card. Then go on with the state of the card:** A "

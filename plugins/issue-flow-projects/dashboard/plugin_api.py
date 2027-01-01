@@ -90,9 +90,9 @@ TICKET_WAIT = 10         # seconds to wait for one answer line of the ticket ser
 IDEA_KICKOFF_MAX = 8000
 QUICK_TIMEOUT = 120      # settings, clients, one Discord or GitHub lookup
 TRANSFER_LOOK_TIMEOUT = 2000     # a dry run: two reads, and projects.py gives the other machine 900 seconds for each
-TRANSFER_TIMEOUT = 5400  # two reads and three more steps of 900 seconds, and time to spare
+TRANSFER_TIMEOUT = 5400  # four calls of the other machine, 900 seconds for each, and time for the work here
 # A step that failed (contract 12.23). The group is the side.
-FAILED_STEP = re.compile(r"projects\.py: step (?:push|take|release) failed on the (source|target) machine: ")
+FAILED_STEP = re.compile(r"projects\.py: step (?:push|board|take|release) failed on the (source|target) machine: ")
 # The refusals of a move (contract 12.23). `is too old` is not here: it stays a 502 (contract 12.35).
 MOVE_REFUSED = re.compile(
     r"projects\.py: (a transfer of project '[^']*' runs already$|"
@@ -101,6 +101,8 @@ MOVE_REFUSED = re.compile(
     r"these cards are (running or can start|in review and Hermes can start them|"
     r"in todo and Hermes starts them when their parents are done): |"    # the texts of an older source
     r"Hermes can start cards of board \S+ on the source machine\. |"
+    r"Hermes would start cards of board \S+ on the target machine\. |"
+    r"the board '[^']*' on the source machine is archived, and the target machine does not have its cards; |"
     r"the clone at .* pushes origin to another address than it reads: |origin of .* names no default branch$|"
     r"branch \S+ (is ahead of origin/|is not on origin and holds |and origin/\S+ have diverged; ))")
 COMMENT_PAGE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
