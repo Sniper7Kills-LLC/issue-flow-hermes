@@ -238,7 +238,22 @@ hermes -p worker model                                 # interactive provider+mo
 | Prior attempts shown | newest 10 |
 | Comments shown | newest 30 |
 
-No create-time body limit was found, but anything beyond 8 KiB is invisible to the worker. Put long specs in an attachment, a file in the repo, or a pinned skill. The `kanban_create` tool also redacts secrets in title/body.
+**v1.1.2** (`d8778557d325`): the character caps of this table apply only when the whole context has more than 100,000 characters (`render_worker_context` in `hermes_cli/kanban_db_context.py`, `DEFAULT_RESULT_SIZE_CHARS` in `tools/results.py`). They count characters (`_ctx_cap`). The two "newest" rows apply always (`_ctx_tail`).
+
+### A comment during a run (v1.1.2, `d8778557d325`)
+
+| Fact | File and function |
+|---|---|
+| A new comment on the card of a run goes into the turn that runs. The text starts `New note on your kanban task from the operator (delivered mid-run).`, or `New notes` for more than one. It has the whole text of each comment | `tools/kanban_tools.py`, `inject_new_comments_from_env` |
+| The look comes at most each 6 seconds, when the agent records activity | `tools/kanban_tools.py`, `_COMMENT_POLL_MIN_INTERVAL_SECONDS`; `agent/activity_tracking.py`, `_touch_activity`; `agent/tool_executor.py`, `_run_tool_activity_heartbeat` |
+| The message is delivered after the tool call batch that runs. Nothing interrupts the run | `agent/interrupt_control.py`, `steer` |
+| The first look of a run only sets the mark. A comment from before it gives no message. One that comes after the context was built and before that look is in neither | `inject_new_comments_from_env`; `gateway/session_kanban.py` builds the context |
+| A comment by the profile of the run is left out | `inject_new_comments_from_env`, `_persisted_identity` |
+| A `delegate_task` child gets none | `inject_new_comments_from_env`, `_is_dispatcher_owned_worker` |
+| An error of the board, and of the delivery, is only logged at debug level. The writer of the comment learns nothing | `inject_new_comments_from_env` |
+| `unblock --reason` and `reopen-review --reason` add a comment: `UNBLOCK: <reason>` and `CHANGES REQUESTED: <reason>` | `hermes_cli/kanban.py`, `_commented`, `_cmd_reopen_review` |
+
+No create-time body limit was found. In a context over the limit, the worker does not see the text beyond 8 KiB. Put long specs in an attachment, a file in the repo, or a pinned skill. The `kanban_create` tool also redacts secrets in title/body.
 
 **Auto-injected system prompt:** `KANBAN_GUIDANCE` (`agent/prompt_builder.py:263-340`, ~6.6 K chars), injected only for the dispatcher-spawned worker that owns the task (`agent/agent_init.py:1025-1027`). It covers lifecycle, orchestrator mode, "do NOT call `clarify`", "do not shell out to `hermes kanban`", "do not use `delegate_task` as a board substitute". Up to two stop-nudges are injected if the model tries to finish without a terminal board call (docs `kanban.md:602-613`).
 

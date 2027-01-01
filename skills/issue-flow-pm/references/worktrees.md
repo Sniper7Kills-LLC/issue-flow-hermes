@@ -121,7 +121,7 @@ correction:
 1. **Put it on the forge first.** The tracker is the source of truth, and the next run of the
    card reads the issue too.
 2. For an answer to a parked question, use [the steps for an answer](collaboration.md#an-answer-to-a-parked-question) instead of the following steps.
-   **Then add a card comment**, at most 2048 characters (Hermes truncates a longer one):
+   **Then add a card comment**, at most 2048 characters (a large card context cuts a longer one):
    `hermes kanban --board <slug> comment <card> "<text>"`. For a card in `review`, use
    `cards.py checkpoint` with the text, or the link to it, as `--remaining`: it comments and
    queues the card again, and it is no repair round. **For a criterion that failed, use

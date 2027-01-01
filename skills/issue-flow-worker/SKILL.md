@@ -907,7 +907,7 @@ evidence is long, post it as a PR comment or an issue comment and cite that comm
   `kanban_request_review(summary="<detail>", metadata=<the verdict object>)`. `metadata` is
   the object itself, not a string. The card moves to `review` and the PM wakes.
 - `needs-feedback`: call `kanban_comment` with the exact question (at most 2048 characters;
-  a longer comment is truncated), then
+  a large card context cuts a longer one), then
   `kanban_block(kind="needs_input", reason=<the verdict JSON as a string>)`. Never call
   `clarify`: nobody can answer it in a card.
 - `blocked`: call `kanban_comment` with the detail of the blocker (at most 2048 characters),
