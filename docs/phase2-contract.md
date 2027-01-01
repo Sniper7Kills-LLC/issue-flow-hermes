@@ -2553,10 +2553,7 @@ the state of the move on the calling machine before each step (section 12.91).
    changes. It refuses in these cases, checked in this order:
    - The source does not own the project. A project that the source gave to this target already is
      allowed, and the steps that are left are done.
-   - A card of the source board is in `running`, `ready`, `scheduled` or `triage`.
-   - A card of the source board is in `review`, and `kanban.review_dispatch` of the source is not `false`
-     (section 12.44).
-   - A card of the source board is in `todo` (section 12.47).
+   - Hermes can start a card of the source board (section 12.187 has the states and the text).
    - The clone of the source pushes `origin` to another repository than it reads (section 12.59).
    - The local default branch has commits that the default branch of `origin` lacks.
    - Another shared branch holds a commit that must not be pushed (section 12.47).
@@ -2593,8 +2590,8 @@ the state of the move on the calling machine before each step (section 12.91).
      comment `Back:`, and step 5 writes them. Only a request without this key makes `take` write them: after the
      steps of section 12.88 for a target with an entry, and after the steps of `add` for a target without one.
      The `git fetch origin` does not depend on the key.
-4. **`release`**, on the source. It refuses cards that can start again, with the texts of step 1: a
-   card can have started since, and `kanban.review_dispatch` can have changed. Since section 12.180, it then puts the
+4. **`release`**, on the source. It refuses cards that can start again, with the text of step 1 (section 12.187):
+   a card can have started since, and a setting can have changed. Since section 12.180, it then puts the
    channel into the ignored ones of the source, so the source gives no answer there while the comments are written. It
    comments on each card that is not `done` or `archived`. A card
    whose newest mark is this comment gets no second one (section 12.177). Then it does the steps of `set --owner M`.
@@ -2644,9 +2641,7 @@ would write over (section 12.95).
 
 ```
 projects.py: project 'widgets' is not owned by the source machine; its owner there is 'x'
-projects.py: these cards are running or can start: t_a, t_b; wait for them or block them first
-projects.py: these cards are in review and Hermes can start them: t_a; set kanban.review_dispatch to false on the source machine first
-projects.py: these cards are in todo and Hermes starts them when their parents are done: t_a, t_b; archive them on the source machine first
+projects.py: Hermes can start cards of board if-widgets on the source machine. running: t_a (wait for them). ready: t_b (block them)
 projects.py: the clone at <path> pushes origin to another address than it reads: <address>; remove remote.origin.pushurl first
 projects.py: branch main is ahead of origin/main by 2 commit(s); a transfer never pushes the default branch
 projects.py: branch dev is ahead of origin/dev by 1 commit(s); a transfer never pushes a branch that pull requests merge into
@@ -5068,20 +5063,10 @@ the reason of section 12.21 changes in two cases:
 - The words around the reason stay: `machine 'x' did not answer: <reason>` and `machine 'x' gave no
   answer: <reason>`.
 
-**Cards that can start.** Step 1 and step 4 of `transfer` refuse these cards of the source board, in this
-order:
-
-1. A card in `running`, `ready`, `scheduled` or `triage`.
-2. A card in `review`, unless `kanban.review_dispatch` of the source is `false`. The value is the one of
-   the Hermes home that holds the registry, which is the default profile. It is read with `hermes config
-   get --json kanban.review_dispatch`, and only when a card is in `review`. A missing value is not `false`.
-3. A card in `todo` (section 12.47).
-
-```
-projects.py: these cards are running or can start: t_a, t_b; wait for them or block them first
-projects.py: these cards are in review and Hermes can start them: t_a; set kanban.review_dispatch to false on the source machine first
-projects.py: these cards are in todo and Hermes starts them when their parents are done: t_a, t_b; archive them on the source machine first
-```
+**Cards that can start.** Step 1 and step 4 of `transfer` refuse the cards of the source board that Hermes can
+start. Section 12.187 has the states, their order and the one text. The settings are the ones of the Hermes home that
+holds the registry, which is the default profile. Each one is read with `hermes config get --json`, and only when a
+card needs it. A missing value is not `false`.
 
 A refusal writes nothing. In step 4 the message also names the step and the side, as section 12.23 says.
 
@@ -5265,11 +5250,11 @@ Cause. The review of the promotion pull request #64 found three gaps of `transfe
 - No text said what to do with a project that was moved by hand before section 12.23. The old machine has
   it in the registry without an owner, and that counts as `local`. So both machines are owners.
 
-**Cards in `todo`.** Step 1 and step 4 refuse them, in both directions, after the two refusals of cards of
-section 12.44. The text names all of these cards:
+**Cards in `todo`.** Step 1 and step 4 refuse them, in both directions. They are the last part of the one refusal of
+section 12.187:
 
 ```
-projects.py: these cards are in todo and Hermes starts them when their parents are done: t_a, t_b; archive them on the source machine first
+projects.py: Hermes can start cards of board if-widgets on the source machine. todo: t_a, t_b (archive them)
 ```
 
 The text says `archive`, because `hermes kanban block` changes only a card in `running` or `ready`. A
@@ -5279,7 +5264,7 @@ failure limit.
 
 **The whole text arrives.** With `--from`, a refusal of the source comes through `ssh`. A line from a step
 of a transfer is cut at 20000 characters, not at 2000. So a refusal that names cards has all ids for up to
-1000 cards, and the instruction after them. This holds for each of the three refusals of cards. Every
+1000 cards, and the instructions after them. This holds for the one refusal of cards (section 12.187). Every
 other limit of a remote reason stays.
 
 **Shared branches.** `main`, `master`, `dev`, `develop` and `development` are never pushed, and neither is
@@ -16532,8 +16517,9 @@ of a worker, or start work that no PM launched, before `cards.py` acts.
   `hermes -p default config set kanban.review_dispatch false`. Run `hermes -p default config set kanban.auto_decompose false`.`
 - README.md, the target of a transfer: `- Its default profile does not start reviewers, and does not change a card in `triage`.
   It is the profile whose gateway runs the Kanban dispatcher. The source needs both settings too. Without
-  `kanban.review_dispatch: false`, `transfer` refuses a project with a card in `review`. `transfer` does not read
-  `kanban.auto_decompose`:` Both `config set` commands follow it.
+  `kanban.review_dispatch: false`, `transfer` refuses a project with a card in `review`. Without
+  `kanban.auto_decompose: false`, it refuses a project with a card in `triage`:` Both `config set` commands follow it.
+  The last sentence is of section 12.187.
 
 **Limits.**
 
@@ -21966,7 +21952,86 @@ Reserved for issue #469.
 
 ### 12.187 A transfer names a step that Hermes accepts
 
-Reserved for issue #470.
+Issue #470, part of #481. It changes sections 12.23, 12.44, 12.47 and 12.125.
+
+**Cause.** `transfer` refused a card in `scheduled` and said "wait for them or block them first". Hermes refuses that
+step: `hermes kanban block` takes only a card in `running` or `ready`. The only way with commands was `unblock`, then
+`block`. Between the two, Hermes can start the card. In a real move, four cards for a production deploy were written
+to `blocked` by hand in the database of the board.
+
+**Facts** (Hermes 1.1.2, a temporary home, 2027-01-01):
+
+- A card in `scheduled` without a deadline (`scheduled_until` is null) never starts by itself. Only `unblock` takes
+  it out. `hermes kanban list --json` gives `scheduled_until` for each card.
+- A card in `scheduled` with a deadline becomes `ready` when the deadline passes.
+- The commands below take the deadline away. The states of the card are `scheduled`, `todo` and `scheduled`. It is
+  never `ready` in between, because a parent is open.
+- `block` refuses a card in `triage`, too. Hermes starts work on such a card only when `kanban.auto_decompose` is not
+  `false`. A missing setting means true.
+- `archive` removes a scratch workspace. It removes a worktree only when the worktree is clean and each of its
+  commits is on a remote. It keeps a folder of the kind `dir`.
+
+**Behaviour.** Step 1 and step 4 of `transfer` name each card of the source board that Hermes can start, in one
+refusal. `--dry-run` runs the look of step 1, so it gives the same text before anything is written.
+
+| Card | Refused | Step in the text |
+|---|---|---|
+| `running` | always | wait for it |
+| `ready` | always | block it |
+| `scheduled` with a deadline | always | take the deadline away as the README says |
+| `scheduled` without a deadline | no | |
+| `scheduled`, and the list has no key `scheduled_until` (an older Hermes) | always | as with a deadline |
+| `triage` | when `kanban.auto_decompose` of the source is not `false` | set it to false |
+| `review` | when `kanban.review_dispatch` of the source is not `false` | set it to false |
+| `todo` | always | archive it |
+
+The settings are those of the default profile of the source (section 12.44). A setting is read only when a card needs
+it.
+
+**Text.** One line. A part is there only when it has a card. The parts have the order of the table. The ids of a part
+are joined with `, `, and the parts with `. `. This text has each part:
+
+```
+projects.py: Hermes can start cards of board if-widgets on the source machine. running: t_a (wait for them). ready: t_b (block them). scheduled with a deadline: t_c (take the deadline away as the README says under "Two machines", or archive them). triage: t_d (set kanban.auto_decompose to false there). review: t_e (set kanban.review_dispatch to false there). todo: t_f (archive them)
+```
+
+In step 4 the message also names the step and the side (section 12.23).
+
+**The page.** `plugin_api.py` answers this refusal with the status 409. It keeps the three older texts, because the
+source of a move can have an older version. The plugin `issue-flow-projects` is `0.19.0`. The top `plugin.yaml` is
+`0.4.0`.
+
+**README.** The part "Two machines" says which cards stop a transfer. It has these commands, and says that `archive`
+removes the workspace and the worktree of the card:
+
+```bash
+hermes kanban --board <board> create "Hold for the move" --initial-status blocked
+hermes kanban --board <board> link <hold> <card>
+hermes kanban --board <board> unblock <card>
+hermes kanban --board <board> schedule <card> "held for the move"
+hermes kanban --board <board> unlink <hold> <card>
+hermes kanban --board <board> archive <hold>
+```
+
+The point on the target no longer says that `transfer` does not read `kanban.auto_decompose`.
+
+**Older tests that changed**, because this section changes what they assert:
+
+- `tests/test_transfer.py` `StartableCards`, `Refusals`, `Continues` and `TransferStatus`: the one text replaces the
+  three older ones. The two tests on the order of the refusals are now one test on the order of the parts. A `triage`
+  card is refused with a part of its own. The test on the settings also covers `kanban.auto_decompose`.
+- `tests/test_projects.py` `ReadmeTwoMachines` and `tests/test_skill_texts.py`: the commands and the sentence of the
+  README.
+- `tests/test_projects_plugin.py`: the version, and one more text in the table of the statuses.
+
+Tests:
+
+- `tests/test_transfer.py` `StartableCards`: the whole text for each state and for a board with all of them; the cards
+  that do not stop a transfer; the settings missing, `true`, the text `false` and `false`; the dry run and the step
+  `release` with the same text.
+- `tests/test_projects.py` `RealHermesHold`: the commands of the README with the real Hermes in a temporary home, and
+  `block` on a card in `ready`. It follows the rules of section 12.108.
+- `tests/test_projects.py` `ReadmeTwoMachines`: the commands in the README are the ones that `RealHermesHold` runs.
 
 ### 12.188 The board of a project moves with it
 
