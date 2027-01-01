@@ -16,6 +16,7 @@
   var CHANNEL = /^[0-9]{17,20}$/;
   var RESTART = "Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: " +
     "this page still runs the old version.";
+  var RESTART_DUE = "Restart the gateway of this machine: a plugin of issue-flow still runs the old version.";
 
   function request(path, method, body) {
     var init = { method: method || "GET" };
@@ -284,6 +285,8 @@
     var open = Array.isArray(update.open) ? update.open : [];     // an older update.json has no `open`
     var notices = [];
     if (version && version.restart === true) notices.push(RESTART);
+    // An older `projects.py` gives no `restartDue` (contract 12.185).
+    else if (version && version.restartDue === true) notices.push(RESTART_DUE);
     if ((update.state === "stopped" || update.state === "failed") && update.message) notices.push(update.message);
     if (open.length) {
       notices.push((open.length === 1 ? "1 point needs" : open.length + " points need") + " a person: " + open.join("; ") + ".");

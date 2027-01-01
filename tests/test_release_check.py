@@ -22,6 +22,8 @@ class ReleaseCheck(unittest.TestCase):
         self.env.update(HOME=str(self.tmp), GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@x",
                         GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@x")
         self.repo, self.remote = self.tmp / "repo", self.tmp / "remote.git"
+        # The global file of this HOME also holds for `git receive-pack` in the remote, which gets no `GIT_CONFIG_*`.
+        (self.tmp / ".gitconfig").write_text("[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n")
         self.git("init", "-q", "--bare", str(self.remote), cwd=self.tmp)
         self.git("init", "-q", str(self.repo), cwd=self.tmp)
         self.git("remote", "add", "origin", str(self.remote))
@@ -51,6 +53,11 @@ class ReleaseCheck(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual((r.returncode, r.stdout, r.stderr), (code, stdout, stderr))
         self.assertEqual(files(), before)
+
+    def test_git_starts_no_background_work(self):
+        """Contract 12.185: `git maintenance` in the background adds and removes a file between the two looks."""
+        self.assertEqual([self.git("config", "--get", key) for key in ("maintenance.auto", "gc.auto")],
+                         ["false", "0"])
 
     def test_a_version_without_a_tag_passes(self):
         self.check(stdout="v0.1.0 has no tag yet.\n")

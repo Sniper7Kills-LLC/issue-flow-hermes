@@ -359,7 +359,7 @@ class WholeWay(OneRunBase):
         self.assertEqual((version.returncode, version.stderr), (0, ""))
         self.assertEqual(json.loads(version.stdout), {
             "applied": self.first, "checkout": self.first, "pinned": True, "mainAhead": None, "latest": None,
-            "message": message + " The install is pinned.", "update": stored})
+            "message": message + " The install is pinned.", "update": stored, "restartDue": False})
         self.assertEqual(stored, {"version": 1, "at": stored["at"], "state": "current", "checkout": self.first,
                                   "message": message, "restartSince": None, "open": []})
 

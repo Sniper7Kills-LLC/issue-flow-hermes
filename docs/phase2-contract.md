@@ -2537,7 +2537,7 @@ over SSH, with the argument list of section 12.21 and this last argument:
 python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STEP --request JSON
 ```
 
-- `transfer-step` is an internal command. `STEP` is `inspect`, `push`, `take` or `release`.
+- `transfer-step` is an internal command. `STEP` is `inspect`, `push`, `take`, `release` or `back` (section 12.185).
 - The request is one JSON object, quoted for the shell. Its `hermes` is the saved path of `hermes`
   there. `~/` at its start is the home directory there (section 12.44). Without a saved path the step takes
   the `hermes` of section 12.21.
@@ -2589,6 +2589,10 @@ the state of the move on the calling machine before each step (section 12.91).
      steps, each open card with a `Moved:` comment gets the comment `Back:` (sections 12.177 and 12.179).
    - A clone that is there already gets `git fetch origin` in both cases.
    - Without an entry, the comments `Back:` come after the steps of `add` (section 12.177).
+   - Since section 12.185, the caller of a transfer puts `"backLater": true` into the request. Then `take` writes no
+     comment `Back:`, and step 5 writes them. Only a request without this key makes `take` write them: after the
+     steps of section 12.88 for a target with an entry, and after the steps of `add` for a target without one.
+     The `git fetch origin` does not depend on the key.
 4. **`release`**, on the source. It refuses cards that can start again, with the texts of step 1: a
    card can have started since, and `kanban.review_dispatch` can have changed. Since section 12.180, it then puts the
    channel into the ignored ones of the source, so the source gives no answer there while the comments are written. It
@@ -2601,6 +2605,9 @@ the state of the move on the calling machine before each step (section 12.91).
 ```
 Moved: this project now runs on machine 'thebeast'. This card stays here as a record; do not run it.
 ```
+
+5. **`back`**, on the target, only when the output of `take` has `"backLater": true` (section 12.185). Each open card
+   with a `Moved:` comment gets the comment `Back:`. The state file does not name this step. A failure is a warning.
 
 **Output:**
 
@@ -2617,7 +2624,8 @@ Moved: this project now runs on machine 'thebeast'. This card stays here as a re
 - `created` is that of `add`. For a target with an entry it is `{"clone": bool, "board": bool}`.
 - `commented` holds the cards that got the comment in this run. `left.cards` holds every card of
   the source board that is not `done` or `archived`.
-- `commentedBack` holds the cards of the target that got the comment `Back:` in this run (section 12.177).
+- `commentedBack` holds the cards of the target that got the comment `Back:` in this run (section 12.177). Since
+  section 12.185, it comes from the step `back`.
 - `dirty` holds the modified and untracked files that no ignore rule covers, for the main checkout
   and each worktree. `left.dirty[].count` gives the full number for each one (12.100).
   `left.dirty[].files` gives at most 50 names for each one.
@@ -7838,8 +7846,11 @@ keys `told` and `toTell` of 12.68 beside these, and a run without `--tell` keeps
 It only reads, and it needs no network:
 
 ```
-{"applied": "<40 hex>" or null, "checkout": "<40 hex>" or null, "pinned": true, false or null, "mainAhead": true, false or null, "latest": "<commit>" or null, "message": "...", "update": <update.json> or null}
+{"applied": "<40 hex>" or null, "checkout": "<40 hex>" or null, "pinned": true, false or null, "mainAhead": true, false or null, "latest": "<commit>" or null, "message": "...", "update": <update.json> or null, "restartDue": true or false}
 ```
+
+`restartDue` is of section 12.185. It is true when `restartSince` of `update.json` is later than the start of the
+running gateway.
 
 A file that is missing or cannot be read gives null for its values, and never an error. The two files of Hermes, read
 from its source at commit `064c0c9df2`, in `hermes_cli/`:
@@ -8025,6 +8036,12 @@ Both halves, `dashboard/dist/index.js` and `desktop/plugin.js`, show the same. I
 
   ```
   Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: this page still runs the old version.
+  ```
+
+- When `restartDue` is true and `restart` is not, a notice at the place of the one above (section 12.185):
+
+  ```
+  Restart the gateway of this machine: a plugin of issue-flow still runs the old version.
   ```
 
 - When `state` of `update` is `stopped` or `failed`, its `message` in a notice of the same form, below the first one.
@@ -12028,6 +12045,7 @@ Issue #200, the first part of #192. The page itself is section 12.92. This secti
 - The move writes the file before each step and at its end, with a temporary file and a rename. `inspect` runs on both sides, so it
   has two writes: first with the side `source`, then with the side `target`.
 - `state` is `running`, `failed` or `done`. `step` is `inspect`, `push`, `take` or `release`. `side` is `source` or `target`.
+  The step `back` of section 12.185 has no write. While it writes the comments, the file says `release` and `source`.
 - `from` and `to` are the ones of the output of 12.23. `startedAt` is the start of this run, and `at` is the time of this write.
 - `message` is the text of the error without `projects.py: `. It is null when there is no error.
 - `result` is the whole output of a move that is done, with `replaces` (section 12.95). It is null before that. The step of such a move is
@@ -21149,10 +21167,12 @@ oldest one first.
 A card in `done` or `archived` gets no comment in each case. No comment is deleted.
 
 - "The project comes to this machine" is the step `take` of a move, with and without an entry on the target, and
-  `set --owner local`. `set --owner local` for a project that this machine owns does it, too. So it repairs a card
+  `set --owner local`. In a transfer, the step `back` writes the `Back:` comment of such a `take` (section 12.185).
+  `set --owner local` for a project that this machine owns does it, too. So it repairs a card
   whose comment failed, and the cards of a project that came back before this section.
 - The `Back:` comments come after the entry is written, outside of the registry lock. Since 12.179, they come after the
   Hermes project and the Discord steps of 12.88. A step before them that fails is a warning and does not stop them.
+  Since 12.185, a transfer writes them after `release`, with the step `back`.
 - For a target without an entry, the comments come after the steps of `add`. An error in these steps stops the step
   before the comments, and the next run writes them.
 - A `Back:` comment that fails is a warning, and the rest goes on. The other cards get their comment, the move ends
@@ -21275,6 +21295,7 @@ The review of `v0.3.2` had three findings.
 **The order.** On the way back of a project with an entry, the `Back:` comments come after the Hermes project, the chats
 and the description of the channel. A step before them that fails is a warning and does not stop them. So their warnings
 come after the warnings of these steps. A target without an entry does not change: the comments are the last step there.
+Since section 12.185, a transfer writes them later still: in its step `back`, after `release`.
 
 **The reads.** The script reads the comments of the open cards with at most `KANBAN_JOBS` commands at the same time. It
 writes the comments one after the other, in the order of the board. The warnings of the cards have the order of the board,
@@ -21723,7 +21744,7 @@ No message of `projects.py` changes, but the restart command. No version changes
 #### Named limits
 
 - A run that is killed during the question posts nothing in the channels. The next run says `current`. The note stays
-  on the page and in the pinned message.
+  in `update.json` and in the pinned message. Since section 12.185, the page shows a notice for it, too.
 - The page can show the restart note while the gateway still loads the plugins.
 
 #### Tests
@@ -21797,7 +21818,9 @@ not weaken an existing test.":
 **5. `skills/issue-flow-pm/SKILL.md`**, Stage B step 3, in the point "Comment a short plan on the issue", directly before
 "**Name the worker's model tier in the plan":
 
-> **Find the test modules with a search, not from memory.** Search the test folder for the name of each file that the plan changes, documents included. Each module that reads such a file belongs into the criterion that names the modules.
+> **Find the test modules with a search, not from memory.** Search the test folder for the name of each file that the plan changes, documents included. Name each module that reads such a file in the plan. When a criterion of the issue names test modules, name it there, too.
+
+The last two sentences are of section 12.185.
 
 **6. `skills/issue-flow-pm/SKILL.md`**, *Unattended run* point 2, directly after the sentence "When the policy refuses
 what a command does, such as a delete, do not reach the same result another way.":
@@ -21826,3 +21849,113 @@ same criterion names a path. The words `listed here` and `this issue` and the fo
 These older tests changed, because the list has a new point:
 
 - `CriteriaListTest` asserts 14 points. Its test of the points 12 and 13 ends their text before point 14.
+
+### 12.185 What the audit before v0.4.0 found
+
+Issue #467, part of #468. It changes sections 12.23, 12.67, 12.68, 12.91, 12.177, 12.179, 12.183 and 12.184.
+
+#### Cause
+
+The audit of `dev` before `v0.4.0` found these faults:
+
+- In a transfer, `take` gives the channel to the target, and the running gateway uses the route at once (12.180). Then
+  `take` wrote the `Back:` comments, and only after that did `release` make the source ignore the channel. With many
+  marked cards, both machines answered for minutes. A caller that stopped in that time left it so.
+- Section 12.183 said that the note of a killed update stays on the page. The page showed `update.message` only for
+  `stopped` and `failed`, and its own `restart` is false after the RPC copy loaded again.
+- The rule of 12.184 on test modules named a criterion that no rule asks for.
+- A `git commit` or `git push` in the preparation of `ReleaseCheck` can start `git maintenance` in the background. Its
+  file `maintenance.lock` then comes or goes between the two looks of a test.
+
+#### Behaviour
+
+**1. The order of a transfer.** A real move is `push`, `take`, `release`, and then `back` on the target.
+
+- The caller puts `"backLater": true` into the request of `take`.
+- A `take` with this key writes no `Back:` comment and reads no comment. Its output has `"backLater": true`, and no key
+  `commentedBack`. This holds for a target with an entry and for one without.
+- A `take` without this key does as before. So a caller of an older version still gets the comments and `commentedBack`.
+- The caller runs the step `back` only when the output of `take` has `"backLater": true`. A target of an older version
+  wrote the comments in `take`, and its `commentedBack` counts.
+- The request of `back` is `{"slug": S}`. The step finds the entry and comments the cards as 12.177 and 12.179 say. It
+  writes nothing in the registry. It prints `{"commentedBack": [...], "warnings": [...]}`.
+- `commentedBack` of the transfer is the one of `back`. The warnings of `back` start with `target: `. They come after
+  the ones of `take` and before the ones of `release`.
+- The move is complete before `back`. So a step `back` that fails is a warning, and not a failed move. The exit code is
+  0, the state of the move is `done`, and `commentedBack` is `[]`.
+- No write of the state file names `back`. While the comments are written, the file says `release` and `source`. A move
+  that is killed then reads as `stopped` in that step. The next run, with or without `--continue`, writes the missing
+  comments.
+- `--dry-run` does not change. `set --owner local` does not change, because it has no second machine to wait for.
+
+**2. The note on a restart that is due.**
+
+- The output of `projects.py version` has the key `restartDue`. It is true when `restartSince` of `update.json` is later
+  than the start of the running gateway.
+- `GET /version` passes the key on.
+- Both pages show the notice below at the place of the restart notice, when `restartDue` is true and `restart` is not.
+  When `restart` is true, the page shows only the notice of 12.68. An answer without `restartDue` shows nothing new.
+
+**3. The test modules in a plan.** The rule of `skills/issue-flow-pm/SKILL.md`, Stage B step 3, ends with these two
+sentences. Line breaks may differ.
+
+> Name each module that reads such a file in the plan. When a criterion of the issue names test modules, name it there, too.
+
+**4. `ReleaseCheck`.** The git calls of this class run with `maintenance.auto=false` and `gc.auto=0`. The values are in
+the global configuration of the temporary `HOME`. So they also hold for `git receive-pack` in the remote.
+
+#### Texts
+
+The warning for a step `back` that fails. `<board>` is the board in the output of `take`, and `<reason>` is the text of
+the error:
+
+```
+target: the cards of board <board> did not get the comment that the project is back: <reason>
+```
+
+The notice of both pages:
+
+```
+Restart the gateway of this machine: a plugin of issue-flow still runs the old version.
+```
+
+No version changes: 0.18.0 and 0.4.0 are not released yet.
+
+#### Named limits
+
+- A target with an older `projects.py` writes the comments in `take`. In a move to it, both machines can answer while it
+  writes them. The same holds for a caller of an older version.
+- After a step `back` that failed, the state of the move is `done`. `set --owner local` on the target writes the missing
+  comments.
+- `restartDue` is false on a system without `/proc`, and when no gateway of the default profile runs.
+- A move with `--to` that is killed during the step `back` leaves the source with the target as its owner. Then the page
+  says that the report of the move was lost (row 19 of 12.96), and it offers no `Continue`. The same command in a shell
+  writes the missing comments. So does `set --owner local` on the target.
+- The speed of the comments and the time limits of the routes do not change. Only one side of a move is another machine.
+
+#### Tests
+
+- `tests/test_transfer.py`, `SourceSilentFirst`: the order of the calls for `--to` and for `--from`. A target without an
+  entry. A caller without `backLater`, and a target that ignores it. A `take` with `backLater`. A machine that does not
+  answer the step `back`, and a step `back` that ends with an error. A killed move, run again with the same command and
+  with `--continue`.
+- `tests/test_update_command.py`, `Version`: the whole output with `restartDue` true, and false in three cases.
+- `tests/test_projects_plugin.py`, `DashboardOwner` and `DesktopHalf`: the notices for four more answers of
+  `GET /version`.
+- `tests/test_skill_texts.py`, `RulesOfTheLaterPmRunsTest`: the rule of point 3.
+- `tests/test_release_check.py`, `ReleaseCheck`: both values as git reads them in the repository of the test.
+
+These older tests changed, because the behaviour changed:
+
+- `tests/test_transfer.py`, `MoveState` and `ChangesDuringAMove`: a move now runs the step `back` after `release`. The
+  tests of a move that succeeds assert this step too, with a state file that says `release` and `source`.
+- `tests/test_transfer.py`, `TransferTo`, the test of the calls through `ssh`: the request of `take` has `backLater`,
+  and there is one more call, for `back`.
+- `tests/test_transfer.py`, `SaysBack`, the target of an older version: its script now ignores `backLater` too. The test
+  asserts the same output and end state as before, and that no step `back` runs.
+- `tests/test_update_command.py`, `Version` and `Uninstalled`, `tests/test_self_update.py`,
+  `WholeWay.test_a_pin_keeps_its_commit`, and `tests/test_projects_plugin.py`, `VersionRoute`: the whole output of
+  `version` has the key `restartDue`.
+- `tests/test_projects_plugin.py`, `DashboardOwner` and `DesktopHalf`: four more loads. The older loads and their
+  notices stay.
+- `tests/test_skill_texts.py`, `RulesOfTheLaterPmRunsTest`: the rule has the new sentences.
