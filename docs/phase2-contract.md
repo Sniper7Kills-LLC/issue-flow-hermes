@@ -22205,7 +22205,14 @@ of the file is `<temporary file>`, and a token is `***`.
    the archive of board 'if-widgets' cannot be read
    ```
 
-4. It retires a board of this name that is there, with `boards rm`. Directly before `boards rm --delete`, it reads the
+4. It retires a board of this name that is there, with `boards rm`. When Hermes lists the board and its folder is not at
+   the usual place, it stops before that:
+
+   ```
+   the folder of board 'if-widgets' on the target is not <folder>
+   ```
+
+   Directly before `boards rm --delete`, it reads the
    folder. It deletes only a marker: `board.json` with `archived` true, and no other file. Two empty lock files of Hermes
    can be beside it: `kanban.db.init.lock` and `kanban.db.dispatch.lock`. With anything else there, it stops:
 

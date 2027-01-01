@@ -939,9 +939,9 @@ Before the first transfer, do these steps in this order.
      `gh auth setup-git` gives that login to `git`.
    - Its default profile does not start reviewers, and does not change a card in `triage`. It is
      the profile whose gateway runs the Kanban dispatcher. The source needs both settings too.
-     `transfer` reads them on both machines. Without `kanban.review_dispatch: false`, it refuses a project with a card in
-     `review`. Without `kanban.auto_decompose: false`, it refuses a project with a card that is in `triage` or
-     lands there:
+     `transfer` reads them on both machines. A card that lands in `triage` counts, too.
+     Without `kanban.review_dispatch: false`, `transfer` refuses a project with a card in
+     `review`. Without `kanban.auto_decompose: false`, it refuses a project with a card in `triage`:
 
    ```bash
    hermes -p default config set kanban.review_dispatch false

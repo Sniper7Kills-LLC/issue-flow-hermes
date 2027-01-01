@@ -361,7 +361,7 @@ class TransferTo(TransferBase):
         self.transfer()
         self.assertEqual([("Bot token-of-thebeast", "thebeast")], pinned())
         self.assertEqual(2, len(discord.messages))
-        self.ok("transfer", "--slug", "widgets", "--from", "thebeast", "--as", "laptop")
+        self.ok("transfer", "--slug", "widgets", "--no-cards", "--from", "thebeast", "--as", "laptop")
         self.assertEqual("local", self.entry(self.here)["owner"])
         self.assertEqual([("Bot " + TOKEN, "laptop")], pinned())
         self.assertEqual(2, len(discord.messages))
@@ -3503,6 +3503,13 @@ class BoardIn(BoardBase):
         del state["boards"]["if-widgets"]
         self.target.state.write_text(json.dumps({**state, "keepsDatabase": False}))
         self.assertEqual(self.transfer()["warnings"][0], OLD_CARDS.format("t_old", folder))
+
+    def test_a_board_whose_folder_is_in_another_place(self):
+        request, archive = self.sent()
+        self.old_board(t_old="blocked")
+        place = self.target.home / "kanban" / "boards" / "if-widgets"
+        place.rename(self.tmp / "elsewhere")
+        self.changes_nothing(request, archive, f"the folder of board 'if-widgets' on the target is not {place}")
 
     def test_an_import_under_another_name(self):
         request, archive = self.sent()
