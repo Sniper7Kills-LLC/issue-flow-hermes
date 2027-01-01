@@ -1487,13 +1487,19 @@ class RemoteBase(OwnerBase):
 
 
 class Hold(OwnerBase):
-    """`set --hold` and `--release-hold` (contract 12.189): the entry, the local file and the prompt."""
+    """`set --hold` and `--release-hold` (contract 12.189): the entry, the local file, the prompt and the
+    pinned message."""
 
     SINCE = r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$"
+    ID = "500000000000000001"           # the first message of the fake
 
     def setUp(self):
         super().setUp()
-        self.ok("settings", "set", "--key", "discord.guildId", "--value", "3" * 18)
+        self.discord = FakeDiscord()        # with a token, `set` writes the pinned message and its record
+        self.addCleanup(self.discord.stop)
+        self.env.update(DISCORD_BOT_TOKEN=TOKEN, ISSUE_FLOW_DISCORD_API=self.discord.url)
+        self.ok("settings", "set", "--key", "discord.guildId", "--value", "3" * 18, "--key", "machineName",
+                "--value", "box")
         self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
         self.entry = self.add("widgets", "acme", self.repo, "--discord-channel", CHANNEL)["project"]
         self.prompt = self.prompt_now()
@@ -1503,16 +1509,21 @@ class Hold(OwnerBase):
         return self.fake_config()[f"discord.channel_prompts.{CHANNEL}"]
 
     def assert_state(self, hold):
-        """The whole entry, the whole local file and the whole prompt, with this hold or without one."""
+        """The whole entry, local file, prompt and pinned message, with this hold or without one."""
         entry, local, prompt = dict(self.entry), dict(self.local), self.prompt
-        stored = {key: value for key, value in self.entries()[0].items() if key != "discordGuide"}
+        message = guide_message("thread", folder=str(self.repo), hold=hold and hold["reason"])
+        entry["discordGuide"] = {
+            "message": self.ID, "hash": guide_mark(message),
+            "topic": "widgets (acme): the PM of this project answers here. Name the bot and write your question "
+                     "to start a thread."}
         if hold:
             entry["hold"], local["hold"], local["slug"] = hold, hold, "widgets"
             prompt += (f"\nThis project is ON HOLD: {hold['reason']}. Answer questions. Start no card and no run, "
                        f"merge nothing and deploy nothing. {hold['by']} releases the hold.")
-        self.assertEqual(stored, {key: value for key, value in entry.items() if key != "discordGuide"})
+        self.assertEqual(self.entries(), [entry])
         self.assertEqual(json.loads((self.repo / self.LOCAL).read_text()), local)
         self.assertEqual(self.prompt_now(), prompt)
+        self.assertEqual(timeless(self.discord.messages[self.ID]["content"]), message)
 
     def stored_since(self):
         since = self.entries()[0]["hold"]["since"]
