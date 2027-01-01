@@ -2850,7 +2850,7 @@ class ReadmeTwoMachines(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^(\d)\. \*\*(.+?)\*\*", self.section), [
             ("1", "Install this version on both machines."), ("2", "A project that was moved by hand."),
             ("3", "Prepare the machine that calls."), ("4", "Prepare the target"),
-            ("5", "Look first, then transfer."), ("6", "Restart both gateways, the source first."),
+            ("5", "Look first, then transfer."), ("6", "Restart a gateway only when the output names it."),
             ("7", "To go back")])
 
     def test_the_point_on_a_project_that_was_moved_by_hand(self):
