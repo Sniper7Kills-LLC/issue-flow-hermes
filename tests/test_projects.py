@@ -45,8 +45,8 @@ USE_ROUTES = ["-p", "default", "issue-flow-use-routes"]
 # A gateway that keeps its old routes (contract 12.180), and what the output of a command says then.
 REFUSED = {"applied": False, "reason": "config_unreadable"}
 NOT_TAKEN = ("the running gateway did not take the new routes: the gateway answered config_unreadable; "
-             "they apply after `hermes gateway restart`")
-GATEWAY = {"restartNeeded": True, "reason": NOT_TAKEN, "command": "hermes gateway restart"}
+             "they apply after `hermes -p default gateway restart`")
+GATEWAY = {"restartNeeded": True, "reason": NOT_TAKEN, "command": "hermes -p default gateway restart"}
 
 
 def key_of(*parts):
@@ -2958,7 +2958,7 @@ class ReadmeTwoMachines(unittest.TestCase):
         point = " ".join(self.section.split("2. **A project that was moved by hand.**")[1].split("\n3. **")[0].split())
         for text in ("Do this after step 1 and before the first transfer.",
                      "On the machine that does not run the project any more",
-                     "python3 $P set --slug <slug> --owner <machine> hermes gateway restart",
+                     "python3 $P set --slug <slug> --owner <machine> hermes -p default gateway restart",
                      "No owner counts as `local`. So both machines are owners"):
             self.assertIn(text, point)
 
@@ -2986,10 +2986,10 @@ class ReadmeTwoMachines(unittest.TestCase):
         others = [line for line in self.lines if not line.startswith("python3 $P ")]
         self.assertEqual(others, [
             "./install.sh --create-profiles", "./install.sh --dashboard-plugin",
-            "P=~/.hermes/issue-flow/projects.py", "hermes gateway restart",
+            "P=~/.hermes/issue-flow/projects.py", "hermes -p default gateway restart",
             "ssh -o BatchMode=yes will@10.0.0.2 true", "hermes -p default config set kanban.review_dispatch false",
             "hermes -p default config set kanban.auto_decompose false",
-            "P=~/.hermes/issue-flow/projects.py", "P=~/.hermes/issue-flow/projects.py", "hermes gateway restart",
+            "P=~/.hermes/issue-flow/projects.py", "P=~/.hermes/issue-flow/projects.py", "hermes -p default gateway restart",
             "P=~/.hermes/issue-flow/projects.py"])
         for option in ("--create-profiles", "--dashboard-plugin"):
             self.assertIn(f"\n    {option}) ", install)
@@ -6682,7 +6682,7 @@ class Ignored(OwnerBase):
 class UsedRoutes(Base):
     """Contract 12.180: a command that changed a route asks the gateway, one time, after its last write."""
 
-    ENDS = "; they apply after `hermes gateway restart`"
+    ENDS = "; they apply after `hermes -p default gateway restart`"
     BEGINS = "the running gateway did not take the new routes: "
 
     def setUp(self):
@@ -6692,7 +6692,7 @@ class UsedRoutes(Base):
         self.repo = self.make_repo("widgets", remote="https://github.com/acme/widgets.git")
 
     def note(self, reason):
-        return {"restartNeeded": True, "reason": self.BEGINS + reason + self.ENDS, "command": "hermes gateway restart"}
+        return {"restartNeeded": True, "reason": self.BEGINS + reason + self.ENDS, "command": "hermes -p default gateway restart"}
 
     def output_of_set(self, **answer):
         self.setUp()

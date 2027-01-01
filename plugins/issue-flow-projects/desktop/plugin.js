@@ -142,7 +142,7 @@ function answerIn(raw) {
   return { status: body === cut ? 0 : Number(cut.slice(0, 3)), body, detail }
 }
 
-const OLD_BACKEND = 'The backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.'
+const OLD_BACKEND = 'The backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes -p default gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes -p default plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.'
 
 // True for a 404 of the backend itself. A 404 of projects.py names projects.py in its detail.
 function isOldBackend(error) {

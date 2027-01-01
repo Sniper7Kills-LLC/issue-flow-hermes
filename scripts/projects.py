@@ -219,7 +219,7 @@ RATE_LIMIT_WAIT_MAX = 10.0
 PM_SESSION_WAIT = 2.0        # seconds a busy state.db is retried before pm-session answers null with a warning
 USE_ROUTES = "issue-flow-use-routes"        # the command of the plugin issue-flow-projects (contract 12.180)
 PLUGIN_SECONDS = 30          # for one command of a plugin; a gateway that hangs must not stop the caller
-GATEWAY_RESTART = "the running gateway did not take the new routes: {}; they apply after `hermes gateway restart`"
+GATEWAY_RESTART = "the running gateway did not take the new routes: {}; they apply after `hermes -p default gateway restart`"
 OLDER_PLUGIN = "the plugin issue-flow-projects is older there"
 NO_PLUGIN_ANSWER = ("hermes ended with code {}; the plugin issue-flow-projects is not enabled there, "
                     "or it is older")
@@ -2222,7 +2222,7 @@ def gateway_note(home, *changes):
         return None
     reason = routes_refused(home)
     return reason and {"restartNeeded": True, "reason": GATEWAY_RESTART.format(reason),
-                       "command": "hermes gateway restart"}
+                       "command": "hermes -p default gateway restart"}
 
 
 def add_gateway(home, out, *changes):

@@ -14229,7 +14229,7 @@ A 404 for `GET /machines/{machine}/projects` or `GET /projects/{slug}/transfer` 
 for an older backend already:
 
 ```
-The backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.
+The backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes -p default gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes -p default plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.
 ```
 
 - When the error at the top has the sentence already, for example because the registry gave a 404 as well, it is not there twice.
@@ -21392,7 +21392,7 @@ of these steps.
 `gateway` keeps its keys `restartNeeded`, `reason` and `command`. `reason` is:
 
 ```
-the running gateway did not take the new routes: <reason>; they apply after `hermes gateway restart`
+the running gateway did not take the new routes: <reason>; they apply after `hermes -p default gateway restart`
 ```
 
 - This holds for `add`, `set`, `set --owner`, `remove` and each half of a transfer. In a transfer, a side that took its

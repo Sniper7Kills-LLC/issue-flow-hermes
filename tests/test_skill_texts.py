@@ -3712,6 +3712,33 @@ class WarningsOfTheThreeCommandsTest(TextCase):
         self.assertEqual(parts[place + 1], self.RULE)
 
 
+class RestartCommandTest(unittest.TestCase):
+    """Each restart command of the product names the default profile (contract 12.183)."""
+
+    # In two parts, so that this file does not hold the old words.
+    OLD = " ".join(("hermes", "gateway", "restart"))
+    NEW = "hermes -p default gateway restart"
+
+    @staticmethod
+    def read(path):
+        return (ROOT / path).read_text(encoding="utf-8")
+
+    def test_the_readme_the_script_and_the_page_name_the_default_profile(self):
+        page = "plugins/issue-flow-projects/desktop/plugin.js"
+        for path, times in (("README.md", 9), ("scripts/projects.py", 2), (page, 1)):
+            with self.subTest(path=path):
+                text = self.read(path)
+                self.assertNotIn(self.OLD, text)
+                self.assertEqual(text.count(self.NEW), times)
+        self.assertIn("`hermes -p default plugins enable issue-flow-projects`", self.read(page))
+
+    def test_no_file_of_the_product_and_of_the_tests_has_the_old_command(self):
+        found = [str(path.relative_to(ROOT)) for folder in ("scripts", "plugins", "skills", "tests")
+                 for path in sorted((ROOT / folder).rglob("*"))
+                 if path.is_file() and "__pycache__" not in path.parts and self.OLD.encode() in path.read_bytes()]
+        self.assertEqual(found, [])
+
+
 class ReadmeInstallTest(TextCase):
     """The README says how to install, stay current, stop and go back, with whole commands (12.70)."""
 

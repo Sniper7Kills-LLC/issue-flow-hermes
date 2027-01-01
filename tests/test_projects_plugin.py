@@ -322,8 +322,8 @@ class SecondVersionRoutes(PluginBase):
         self.assertEqual({
             "restartNeeded": True,
             "reason": "the running gateway did not take the new routes: the gateway answered config_unreadable; "
-                      "they apply after `hermes gateway restart`",
-            "command": "hermes gateway restart"}, out["gateway"])
+                      "they apply after `hermes -p default gateway restart`",
+            "command": "hermes -p default gateway restart"}, out["gateway"])
 
     def test_add_new_fields_are_validated_before_any_process(self):
         base = {"slug": "w", "client": "acme"}
@@ -3737,7 +3737,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertTrue(r["busy"])
         self.assertIn("is disabled", r["noSecondRequest"], "one request in flight")
         self.assertIn("Project newone was added.", r["afterAdd"])
-        self.assertIn("applies after the gateway is restarted (hermes gateway restart)", r["afterAdd"])
+        self.assertIn("applies after the gateway is restarted (hermes -p default gateway restart)", r["afterAdd"])
         self.assertIn("a warning", r["afterAdd"])
         self.assertIn("Close", r["afterAdd"])
         self.assertEqual(r["reload"][:1], ["/projects?cards=true&open=true"])
