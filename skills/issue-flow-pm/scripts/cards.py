@@ -328,9 +328,14 @@ def check_card_brief(path, head_sha):
         fail("brief", "the brief has no numbered criteria")
     warnings = []
     for number, criterion in criteria:
-        words = " ".join(CODE_RE.sub(" ", criterion).split())
+        # Contract 12.184. A NUL keeps the place of a text in backquotes. "below `profiles/`"
+        # names a path, so `above` and `below` are no pointer directly before that mark.
+        marked = " ".join(CODE_RE.sub("\0", criterion).split())
+        words = " ".join(marked.replace("\0", " ").split())
         found = [word for word in POINTER_WORDS
-                 if re.search(rf"\b{word}\b", words, re.IGNORECASE)]
+                 if (re.search(rf"\b{word}\b(?! ?\0)", marked, re.IGNORECASE)
+                     if word in ("above", "below")
+                     else re.search(rf"\b{word}\b", words, re.IGNORECASE))]
         found += [match.group() for match in (re.search(rf"\b{pattern}\b", words, re.IGNORECASE)
                                               for pattern in POINTER_PATTERNS) if match]
         warnings += [f"criterion {number} points at text that the checker does not have: "

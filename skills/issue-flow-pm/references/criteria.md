@@ -68,6 +68,11 @@ again before the first launch (SKILL.md, Stage B step 3).
    - Bad: The label begins 412 pixels from the left edge.
    - Good: The label and the title of its column have the same left edge, and a test reads
      both places in one browser.
+14. **A criterion on several commands or cases names each one, and asks for a test of each.**
+    Without the names, the tests cover some of them, and a check can miss the rest.
+   - Bad: Each command that changes a route asks the gateway one time, and a test asserts it.
+   - Good: `add`, `set`, `remove` and both halves of `transfer` ask the gateway one time, and
+     one test for each of the five asserts it.
 
 ## An issue about a thing with states
 
