@@ -1,6 +1,7 @@
 # Hermes Agent capabilities — verified facts for the issue-flow port
 
-- **Verified against:** Hermes Agent v0.23.5 (2026.9.24), git checkout `a428f5344f` at `~/.hermes/hermes-agent` (abbreviated `$SRC` below).
+- **Checked with:** Hermes Agent v1.1.2, commit `d8778557d325`, on 2027-01-01 (contract 12.196). The check read the source. It covered only the facts that a skill, a script or a hook of this repository uses. Each section says so, or says "Not used here".
+- **First verified against:** Hermes Agent v0.23.5 (2026.9.24), git checkout `a428f5344f` at `~/.hermes/hermes-agent` (abbreviated `$SRC` below). A `file:line` is of v0.23.5, unless the text names v1.1.2.
 - **Method:** read-only. Source files, bundled docs (`$SRC/website/docs/...`), `hermes <cmd> --help`, and a read-only open of `~/.hermes/state.db`. No config, profile, board, task, cron job or plugin was created or changed.
 - **Evidence notation:** `file:line` is relative to `$SRC`. "docs" = `$SRC/website/docs/user-guide/features/<name>.md` unless a longer path is given. Online equivalents live under `https://hermes-agent.nousresearch.com/docs/user-guide/...`.
 - **Markers:** **NOT VERIFIED** = could not be confirmed from a primary source. **DOES NOT EXIST** = searched for and absent. **DOC/SOURCE MISMATCH** = docs say one thing, code does another; the code is what runs.
@@ -8,6 +9,8 @@
 ---
 
 ## 1. Kanban workspaces (git worktree on a named branch)
+
+Checked with v1.1.2 on 2027-01-01. Changed in v1.1.2: a clean and pushed worktree also stays when it has submodule work, an embedded repository, ignored files that Hermes cannot scan or private refs (`worktree_retention.py`, `removal_blocker`). Each branch that starts with `wt/` is deleted with its tree.
 
 **Answer: partially.** A card can run in a git worktree on a named branch, but there is **no base-branch parameter**, and the `kanban_create` tool has **no branch parameter** at all.
 
@@ -60,6 +63,8 @@ hermes kanban --board <slug> create "<title>" \
 
 ## 2. Boards + Projects
 
+Checked with v1.1.2 on 2027-01-01. A board whose `board.json` has a `project_id` makes a project worktree for a card without `--workspace` (`kanban_db.py`, `create_task`). The dashboard writes this key. The `hermes project` commands do not.
+
 **Answer: yes.** Two independent bindings, stored in the board's `board.json` (`hermes_cli/kanban_db_boards.py:38-54`): `default_workdir` and `project_id`.
 
 ```bash
@@ -86,6 +91,8 @@ hermes project bind-board <project-id|slug> <board-slug>            # omit board
 
 ## 3. Statuses and the review flow
 
+Checked with v1.1.2 on 2027-01-01. The facts on a hold of a `ready` card and on `unblock` are in section 12.195 of the contract.
+
 **Statuses** (`hermes_cli/kanban_workflow.py:114-142`): `triage`, `todo`, `scheduled`, `ready`, `running`, `blocked`, `review`, `done`, plus `archived`. (Docs `kanban.md:131` omit `scheduled`.)
 
 | Verb (CLI / tool) | Transition | Notes |
@@ -108,6 +115,8 @@ Other relevant behaviour:
 ---
 
 ## 4. Kanban lifecycle plugin hooks
+
+Not used here.
 
 Complete list (`hermes_cli/plugins.py:171-190`; docs `hooks.md:1992-2016`). All are **observers** (return values ignored) and fire after the DB commit.
 
@@ -133,6 +142,8 @@ Process split matters: register in the dispatcher's profile (the gateway that ru
 ---
 
 ## 5. General hooks; blocking a tool call; plugin scope; shell hooks
+
+Checked with v1.1.2 on 2027-01-01. The shell hook code is now the package `agent/shell_hooks/`. The names of the guarded tools are in section 12.193 of the contract.
 
 Hermes has four hook systems (docs `hooks.md:9-16`): gateway hooks, plugin hooks, shell hooks, outbound webhooks.
 
@@ -176,6 +187,8 @@ hooks_auto_accept: false
 
 ## 6. PR completion contracts
 
+Not used here.
+
 **Flag:** `--completion-contract CONTRACT` on `hermes kanban create`; tool param `completion_contract`. Values (`hermes_cli/kanban_pr_acceptance.py:23-28`): `local-only` (default), `OWNER/REPO`, or an exact `https://github.com/OWNER/REPO/pull/N` URL. GitHub.com only (GitHub Enterprise not covered).
 
 **`metadata.published_pr`:** the PR URL the worker passes in `kanban_complete(metadata={"published_pr": "https://github.com/OWNER/REPO/pull/N"})`. With an `OWNER/REPO` contract, the first matching URL **permanently rebinds** the card's contract to that exact PR (`hermes_cli/kanban_pr_acceptance_store.py:22-31`); a retry cannot swap in a different PR.
@@ -198,6 +211,8 @@ hooks_auto_accept: false
 
 ## 7. Per-task model override and per-profile model
 
+Checked with v1.1.2 on 2027-01-01.
+
 **Per task:**
 ```bash
 hermes kanban create "hard refactor" --assignee coder --model <model> --provider <provider>
@@ -218,6 +233,8 @@ hermes -p worker model                                 # interactive provider+mo
 ---
 
 ## 8. What a kanban worker is told
+
+Checked with v1.1.2 on 2027-01-01. The tool `kanban_block` adds no card comment. Only the command `hermes kanban block` adds `BLOCKED: <reason>` (`hermes_cli/kanban.py`, `_commented`).
 
 **Worker context** = what `kanban_show()` returns / `hermes kanban context <id>` prints (`hermes_cli/kanban_db_context.py`):
 - header: task id + title, assignee, status, tenant, workspace kind + path, max runtime, branch;
@@ -253,7 +270,7 @@ hermes -p worker model                                 # interactive provider+mo
 | An error of the board, and of the delivery, is only logged at debug level. The writer of the comment learns nothing | `inject_new_comments_from_env` |
 | `unblock --reason` and `reopen-review --reason` add a comment: `UNBLOCK: <reason>` and `CHANGES REQUESTED: <reason>` | `hermes_cli/kanban.py`, `_commented`, `_cmd_reopen_review` |
 
-No create-time body limit was found. In a context over the limit, the worker does not see the text beyond 8 KiB. Put long specs in an attachment, a file in the repo, or a pinned skill. The `kanban_create` tool also redacts secrets in title/body.
+No create-time body limit was found. In a context over the limit, the card context does not show the text beyond 8 KiB, and its marker names `kanban_show` for the rest. Put long specs in an attachment, a file in the repo, or a pinned skill. The `kanban_create` tool also redacts secrets in title/body.
 
 **Auto-injected system prompt:** `KANBAN_GUIDANCE` (`agent/prompt_builder.py:263-340`, ~6.6 K chars), injected only for the dispatcher-spawned worker that owns the task (`agent/agent_init.py:1025-1027`). It covers lifecycle, orchestrator mode, "do NOT call `clarify`", "do not shell out to `hermes kanban`", "do not use `delegate_task` as a board substitute". Up to two stop-nudges are injected if the model tries to finish without a terminal board call (docs `kanban.md:602-613`).
 
@@ -270,6 +287,8 @@ No create-time body limit was found. In a context over the limit, the worker doe
 ---
 
 ## 9. How an orchestrator learns a card finished or blocked
+
+Checked with v1.1.2 on 2027-01-01. A card goes to `triage` on the second block of the same kind, also with another reason (`kanban_db.py`, `_route_block`).
 
 **(a) Desktop / TUI / gateway chat session: yes, automatic.**
 - `kanban_create` from a session with a persistent delivery channel auto-subscribes it (`kanban.auto_subscribe_on_create`, default `true`); the tool result's `subscribed` flag says whether it happened (`tools/kanban_tools.py:1171-1172, 1247-1253`).
@@ -295,6 +314,8 @@ No create-time body limit was found. In a context over the limit, the worker doe
 
 ## 10. Dispatcher concurrency controls
 
+Checked with v1.1.2 on 2027-01-01.
+
 Config keys, all under `kanban:` in the **dispatching** profile's `config.yaml` (`hermes_cli/config_defaults.py:1830-1900`):
 
 | Key | Default | Meaning |
@@ -317,13 +338,15 @@ Config keys, all under `kanban:` in the **dispatching** profile's `config.yaml` 
 - **`--max-retries N`** (create-time only on the CLI; not on the tool): per-task override of the breaker; `1` = block on first failure. Clean-exit-without-terminal-call violations have their own budget of 3 consecutive (docs `kanban.md:615-624`).
 - **`--max-runtime 30m|2h|<sec>`** / `max_runtime_seconds`: wall-clock cap per run; SIGTERM then SIGKILL, re-queued as `timed_out`.
 - **Claim TTL:** 900 s default (`kanban_db.py:280`), env `HERMES_KANBAN_CLAIM_TTL_SECONDS`. A live worker's claim is extended automatically (tool activity is mirrored about once a minute); only dead PIDs are reclaimed. A live PID with no heartbeat for > 1 h is treated as wedged. **Heartbeat rule:** call `kanban_heartbeat` at least hourly on runs longer than 1 h.
-- **Rate limits:** worker exit 75 → requeued without a failure tick, cooldown `HERMES_KANBAN_RATE_LIMIT_COOLDOWN_SECONDS` (300 s). Exit 78 (bad credential/model) → blocked on first occurrence.
+- **Rate limits:** worker exit 75 → requeued without a failure tick. After a quota, the cooldown is the time of the provider. Without that time, it doubles from 5 minutes to 6 hours (section 12.195 of `phase2-contract.md`). `HERMES_KANBAN_RATE_LIMIT_COOLDOWN_SECONDS` sets the first 5 minutes. Exit 78 (bad credential/model) → blocked on first occurrence.
 - **Iteration budget:** no kanban-specific key. Workers use the assignee profile's `agent.max_turns` — default `None` = **unlimited** (`config_defaults.py:64-67`). With a finite cap, kanban workers get one checkpoint notice near 90 % (`agent.budget_warning_ratio` to move it) (docs `kanban.md:13-27`). Raise/set: `hermes -p <profile> config set agent.max_turns <N>`. Goal-mode has its own `--goal-max-turns` (default 20).
 - Diagnostics: `hermes kanban dispatch --dry-run [--json]`, `hermes kanban diagnostics`, `hermes kanban stats`.
 
 ---
 
 ## 11. `swarm`, `decompose`, `specify`, goal mode
+
+Checked with v1.1.2 on 2027-01-01 for the automatic decompose. `swarm`, `specify` and goal mode are not used here.
 
 **`hermes kanban swarm`** — creates, atomically, a fixed graph: a root "blackboard" card, N parallel worker cards, a verifier card gated on all workers, and a synthesizer card gated on the verifier. Shared context is stored as JSON comments on the root. Flags (CLI help): `goal` (positional), `--worker PROFILE:TITLE[:SKILL,SKILL]` (repeatable), `--verifier PROFILE` (required), `--synthesizer PROFILE` (required), `--tenant`, `--priority`, `--created-by`, `--idempotency-key`, `--json`. **DOC/SOURCE MISMATCH:** docs show `--workers a,b,c`; the CLI only accepts repeatable `--worker`. No workspace/branch/model flags, so it is a poor fit for worktree-per-issue work.
 
@@ -337,14 +360,18 @@ Config keys, all under `kanban:` in the **dispatching** profile's `config.yaml` 
 
 ## 12. `delegate_task` inside a kanban worker
 
+Checked with v1.1.2 on 2027-01-01. A card has no limit for the children of the whole run. `delegation.oneshot_max_children` counts only in a session with the source `oneshot`, and the source of a card is `kanban` (`agent/subagents/spawn.py`, `_oneshot_spawn_budget`; `gateway/session_kanban.py`, `build_kanban_policy`). A PM run with `hermes chat -q` and no terminal still has the limit. `delegation.max_iterations` has no limit by default now.
+
 - **Allowed: yes.** A card's `delegate_task` children run under the worker, count against `delegation.max_concurrent_children` and `delegation.max_spawn_depth`, return inside the card's turn and end with the worker (docs `kanban.md:122`). `KANBAN_GUIDANCE` tells workers not to use it as a board substitute. Children **cannot mutate the board** (`kanban.md:455, 570`) and never get the kanban protocol.
-- **Config keys** (`config_defaults.py:1278-1345`): `delegation.max_spawn_depth` (default `1` = flat; 2 = children may spawn leaves), `delegation.orchestrator_enabled` (default `true`; `false` forces every child to be a leaf), `delegation.max_concurrent_children` (default `10`), `delegation.max_iterations` (250 per child), `delegation.child_timeout_seconds` (0 = no inactivity cap), `delegation.subagent_auto_approve` (false).
+- **Config keys** (`config_defaults.py:1278-1345`): `delegation.max_spawn_depth` (default `1` = flat; 2 = children may spawn leaves), `delegation.orchestrator_enabled` (default `true`; `false` forces every child to be a leaf), `delegation.max_concurrent_children` (default `10`), `delegation.max_iterations` (no limit by default), `delegation.child_timeout_seconds` (0 = no inactivity cap), `delegation.subagent_auto_approve` (false).
 - **Different model than the parent: yes, but globally, not per call.** `delegation.model` / `delegation.provider` (also `base_url`, `api_key`, `reasoning_effort`) pin *all* children of that profile. The default `delegate_task` schema has **no per-task model parameter** (verified: task item keys are `goal`, `context`, `output_schema`, `images`, `group`; docs `delegation.md:303`). Per-task routing requires the `advanced-delegation` plugin: `delegation.backend: model_map` (named model options) or `profile_routes` (a profile per child) (docs `delegation.md:305-333`) — plugin not installed/tested here: **NOT VERIFIED in practice**.
 - **Restrict toolsets per child (read-only child): DOES NOT EXIST.** "`delegate_task` does not accept a model-facing `toolsets` parameter. Each subagent inherits the parent's enabled toolsets" (docs `delegation.md:386`). Children additionally lose `clarify`, `memory`, `send_message`, `cronjob_manage`, and (for leaves) `delegate_task`. A read-only checker therefore has to be a separate **profile** (kanban card, or `profile_routes`), not a delegated child.
 
 ---
 
 ## 13. Profiles
+
+Checked with v1.1.2 on 2027-01-01. Profile distributions and a forge token per profile are not used here.
 
 **Create** (`hermes profile create --help`):
 ```bash
@@ -365,7 +392,7 @@ hermes -p checker tools list
 hermes -p checker tools disable file code_execution delegation browser    # --platform defaults to cli
 hermes -p pm tools enable kanban
 ```
-- Toolset names on this install: `web`, `browser`, `terminal`, `file`, `code_execution`, `vision`, `image_gen`, `tts`, `skills`, `todo`, `kanban`, `memory`, `session_search`, `connections`, `clarify`, `delegation`, `cronjob`, `computer_use` (+ plugin toolsets).
+- Toolset names on this install: `web`, `browser`, `terminal`, `file`, `code_execution`, `vision`, `image_gen`, `tts`, `skills`, `todo`, `kanban`, `memory`, `session_search`, `connections`, `clarify`, `delegation`, `cronjob`, `computer_use` (+ plugin toolsets). v1.1.2 has `video`, `video_gen`, `x_search` and `stt`, too (`tools/toolsets.py`, `CONFIGURABLE_TOOLSETS`).
 - Stored under `platform_toolsets.<platform>`; `agent.disabled_toolsets` is authoritative on top.
 - **Granularity limit:** toolsets are coarse. The `file` toolset bundles read and write tools; a checker that keeps `terminal` can still write via the shell. A truly read-only checker needs either no `terminal`/`file` (then it cannot read the repo) or a `pre_tool_call` hook that blocks `write_file`/`patch` and filters `terminal` commands (§5). Per-tool disable inside a built-in toolset: **NOT VERIFIED** (`hermes tools disable` documents toolset names and `server:tool` for MCP only).
 
@@ -384,6 +411,8 @@ hermes -p pm tools enable kanban
 ---
 
 ## 14. Skills
+
+Checked with v1.1.2 on 2027-01-01. The size limits and project-local skills are not used here.
 
 **Frontmatter fields** (docs `skills.md:195-214`, `developer-guide/creating-skills.md:55-75, 120-184`, bundled skills):
 - top level: `name` (≤ 64 chars), `description` (≤ 1024 chars), `version`, `author`, `license`, `platforms: [linux|macos|windows]`, `environments` (e.g. `[kanban]`, seen in `sdlc-review`), `required_environment_variables`, `required_credential_files`, legacy `prerequisites.env_vars`;
@@ -414,6 +443,8 @@ hermes -p pm tools enable kanban
 ---
 
 ## 15. Webhooks
+
+Not used here.
 
 **Answer: yes.** The gateway's `webhook` platform adapter runs an HTTP server (default port **8644**; enable with `WEBHOOK_ENABLED=true` or `platforms.webhook.enabled: true`). Each route accepts signed POSTs and starts an agent run, fires a cron job, or delivers text.
 
@@ -454,6 +485,8 @@ Facts that affect the design:
 
 ## 16. Cron
 
+Checked with v1.1.2 on 2027-01-01.
+
 **Recurring run for a profile, in a workdir, with a skill:**
 ```bash
 hermes -p pm cron create "every 30m" "Run the issue-flow PM tick for this repo." \
@@ -486,12 +519,14 @@ hermes -p pm cron create "every 30m" "Run the issue-flow PM tick for this repo."
 
 ## 17. Asking / notifying the user from a background worker or cron run
 
+Checked with v1.1.2 on 2027-01-01.
+
 **Tools that exist:**
 - `clarify` (toolset `clarify`): 1–5 questions per call, multiple-choice or open-ended; times out with `"outcome": "timed_out"` (docs `reference/tools-reference.md:28-44`). Interactive sessions only.
 - `kanban_block(reason, kind=needs_input|capability|dependency|transient)`, `kanban_comment`, `kanban_request_review`.
 - **Generic agent-callable `send_message` tool: DOES NOT EXIST in core** — `toolsets.py:184`: "there is deliberately no agent-callable send_message tool". (The delegation docs still list `send_message` among tools blocked for subagents; platform plugins such as `discord` expose their own actions.)
 
-**Kanban worker needing human input:** `kanban_comment` the context, then `kanban_block(reason=..., kind="needs_input")` and stop. `KANBAN_GUIDANCE` forbids `clarify` ("You are running headless … The call will time out"); `gateway/session_kanban.py:148-149` confirms nobody can answer an approval or clarify in a card. The human answers with `hermes kanban comment <id> "..."` then `hermes kanban unblock <id>` (or `/kanban …` from chat); the next run reads the comment thread. Subscribed chats get a `blocked` notification/wake (§9). Repeated same-reason re-blocks go to `triage` after 2.
+**Kanban worker needing human input:** `kanban_comment` the context, then `kanban_block(reason=..., kind="needs_input")` and stop. `KANBAN_GUIDANCE` forbids `clarify` ("You are running headless … The call will time out"); `gateway/session_kanban.py:148-149` confirms nobody can answer an approval or clarify in a card. The human answers with `hermes kanban comment <id> "..."` then `hermes kanban unblock <id>` (or `/kanban …` from chat); the next run reads the comment thread. Subscribed chats get a `blocked` notification/wake (§9). Repeated re-blocks of the same kind go to `triage` after 2.
 
 **Cron run:** `clarify` and `messaging` are removed. Notify through the job's `--deliver` target (the run's final response is the message; `--failure-deliver` for failures) — it cannot ask and wait.
 
@@ -504,6 +539,8 @@ hermes -p pm cron create "every 30m" "Run the issue-flow PM tick for this repo."
 ---
 
 ## 18. Browser automation
+
+Checked with v1.1.2 on 2027-01-01. Playwright MCP is not used here. `browser_exec` takes a `session` name for a browser of its own. Whether two profiles share one browser: **NOT VERIFIED**.
 
 **Built-in:** the `browser` toolset — `browser_exec` (model-written Python over CDP against a Hermes-launched headless Chromium by default), plus `browser_cdp`, `browser_dialog`, `browser_vault` (docs `browser.md:10-29`). Backends: local Chromium (no setup), cloud browsers, Lightpanda, or attach to your own Chrome. Enable/disable per profile: `hermes -p <profile> tools enable|disable browser`.
 
@@ -529,6 +566,8 @@ A `playwright` entry under `--preset`: **NOT VERIFIED** (docs show only `--prese
 
 ## 19. Session / token usage accounting
 
+Checked with v1.1.2 on 2027-01-01, in the source only. The task event `owner_admitted` joins a run to its session (`gateway/session_kanban.py`). The cost of a `delegate_task` child and of an auxiliary call is not in the session row of the run, and `usage.py` reads only that row.
+
 **Where:** each profile's `state.db` (`~/.hermes/state.db`, `~/.hermes/profiles/<name>/state.db`), SQLite. Schema DDL: `persistence/sqlite/_schema_ddl.py:126`. Verified by read-only open of the local DB.
 
 **Table `sessions`** (relevant columns): `id`, `source`, `created_source`, `profile_name`, `parent_session_id`, `model`, `title`, `started_at`, `ended_at`, `end_reason`, `message_count`, `tool_call_count`, `api_call_count`, **`input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `reasoning_tokens`**, `billing_provider`, `billing_base_url`, `billing_mode`, **`estimated_cost_usd`, `actual_cost_usd`**, `cost_status`, `cost_source`, `pricing_version`, `cwd`, `git_branch`, `git_repo_root`.
@@ -541,13 +580,15 @@ Also `messages`, `worker_executions` (`execution_id`, `session_id`, `kind` ∈ `
 
 **Building a per-agent report:**
 - Kanban worker sessions are tagged `source='kanban'` (`HERMES_SESSION_SOURCE`, `kanban_db_dispatch.py:2747-2748`) and titled after the card (docs `kanban.md:630`); one session per run attempt.
-- The session id is derived from `request_id = 'kanban:' + json([board, task_id, run_id])` (`gateway/session_kanban.py:103-104`), and `worker_executions.kind='kanban'` links executions to sessions. A documented, queryable `task_runs.id → sessions.id` column: **DOES NOT EXIST**; the exact join via the stored binding is **NOT VERIFIED**. Practical join: per profile DB, `source='kanban'` + title = card title + `started_at` within the run's `[started_at, ended_at]`; add children via `parent_session_id`.
+- The session id is derived from `request_id = 'kanban:' + json([board, task_id, run_id])` (`gateway/session_kanban.py:103-104`), and `worker_executions.kind='kanban'` links executions to sessions. A documented, queryable `task_runs.id → sessions.id` column: **DOES NOT EXIST**. The join is the payload of the event `owner_admitted`: `run_id`, `db` and `session_id`. Add children via `parent_session_id`.
 - Simplest robust approach: have each worker/checker write its own usage (or just role + model) into `kanban_complete(metadata=…)`, or aggregate per profile with `hermes -p <profile> insights --days N [--source kanban]` (CLI help: "token usage, costs, tool patterns"; that `--source kanban` filters as expected is **NOT VERIFIED**).
 - The local DB currently holds only `local` and `subagent` sessions, so no real kanban rows were available to inspect.
 
 ---
 
 ## 20. Context files
+
+Checked with v1.1.2 on 2027-01-01.
 
 **Auto-injected** (docs `context-files.md:13-27`):
 
@@ -578,6 +619,8 @@ Also `messages`, `worker_executions` (`execution_id`, `session_id`, `kind` ∈ `
 ---
 
 ## Appendix — doc/source mismatches found
+
+Checked with v1.1.2 on 2027-01-01 for the rows on worktrees, on the status list and on `max_in_progress`. The other rows are not used here.
 
 | Topic | Docs say | Code does |
 |---|---|---|

@@ -70,9 +70,11 @@ A run that finds **Prior attempts** or a comment thread in its context is not a 
 The branch and the PR already exist. Never reset the branch, never force-push it, and never
 open a second PR. Decide which kind of run you are in.
 
-**When this card has an earlier run of its own, the newest comment of the PM on the card is the work, and the last
-block of the brief is history.** The rules on the last block hold only for the first run of a card. When the card
-has no comment of the PM, that first run ended too early: do its work.
+**When this card has an earlier run of its own that gave a verdict, the newest comment of the PM on the card is the
+work, and the last block of the brief is history.** The rules on the last block hold only for the first run of a
+card. When the card has no comment of the PM, that first run ended too early: do its work.
+**When the newest earlier run ended without a verdict, for example at a quota, a crash or a reclaim, the work is the
+unfinished work of the issue plus the newest comment.** The open findings of the last block are a part of that work.
 **One exception: when the newest comment answers a question of yours, the work is what the earlier run did not
 finish, with this answer.** Findings of the last block that are still open stay a part of it.
 
@@ -298,9 +300,9 @@ Within your worktree you have wide latitude to get the issue done well:
   sub-implementations). One `delegate_task` call takes a batch of tasks, so use one call for
   a deterministic fan-out (e.g. parallel specialist review of your diff). Spawn only what you
   will wait for — rule 4 below. A child cannot write to the board and cannot ask questions.
-  Your run is headless, so its number of children is small
-  (`delegation.oneshot_max_children`, default 2). A call with more tasks than are left starts
-  none. Then put several lenses into one task, or do the work inline.
+  A card has no limit for the children of the whole run. One call takes at most
+  `delegation.max_concurrent_children` tasks (default 10). Each child costs tokens, so put
+  lenses that read the same files into one task, or do the work inline.
 
 ### Batch independent tool calls into one request
 
@@ -755,7 +757,8 @@ This section runs on every run of the card, continuation runs included. The brie
      wait and re-read before you act. Neither is a failure to fix in code. Follow *Recovering from `no-run-registered`* in
      forge.md; if it ends at "runner or workflow file", return `blocked` naming that.
      The PM then goes on with a local gate, and that is not your call. On failure, read failing logs
-     (`forge.run.log`; fan out a `delegate_task` child per job if many, within your number of children), fix in the worktree,
+     (`forge.run.log`; fan out a `delegate_task` child per job if many, with at most
+     `delegation.max_concurrent_children` tasks in one call), fix in the worktree,
      push, re-watch. CI red for reasons unrelated to your change (broken on base too,
      flaky infra) → return `blocked` naming it.
 
@@ -863,7 +866,8 @@ call it while you wait on CI or on a long test run.
 
 ## Return contract (your verdict is a Kanban tool call — return ONLY this object)
 
-Build this object. Keep it under 4096 characters: Hermes truncates anything longer. When
+Build this object. Keep it under 4096 characters: in a card context of more than 100,000
+characters, Hermes cuts anything longer. When
 evidence is long, post it as a PR comment or an issue comment and cite that comment in the
 `evidence` field.
 
@@ -913,9 +917,8 @@ evidence is long, post it as a PR comment or an issue comment and cite that comm
 - `blocked`: call `kanban_comment` with the detail of the blocker (at most 2048 characters),
   then `kanban_block(kind="capability", reason=<the verdict JSON as a string>)`.
 - **In a card comment, write a pull request as `#34`, never as a full URL.** Hermes does not
-  start a card again for 24 hours after a comment with such a URL. The `reason` of
-  `kanban_block` becomes a card comment, too. A link to a PR comment holds the URL: write
-  `#34, comment <id>`.
+  start a card again for 24 hours after a comment with such a URL. A link to a PR comment
+  holds the URL: write `#34, comment <id>`.
 - Never call `kanban_complete`. After the board call, stop. Make no further tool call.
 
 The PM reads the metadata or the reason, not your closing text. Send only a one-line plain
