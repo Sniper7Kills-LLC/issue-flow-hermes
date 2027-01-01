@@ -21987,3 +21987,31 @@ Reserved for issue #475.
 ### 12.192 The pages show what a move carries, a hold, and what is left
 
 Reserved for issue #482.
+
+### 12.193 The guards cover the tools that Hermes has now
+
+Reserved for issue #485.
+
+### 12.194 A comment reaches a running worker
+
+Reserved for issue #486.
+
+### 12.195 `cards.py wait` says why Hermes holds a card
+
+Reserved for issue #487.
+
+### 12.196 The facts on Hermes are checked against 1.1.2
+
+Reserved for issue #488.
+
+### 12.197 `issue-flow-oversight` uses the plugin SDK of Hermes
+
+Reserved for issue #489.
+
+### 12.198 A new Hermes is checked for the private functions that our plugins use
+
+Reserved for issue #490.
+
+### 12.199 What the review of v0.4.0 found
+
+Reserved for issue #491.
