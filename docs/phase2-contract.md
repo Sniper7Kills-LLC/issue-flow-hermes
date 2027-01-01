@@ -7108,6 +7108,9 @@ operator with the name of a new one stays, a guard is registered and nobody appr
 The restart for the page has two causes (question 7). `install.sh` copies the files of the page, and no process is told, so the HTTP
 routes stay old. And `__init__.py` of the page keeps the old `plugin_api.py` for the RPC methods, whoever brings the
 files. Hermes itself needs no restart for a changed page that it updated and activated in the same process.
+Section 12.181 changes both causes: `_api()` loads a changed `plugin_api.py` again, and `update` asks the running gateway
+to load the plugins again. The message with the restart comes only when that did not work, and it then also has the
+sentence `The gateway did not load them again: <reason>.`
 The message with the restart (its first sentence is the one of section 12.67, the second one is the one of 12.72, and the
 channels get the texts of 12.68 and 12.72):
 
@@ -8750,6 +8753,7 @@ issue-flow <new> is in use on this machine. Please restart the gateway at a quie
 The notice of the page about itself (12.68) stays: `this page still runs the old version.` The output in 12.69 is of a run before this
 section and has the older sentence. Since section 12.75, a channel gets the second text at each restart, also when it is the same text as the
 last time. Since section 12.85, changed Python files of the plugin `issue-flow-channels` give these texts too, when it is enabled.
+Since section 12.181, these texts come only when the running gateway did not load the plugins again.
 
 #### The page
 
