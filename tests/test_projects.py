@@ -7703,6 +7703,71 @@ class CardHold(unittest.TestCase):
         self.assertEqual(json.loads(self.fixture("login_card.py", "look")), {"held": [], "would_start": [card]})
 
 
+@unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
+class VerifyCardWorkspace(unittest.TestCase):
+    """Contract 12.204: the card of `cards.py verify` on a board that is bound to a project. The REAL Hermes creates
+    the card and its workspace in a new home. No worker, no provider and no gateway starts."""
+
+    BOARD, URL, SHA = "bound", "https://example.invalid/app", "0123456789abcdef0123456789abcdef01234567"
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="verify-workspace-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.home, self.repo, user = self.tmp / "home", self.tmp / "repo", self.tmp / "user"
+        (self.home / "profiles" / "if-verifier").mkdir(parents=True)
+        (self.home / "profiles" / "if-verifier" / "config.yaml").write_text("")
+        (self.home / "marker-of-the-test").write_text("")
+        self.repo.mkdir()
+        user.mkdir()
+        self.hermes = Path(hermes_for_a_new_home())
+        # No HERMES_KANBAN_* of the shell.
+        self.env = {"PATH": os.environ["PATH"], "HOME": str(user), "HERMES_HOME": str(self.home),
+                    "HERMES_DISABLE_LAZY_INSTALLS": "1", "PYTHONDONTWRITEBYTECODE": "1",
+                    "ISSUE_FLOW_HERMES_BIN": str(self.hermes)}
+        self.run_ok("git", "init", "-q", "-b", "main", str(self.repo))
+        self.run_ok("git", "-C", str(self.repo), "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q",
+                    "--allow-empty", "-m", "first")
+        self.project = json.loads(self.fixture("bind", str(self.repo)))
+
+    def run_ok(self, *argv):
+        r = subprocess.run(argv, capture_output=True, text=True, env=self.env, cwd=self.tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def fixture(self, *step):
+        asked = subprocess.run([shutil.which("hermes"), "--print-runtime-command"], capture_output=True, text=True)
+        source = re.search(r"sys\.path\.insert\(0, '([^']+)'\)", asked.stdout)[1]
+        return self.run_ok(str(self.hermes.with_name("python")), str(ROOT / "tests" / "fixtures" / "cards" / "bound_board.py"),
+                           source, self.BOARD, *step).splitlines()[-1]
+
+    def trees_and_branches(self):
+        trees = [line.removeprefix("worktree ") for line in
+                 self.run_ok("git", "-C", str(self.repo), "worktree", "list", "--porcelain").splitlines()
+                 if line.startswith("worktree ")]
+        return trees, self.run_ok("git", "-C", str(self.repo), "branch", "--format=%(refname:short)").splitlines()
+
+    def test_the_card_of_verify_gets_no_worktree(self):
+        brief = self.tmp / "brief.md"
+        brief.write_text(f"verify the deploy at {self.URL}\n")
+        card = json.loads(self.run_ok(
+            sys.executable, str(ROOT / "skills" / "issue-flow-pm" / "scripts" / "cards.py"), "--project", str(self.repo),
+            "--board", self.BOARD, "verify", "--issue", "19", "--sha", self.SHA, "--url", self.URL,
+            "--brief-file", str(brief), "--model", "m"))["card"]
+        scratch = self.home / "kanban" / "boards" / self.BOARD / "workspaces" / card
+        self.assertEqual(json.loads(self.fixture("dispatch")), [
+            {"card": card, "kind": "scratch", "workspace": str(scratch), "branch": None, "project": None}])
+        self.assertEqual(self.trees_and_branches(), ([str(self.repo)], ["main"]))
+
+    def test_a_card_without_the_flag_gets_a_worktree_on_this_board(self):
+        """The control of the test above: the board is bound, and Hermes gives such a card a worktree."""
+        card = json.loads(self.run_ok(str(self.hermes), "kanban", "--board", self.BOARD, "create", "verify #19",
+                                      "--assignee", "if-verifier", "--json"))["id"]
+        tree, branch = str(self.repo / ".worktrees" / card), f"demo/{card}-verify-19"
+        self.assertEqual(json.loads(self.fixture("dispatch")), [
+            {"card": card, "kind": "worktree", "workspace": tree, "branch": branch, "project": self.project}])
+        self.assertEqual(self.trees_and_branches(), ([str(self.repo), tree], [branch, "main"]))
+
+
 class SpecBase(Base):
     """A project whose clone holds a small spec package, rendered by a copy of the real render-spec.py."""
 
