@@ -1013,20 +1013,38 @@ the session (verified in the exit test of 2026-12-01). `cards.py wait` is the on
 
   It only reads the board. It prints one JSON line and exits 0 when one of these is true:
   - `reason` `card`: a named card is in `review`, `blocked`, `triage`, `done` or `archived`;
-  - `reason` `held`: a named card is in `ready`, and Hermes does not start it. A comment
-    with a full PR URL holds it (the guard `active_pr`);
+  - `reason` `held`: a named card is in `ready`, and Hermes does not start it. An example is a
+    quota of the provider. A comment with a full PR URL is another one (the guard `active_pr`);
   - `reason` `parked`: a parked card is new, gone, in another status, or has a new comment.
     A parked card has no assignee, and its title starts with `WILL:`, `OPS:` or `AIBOX:`;
   - `reason` `timeout`: 520 seconds are over (`--timeout`).
 
   `cards` holds each named card with its `status`. Its `ready` is true when that status is
-  `review`, `blocked`, `triage`, `done` or `archived`. A held card has `held`. `parked` holds the
+  `review`, `blocked`, `triage`, `done` or `archived`. A held card has `held` and `heldReason`.
+  It has `heldUntil` when Hermes knows the time at which it tries again. `parked` holds the
   changed parked cards with `from` and `to`.
 - Give the `seen` text of the last wait to the next one with `--seen`. A change between the
   two waits then ends the next wait at once. Without it, that change is lost. The first wait
   of a session has no `--seen`.
-- After `held` as the `reason`, run `cards.py requeue --card <id>` for each card with
-  `held`. Then wait again.
+- After `held` as the `reason`, take the next step of each card with `held` from its
+  `heldReason`:
+
+  | `heldReason` | The next step |
+  |---|---|
+  | `active_pr` | `cards.py requeue --card <id>`, then wait again |
+  | `rate_limit_cooldown` | Go on with other work, and wait again with `--held <id>:rate_limit_cooldown`. Name the card and `heldUntil` in the digest. It is no repair round. Do not start another card on this provider |
+  | `infrastructure_cooldown` | Wait again with `--held`. When it holds longer than 30 minutes, name it in the digest as a fault of the machine |
+  | `blocker_auth` | The login of the provider failed. Park one card `OPS: log in to <provider> on <machine>`. After the login, run `cards.py requeue --card <id>`, then wait again |
+  | `recent_success` | A run of this card ended well within the last hour. Read its verdict before anything else |
+  | another one | Name it in the digest, and wait again with `--held` |
+
+  `--held <id>:<reason>` names a hold that you know. Give it once for each such card, and keep
+  the card in the list. Its entry still has `held`, and the wait ends only for a new reason.
+- **A quota.** Waiting for a quota is no repair round and no failure of the worker. When
+  `heldUntil` is more than one hour away, or a wait without `heldUntil` lasts longer than one
+  hour, name the card and the time in the digest, and go on with other work. The model of the
+  card stays. A second check that waits for a quota stays a missing check. Never drop it, and
+  never run it on the provider of the first check.
 - With an operator at the keyboard: run it in the background,
   `terminal(background=true, notify=true)`, and end your turn. Its exit notice starts your
   next turn. Start it again after each exit while cards are open.
@@ -1701,6 +1719,7 @@ activity:
    those survive only because the digest carries them into the marker block; leave either
    out of a rewrite and it is gone, and by design nothing else holds it.
    The digest also lists each issue that nobody accepted (number, author, URL, `reason`).
+   It names each card that waits for a quota, with its `heldUntil` when `cards.py wait` gave one.
    The **first digest of the session** also states the
    active run configuration in one line (concurrency, run length, PR granularity,
    authority, practices).
