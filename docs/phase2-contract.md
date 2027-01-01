@@ -991,7 +991,8 @@ on stdout and exit 2). Standard library only.
      other work outside a room is not this guard's business.
    - The database cannot be read after 3 tries 0.3 seconds apart: block, and say so.
 2. **Tools.** `execute_code`, `skill_manage`, `delegate_task`, `cronjob_manage`, `browser_exec` and
-   `browser_cdp` are blocked. So is `process_manage` with the action `write` or `submit`. Section 12.193
+   `browser_cdp` are blocked. So is `process_manage` with the action `write` or `submit`. Section 12.201 blocks the
+   board tools that change something, and `manage_connections` with another action than `status`. Section 12.193
    has the table of all tools. Tools the hook is not registered for are not checked.
 3. **Planning folders.** The `path` of each entry of `ideas` in
    `<Hermes home>/issue-flow/projects.json` (the Hermes home is two levels above a profile
@@ -8875,7 +8876,7 @@ if-pm: config.yaml already has other pre_tool_call hooks; not replacing them.
 if-pm: ACTION NEEDED: add the planning guard to hooks.pre_tool_call in <profile>/config.yaml, keeping the other entries:
     hooks:
       pre_tool_call:
-        - matcher: "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process"
+        - matcher: "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process|manage_connections|kanban_create|kanban_unblock|kanban_link|kanban_complete|kanban_block|kanban_comment|kanban_request_review|kanban_request_changes|kanban_attach|kanban_attach_url|kanban_schedule|kanban_heartbeat"
           command: "python3 <profile>/hooks/planning-guard.py"
           timeout: 10
           fail_closed: true
@@ -8975,14 +8976,14 @@ The text search is gone. When the `config.yaml` of the profile has the text `pre
 A `config.yaml` without the text `pre_tool_call` gets no such call. The run does not write the list of hermes back, so a
 `${VARIABLE}` or a masked value cannot damage a hook.
 
-**Other hooks.** The texts do not change, but for the matcher of section 12.193:
+**Other hooks.** The texts do not change, but for the matcher of sections 12.193 and 12.201:
 
 ```
 if-checker: config.yaml already has other pre_tool_call hooks; not replacing them.
 if-checker: ACTION NEEDED: register the read-only guard in <profile>/config.yaml:
     hooks:
       pre_tool_call:
-        - matcher: "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process"
+        - matcher: "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process|manage_connections"
           command: "python3 <profile>/hooks/readonly-guard.py"
           timeout: 10
           fail_closed: true
@@ -22026,7 +22027,8 @@ So `process_manage` was a way around for a read-only role. This section closes i
 
 #### Behaviour
 
-1. **Both matchers are one list.** `GUARD_MATCHER` and `PLANNING_MATCHER` of `install.sh` have this value:
+1. **Both matchers are one list.** `GUARD_MATCHER` and `PLANNING_MATCHER` of `install.sh` have this value. Section 12.201
+   adds names to each, so the two are not the same any more:
 
    ```
    terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process
@@ -22113,9 +22115,9 @@ roles in `GUARDED_ROLES`.
 | `memory` | harmless | harmless | It writes only the notes of its own profile. It is off for the read-only roles in a card |
 | `image_generate` | harmless | harmless | It writes a picture into the cache of Hermes. It is off for each role on the platform `cli` |
 | `kanban_*` in a card | no such case | harmless | A read-only role reports with them (8.2) |
-| `kanban_*` in a room | open, issue #493 | no such case | Only `if-pm` has the toolset `kanban` outside a card |
-| `manage_connections` | open, issue #493 | open, issue #493 | It can connect an account and install an MCP server, each only with the consent of the user |
-| `connectors__*`, `mcp__*` | open, issue #493 | open, issue #493 | The names come from the accounts and the servers that an operator adds |
+| `kanban_*` in a room | blocked, but for `kanban_list`, `kanban_show` and `kanban_attachments` (12.201) | no such case | Only `if-pm` has the toolset `kanban` outside a card. A change of a board can start a worker |
+| `manage_connections` | blocked, but for `status` (12.201) | blocked, but for `status` (12.201) | It can connect an account and install an MCP server, each only with the consent of the user |
+| `connectors__*`, `mcp__*` | not checked, a named limit of 12.201 | not checked, a named limit of 12.201 | The names come from the accounts and the servers that an operator adds |
 | `shared_*`, `mobile_*`, `a2a_*` and other tools of a plugin | not checked | not checked | An operator adds the plugin, so the guards do not know its names |
 
 `computer_use`, `text_to_speech`, `video_analyze`, `video_generate` and `x_search` are off for each of these roles on `cli`, and a room
@@ -22463,7 +22465,106 @@ No older test changed. No assertion of an older test was removed or changed.
 
 ### 12.201 A planning room changes no board and no account
 
-Reserved for issue #493.
+Issue #493, part of #503. This section extends 8.2, 12.6, 12.10 and 12.193. It changes `hooks/planning-guard.py`,
+`hooks/readonly-guard.py` and the two matchers of `install.sh`. No plugin version changes.
+
+**Cause.** The table of 12.193 left two groups of tools open.
+
+- **The board tools.** `if-pm` has the toolset `kanban`. In a room turn, `kanban_create` could make a card, and the dispatcher then
+  starts a worker. `kanban_unblock`, `kanban_link` and `kanban_complete` could start one too. The planning guard blocked the same
+  step in a terminal command (`hermes kanban create`, `cards.py`), but not these tools.
+- **`manage_connections`.** It can connect an account and install an MCP server. Hermes asks the user first.
+
+#### The ruling
+
+The PM run of 2027-01-01 decided it. The operator can reverse each point.
+
+- **The board tools are blocked in a planning room, except the ones that only read.** A planning room never builds (12.6).
+- **`manage_connections` is blocked, except `status`.** A new account or a new server changes the machine, and a room writes the plan
+  only.
+- **`connectors__*` and `mcp__*` stay open.** An operator added each of them on purpose, for example to read a design. The guard cannot
+  know which tool of a foreign server writes. It is a named limit.
+
+#### Behaviour
+
+1. **The planning guard**, in a room turn and with `--interview`, blocks these board tools: `kanban_create`, `kanban_unblock`,
+   `kanban_link`, `kanban_complete`, `kanban_block`, `kanban_comment`, `kanban_request_review`, `kanban_request_changes`,
+   `kanban_attach`, `kanban_attach_url`, `kanban_schedule` and `kanban_heartbeat`. `kanban_list`, `kanban_show` and
+   `kanban_attachments` pass. The two lists are the 15 board tools of Hermes 1.1.2.
+2. **`manage_connections`** passes with the action `status` or without an action. Each other action is blocked, by the planning guard
+   and by the read-only guard. The guards read the action as Hermes does: they take a missing or empty action as `status`, and they
+   ignore case and spaces around it.
+3. **A card is no room turn.** The read-only roles report with `kanban_complete`, `kanban_block` and `kanban_comment`, so the
+   read-only guard does not block a board tool.
+4. **Outside of a room turn, nothing changes for `if-pm`.**
+5. **The matchers of `install.sh`** get the new names. The two lists are not the same any more. `GUARD_MATCHER`:
+
+   ```
+   terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process|manage_connections
+   ```
+
+   `PLANNING_MATCHER`:
+
+   ```
+   terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process|manage_connections|kanban_create|kanban_unblock|kanban_link|kanban_complete|kanban_block|kanban_comment|kanban_request_review|kanban_request_changes|kanban_attach|kanban_attach_url|kanban_schedule|kanban_heartbeat
+   ```
+
+6. **An update** brings the new matchers into an install with the matchers of 12.193, as the part *An update* of 12.193 says.
+   `--update` and `--all` replace the entry. A run without `--all` keeps it and prints the line `ACTION NEEDED: ` of that part.
+   No new approval is needed.
+
+#### Texts
+
+The planning guard puts the reason into the message of 12.6, point 7, and with `--interview` into the message of 12.10. The read-only
+guard puts the second reason into its own message.
+
+```
+<tool> changes a board, and a planning room starts no work
+manage_connections <action> changes the accounts or servers of this machine
+```
+
+#### No room role needs a board tool
+
+- **The interviewer.** Its runbook is `profiles/if-interviewer/SOUL.md`. It reads and writes `idea.md`, asks with `clarify` and
+  commits with `git`. It names no board tool.
+- **The lead of a room.** The section *Team mode* of `project-planner` names no board tool. `spec-to-issues`, `project-inherit` and
+  `profiles/if-pm/SOUL.md` name no `kanban_*` tool.
+
+#### The facts of Hermes 1.1.2 (`d8778557d325`)
+
+| Fact | Source |
+|---|---|
+| The board tools are 15 names that start with `kanban_` | `tools/kanban_tools.py`, `_TOOLS` |
+| `manage_connections` without an action means `status` | `tools/connectors/tool.py`, `manage_connections`: `str(args.get("action") or "status").strip().lower()` |
+| The other actions are `connect`, `reconnect`, `display`, `rename`, `install`, `enable`, `disable`, `remove` and `authorize` | The description of the tool in the same file |
+
+#### Named limits
+
+- **`connectors__*` and `mcp__*` are in no matcher.** A tool of such an app or server can write in a planning room and on a
+  read-only role.
+- **`kanban_list` is not a pure read.** Before it lists, Hermes makes each card ready whose parents are done
+  (`recompute_ready` in `tools/kanban_tools.py`). The dispatcher does the same at each tick, so the call starts no other work.
+- A new board tool of Hermes is open until a test with the real Hermes runs. That test then fails.
+
+#### Tests
+
+- `tests/test_planning_guard.py`, `Tools`: the whole reason of each blocked board tool and of each blocked action, in a room turn and
+  with `--interview`; the three reading tools and `status`; each name outside of a room turn. `Wire`: the whole message on stdout.
+- `tests/test_readonly_guard.py`, `ToolsOfHermes112`: for each of the ten roles, the three reporting tools pass, and each action of
+  `manage_connections` but `status` gives its whole reason. One test compares the whole message of the installed script.
+- `tests/test_install.py`, `GuardEntries`: an install with the matchers of 12.193, with `--update`, with `--all` and without an
+  option. The constants `READONLY_MATCHER` and `PLANNING_MATCHER` have the new values.
+- `tests/test_projects.py`, `RealHermesTools`, with the real Hermes: a registered name that starts with `kanban_` and is in neither
+  list fails the test. `hermes hooks test` runs each guard for the new names.
+
+**Older tests.** Three changed, because the guards know more tools:
+
+- `test_the_matcher_of_each_guard_has_each_tool_that_the_guard_knows` compares `PLANNING_MATCHER` with the board tools too.
+- `test_each_name_in_a_matcher_and_in_a_guard_is_a_tool_of_hermes` looks at the two board lists too.
+- In `tests/test_install.py`, the two matcher constants changed. `old_entries` takes the matchers as parameters, with the old values
+  as the default.
+
+No assertion of an older test was removed.
 
 ### 12.202 A setting lets a worker card change the provider for a quota
 
