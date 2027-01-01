@@ -22367,8 +22367,16 @@ them in a process of their own. `hermes plugins validate` says for each of them
 #### The names
 
 A name is **public** when the page `apps/docs/content/en/developer-guide/plugins/public-api.md` of the checkout of Hermes
-lists it. The table has each name of Hermes that the code uses, in the order of the alphabet. It also has the members of an
-object that Hermes gives us, such as `adapters` of the gateway.
+lists it. The table has each name of Hermes that the code uses, in the order of the alphabet. It also has each member that
+the code uses of an object that Hermes gives to a plugin:
+
+- `ctx` of `register`, and its `state`
+- the gateway and the message that a hook gets, and the place of the message (`SessionSource`)
+- the connection to Discord, and the client of the gateway
+
+The members of an answer have no row. They are in the row of the function that gives it: `state` and `endpoint` of
+`discover_gateway_endpoint`, and `unknown_method` of `GatewayRPCError`. `raw_message` is an object of `discord.py`, and its
+members are no names of Hermes.
 
 | Name | Used by | What for | Public replacement | What stops when it is gone |
 |---|---|---|---|---|
@@ -22380,11 +22388,26 @@ object that Hermes gives us, such as `adapters` of the gateway.
 | `gateway.platforms.base.BasePlatformAdapter.build_source` | issue-flow-channels | Names the thread as the place of a message | is public | A mention starts no thread |
 | `gateway.platforms.base.BasePlatformAdapter.handle_message` | issue-flow-channels | Gives the message to the thread | is public | A mention starts no thread |
 | `gateway.platforms.event.MessageEvent._gateway_accepted` | issue-flow-channels | Sees that the gateway took the message | none | A message that the gateway refused gets no answer |
+| `gateway.platforms.event.MessageEvent.get_command` | issue-flow-channels | Leaves a command to Hermes | is public | A mention starts no thread |
+| `gateway.platforms.event.MessageEvent.raw_message` | issue-flow-channels | The message of Discord, which makes the thread | is public | A mention starts no thread |
+| `gateway.platforms.event.MessageEvent.source` | issue-flow-channels | The place and the person of a message | is public | A mention starts no thread |
 | `gateway.run` | issue-flow-projects | The module that knows the running gateway | none | A new route needs a restart of the gateway |
 | `gateway.run.GatewayRunner._authorize_source_prepared` | issue-flow-channels | Asks Hermes whether the person may use the bot | none | A mention starts no thread |
 | `gateway.run.GatewayRunner.adapters` | issue-flow-channels | Finds the connection to Discord | none | A mention starts no thread |
 | `gateway.run.GatewayRunner.config` | issue-flow-projects | The configuration of the running gateway | none | A new route needs a restart of the gateway |
 | `gateway.run._gateway_runner_ref` | issue-flow-projects | Gives the running gateway | none | A new route needs a restart of the gateway |
+| `gateway.session.SessionSource.chat_id` | issue-flow-channels | Finds the project of the channel | none | A mention starts no thread |
+| `gateway.session.SessionSource.chat_name` | issue-flow-channels | Names the thread after its channel | none | A mention starts no thread |
+| `gateway.session.SessionSource.chat_topic` | issue-flow-channels | Gives the topic of the channel to the thread | none | A mention starts no thread |
+| `gateway.session.SessionSource.chat_type` | issue-flow-channels | Sees that the message is in a channel | none | A mention starts no thread |
+| `gateway.session.SessionSource.guild_id` | issue-flow-channels | Gives the Discord server to the thread | none | A mention starts no thread |
+| `gateway.session.SessionSource.is_bot` | issue-flow-channels | Leaves out the message of a bot | none | A mention starts no thread |
+| `gateway.session.SessionSource.message_id` | issue-flow-channels | Gives the id of the message to the thread | none | A mention starts no thread |
+| `gateway.session.SessionSource.platform` | issue-flow-channels | Sees that the message is from Discord | none | A mention starts no thread |
+| `gateway.session.SessionSource.role_authorized` | issue-flow-channels | Gives the right of a role to the thread | none | A mention starts no thread |
+| `gateway.session.SessionSource.thread_id` | issue-flow-channels | Leaves out a message in a thread | none | A mention starts no thread |
+| `gateway.session.SessionSource.user_id` | issue-flow-channels | Gives the person to the thread | none | A mention starts no thread |
+| `gateway.session.SessionSource.user_name` | issue-flow-channels | Gives the name of the person to the thread | none | A mention starts no thread |
 | `gateway.session_context.get_session_env` | issue-flow-channels | The channel of a new chat | is public | A new chat is not filed |
 | `hermes_cli.config.load_config_readonly` | issue-flow-channels, issue-flow-projects | Reads `plugins.isolation` | is public | The log does not have the sentence on `host` |
 | `hermes_cli.gateway_client.GatewayClient.rpc` | issue-flow-channels, issue-flow-projects | Calls a method of the running gateway | none | No chat is filed; a new route and new plugin code need a restart |
@@ -22392,6 +22415,15 @@ object that Hermes gives us, such as `adapters` of the gateway.
 | `hermes_cli.gateway_client.connect_gateway` | issue-flow-channels, issue-flow-projects | Connects to the running gateway | none | No chat is filed; a new route and new plugin code need a restart |
 | `hermes_cli.gateway_runtime.attachable` | issue-flow-channels, issue-flow-projects | Sees that the gateway takes calls, so that no call starts one | none | No chat is filed; a new route and new plugin code need a restart |
 | `hermes_cli.gateway_runtime.discover_gateway_endpoint` | issue-flow-channels, issue-flow-projects | Finds the running gateway | none | No chat is filed; a new route and new plugin code need a restart |
+| `hermes_cli.plugins.PluginContext.get_config` | issue-flow-oversight | The profile that may use the tools | is public | Each tool refuses each call |
+| `hermes_cli.plugins.PluginContext.in_delegated_child` | issue-flow-oversight | Sees that a delegated agent calls | is public | Each tool refuses each call |
+| `hermes_cli.plugins.PluginContext.register_cli_command` | issue-flow-channels, issue-flow-projects | Adds the commands of `hermes` that `projects.py` runs | is public | No older chat is filed; a new route and new plugin code need a restart |
+| `hermes_cli.plugins.PluginContext.register_hook` | issue-flow-channels | Adds the two hooks | is public | A mention starts no thread, and a new chat is not filed |
+| `hermes_cli.plugins.PluginContext.register_idle_task` | issue-flow | Adds the task that updates issue-flow | is public | Issue-flow does not update itself |
+| `hermes_cli.plugins.PluginContext.register_rpc` | issue-flow-projects | Adds the methods of the gateway | is public | The desktop page uses HTTP; a new route and new plugin code need a restart |
+| `hermes_cli.plugins.PluginContext.register_tool` | issue-flow-oversight | Adds the four tools | is public | The plugin does not load |
+| `hermes_cli.plugins.PluginContext.state` | issue-flow | Has the home of the profile | is public | Issue-flow does not update itself |
+| `hermes_cli.plugins_state.PluginState.profile_home` | issue-flow | The home that is updated | is public | Issue-flow does not update itself |
 | `hermes_cli.profiles.get_active_profile_name` | issue-flow-oversight | The name of the calling profile | `ctx.profile_name`, but it says `default` after an error; 12.197 removes the name | Each tool refuses each call |
 | `hermes_cli.web_server_plugin_remount.remount_updated_plugin_apis` | issue-flow-projects | Loads the HTTP routes of a changed page | none | New plugin code needs a restart of the gateway |
 | `hermes_constants.get_hermes_home` | issue-flow-oversight, issue-flow-projects | The home of the running process | is public | The tools that write refuse each call; a new route and new plugin code need a restart |
@@ -22399,8 +22431,8 @@ object that Hermes gives us, such as `adapters` of the gateway.
 **No private name can be replaced now.** The public list of 1.1.2 and the methods of `ctx` have no call of a method of the
 gateway from another process, no check of a person, no way to file a chat and no way to load routes or plugins again.
 `reconcile_running_gateway_platforms` of `hermes_cli.gateway_platform_live` is public, but it does not read the routes.
-`load_gateway_config` is in the list now, so it is no private name any more. For the one name with a public way, see the
-table.
+`load_gateway_config` is in the list now, so it is no private name any more. The class `SessionSource` is not in the list,
+but each public event has an object of it. For the one name with a public way, see the table.
 
 #### The test
 
@@ -22414,6 +22446,7 @@ kind of the answer. A new name needs one line there and one row in the table abo
 - a name that the code reads from such a module
 - an argument of `import_module` or `__import__`
 - an attribute that starts with one `_`, of any object but `self` and `cls`
+- in a plugin, each attribute of an object with the name `ctx`, `event`, `source`, `gateway`, `adapter` or `client`
 
 A name that the JSON file does not have for this plugin fails the test:
 
@@ -22421,12 +22454,22 @@ A name that the JSON file does not have for this plugin fails the test:
 <file>:<line> uses <name>, and tests/fixtures/hermes_names.json does not have it. Add one line there and one row to the table of contract 12.198.
 ```
 
-The test cannot see a public member of an object, such as `adapters`. Such a line is written by hand.
+The test cannot see a public member of an object with another name, such as `profile_home` of `ctx.state`. Such a line is
+written by hand.
 
 **`RealHermesNames`** looks at each name in the real Hermes. It imports the name, gives it our arguments and compares the
-answer. A method that needs the running gateway is not called: the test compares its arguments and its kind. It uses a new
-home, starts no gateway and writes nothing into the checkout. By default, it takes the installed Hermes. This command
-takes another checkout:
+answer. Each form of a call has its own arguments and its own answer. `True` is not equal to `1` here, because our code
+compares with `is True`. The test uses a new home, starts no gateway and writes nothing into the checkout. It makes these
+objects of Hermes in its own process:
+
+- The object of the gateway, which is not started. With it, `_authorize_source_prepared` answers `True` for a person in
+  `DISCORD_ALLOWED_USERS` and `False` for the same person without that setting.
+- The control socket of that object, in the new home. `reload_gateway_plugins` gets its answer over it: a dict with
+  `reloaded`, which is `True`. Without the socket, the answer is `None`.
+- A client of the gateway with a connection that gives each request back. `rpc` sends `session.mutate` with its parameters,
+  and the two methods of `issue-flow-projects` with the method only.
+
+By default, the test takes the installed Hermes. This command takes another checkout:
 
 ```bash
 HERMES_SOURCE=<checkout of Hermes> python3 -m unittest tests.test_hermes_names
@@ -22436,6 +22479,28 @@ HERMES_SOURCE=<checkout of Hermes> python3 -m unittest tests.test_hermes_names
 `hermes_cli.gateway_runtime has no attachable` or `it does not take the arguments: missing a required argument: 'endpoint'`.
 `test_the_table_says_which_names_are_public` fails also when a private name became public. Then the plugin can use it, and
 the table gets the new value.
+
+**What the test does not see.** For these names it compares less than a running gateway shows:
+
+- `GatewayClient.rpc`: the request is compared, and that the answer of the gateway comes back unchanged. What the gateway
+  answers to `session.mutate` and which codes it gives are not.
+- `connect_gateway`: the argument is compared, and that the answer is an asynchronous context. That it gives a
+  `GatewayClient` is not.
+- `BasePlatformAdapter.build_source`: the arguments and the annotation of the answer, `SessionSource`, are compared. The
+  answer is not.
+- `BasePlatformAdapter.handle_message`: the argument is compared, and that it is a coroutine function. That it sets
+  `_gateway_accepted` is not. Our code does not use its answer.
+- The fields of `MessageEvent` and `SessionSource`: the name and the type are compared. The value that the gateway gives is
+  not, for example `group` as the `chat_type` of a channel.
+- `GatewayRunner.adapters`: the annotation is compared, a dict of `Platform` and adapter. The adapter of Discord is not.
+- `detect_code_skew`: the answer `None` is compared. The answer after an update of Hermes is not. Our code looks only
+  whether it is `None`.
+- `remount_updated_plugin_apis`: an empty list `failed` is compared. The names in a full one are not.
+- The methods `register_*` of `PluginContext`: the arguments are compared. That Hermes then uses the hook, the command, the
+  RPC method, the task or the tool is not.
+
+The names of hooks, of RPC methods and of the arguments of a hook are texts, and no test here looks at them. The part
+`isolation` of `spikes/project-channels/run.sh` uses them with a running gateway.
 
 #### `plugins.isolation: host`
 
@@ -22516,9 +22581,11 @@ checkout has the worktrees of the cards below it, and the scan then does not end
 #### Tests
 
 - `tests/test_hermes_names.py`: the code, the JSON file and the table above have the same names. An added private import,
-  a new name of a known module, a private attribute and a name of another plugin are found, each with the whole sentence.
-  With the real Hermes: each name fits. A folder with links to Hermes and one changed file shows that each renamed name is
-  found, and that other arguments and another answer are found.
+  a new name of a known module, a private attribute, a new member of an object of Hermes and a name of another plugin are
+  found, each with the whole sentence. With the real Hermes: each name fits. A folder with links to Hermes and one changed
+  file shows that each renamed name is found. In the same way, another form is found for `attachable`, for
+  `GatewayClient.rpc` with a method only, for the answer of `reload_gateway_plugins` and for the answer of
+  `_authorize_source_prepared`.
 - `tests/test_channels_plugin.py` and `tests/test_projects_plugin.py`: the warning, and no warning with `in_process`, with no
   setting and without Hermes.
 - `tests/test_update_command.py`, `HostMode`: the message of `version` with both sentences, with one, and with none.

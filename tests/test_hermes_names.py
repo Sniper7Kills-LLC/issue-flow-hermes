@@ -31,6 +31,7 @@ LOOK = ROOT / "tests" / "fixtures" / "hermes_names.py"
 CONTRACT = ROOT / "docs" / "phase2-contract.md"
 FOLDERS = ("plugins", "scripts", "hooks", "skills")
 OTHER = {"fastapi"}         # a package that is no part of Python and no part of Hermes
+OBJECTS = {"ctx", "event", "source", "gateway", "adapter", "client"}      # our plugins call an object of Hermes so
 NOT_A_TEXT = "(a name that is not a text)"
 MISSING = ("{place} uses {name}, and tests/fixtures/hermes_names.json does not have it. Add one line there and one row to "
            "the table of contract 12.198.")
@@ -51,10 +52,13 @@ def code_files(root):
 
 
 class Names(ast.NodeVisitor):
-    """Each name of Hermes in one file, as (line, name). A private attribute of an object starts with a dot."""
+    """Each name of Hermes in one file, as (line, name). An attribute of an object starts with a dot.
 
-    def __init__(self, own):
-        self.own, self.found, self.modules = own, [], {}
+    Each attribute of an object in `objects` counts, and of another object each private one.
+    """
+
+    def __init__(self, own, objects):
+        self.own, self.objects, self.found, self.modules = own, objects, [], {}
 
     def is_hermes(self, module):
         return module.split(".")[0] not in sys.stdlib_module_names | OTHER | self.own
@@ -80,7 +84,7 @@ class Names(ast.NodeVisitor):
             if self.is_hermes(name):
                 self.found.append((node.lineno, name))
         if called in ("getattr", "hasattr", "setattr") and isinstance(node.args[1], ast.Constant):
-            self.private(node.lineno, node.args[1].value)
+            self.attribute(node.lineno, node.args[0], node.args[1].value)
         self.generic_visit(node)
 
     def visit_Attribute(self, node):
@@ -88,17 +92,18 @@ class Names(ast.NodeVisitor):
         if read[0] in self.modules and all(part.isidentifier() for part in read):
             self.found.append((node.lineno, ".".join([self.modules[read[0]], *read[1:]])))
         elif read[0] not in ("self", "cls"):
-            self.private(node.lineno, node.attr)
+            self.attribute(node.lineno, node.value, node.attr)
         self.generic_visit(node)
 
-    def private(self, line, name):
-        if name.startswith("_") and not name.startswith("__"):
+    def attribute(self, line, holder, name):
+        private = name.startswith("_") and not name.startswith("__")
+        if private or (isinstance(holder, ast.Name) and holder.id in self.objects):
             self.found.append((line, "." + name))
 
 
-def names_of(path, own):
+def names_of(path, own, objects):
     """The names of Hermes in a file. The names have to be found in two walks: an attribute can come before its import."""
-    tree, seen = ast.parse(path.read_text(encoding="utf-8")), Names(own)
+    tree, seen = ast.parse(path.read_text(encoding="utf-8")), Names(own, objects)
     seen.visit(tree)
     seen.found.clear()
     seen.visit(tree)
@@ -113,7 +118,7 @@ def missing(root, table):
         own = {path.stem for path in paths} - {"__init__"}      # a part imports its own files by their bare names
         known = [row["name"] for row in table if part in row["used"]]
         for path in paths:
-            for line, name in names_of(path, own):
+            for line, name in names_of(path, own, set() if part in FOLDERS else OBJECTS):
                 if not (any(one.endswith(name) for one in known) if name.startswith(".") else name in known):
                     told.append(MISSING.format(place=f"{path.relative_to(root)}:{line}", name=name))
     return told
@@ -145,7 +150,9 @@ class HermesNames(unittest.TestCase):
                            ("import importlib\nimportlib.import_module('agent.secret_scope')\n", "agent.secret_scope"),
                            ("import importlib\nimportlib.import_module(name)\n", NOT_A_TEXT),
                            ("def hook(gateway):\n    gateway._evict_cached_agent()\n", "._evict_cached_agent"),
-                           ("def hook(gateway):\n    getattr(gateway, '_agents')\n", "._agents")):
+                           ("def hook(gateway):\n    getattr(gateway, '_agents')\n", "._agents"),
+                           ("def hook(event):\n    return event.channel_prompt\n", ".channel_prompt"),
+                           ("def register(ctx):\n    getattr(ctx, 'register_command', None)\n", ".register_command")):
             with self.subTest(code=code):
                 for path in (ROOT / "__init__.py", ROOT / "plugins" / "issue-flow-channels" / "__init__.py"):
                     place = self.tmp / path.relative_to(ROOT)
@@ -210,33 +217,41 @@ class RealHermesNames(unittest.TestCase):
         """{name: None, or why it does not fit} from the Hermes in the folder `source`."""
         home = Path(tempfile.mkdtemp(prefix="home-", dir=self.tmp)) / ".hermes"
         home.mkdir()
+        # DISCORD_ and GATEWAY_ have the persons who may use the bot.
         env = {key: value for key, value in os.environ.items()
-               if not key.startswith(("HERMES_", "_HERMES_", "PYTHON", "XDG_"))}
+               if not key.startswith(("HERMES_", "_HERMES_", "PYTHON", "XDG_", "DISCORD_", "GATEWAY_"))}
         env.update(HOME=str(home.parent), HERMES_HOME=str(home), HERMES_DISABLE_LAZY_INSTALLS="1")
         done = subprocess.run([self.python, "-B", LOOK, source, TABLE, home, *names], capture_output=True, text=True,
                               env=env, cwd=home, stdin=subprocess.DEVNULL)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         return json.loads(done.stdout.splitlines()[-1])
 
-    def renamed(self, name):
-        """A folder with links to the files of Hermes, and with a changed copy of the one file that has the name."""
-        parts, source = name.split("."), self.source
-        count = max(n for n in range(1, len(parts) + 1) if source.joinpath(*parts[:n]).with_suffix(".py").is_file())
-        file, last = source.joinpath(*parts[:count]).with_suffix(".py"), parts[-1]
-        define = re.compile(rf"(?m)^(\s*(?:async def |def |class |self\.)?){last}(?=\(|:| =)")
-        if count < len(parts) and not define.search(file.read_text(encoding="utf-8")):
-            # A class can get the name from another class of its package.
-            file = next(path for path in sorted(file.parent.glob("*.py"))
-                        if re.search(rf"(?m)^    (async )?def {last}\(", path.read_text(encoding="utf-8")))
+    def without(self, file):
+        """(a folder with links to the files of Hermes, the place in it of the one file that has no link)."""
         place = Path(tempfile.mkdtemp(prefix="hermes-", dir=self.tmp))
-        folder, copy = source, place
-        for part in file.relative_to(source).parts:
+        folder, copy = self.source, place
+        for part in file.relative_to(self.source).parts:
             for path in folder.iterdir():
                 if path.name != part:
                     (copy / path.name).symlink_to(path)
             folder, copy = folder / part, copy / part
             if folder.is_dir():
                 copy.mkdir()
+        return place, copy
+
+    def with_more(self, file, more):
+        """A folder as in `without`. The one file has more lines at its end."""
+        place, copy = self.without(self.source / file)
+        copy.write_text(f"{(self.source / file).read_text(encoding='utf-8')}\n\n{more}", encoding="utf-8")
+        return place
+
+    def renamed(self, name, file):
+        """A folder as in `without`. The one file has another name for `name`. `file` defines a member of a class."""
+        parts, last = name.split("."), name.split(".")[-1]
+        count = max(n for n in range(1, len(parts) + 1) if self.source.joinpath(*parts[:n]).with_suffix(".py").is_file())
+        file = Path(file or self.source.joinpath(*parts[:count]).with_suffix(".py"))
+        define = re.compile(rf"(?m)^(\s*(?:async def |def |class |self\.)?){last}(?=\(|:| =)")
+        place, copy = self.without(file)
         if count == len(parts):
             copy.with_name(f"{last}_renamed.py").symlink_to(file)
         else:
@@ -253,32 +268,69 @@ class RealHermesNames(unittest.TestCase):
         self.assertEqual(wrong, [], "\n".join(wrong))
 
     def test_a_renamed_name_is_found(self):
+        files = self.look(self.source, "--where")
+
         def why(row):
-            return self.look(self.renamed(row["name"]), row["name"])[row["name"]]
+            return self.look(self.renamed(row["name"], files[row["name"]]), row["name"])[row["name"]]
 
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
             found = dict(zip([row["name"] for row in rows()], pool.map(why, rows())))
         self.assertEqual([name for name, reason in found.items() if reason is None], [])
-        self.assertEqual({name: found[name] for name in (
-            "gateway.run", "gateway.run._gateway_runner_ref", "gateway.run.GatewayRunner.adapters",
-            "gateway.run.GatewayRunner._authorize_source_prepared", "hermes_cli.gateway_runtime.attachable")}, {
-                "gateway.run": "this source has no gateway.run",
-                "gateway.run._gateway_runner_ref": "gateway.run has no _gateway_runner_ref",
-                "gateway.run.GatewayRunner.adapters": "GatewayRunner does not set adapters",
-                "gateway.run.GatewayRunner._authorize_source_prepared": "GatewayRunner has no _authorize_source_prepared",
-                "hermes_cli.gateway_runtime.attachable": "hermes_cli.gateway_runtime has no attachable"})
+        wanted = {
+            "gateway.platforms.event.MessageEvent.get_command": "MessageEvent has no get_command",
+            "gateway.platforms.event.MessageEvent.raw_message": "MessageEvent has no field raw_message",
+            "gateway.platforms.event.MessageEvent.source": "MessageEvent has no field source",
+            "gateway.run": "this source has no gateway.run",
+            "gateway.run.GatewayRunner._authorize_source_prepared": "GatewayRunner has no _authorize_source_prepared",
+            "gateway.run.GatewayRunner.adapters": "GatewayRunner does not set adapters",
+            "gateway.run._gateway_runner_ref": "gateway.run has no _gateway_runner_ref",
+            "gateway.session.SessionSource.chat_id": "SessionSource has no field chat_id",
+            "hermes_cli.gateway_runtime.attachable": "hermes_cli.gateway_runtime has no attachable",
+            "hermes_cli.plugins.PluginContext.register_idle_task": "PluginContext has no register_idle_task"}
+        self.assertEqual({name: found[name] for name in wanted}, wanted)
 
     def test_other_arguments_and_another_answer_are_found(self):
-        place = self.renamed("hermes_cli.gateway_runtime.attachable")
-        file = place / "hermes_cli" / "gateway_runtime.py"
-        text = (self.source / "hermes_cli" / "gateway_runtime.py").read_text(encoding="utf-8")
-        name = "hermes_cli.gateway_runtime.attachable"
+        runtime, name = "hermes_cli/gateway_runtime.py", "hermes_cli.gateway_runtime.attachable"
         for more, reason in (("def attachable(result, endpoint):\n    return False\n",
                               "it does not take the arguments: missing a required argument: 'endpoint'"),
-                             ("def attachable(result):\n    return 'no'\n", "the answer is 'no'")):
+                             ("def attachable(result):\n    return 'no'\n", "the answer is 'no'"),
+                             ("def attachable(result):\n    return False\n", "the answer is False")):
             with self.subTest(reason=reason):
-                file.write_text(f"{text}\n\n{more}", encoding="utf-8")
-                self.assertEqual(self.look(place, name), {name: reason})
+                self.assertEqual(self.look(self.with_more(runtime, more), name), {name: reason})
+
+    def test_a_call_of_the_gateway_with_a_method_only_is_looked_at(self):
+        name = "hermes_cli.gateway_client.GatewayClient.rpc"
+        for more, reason in (
+                ("_rpc = GatewayClient.rpc\n\n\nasync def rpc(self, method, session_id, **params):\n"
+                 "    return await _rpc(self, method, session_id=session_id, **params)\n\n\nGatewayClient.rpc = rpc\n",
+                 "it does not take the arguments: missing a required argument: 'session_id'"),
+                ("_rpc = GatewayClient.rpc\n\n\nasync def rpc(self, method, **params):\n"
+                 "    return [await _rpc(self, method, **params)] if not params else await _rpc(self, method, **params)\n\n\n"
+                 "GatewayClient.rpc = rpc\n",
+                 "the answer is [{'method': 'plugin.issue-flow-projects.routes', 'params': {}}]")):
+            with self.subTest(reason=reason):
+                self.assertEqual(self.look(self.with_more("hermes_cli/gateway_client.py", more), name), {name: reason})
+
+    def test_another_answer_to_the_reload_of_the_plugins_is_found(self):
+        name = "gateway.control_socket.reload_gateway_plugins"
+        for answer, reason in (("{'done': True}", "the answer has no 'reloaded'"),
+                               ("{'reloaded': 1}", "'reloaded' of the answer is 1"),
+                               ("True", "the answer has no 'reloaded'")):
+            more = ("_reload = reload_gateway_plugins\n\n\ndef reload_gateway_plugins(home, *, profile_home=None):\n"
+                    f"    return _reload(home, profile_home=profile_home) and {answer}\n")
+            with self.subTest(answer=answer):
+                self.assertEqual(self.look(self.with_more("gateway/control_socket.py", more), name), {name: reason})
+
+    def test_another_answer_to_the_check_of_a_person_is_found(self):
+        name = "gateway.run.GatewayRunner._authorize_source_prepared"
+        for answer, reason in (("allowed and 'allowed'", "the answer is 'allowed'"), ("int(allowed) or False", "the answer is 1"),
+                               ("False", "the answer is False"), ("True", "the answer is True")):
+            more = ("_authorize = GatewayAuthorizationMixin._authorize_source_prepared\n\n\n"
+                    "async def _authorize_source_prepared(self, source):\n"
+                    f"    allowed = await _authorize(self, source)\n    return {answer}\n\n\n"
+                    "GatewayAuthorizationMixin._authorize_source_prepared = _authorize_source_prepared\n")
+            with self.subTest(answer=answer):
+                self.assertEqual(self.look(self.with_more("gateway/authz_mixin.py", more), name), {name: reason})
 
     def test_the_table_says_which_names_are_public(self):
         """The list of the public names is a page of Hermes. A name that became public can replace its guard here."""
