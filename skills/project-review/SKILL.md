@@ -43,7 +43,8 @@ how a review ends.
 **Launching a review card.** This covers every review card in this skill: the Phase 2
 explorers and auditor, and the Phase 4 scribe. The PM is this chat session, on the `if-pm`
 profile. Write the brief to a file first, with the fields that the role's runbook lists.
-Keep it under 8192 characters, because Hermes truncates a longer card body. Then launch
+Keep it under 8192 characters, because Hermes cuts a longer card body in a large card context (more than 100,000
+characters). Then launch
 the card:
 
 `python3 ${HERMES_SKILL_DIR}/../issue-flow-pm/scripts/cards.py review-card --role <auditor|explorer|scribe> --run <RUN_ID> --brief-file <file> --tier standard [--flow <flow-slug>] [--base <ref>] [--round <k>]`

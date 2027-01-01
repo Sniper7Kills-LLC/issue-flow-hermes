@@ -85,9 +85,9 @@ steRule:      <path to the writing standard: .claude/rules/ste.md when the proje
 ```
 
 The brief is the card body. Write it with `write_file` to a scratch directory outside the
-repository and pass the file as `--brief-file`. Keep it under 8192 characters: Hermes
-shows a worker only the first 8 KiB of a card body, and `cards.py` refuses a longer brief
-and writes nothing. Link the plan comment instead of pasting a long plan.
+repository and pass the file as `--brief-file`. Keep it under 8192 characters: when the card
+context has more than 100,000 characters, Hermes shows a worker only the first 8 KiB of the
+body. `cards.py` refuses a longer brief and writes nothing. Link the plan comment instead of pasting a long plan.
 
 The brief has no `escalation:` field when you launch. `cards.py escalate` adds the
 escalation as a card comment that starts `escalation:` (the reason, then the
@@ -176,8 +176,8 @@ sends.
 
 The worker returns exactly this object as its verdict: the `metadata` of its
 `kanban_request_review` call (`ready-to-merge`, `checkpoint`), or the reason string of its
-`kanban_block` call (`needs-feedback`, `blocked`). Hermes truncates a verdict over 4096
-characters, so the worker keeps long evidence in the PR or an issue comment.
+`kanban_block` call (`needs-feedback`, `blocked`). In a card context of more than 100,000
+characters, Hermes cuts a verdict over 4096 characters, so the worker keeps long evidence in the PR or an issue comment.
 
 ```json
 {

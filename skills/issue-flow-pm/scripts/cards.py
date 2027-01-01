@@ -760,7 +760,7 @@ def require_status(data, card, allowed):
     status = data["task"]["status"]
     if status not in allowed:
         if status == "triage":
-            raise CardsError(f"show: card {card} is triage; a second block for the same reason put "
+            raise CardsError(f"show: card {card} is triage; a second block of the same kind put "
                              "it there, so use cards.py answer", 2)
         raise CardsError(f"show: card {card} is {status}; expected {' or '.join(allowed)}", 2)
     return status

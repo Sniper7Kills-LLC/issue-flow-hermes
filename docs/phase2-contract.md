@@ -173,9 +173,9 @@ hermes kanban --board B list --json [--status S] [--archived]
 ```
 
 Card statuses: `triage`, `todo`, `scheduled`, `ready`, `running`, `blocked`, `review`,
-`done`, `archived`. A card body over 8192 characters is truncated for the worker, and a
-card comment over 2048 characters can be truncated in the card context (12.194); `cards.py`
-refuses both (exit 1) and writes nothing.
+`done`, `archived`. Only in a card context of more than 100,000 characters, Hermes cuts a card
+body after 8192 characters and a card comment after 2048 (12.196). `cards.py` refuses a longer
+body or comment (exit 1) and writes nothing.
 
 Every command is safe to run again after a failure part-way: it checks what already
 exists (worktree, card by idempotency key, comment by exact body) and does only the
@@ -216,8 +216,9 @@ Copied from the Codex port (`scripts/worktree.py`), unchanged. Task names are
 - Checker: `kanban_complete(summary, metadata=<checker verdict JSON>)`. The `summary` is the neutral
   text of 12.53.
 - A worker never calls `kanban_complete`. A checker never calls `kanban_request_review`.
-- A verdict JSON over 4096 characters is truncated by Hermes. The runbooks tell the agent
-  to keep it under that and to put long evidence in the PR or an issue comment.
+- Only in a card context of more than 100,000 characters, Hermes cuts a verdict JSON after
+  4096 characters (12.196). The runbooks tell the agent to keep it under that and to put long
+  evidence in the PR or an issue comment.
 
 ## 8. Additions after the exit test
 
@@ -228,8 +229,8 @@ Facts verified against the real CLI on 2026-12-01 (Hermes v0.23.5):
   `model_override`, `skills`, `created_at`, `started_at`, `completed_at` and more. Two
   calls with no change between them print the same bytes.
 - A blocked card: the block reason is `runs[-1].summary` of `show --json`, and also the
-  `reason` of the last `blocked` or `block_loop_detected` event (`events[].payload.reason`, 12.122). Hermes also adds the
-  card comment `BLOCKED: <reason>`.
+  `reason` of the last `blocked` or `block_loop_detected` event (`events[].payload.reason`, 12.122). Only the command
+  `hermes kanban block` also adds the card comment `BLOCKED: <reason>`. The tool `kanban_block` adds none (12.196).
 - After `hermes kanban --board B archive <id>`, `create` with the same
   `--idempotency-key` makes a new card. So "archive, then launch or check again" works.
 - A card made through the CLI does not wake the PM chat session. The PM waits for its cards
@@ -3226,7 +3227,8 @@ the file that it names. A tracker comment or a card is never one. The five point
 - A run never ends with a question in plain text. It returns `checkpoint`, `needs-feedback` or
   `blocked`.
 - A card comment names a pull request as `#34`, never as a full URL (12.27). This holds for the
-  `reason` of `kanban_block`, too, because Hermes adds it as a comment.
+  `reason` of `kanban_block`, too, because Hermes adds it as a comment. Section 12.196: the tool `kanban_block` adds no
+  comment, so the rule is for `kanban_comment` only.
 
 **Checker.** A test that fails with a time limit is run again alone, and the evidence reports
 both runs. A test that passes alone does not contradict the criterion. The rules on refused
@@ -7886,6 +7888,7 @@ The checkout has <checkout>, which is not in use yet.
 main is ahead: <latest>.
 main is not ahead.
 Hermes has not looked at main for this version yet.
+The update waits for a newer Hermes: it needs <spec>, and Hermes was <version> at the last try.
 The install is pinned.
 There is no tracked install.
 <the sentence of 12.198 for a plugin that does not work with plugins.isolation: host>
@@ -7894,7 +7897,8 @@ There is no tracked install.
 The first two exclude each other. Without a checkout, only one of them, the sentence on the tracked install and the ones of
 12.198 are there. The third one is
 also there when `applied` is null. The sixth one is also there when the look of Hermes failed. A pinned install has none
-of the three sentences on `main`.
+of the three sentences on `main`. Section 12.196 says when the sentence on a newer Hermes is there. It comes after
+`main is ahead`.
 
 #### Tests
 
@@ -8091,7 +8095,8 @@ called them. The repository had no `plugin.yaml` at the top, so Hermes could not
 
 #### The plugin
 
-- `plugin.yaml` at the top has three keys: `name: issue-flow`, `version: "0.1.0"` and `description`. Section 12.146 raises
+- `plugin.yaml` at the top has three keys: `name: issue-flow`, `version: "0.1.0"` and `description`. Section 12.196 adds
+  `requires_hermes`. Section 12.146 raises
   the version for each release. It declares no tool, no
   hook, no capability and no Python package. A later version that declares one is not taken without a person (12.63,
   question 4).
@@ -16090,7 +16095,7 @@ the whole next step.
 **Messages.** Exit 2:
 
 ```
-cards.py: show: card <id> is triage; a second block for the same reason put it there, so use cards.py answer
+cards.py: show: card <id> is triage; a second block of the same kind put it there, so use cards.py answer
 cards.py: show: card <old id> is archived; card <new id> has gone on with its work
 cards.py: show: card <id> is <status>; expected blocked or triage
 cards.py: show: card <id> is <status>; expected review or blocked or triage
@@ -16122,7 +16127,7 @@ the operator allowed. **Exact texts:**
   <command>`, and the issue has no newer comment `worker launched: <card id>` or `fix worker launched: <card id>`, run that command
   again with the id of the old card. Do no other step for the missing comment or the missing card.**` This comes before the look for
   the line `repairRound: `, because the new brief can have that line from the old one. Stage B points to it.
-- Stage C, "Reading a worker notification": `**Hermes puts a card that blocks twice for the same reason into `triage`. Read it and act
+- Stage C, "Reading a worker notification": `**Hermes puts a card that blocks twice for the same kind of block into `triage`. Read it and act
   on it as on a `blocked` card.**`
 - Stage C1: `**Each sentence below on a `blocked` worker card holds for a card in `triage`, too, with one difference: `cards.py answer`,
   `step-up` and `escalate` archive it and go on with a new card.**` The point `needs-feedback` says which card runs after an answer:
@@ -16301,7 +16306,7 @@ cards.py: show: cards.py <step-up or escalate> stopped before its end on card <i
   escalation:** `card: <old card id>`, `branch: <its branch>` and `runs: <number of runs of the old card>`, each on a line of its own.`
 - The same section, point 1: `When the old card is `archived`, a command of `cards.py` can have stopped after the archive. So first look whether
   the newest round has its card (point 2). That look has the step for this case. Go on only when it is `review`, `blocked` or
-  `triage`. Two cards must never work in one tree. Hermes puts a card that blocks twice for the same reason into `triage`. Go on
+  `triage`. Two cards must never work in one tree. Hermes puts a card that blocks twice for the same kind of block into `triage`. Go on
   from it with a new card, as from a `blocked` card.`
 - The same section, point 2: `When the archived card has the comment `continued on a new card: cards.py <command>`, it is that
   command. Otherwise, it is `cards.py rework` for a repair round, `cards.py step-up` for a tier step and `cards.py escalate` for an
@@ -16491,7 +16496,7 @@ The plugin version is `0.13.0` in `plugin.yaml` and `dashboard/manifest.json` (1
 Issue #281. Section 12.122 names the setting as a limit.
 
 **Cause.** Hermes has the setting `kanban.auto_decompose`, and it is on by default. With it, Hermes takes a card out of `triage`
-by itself. A worker card gets into `triage` when it blocks twice for the same reason (12.122). Then Hermes can change the brief
+by itself. A worker card gets into `triage` when it blocks twice for the same kind of block (12.122). Then Hermes can change the brief
 of a worker, or start work that no PM launched, before `cards.py` acts.
 
 **The Hermes source** (commit `4f19896848cf7d09d934ec99c12f1c2e6c7de6ec`, v1.1.1):
@@ -22154,7 +22159,7 @@ on another machine does not have them.
 
 #### Tests
 
-- `tests/test_planning_guard.py`, `Tools`: the whole text of each blocked tool, in a room turn and with `--interview`; both actions of
+- `tests/test_planning_guard.py`, `Tools`: the whole text of each tool that this section adds, in a room turn and with `--interview`; both actions of
   `process_manage`; the six actions that pass; each tool outside of a room. One test compares the matchers of `install.sh` with the
   tools that the guards know. `Wire`: the whole message on stdout, in a room turn and outside of one. `InterviewWire`: the whole message
   on stdout and the exit code 2 with `--interview`, for both actions of `process_manage`.
@@ -22264,6 +22269,22 @@ Hermes adds for an option of the command is in the list, too.
 
 No older test changed. Each new test failed on the text before this change.
 
+#### After the review of the batch
+
+The worker runbook, *Start of every run*, changes one text of 12.127. The newest comment of the PM is the whole work
+only when the earlier run gave a verdict:
+
+> **When this card has an earlier run of its own that gave a verdict, the newest comment of the PM on the card is the
+> work, and the last block of the brief is history.**
+
+A run can end without a verdict, for example at a quota, a crash or a reclaim:
+
+> **When the newest earlier run ended without a verdict, for example at a quota, a crash or a reclaim, the work is the
+> unfinished work of the issue plus the newest comment.** The open findings of the last block are a part of that work.
+
+The exception for an answer to a question stays. `NextCardTest` covers both texts. The asserted sentence of 12.127
+changed with it.
+
 ### 12.195 `cards.py wait` says why Hermes holds a card
 
 Issue #487. This section changes sections 12.25 and 12.41. It changes `cards.py` and Stage C of `SKILL.md` of the PM.
@@ -22322,6 +22343,15 @@ A second check that waits for a quota stays a missing check. When `heldUntil` is
 without it lasts longer than one hour, the PM names the card and the time in the digest and goes on with other work. The
 model of the card stays. The digest (Stage E) names each card that waits for a quota, with the time.
 
+After the review of the batch, two more texts of Stage C follow the table:
+
+- The second check: a card that Hermes holds for a quota stays in `ready`. The PM waits with `--held`, and does not
+  archive it or start another one. The rule for a card without a verdict holds only for a card that ended, for example
+  after a rejected login. The second check is never dropped.
+- The events: a `ready` card with `held` is the exception to "Take no action".
+
+`HeldSecondCheckTest` in `tests/test_skill_texts.py` covers both.
+
 **Named limits.**
 
 - A card waits for its quota, also for hours, because the persona of the PM permits no change of its model for that.
@@ -22347,7 +22377,131 @@ Not run live: a quota of a real provider.
 
 ### 12.196 The facts on Hermes are checked against 1.1.2
 
-Reserved for issue #488.
+Issue #488. Facts read and run with Hermes v1.1.2 (`d8778557d325`) on 2027-01-01.
+
+#### Cause
+
+- `docs/hermes-capabilities.md` was checked with v0.23.5, and some of its facts are wrong in v1.1.2.
+- The behaviour of `v0.4.0` was run only with Hermes 1.1.2 (12.180). No `plugin.yaml` said so.
+
+#### What Hermes does with `requires_hermes`
+
+`RealHermesRequires` in `tests/test_projects.py` runs the first four rows with the real Hermes in a temporary home. The option
+`--force` and the row on `install.sh` were read in the source and not run.
+
+| Way | What happens with a Hermes that is too old |
+|---|---|
+| `hermes plugins install` | Refused, also with `--force`. Nothing is installed. The text ends `Plugin 'issue-flow' requires hermes <spec>, running <version> Run hermes update to update Hermes.` |
+| `hermes plugins update` | Refused with the same text. The old version stays, files and all |
+| The update without a person | Refused. The old version stays. `plugin-update-checks/auto-apply.json` has `["failed", <commit>]`, and `logs/errors.log` has `auto-apply of issue-flow not applied: <the text>` |
+| A start, with an installed version that does not fit | The plugin is skipped: `requires hermes <spec>, running <version>` |
+| `install.sh`, for the plugins below `plugins/` | It looks at no field. It copies the files |
+
+The sources are `hermes_cli/plugins_manifest.py` (`version_satisfies`, `requires_hermes_error`),
+`pm/plugin_declarations.py` (`manifest_version_error`), `hermes_cli/plugins_transaction.py` (`update_plugin`) and
+`hermes_cli/plugins_loader.py` (`hermes_fit_error`).
+
+- Hermes compares the first three numbers only. `1.1.2.0` meets `>=1.1.2`.
+- The running version comes from the release tags of the Hermes code. Code without tags has no known version, and
+  then each field passes. This holds for the copy in a Python environment of Hermes, with a home that has no
+  `hermes-agent` folder. A gateway runs from the source folder.
+
+#### Behaviour
+
+- **The top `plugin.yaml` has `requires_hermes: ">=1.1.2"`.** It arrives only by an install or an update of Hermes,
+  and both refuse a Hermes that is too old. A machine on an older Hermes keeps its version and gets no update until
+  `hermes update` ran.
+- **The three `plugin.yaml` below `plugins/` have no field.** `install.sh` copies them without a look at it, so a copy
+  could arrive on an older Hermes, and the next start would skip the plugin. Also, a new key in one of these files
+  stops `install.sh --update` on each machine (12.65, `declares something new`). `install.sh` does not change.
+- **Two cases stay where the start skips the top plugin:** Hermes goes back below 1.1.2 after the install, or a person
+  moves the checkout with `git`. The plugin has only the idle task `apply` (12.69). So the files in the profiles stay
+  in use, and no update comes into use by itself until Hermes is 1.1.2 or newer.
+- The version numbers of the plugins do not change.
+- The README names 1.1.2 as the oldest Hermes, for both ways to install.
+
+#### `projects.py version`
+
+`version` adds one sentence after `main is ahead: <latest>.`:
+
+```
+The update waits for a newer Hermes: it needs <spec>, and Hermes was <version> at the last try.
+```
+
+It is there only when all of these are true:
+
+- `main is ahead` is said (12.67).
+- `plugin-update-checks/auto-apply.json` has `["failed", <latest>]` for `issue-flow`.
+- The last line of `logs/errors.log` with `auto-apply of issue-flow not applied: ` has
+  `requires hermes <spec>, running <version> `. When the file has no such line, `errors.log.1` is read.
+- `<spec>` and `<version>` have only the characters of a version. Their text comes from a `plugin.yaml` of `main`.
+
+Hermes stores no reason for a Git install in `results.json`: `min_hermes` is null there. So the reason comes from the
+log. `version` asks neither Hermes nor the network.
+
+Limits:
+
+- Only the update without a person stores something. `hermes plugins update` by hand prints the reason and stores
+  nothing. With `plugins.auto_apply` off, the sentence is never there.
+- Hermes writes `auto-apply.json` only when it could keep its notice. It tries the update again at each check.
+- After `hermes update`, the sentence stays until the next check applied the update. It says `at the last try`.
+
+#### The facts that were corrected
+
+The head of `docs/hermes-capabilities.md` names v1.1.2. Each section says `Checked with v1.1.2 on 2027-01-01` or
+`Not used here`.
+
+| Wrong fact | True in v1.1.2 | Where it was used, now corrected |
+|---|---|---|
+| Hermes always cuts a long card body, verdict or comment | Only when the card context has more than 100,000 characters | The runbooks of the worker, checker, auditor, verifier, explorer and scribe; `references/issue-worker.md`; `project-review/SKILL.md`; a comment in `scripts/projects.py` |
+| The `reason` of the tool `kanban_block` becomes a card comment | Only the command `hermes kanban block` adds one | The worker runbook, on the URL of a pull request; Stage C of the PM runbook |
+| A card goes to `triage` on the second block for the same reason | For the same kind of block | Stage C of the PM runbook; `references/headless-card.md`; a message of `cards.py show` |
+| Hermes keeps a worktree only when it is dirty or not pushed | Also with submodule work, an embedded repository or ignored files that it cannot read | `references/worktrees.md`; Stage C and the teardown of the PM runbook |
+| A card has a limit for its children (`delegation.oneshot_max_children`) | A card has none. A PM run with no terminal has it | The worker runbook |
+| The facts of `references/worktrees.md` are of v0.23.5 | Checked with v1.1.2, without the three that it names | `references/worktrees.md` |
+| `usage.py` reports the tokens and cost of a run | Only of the session of the run, without children and auxiliary calls | The PM runbook now names this limit |
+
+Also corrected in the list only, with no user in this repository: the toolset names, and the join of a run to its
+session, which `usage.py` does already.
+
+Older texts that changed with these facts: 12.28 on the comment of `kanban_block`; the message of `cards.py show` and
+the asserted texts on `triage` of 12.122 and 12.125.
+
+After the review of the batch, these texts changed, too:
+
+- `docs/hermes-capabilities.md`, on rate limits: the cooldown after a quota is the time of the provider, or else it
+  doubles from 5 minutes to 6 hours (12.195).
+- Sections 5, 7 and 8 of this contract: Hermes cuts a card body, a comment or a verdict only in a card context of more
+  than 100,000 characters. Only the command `hermes kanban block` adds the comment `BLOCKED: <reason>`.
+- The worker runbook, on the CI logs: it names the limit of one `delegate_task` call, and no number of children for the
+  whole run.
+
+A larger change is not part of this section. Two are left:
+
+- `usage.py` must read the rows of the children and of the auxiliary calls to count them.
+- `cards.py` creates the verify card without `--workspace`. On a board that the dashboard bound to a project, Hermes
+  gives it a project worktree. This was read in the source and not run.
+
+#### Looked at and not taken over
+
+- `gateway.detached_workers`: it helps only when a gateway is stopped by force. A restart already waits for cards.
+- `approvals.tools`: it holds for a whole profile and cannot know a room turn.
+- Webhooks with `--batch-window`: the machine needs an address that GitHub can reach.
+- `hermes_sdk` with `TestHost`: beta.
+- `hermes kanban swarm`: it has no criteria check and no repair rounds.
+
+#### Tests
+
+- `RealHermesRequires` (`tests/test_projects.py`): the floor of the repository is accepted and loads. A floor of
+  `>=99.0.0` is refused at an install and at an update, and the old version stays. A start skips an installed version
+  that does not fit. An unknown version passes. `version` says the whole sentence after a real update without a person.
+- `HermesVersionFloor`: which `plugin.yaml` has the field, the README, and the head and the sections of the list.
+- `WaitsForHermes` (`tests/test_update_command.py`): the whole message, the rotated log, the last refusal, each
+  missing fact, and `main` not ahead.
+- Older tests that changed, each because its old words or keys are wrong now: the asserted words on `triage` in
+  `tests/test_skill_texts.py` and `tests/test_cards.py` say `the same kind`. The test of the keys of the top
+  `plugin.yaml` in `tests/test_self_update.py` has `requires_hermes`, too, and its name says so. No other assertion
+  of an older test changed.
 
 ### 12.197 `issue-flow-oversight` uses the plugin SDK of Hermes
 

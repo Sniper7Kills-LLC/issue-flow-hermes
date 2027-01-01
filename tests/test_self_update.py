@@ -101,12 +101,12 @@ class Plugin(unittest.TestCase):
         path = self.bin / "args"
         return path.read_text().split("\0")[:-1] if path.exists() else []
 
-    def test_the_manifest_declares_a_name_a_version_and_a_description_only(self):
+    def test_the_manifest_declares_a_name_a_version_a_description_and_the_oldest_hermes_only(self):
         lines = (ROOT / "plugin.yaml").read_text(encoding="utf-8").splitlines()
         self.assertEqual(lines[0], "name: issue-flow")
         # The form of contract 12.146, so that a new version needs no change here.
         self.assertRegex(lines[1], r'\Aversion: "[0-9]+\.[0-9]+\.[0-9]+"\Z')
-        self.assertEqual([line.split(":")[0] for line in lines], ["name", "version", "description"])
+        self.assertEqual([line.split(":")[0] for line in lines], ["name", "version", "description", "requires_hermes"])
 
     def test_register_registers_the_one_task_and_does_nothing_else(self):
         self.python()

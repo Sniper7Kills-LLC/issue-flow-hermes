@@ -3034,7 +3034,7 @@ class OneLaunchTest(TextCase):
             "look whether "
             "the newest round has its card (point 2). That look has the step for this case. Go on only when it is "
             "`review`, `blocked` or `triage`. Two cards must never work in one tree. Hermes puts a card that blocks "
-            "twice for the same reason into `triage`. Go on from it with a new card, as from a `blocked` card.",
+            "twice for the same kind of block into `triage`. Go on from it with a new card, as from a `blocked` card.",
         ])
         self.assert_rules(section, ["The old card stays in `review`, `blocked` or `triage`. Name it in the result."])
         self.assert_rules(between(self.headless, "1. **Look for a card first.**", "2. "), [
@@ -4530,12 +4530,12 @@ class TriageCardTest(TextCase):
 
     def test_stage_c_reads_a_card_in_triage(self):
         self.assert_rules(between(self.skill, "### Reading a worker notification", "### C1"), [
-            "`block_loop_detected` (a second block for the same reason: the card is in `triage`)",
+            "`block_loop_detected` (a second block of the same kind: the card is in `triage`)",
             "`reason` `card`: a named card is in `review`, `blocked`, `triage`, `done` or `archived`;",
             "Its `ready` is true when that status is `review`, `blocked`, `triage`, `done` or `archived`.",
             "3. **A worker card in `review`, `blocked` or `triage`, or a checker card in `done`, with verdict JSON** → "
             "read it with",
-            "**Hermes puts a card that blocks twice for the same reason into `triage`. Read it and act on it as on a "
+            "**Hermes puts a card that blocks twice for the same kind of block into `triage`. Read it and act on it as on a "
             "`blocked` card.**",
         ])
 
@@ -4676,12 +4676,22 @@ class NextCardTest(TextCase):
 
     def test_the_newest_comment_wins_for_a_card_with_an_earlier_run(self):
         rule = (
-            "**When this card has an earlier run of its own, the newest comment of the PM on the card is the work, and "
-            "the last block of the brief is history.** The rules on the last block hold only for the first run of a "
-            "card.")
+            "**When this card has an earlier run of its own that gave a verdict, the newest comment of the PM on the "
+            "card is the work, and the last block of the brief is history.** The rules on the last block hold only "
+            "for the first run of a card.")
         self.assert_rules(self.worker, [rule])
         text = flat(self.worker)
         self.assertLess(text.index(rule), text.index("**When your brief has more than one block"))
+
+    def test_a_run_without_a_verdict_leaves_the_unfinished_work(self):
+        rule = (
+            "**When the newest earlier run ended without a verdict, for example at a quota, a crash or a reclaim, the "
+            "work is the unfinished work of the issue plus the newest comment.** The open findings of the last block "
+            "are a part of that work.")
+        text = flat(self.worker)
+        self.assert_rules(text, [rule])
+        self.assertLess(text.index("the last block of the brief is history.**"), text.index(rule))
+        self.assertLess(text.index(rule), text.index("**One exception: when the newest comment answers"))
 
     def test_an_answer_to_a_question_keeps_the_open_findings(self):
         exception = (
@@ -7508,6 +7518,30 @@ class RedRunTest(TextCase):
         self.assertEqual(found[1], (
             "- **Run one command at a time that writes into the worktree.** A test suite, a build and a browser run "
             "write there. This also holds for a run of a child. Start the next one when the one before it has ended."))
+
+
+class HeldSecondCheckTest(TextCase):
+    """Fix of the batch review of #492: a held card is not a card without a verdict."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.pm = read("issue-flow-pm/SKILL.md")
+
+    def test_a_second_check_that_hermes_holds_for_a_quota_keeps_its_card(self):
+        step = between(self.pm, "     **Second check on another vendor.**", "     **Repair rounds.**")
+        self.assert_rules(step, [
+            "When the provider of the second check cannot run, look at the card first. A card that Hermes holds for a "
+            "quota stays in `ready`. Take the step of the table for its `heldReason`: wait with `--held`, and do not "
+            "archive it or start another one. When the card ended without a verdict, for example after a rejected "
+            "login, the same rule applies as in the point above. Never drop the second check to keep the batch "
+            "moving.",
+        ])
+
+    def test_a_held_card_in_ready_has_the_step_of_the_table(self):
+        events = between(self.pm, "Read each event in this order:", "**A card that ended with")
+        self.assert_rules(between(events, "2. **A card that is `running` or `ready`**", "3. "), [
+            "A `ready` card with `held` is the exception: take the step of the table for its `heldReason`.",
+        ])
 
 
 class CommentInARunTest(TextCase):
