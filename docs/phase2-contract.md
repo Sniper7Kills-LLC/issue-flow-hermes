@@ -21959,3 +21959,31 @@ These older tests changed, because the behaviour changed:
 - `tests/test_projects_plugin.py`, `DashboardOwner` and `DesktopHalf`: four more loads. The older loads and their
   notices stay.
 - `tests/test_skill_texts.py`, `RulesOfTheLaterPmRunsTest`: the rule has the new sentences.
+
+### 12.186 After a move, the pinned message names the machine that has the project
+
+Reserved for issue #469.
+
+### 12.187 A transfer names a step that Hermes accepts
+
+Reserved for issue #470.
+
+### 12.188 The board of a project moves with it
+
+Reserved for issue #472.
+
+### 12.189 A project on hold
+
+Reserved for issue #473.
+
+### 12.190 Both machines have a record of a move
+
+Reserved for issue #474.
+
+### 12.191 What a move leaves on the source
+
+Reserved for issue #475.
+
+### 12.192 The pages show what a move carries, a hold, and what is left
+
+Reserved for issue #482.
