@@ -44,6 +44,15 @@ PLAN_STATE = ROOT / "skills" / "project-planner" / "scripts" / "plan-state.py"
 USE_ROUTES = ["-p", "default", "issue-flow-use-routes"]
 # A gateway that keeps its old routes (contract 12.180), and what the output of a command says then.
 REFUSED = {"applied": False, "reason": "config_unreadable"}
+# The commands of the README on a card with a deadline (contract 12.187).
+README_HOLD = (
+    'hermes kanban --board <board> create "Hold for the move" --initial-status blocked',
+    "hermes kanban --board <board> link <hold> <card>",
+    "hermes kanban --board <board> unblock <card>",
+    'hermes kanban --board <board> schedule <card> "held for the move"',
+    "hermes kanban --board <board> unlink <hold> <card>",
+    "hermes kanban --board <board> archive <hold>",
+)
 NOT_TAKEN = ("the running gateway did not take the new routes: the gateway answered config_unreadable; "
              "they apply after `hermes -p default gateway restart`")
 GATEWAY = {"restartNeeded": True, "reason": NOT_TAKEN, "command": "hermes -p default gateway restart"}
@@ -2967,6 +2976,13 @@ class ReadmeTwoMachines(unittest.TestCase):
                          .split("\n7. **")[0].split())
         self.assertIn("For each other side, restart the gateway of that machine, the source first.", point)
 
+    def test_the_commands_on_a_card_with_a_deadline_are_the_ones_that_run_with_the_real_hermes(self):
+        """`RealHermesHold` runs `README_HOLD` (contract 12.187)."""
+        paragraph = self.section.split("**Cards that stop a transfer.**")[1].split("\n5. **")[0]
+        block = re.search(r"```bash\n(.*?)```", paragraph, re.S).group(1)
+        self.assertEqual(block.splitlines(), list(README_HOLD))
+        self.assertIn("`archive` removes the workspace and the worktree of the card.", " ".join(paragraph.split()))
+
     def test_each_command_of_projects_py_is_accepted(self):
         module = load_module()
         calls = [shlex.split(line.replace("<server id>", CHANNEL))[2:] for line in self.lines
@@ -2989,7 +3005,8 @@ class ReadmeTwoMachines(unittest.TestCase):
             "P=~/.hermes/issue-flow/projects.py", "hermes -p default gateway restart",
             "ssh -o BatchMode=yes will@10.0.0.2 true", "hermes -p default config set kanban.review_dispatch false",
             "hermes -p default config set kanban.auto_decompose false",
-            "P=~/.hermes/issue-flow/projects.py", "P=~/.hermes/issue-flow/projects.py", "hermes -p default gateway restart",
+            "P=~/.hermes/issue-flow/projects.py", *README_HOLD, "P=~/.hermes/issue-flow/projects.py",
+            "hermes -p default gateway restart",
             "P=~/.hermes/issue-flow/projects.py"])
         for option in ("--create-profiles", "--dashboard-plugin"):
             self.assertIn(f"\n    {option}) ", install)
@@ -8188,6 +8205,67 @@ class OwnerSpec(SpecBase, OwnerBase):
     def test_the_spec_can_still_be_read(self):
         self.assertEqual([c["id"] for c in self.show()["comments"]], [self.comment_id])
         self.assertEqual(self.page("spec.html")["path"], "spec.html")
+
+
+@unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
+class RealHermesHold(unittest.TestCase):
+    """The commands of the README on a card with a deadline, run by the REAL Hermes (contract 12.187).
+
+    The class follows the rules of `RealHermesConfig` (12.108). It passes no `HERMES_*` variable of the
+    caller on, so no command reaches a board outside its temporary home."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="projects-real-hold-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.hermes = hermes_for_a_new_home()
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("HERMES_")}
+        self.env.update(HOME=str(self.tmp), HERMES_HOME=str(self.tmp), HERMES_DISABLE_LAZY_INSTALLS="1",
+                        PYTHONDONTWRITEBYTECODE="1")
+        self.run_hermes("kanban", "boards", "create", "if-widgets")
+        self.assertTrue((self.tmp / "kanban" / "boards" / "if-widgets").is_dir())
+
+    def run_hermes(self, *args):
+        result = subprocess.run([self.hermes, *args], capture_output=True, text=True, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def kanban(self, *args):
+        return self.run_hermes("kanban", "--board", "if-widgets", *args)
+
+    def create(self, *args):
+        return json.loads(self.kanban("create", *args, "--json"))["id"]
+
+    def task(self, card):
+        return json.loads(self.kanban("show", card, "--json"))["task"]
+
+    def test_the_commands_take_the_deadline_away_and_the_card_is_never_ready(self):
+        card = self.create("deploy later")
+        deadline = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=365)
+        self.kanban("schedule", card, "wait", "--until", deadline.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        task = self.task(card)
+        self.assertEqual((task["status"], task["scheduled_until"] is None), ("scheduled", False))
+        hold, statuses = None, []
+        for line in README_HOLD:
+            words = shlex.split(line)
+            self.assertEqual(words[:4], ["hermes", "kanban", "--board", "<board>"])
+            args = [{"<card>": card, "<hold>": hold}.get(word, word) for word in words[4:]]
+            if args[0] == "create":
+                hold = self.create(*args[1:])
+            else:
+                self.kanban(*args)
+            statuses.append((args[0], self.task(card)["status"], self.task(hold)["status"]))
+        self.assertEqual(statuses, [
+            ("create", "scheduled", "blocked"), ("link", "scheduled", "blocked"), ("unblock", "todo", "blocked"),
+            ("schedule", "scheduled", "blocked"), ("unlink", "scheduled", "blocked"),
+            ("archive", "scheduled", "archived")])
+        task = self.task(card)
+        self.assertEqual((task["status"], task["scheduled_until"]), ("scheduled", None))
+
+    def test_block_takes_a_card_in_ready(self):
+        card = self.create("ready now")
+        self.assertEqual(self.task(card)["status"], "ready")
+        self.kanban("block", card, "held for the move")
+        self.assertEqual(self.task(card)["status"], "blocked")
 
 
 if __name__ == "__main__":

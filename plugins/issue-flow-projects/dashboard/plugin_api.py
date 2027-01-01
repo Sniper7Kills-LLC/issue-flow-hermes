@@ -99,7 +99,8 @@ MOVE_REFUSED = re.compile(
     r"another move of \S+ ran in the meantime, so nothing was moved$|"
     r"project '[^']*' is not owned by the source machine; |project '[^']*' on the target is (another project$|owned by )|"
     r"these cards are (running or can start|in review and Hermes can start them|"
-    r"in todo and Hermes starts them when their parents are done): |"
+    r"in todo and Hermes starts them when their parents are done): |"    # the texts of an older source
+    r"Hermes can start cards of board \S+ on the source machine\. |"
     r"the clone at .* pushes origin to another address than it reads: |origin of .* names no default branch$|"
     r"branch \S+ (is ahead of origin/|is not on origin and holds |and origin/\S+ have diverged; ))")
 COMMENT_PAGE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")

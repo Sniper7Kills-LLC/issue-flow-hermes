@@ -6137,7 +6137,7 @@ class AutoDecomposeTest(TextCase):
             "- Its default profile does not start reviewers, and does not change a card in `triage`. It is the "
             "profile whose gateway runs the Kanban dispatcher. The source needs both settings too.",
             "Without `kanban.review_dispatch: false`, `transfer` refuses a project with a card in `review`. "
-            "`transfer` does not read `kanban.auto_decompose`:",
+            "Without `kanban.auto_decompose: false`, it refuses a project with a card in `triage`:",
             f"hermes -p default config set kanban.review_dispatch false {self.COMMAND} ```",
         ])
 
