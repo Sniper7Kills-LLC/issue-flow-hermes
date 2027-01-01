@@ -539,6 +539,7 @@ for (const [name, error] of Object.entries(failures)) {
   if (hasButton('Cancel')) await click('Cancel') // the form of an earlier case stays for the next mount of the page
   await use({ project: REGISTRY[1], warnings: ['the first one', 'the second one'] }); s.two = rowNotes()
   await use({ project: REGISTRY[1] }); s.none = rowNotes()
+  await use({ project: REGISTRY[1], gateway: { restartNeeded: true, command: 'hermes -p default gateway restart' } }); s.gateway = rowNotes()
   await edit(); await click('Create channel "gadgets"')
   await reply(h, '/discord/channels', { channel: { id: '600000000000000004', name: 'gadgets', category: null }, created: { category: false, channel: true } })
   await reply(h, '/projects/gadgets', { project: REGISTRY[1], warnings: ['the third one'] }); s.created = rowNotes()
@@ -589,6 +590,18 @@ for (const [name, error] of Object.entries(failures)) {
   out.scenarios.writeWarnings = s
 }
 {
+  // contract 12.180: after a removal, the line on the restart comes only from `gateway` in the answer
+  const h = await loaded(); const s = {}
+  await openProject('widgets')
+  if (hasButton('Cancel')) await click('Cancel')
+  await click('Remove'); await click('Confirm remove')
+  await reply(h, '/projects/widgets', { removed: 'widgets', gateway: { restartNeeded: true, command: 'hermes -p default gateway restart' } })
+  await reply(h, '/projects?cards=true&open=true', { projects: REGISTRY.filter(p => p.slug !== 'widgets') })
+  const notices = () => findAll('div', x => x.props.role === 'status' && textOf(x).includes(' was removed.')).map(textOf)
+  s.gateway = notices()
+  out.scenarios.removeRestart = s
+}
+{
   const h = await loaded(); const n = h.calls.length; const s = {}
   await openProject('widgets'); await click('Usage', 0)
   s.loading = pageText().includes('Loading usage'); s.call = summary(h, n)
@@ -627,7 +640,7 @@ async function openForm(h) { await click('Add project', 0) }
   await click('Add project', 0); s.post = summary(h, m)
   s.busy = pageText().includes('Sending… Creating the repository, cloning and creating the board can take a minute.') && buttonDisabled('Add project', 0) && buttonDisabled('Cancel')
   s.noSecondRequest = await click('Add project', 0).then(() => 'clicked', e => String(e.message).slice(0, 40))
-  await reply(h, '/projects', { project: w('newone', 'acme'), created: { repo: true }, gateway: { restartNeeded: true, command: 'hermes gateway restart' }, warnings: ['a warning'],
+  await reply(h, '/projects', { project: w('newone', 'acme'), created: { repo: true }, gateway: { restartNeeded: true, command: 'hermes -p default gateway restart' }, warnings: ['a warning'],
     handedOver: { slug: 'newone', machine: 'local', board: 'if-newone', channel: '600000000000000003', pm: { state: 'waits for a restart of the gateway', step: 'Plan this project.' } } })
   s.afterAdd = pageText()
   s.handedOver = findAll('div', x => x.props['data-ifp-handed-over']).map(textOf)
@@ -4452,7 +4465,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       assert.deepEqual(posts(h), []); is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE])
     },
     'an older backend': async () => {
-      const text = 'The backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.'
+      const text = 'The backend of this plugin does not know this request. Either it is older than this page (restart the gateway after an update: `hermes -p default gateway restart` from a shell), or it is switched off (Capabilities > Plugins, the Agent column of issue-flow-projects, or `hermes -p default plugins enable issue-flow-projects`). An older backend also answers only while a chat of the agent that has the plugin is in focus.'
       const count = () => pageText().split(text).length - 1
       const quiet = async note => {
         await click('Back to projects')
@@ -4885,7 +4898,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     }
     late['a move leaves the note, the error and the state of the usage'] = async () => {
       const USAGE = '/projects/widgets/usage', LOADING = 'Loading usage. This can take up to a minute.'
-      const NOTE = 'Channel changed. A new or removed Discord route applies after the gateway is restarted.'
+      const NOTE = 'Channel changed.'
       const running = { [MOVES[0]]: { slug: 'widgets', from: 'local', to: 'lab', state: 'running', step: 'push', message: null, result: null } }
       const h = await open()
       const texts = () => { const all = flat(textOf(findAll('div', n => n.props['data-ifp-row'] === 'widgets')[0])); return [LOADING, NOTE, 'It broke.'].map(text => all.split(text).length - 1) }
@@ -5190,7 +5203,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
 
     // The channel.
     const path = '/projects/widgets', A = '700000000000000007', B = '700000000000000008', away = alone([remote])
-    const CHANGED = 'Channel changed. A new or removed Discord route applies after the gateway is restarted.'
+    const CHANGED = 'Channel changed.'
     const input = () => findAll('input', n => n.props.placeholder === 'channel id')[0]
     const typeId = text => { input().props.onChange({ target: { value: text } }); render() }
     const editing = async text => {
@@ -6289,7 +6302,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
 
     // ---- contract 12.130: the result of a write is kept when its page was closed. The contract names each case ----
     const results = {}
-    const ADD_WARNING = 'The channel has no topic yet.', RESTART = 'hermes gateway restart'
+    const ADD_WARNING = 'The channel has no topic yet.', RESTART = 'hermes -p default gateway restart'
     const ADD_RESULT = { project: w('fresh', 'acme'), warnings: [ADD_WARNING], gateway: { restart: true, command: RESTART } }
     const ADD_BOX = `Project fresh was added. Close A new Discord route applies after the gateway is restarted (${RESTART}). ${ADD_WARNING}`
     // The whole box of the last add, once for each time that it is on the page.
@@ -6809,7 +6822,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     startTab = 'projects'
     const h = await loaded()
     const question = () => findAll('span', n => textOf(n).startsWith('Remove ')).map(textOf)
-    const START = 'Remove widgets from the registry and unbind its channel? ', ROUTE = ' The route of the channel is dropped after the gateway is restarted.'
+    const START = 'Remove widgets from the registry and unbind its channel? ', ROUTE = ' The route of the channel goes, too.'
     await openProject('widgets'); await click('Remove')
     assert.deepEqual(question(), [START + 'The clone and the board stay.' + ROUTE])
     await tickBox(true); assert.deepEqual(question(), [START + 'The clone stays. The board is archived.' + ROUTE])
@@ -6938,7 +6951,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.deepEqual([manage().props.open, textOf(manage())], [false, 'Manage Remove'])
     manage().props.onToggle({ currentTarget: { open: true } }); render()
     await click('Remove', 0); assert.deepEqual(inFocus(), ['input', 'checkbox'])
-    assert.ok(textOf(manage()).includes('Remove widgets from the registry and unbind its channel? The clone and the board stay. The route of the channel is dropped after the gateway is restarted.'))
+    assert.ok(textOf(manage()).includes('Remove widgets from the registry and unbind its channel? The clone and the board stay. The route of the channel goes, too.'))
     await click('Cancel'); assert.deepEqual(inFocus(), ['button', 'Remove'])
     assert.equal(findAll('div', r => r.props['data-ifp-row'] === 'widgets').length, 1)
     await click('Edit channel', 0)

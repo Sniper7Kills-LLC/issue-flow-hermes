@@ -274,7 +274,7 @@ class CriteriaListTest(TextCase):
             "repository gets no file of the plan.",
         ])
 
-    def test_the_list_has_its_thirteen_points_with_a_bad_and_a_good_example(self):
+    def test_the_list_has_its_fourteen_points_with_a_bad_and_a_good_example(self):
         text = read("issue-flow-pm/references/criteria.md")
         points = re.split(r"\n(?=\d+\. )", text)[1:]
         self.assertEqual([re.match(r"(\d+)\. \*\*(.+?)\*\*", flat(p)).groups() for p in points], [
@@ -293,6 +293,7 @@ class CriteriaListTest(TextCase):
             ("11", "A criterion is one line."),
             ("12", "A criterion on data that can change between two reads names its condition."),
             ("13", "A criterion on a place in a page compares two places in the same browser."),
+            ("14", "A criterion on several commands or cases names each one, and asks for a test of each."),
         ])
         for point in points:
             with self.subTest(point=point[:40]):
@@ -310,7 +311,7 @@ class CriteriaListTest(TextCase):
 
     def test_points_12_and_13_give_the_condition_of_the_data_and_the_two_places(self):
         text = read("issue-flow-pm/references/criteria.md")
-        self.assertEqual(flat(between(text, "12. ", "## ")).strip(), (
+        self.assertEqual(flat(between(text, "12. ", "14. ")).strip(), (
             "12. **A criterion on data that can change between two reads names its condition.** Examples "
             "are a list in pages, a search index and a copy. Without the condition, a check changes the "
             "data between the reads, and correct code fails. - Bad: `GET /messages` gives each message "
@@ -3712,6 +3713,33 @@ class WarningsOfTheThreeCommandsTest(TextCase):
         self.assertEqual(parts[place + 1], self.RULE)
 
 
+class RestartCommandTest(unittest.TestCase):
+    """Each restart command of the product names the default profile (contract 12.183)."""
+
+    # In two parts, so that this file does not hold the old words.
+    OLD = " ".join(("hermes", "gateway", "restart"))
+    NEW = "hermes -p default gateway restart"
+
+    @staticmethod
+    def read(path):
+        return (ROOT / path).read_text(encoding="utf-8")
+
+    def test_the_readme_the_script_and_the_page_name_the_default_profile(self):
+        page = "plugins/issue-flow-projects/desktop/plugin.js"
+        for path, times in (("README.md", 9), ("scripts/projects.py", 2), (page, 1)):
+            with self.subTest(path=path):
+                text = self.read(path)
+                self.assertNotIn(self.OLD, text)
+                self.assertEqual(text.count(self.NEW), times)
+        self.assertIn("`hermes -p default plugins enable issue-flow-projects`", self.read(page))
+
+    def test_no_file_of_the_product_and_of_the_tests_has_the_old_command(self):
+        found = [str(path.relative_to(ROOT)) for folder in ("scripts", "plugins", "skills", "tests")
+                 for path in sorted((ROOT / folder).rglob("*"))
+                 if path.is_file() and "__pycache__" not in path.parts and self.OLD.encode() in path.read_bytes()]
+        self.assertEqual(found, [])
+
+
 class ReadmeInstallTest(TextCase):
     """The README says how to install, stay current, stop and go back, with whole commands (12.70)."""
 
@@ -3811,7 +3839,9 @@ class ReadmeInstallTest(TextCase):
                 "When the new version drops a skill, the update removes it from the profile. A skill of your own, with a "
                 "name that issue-flow does not use, is never touched.",
                 "The gateway is never restarted by an update. When the Python files of the Projects page, of the "
-                "oversight plugin or of the enabled plugin for the Discord channels changed, the message says",
+                "oversight plugin or of the enabled plugin for the Discord channels changed, the update loads them "
+                "into the running gateway by itself. It asks for a restart only when that did not work. The message then "
+                "says why, and `a plugin of issue-flow still runs the old version.`",
                 "When a card runs, or a board cannot be read, the version waits. While a gateway runs, a version that waits "
                 "is tried each 10 seconds. It comes into use at the first look without a running card.",
                 "When a version has waited for more than 12 hours because a card runs each time, the channel of the "
@@ -7267,6 +7297,69 @@ class RulesOfThePmRunsTest(TextCase):
         ])
 
 
+class RulesOfTheLaterPmRunsTest(TextCase):
+    """Contract 12.184: six texts, each whole and at its place."""
+
+    def test_the_worker_goes_on_after_a_refused_call_of_inline_code(self):
+        boundary = between(read("issue-flow-worker/SKILL.md"), "## Worktree boundary", "## ")
+        found = [block.strip() for block in blocks(boundary)]
+        points = [b for b in found if b.startswith("- **`execute_code` and inline interpreter code are refused")]
+        self.assertEqual(len(points), 1)
+        self.assertTrue(points[0].endswith(
+            "A test in the suite is the evidence for a criterion. A refused call of this kind is no blocker, "
+            "because nothing ran. Go on with `write_file`, `patch` or a script file, and do not return "
+            "`blocked` for it."), points[0])
+
+    def test_the_worker_looks_at_each_assertion_that_the_branch_took_away(self):
+        step = between(read("issue-flow-worker/SKILL.md"), "1. **Research & implement**", "2. **Open a PR")
+        found = [block.strip() for block in blocks(step)]
+        places = [i for i, b in enumerate(found) if b.startswith("**Do not weaken an existing test.**")]
+        self.assertEqual(len(places), 1)
+        self.assertEqual(found[places[0] + 1], (
+            "**Before the verdict, look at each assertion that the branch took away.** In the diff of the tests "
+            "against the base, read each removed line that holds an assertion. Find the assertion that covers "
+            "the same fact now. When there is none, put it back, or name the criterion that takes the fact "
+            "away."))
+
+    def test_the_list_has_point_14_directly_after_point_13(self):
+        text = read("issue-flow-pm/references/criteria.md")
+        self.assertIn("both places in one browser.\n14. ", text)
+        self.assertEqual(flat(between(text, "14. ", "## ")).strip(), (
+            "14. **A criterion on several commands or cases names each one, and asks for a test of each.** "
+            "Without the names, the tests cover some of them, and a check can miss the rest. - Bad: Each "
+            "command that changes a route asks the gateway one time, and a test asserts it. - Good: `add`, "
+            "`set`, `remove` and both halves of `transfer` ask the gateway one time, and one test for each of "
+            "the five asserts it."))
+
+    def test_the_checker_names_the_test_of_each_instance(self):
+        step = between(read("issue-flow-checker/SKILL.md"), "4. **Check each criterion by itself.**",
+                       "5. **Look for weakened tests.**")
+        self.assertTrue(flat(blocks(step)[-1]).strip().endswith(
+            '- **If the criterion says "every" or "all"**, check every instance it names: every command, every '
+            "field, every layer. One instance is not all of them. When the criterion also asks for tests, name "
+            "the test of each instance in the evidence. An instance without a test is `unmet`."))
+
+    def test_the_pm_finds_the_test_modules_with_a_search(self):
+        step = between(read("issue-flow-pm/SKILL.md"), "3. **Plan + claim, per issue (PM):**",
+                       "4. **Cross-check the batch's plans")
+        self.assertIn(
+            "the named tests are what the C1 gate's pre-patch check verifies. **Find the test modules with a "
+            "search, not from memory.** Search the test folder for the name of each file that the plan "
+            "changes, documents included. Name each module that reads such a file in the plan. When a criterion "
+            "of the issue names test modules, name it there, too. **Name the worker's model tier in the plan, "
+            "with a one-line reason**",
+            flat(step))
+
+    def test_the_pm_puts_no_refused_step_into_a_script(self):
+        section = between(read("issue-flow-pm/SKILL.md"), "## Unattended run", "## ")
+        self.assertIn(
+            "When the policy refuses what a command does, such as a delete, do not reach the same result "
+            "another way. The policy reads the command line and not the script that it starts. So a script of "
+            "yours never holds a step that the policy refuses in a command line, such as a restart of a "
+            "service. Park such a step as a card `OPS: <step>`. Report it in the digest.",
+            flat(between(section, "2. ", "3. ")))
+
+
 class RedRunTest(TextCase):
     """Contract 12.176: a red run needs a cause, and one command at a time writes into a worktree."""
 
@@ -7311,10 +7404,16 @@ class RedRunTest(TextCase):
             "- **A verdict names a red test run, and its failed tests did not pass alone after it** → find the cause "
             "before you do a point below, whatever status the criteria have. Run the failed tests yourself, alone, in "
             "a detached worktree at the same commit. When they fail there, run them at the base, too. A failure that "
-            "the check brief calls known does not count, and a failed build is not meant here.",
+            "the check brief calls known does not count, and a failed build is not meant here. "
+            # Contract 12.179.
+            "When a test fails with a time limit, run it once more in a moment with a low load, here and at the "
+            "base. Only that run counts.",
             "- **They pass at this commit:** write both results on the issue. The red run stops nothing. When a "
             "criterion is `unmet` or `unclear` only because of it, check the same commit again, with your output in "
-            "the brief.",
+            "the brief. "
+            # Contract 12.179.
+            "When the new check has the same red test again, the test is not stable. Create an issue for the test. "
+            "Then check once more, with this failure named as known in the brief.",
             # Since 12.178, a test that the member had to repair makes its criterion `unmet`.
             "- **They fail at the base, too:** when they test what a criterion of this member demands, that criterion "
             "is `unmet`, because the member had to repair it. Otherwise, the base is red (*What a failed check leads "

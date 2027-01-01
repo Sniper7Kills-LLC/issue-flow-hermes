@@ -5,9 +5,11 @@ that keeps the interface of section 12.65. The fake `hermes` of tests/fixtures/p
 No test runs the real installer, but `LockedRealInstaller`: it stops at its lock, before its first write.
 """
 
+import contextlib
 import datetime
 import fcntl
 import importlib.util
+import io
 import json
 import os
 import re
@@ -73,8 +75,12 @@ OLD = "0123456789abcdef0123456789abcdef01234567"
 NEWER = "fedcba9876543210fedcba9876543210fedcba98"
 TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 EARLIER = "2026-12-01T10:00:00Z"
-RESTART = (" Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
-           "a plugin of issue-flow still runs the old version.")
+NEED_RESTART = (" Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
+                "a plugin of issue-flow still runs the old version.")
+NOT_LOADED = " The gateway did not load them again: {}."
+# What `update` says when the fake `hermes` keeps its default answer to the reload (contract 12.181).
+RESTART = NOT_LOADED.format("the plugin in the gateway is older") + NEED_RESTART
+RELOAD = ["-p", "default", "issue-flow-reload-plugins"]
 NEXT = " It comes into use at the next quiet moment."
 STOPPED = "install.sh: stopped, nothing was changed: "
 SOURCE = "https://github.com/Sniper7Kills-LLC/issue-flow-hermes.git"
@@ -379,7 +385,7 @@ class BoardGone(UpdateCommandBase):
         spy = self.tmp / "spy"
         for answer in ("", "no json", "{}", "[]", "[1]", '[{"name": "x"}]'):
             with self.subTest(answer):
-                spy.write_text(f"#!/bin/sh\n[ \"$2\" != boards ] || {{ echo '{answer}'; exit 0; }}\n"
+                spy.write_text(f"#!/bin/sh\ncase \"$*\" in *\"kanban boards\"*) echo '{answer}'; exit 0;; esac\n"
                                f"exec '{self.env['ISSUE_FLOW_HERMES_BIN']}' \"$@\"\n")
                 spy.chmod(0o755)
                 self.updates("waiting", message, ISSUE_FLOW_HERMES_BIN=str(spy))
@@ -609,6 +615,111 @@ class PointsOfAFailedRun(UpdateCommandBase):
                           FAKE_INSTALL_MODE=f"1 {line}.")
 
 
+class ReloadedPlugins(UpdateCommandBase):
+    """Contract 12.181: after changed Python files, `update` asks the gateway one time to load them again."""
+
+    def answers(self, answer):
+        self.fake_state(reloadPlugins=answer)
+
+    def asked(self):
+        return [argv[3:] for argv in self.calls() if argv[:3] == RELOAD]
+
+    def homes(self, *profiles):
+        return [str(self.home), *(str(self.home / "profiles" / name) for name in profiles)]
+
+    def earlier_restart(self):
+        self.write("update.json", {"version": 1, "at": EARLIER, "state": "applied", "checkout": OLD,
+                                   "message": "issue-flow 0123456 is in use.", "restartSince": EARLIER, "open": []})
+
+    def test_loaded_plugins_need_no_restart_and_end_an_older_one(self):
+        for gateway in ("running", "absent"):
+            with self.subTest(gateway=gateway):
+                self.apply(OLD)
+                self.earlier_restart()
+                self.answers({"reloaded": True, "gateway": gateway})
+                self.updates("applied", f"{self.new} is in use.", applied=self.commit, restart=False, since=None,
+                             FAKE_INSTALL_MODE="restart")
+
+    def test_a_load_that_worked_ends_without_the_restart_note(self):
+        self.apply(OLD)
+        self.answers({"reloaded": True, "gateway": "running"})
+        self.updates("applied", f"{self.new} is in use.", applied=self.commit, restart=False, since=None,
+                     FAKE_INSTALL_MODE="restart")
+
+    def test_a_run_that_is_killed_during_the_question_keeps_the_restart_note(self):
+        """The fake `hermes` kills `projects.py` at the call that asks the gateway (contract 12.183)."""
+        self.apply(OLD)
+        real, stop = self.env["ISSUE_FLOW_HERMES_BIN"], self.tmp / "stop"
+        stop.write_text(f'#!/bin/sh\ncase "$*" in "{" ".join(RELOAD)}"*) kill -9 $PPID; exit 1;; esac\n'
+                        f'exec "{real}" "$@"\n')
+        stop.chmod(0o755)
+        r = self.cli("update", env={"FAKE_INSTALL_MODE": "restart", "ISSUE_FLOW_HERMES_BIN": str(stop)})
+        self.assertEqual((r.returncode, r.stdout), (-9, ""))
+        self.assert_stored("applied", f"{self.new} is in use." + NEED_RESTART, "now", self.commit)
+        since = self.stored()["restartSince"]
+        self.updates("current", f"{self.new} is in use.", applied=self.commit, since=since)
+
+    def test_each_answer_that_did_not_load_them_asks_for_a_restart(self):
+        for answer, reason in (
+                ({"reloaded": False, "reason": "the gateway still runs the old page"},
+                 "the gateway still runs the old page"),
+                ({"failed": "GatewayUnavailableError"}, "it answered GatewayUnavailableError"),
+                (2, "hermes ended with code 2")):
+            with self.subTest(reason=reason):
+                self.apply(OLD)
+                self.answers(answer)
+                self.updates("applied", f"{self.new} is in use." + NOT_LOADED.format(reason) + NEED_RESTART,
+                             applied=self.commit, restart=True, since="now", FAKE_INSTALL_MODE="restart")
+
+    def test_no_answer_in_the_time_limit(self):
+        """The real limit is 90 seconds. The test gives the fake `hermes` half a second instead."""
+        self.answers("hang")
+        module, real, limits = load_projects(), subprocess.run, []
+
+        def short(argv, **how):
+            if argv[1:4] == RELOAD:
+                limits.append(how["timeout"])
+                how["timeout"] = 0.5
+            return real(argv, **how)
+
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, dict(self.env, FAKE_INSTALL_MODE="restart"), clear=True), \
+                mock.patch.object(module.subprocess, "run", short), contextlib.redirect_stdout(out):
+            code = module.main(["--hermes-home", str(self.home), "update"])
+        self.assertIn(code, (None, 0))
+        self.assertEqual([90], limits)
+        message = f"{self.new} is in use." + NOT_LOADED.format("no answer in 90 seconds") + NEED_RESTART
+        self.assertEqual({"state": "applied", "applied": self.commit, "checkout": self.commit, "restart": True,
+                          "message": message, "open": []}, json.loads(out.getvalue()))
+        self.assert_stored("applied", message, "now", self.commit)
+
+    def test_asks_once_with_the_homes_of_the_default_and_the_pm_profile(self):
+        self.ok("update", env={"FAKE_INSTALL_MODE": "restart"})
+        self.assertEqual([self.homes("if-pm")], self.asked())
+
+    def test_names_the_pm_profile_of_the_settings(self):
+        self.write("settings.json", {"pmProfile": "lead"})
+        self.ok("update", env={"FAKE_INSTALL_MODE": "restart"})
+        self.assertEqual([self.homes("lead")], self.asked())
+
+    def test_names_each_profile_that_has_the_oversight_plugin(self):
+        source = self.home / "plugins" / "issue-flow-oversight"
+        source.mkdir(parents=True)
+        for name in ("planner", "if-pm", "gone"):
+            (self.home / "profiles" / name / "plugins").mkdir(parents=True)
+        (self.home / "profiles" / "planner" / "plugins" / "issue-flow-oversight").symlink_to(source)
+        (self.home / "profiles" / "if-pm" / "plugins" / "issue-flow-oversight").symlink_to(source)
+        (self.home / "profiles" / "gone" / "plugins" / "issue-flow-oversight").symlink_to(self.tmp / "nowhere")
+        self.ok("update", env={"FAKE_INSTALL_MODE": "restart"})
+        self.assertEqual([self.homes("if-pm", "planner")], self.asked())
+
+    def test_does_not_ask_without_changed_python_files(self):
+        self.ok("update")
+        self.assertEqual([], self.asked())
+        self.ok("update", env={"FAKE_INSTALL_MODE": "restart"})     # the commit is in use already
+        self.assertEqual([], self.asked())
+
+
 class Uninstalled(UpdateCommandBase):
     """`install.sh --uninstall` wrote `uninstalled` into applied.json (contract 12.71 and 12.72)."""
 
@@ -642,7 +753,8 @@ class Uninstalled(UpdateCommandBase):
         self.assertEqual(self.ok("version"), {
             "applied": None, "checkout": self.commit, "pinned": None, "mainAhead": None, "latest": None,
             "message": f"{OFF}. The checkout has {self.commit[:7]}, which is not in use yet. "
-                       "Hermes has not looked at main for this version yet.", "update": self.stored()})
+                       "Hermes has not looked at main for this version yet.", "update": self.stored(),
+            "restartDue": False})
         self.assertEqual((self.installs(), self.calls()), (0, []))
 
 
@@ -2014,7 +2126,7 @@ class Version(UpdateBase):
         before = {path: path.read_bytes() for path in self.home.rglob("*") if path.is_file()}
         self.assertEqual(self.ok("version"), dict({"applied": self.commit, "checkout": self.commit, "pinned": False,
                                                    "mainAhead": None, "latest": None, "message": message,
-                                                   "update": None}, **changes))
+                                                   "update": None, "restartDue": False}, **changes))
         self.assertEqual({path: path.read_bytes() for path in self.home.rglob("*") if path.is_file()}, before)
         self.assertEqual((self.calls(), self.install_log.exists()), ([], False))
 
@@ -2072,6 +2184,26 @@ class Version(UpdateBase):
                   "message": f"{self.new} is in use.", "restartSince": EARLIER}
         self.write("update.json", update)
         self.shows(f"{self.new} is in use. main is ahead: {NEWER[:7]}.", mainAhead=True, latest=NEWER, update=update)
+
+    def test_a_restart_is_due_only_while_the_running_gateway_is_older(self):
+        """Contract 12.185."""
+        self.apply(self.commit)
+        self.hermes_files(**self.AHEAD)
+        ticks = int(Path("/proc/self/stat").read_bytes().rsplit(b")", 1)[1].split()[19])
+        running = {"pid": os.getpid(), "start_time": ticks}
+        for since, gateway, due in (("2999-01-01T00:00:00Z", running, True),
+                                    ("2000-01-01T00:00:00Z", running, False),      # restarted since
+                                    (None, running, False),
+                                    ("2999-01-01T00:00:00Z", None, False)):        # no running gateway
+            with self.subTest(since=since, gateway=gateway):
+                (self.home / "gateway.pid").unlink(missing_ok=True)
+                if gateway:
+                    (self.home / "gateway.pid").write_text(json.dumps(gateway))
+                update = {"version": 1, "at": EARLIER, "state": "applied", "checkout": self.commit,
+                          "message": f"{self.new} is in use.", "restartSince": since}
+                self.write("update.json", update)
+                self.shows(f"{self.new} is in use. main is ahead: {NEWER[:7]}.", mainAhead=True, latest=NEWER,
+                           update=update, restartDue=due)
 
     def test_files_that_cannot_be_read_give_null(self):
         message = (f"The commit in use is not known. The checkout has {self.commit[:7]}, which is not in use yet. "

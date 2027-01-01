@@ -9,8 +9,11 @@ imported by node against stub SDK modules (tests/fixtures/projects/desktop/) and
 test renderer; no Hermes app, gateway or network is involved.
 """
 
+import argparse
+import contextlib
 import fcntl
 import importlib.util
+import io
 import json
 import os
 import re
@@ -19,7 +22,9 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -301,6 +306,7 @@ class SecondVersionRoutes(PluginBase):
         self.assertNotIn(TOKEN, err.detail)
 
     def test_add_with_a_new_repository_and_a_new_channel(self):
+        self.fake_state(useRoutes={"applied": False, "reason": "config_unreadable"})
         fake = FakeDiscord(channels={GUILD: []})
         self.addCleanup(fake.stop)
         with mock.patch.dict(os.environ, {"DISCORD_BOT_TOKEN": TOKEN, "ISSUE_FLOW_DISCORD_API": fake.url}):
@@ -313,7 +319,11 @@ class SecondVersionRoutes(PluginBase):
         calls = [json.loads(l) for l in self.gh_log.read_text().splitlines()]
         self.assertEqual(calls[1], ["repo", "create", "acme-org/widgets", "--internal", "--add-readme",
                                     "--description", "-A description"])
-        self.assertTrue(out["gateway"]["restartNeeded"])
+        self.assertEqual({
+            "restartNeeded": True,
+            "reason": "the running gateway did not take the new routes: the gateway answered config_unreadable; "
+                      "they apply after `hermes -p default gateway restart`",
+            "command": "hermes -p default gateway restart"}, out["gateway"])
 
     def test_add_new_fields_are_validated_before_any_process(self):
         base = {"slug": "w", "client": "acme"}
@@ -1173,7 +1183,7 @@ class VersionRoute(PluginBase):
     def answer(self, restart):
         return {"applied": self.COMMIT, "checkout": None, "pinned": None, "mainAhead": None, "latest": None,
                 "message": "issue-flow 0123456 is in use. There is no tracked install.", "update": self.UPDATE,
-                "restart": restart}
+                "restartDue": False, "restart": restart}
 
     def http(self):
         """A process that loads the routes now: a function that asks GET /version."""
@@ -1209,14 +1219,17 @@ class VersionRoute(PluginBase):
             out.write("# a new version\n")
 
     def test_the_whole_object_and_restart(self):
-        for load in (self.http, self.rpc):
-            for name in ("dashboard/plugin_api.py", "__init__.py", "dashboard/another.py"):
-                with self.subTest(load.__name__, name=name):
-                    ask = load()
-                    self.assertEqual(ask(), self.answer(False))
-                    self.change(name)
-                    self.assertEqual(ask(), self.answer(True))
-                    self.assertEqual(load()(), self.answer(False))
+        """The RPC copy loads a changed page again (12.181), so only its `__init__.py` needs the reload."""
+        for load, name, restart in ((self.http, "dashboard/plugin_api.py", True), (self.http, "__init__.py", True),
+                                    (self.http, "dashboard/another.py", True),
+                                    (self.rpc, "dashboard/plugin_api.py", False), (self.rpc, "__init__.py", True),
+                                    (self.rpc, "dashboard/another.py", False)):
+            with self.subTest(load.__name__, name=name):
+                ask = load()
+                self.assertEqual(ask(), self.answer(False))
+                self.change(name)
+                self.assertEqual(ask(), self.answer(restart))
+                self.assertEqual(load()(), self.answer(False))
 
     def test_a_file_that_is_not_python_needs_no_restart(self):
         ask = self.http()
@@ -1226,7 +1239,7 @@ class VersionRoute(PluginBase):
     def test_each_copy_answers_for_itself(self):
         rpc = self.rpc()
         self.assertEqual(rpc(), self.answer(False))
-        self.change("dashboard/plugin_api.py")
+        self.change("__init__.py")
         self.assertEqual((self.http()(), rpc()), (self.answer(False), self.answer(True)))
 
     def test_the_python_half_that_changed_before_the_first_call(self):
@@ -1243,6 +1256,409 @@ class VersionRoute(PluginBase):
         module.router.routes[:] = [route for route in module.router.routes if route.path != "/version"]
         answer = sys.modules["ifp_version_init"]._call({"method": "GET", "path": "/version"})
         self.assertEqual(answer, {"done": True, "status": 404, "body": {"detail": "Not Found"}})
+
+
+def load_init():
+    spec = importlib.util.spec_from_file_location("issue_flow_projects_init_routes", PLUGIN / "__init__.py")
+    module = importlib.util.module_from_spec(spec)
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
+    return module
+
+
+def fake_modules(**modules):
+    """`sys.modules` entries with these attributes. A key `a_b__c` is the module `a_b.c`, a part of `a_b`."""
+    made = {}
+    for key, attributes in modules.items():
+        name = key.replace("__", ".")
+        parent, _, child = name.rpartition(".")
+        made[name] = types.ModuleType(name)
+        made[name].__dict__.update(attributes)
+        if parent:
+            setattr(made.setdefault(parent, types.ModuleType(parent)), child, made[name])
+    return mock.patch.dict(sys.modules, made)
+
+
+class RoutesMethod(unittest.TestCase):
+    """Contract 12.180: the method `routes` sets `profile_routes` of the running configuration, and nothing else."""
+
+    def setUp(self):
+        self.module = load_init()
+        self.config = types.SimpleNamespace(loaded_from_home=True, profile_routes=["old"], platforms={"discord": 1})
+        self.runner = types.SimpleNamespace(config=self.config)
+        self.fresh = types.SimpleNamespace(profile_routes=["one", "two"], platforms={})
+        self.strict = []
+
+    def load(self, *, strict=False):
+        self.strict.append(strict)
+        if isinstance(self.fresh, BaseException):
+            raise self.fresh
+        return self.fresh
+
+    def answer(self, load=None, **run):
+        run = run or {"_gateway_runner_ref": lambda: self.runner}
+        with fake_modules(gateway__run=run, gateway__config={"load_gateway_config": load or self.load}):
+            return self.module._routes({}, session_id=None)
+
+    def assert_kept(self, reason, **how):
+        self.assertEqual({"applied": False, "reason": reason}, self.answer(**how))
+        self.assertEqual(["old"], self.config.profile_routes)
+
+    def test_sets_only_the_routes_and_answers_their_number(self):
+        before = dict(vars(self.config))
+        self.assertEqual({"applied": True, "routes": 2}, self.answer())
+        self.assertEqual({**before, "profile_routes": ["one", "two"]}, vars(self.config))
+        self.assertIs(self.runner.config, self.config)
+        self.assertEqual([True], self.strict)
+
+    def test_keeps_the_routes_of_a_configuration_that_is_not_from_the_home(self):
+        self.config.loaded_from_home = False
+        self.assert_kept("other_config")
+        self.assertEqual([], self.strict)
+
+    def test_keeps_the_routes_when_a_part_of_hermes_is_not_there(self):
+        for label, how in (("no runner", {"_gateway_runner_ref": lambda: None}),
+                           ("no name of the runner", {"other": 1}),
+                           ("a load without `strict`", {"load": lambda: self.fresh})):
+            with self.subTest(label):
+                self.assert_kept("other_hermes", **how)
+        with self.subTest("no loaded_from_home"):
+            del self.config.loaded_from_home
+            self.assert_kept("other_hermes")
+
+    def test_keeps_the_routes_when_the_configuration_cannot_be_read(self):
+        self.fresh = ValueError("token: secret")
+        with self.assertLogs(self.module.log, "DEBUG") as logged:
+            self.assert_kept("config_unreadable")
+        self.assertEqual([("WARNING", "issue-flow-projects: the read of the configuration failed: ValueError", None)],
+                         [(r.levelname, r.getMessage(), r.exc_info) for r in logged.records])
+
+
+class UseRoutesCommand(unittest.TestCase):
+    """Contract 12.180: `hermes issue-flow-use-routes` prints one JSON line and never starts a gateway."""
+
+    def setUp(self):
+        self.module = load_init()
+        self.calls = []
+
+    def run_command(self, state="ready", answer=None):
+        found = types.SimpleNamespace(state=state, endpoint="the endpoint" if state == "ready" else None)
+        test = self
+
+        class Client:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                return False
+
+            async def rpc(self, method):
+                test.calls.append(method)
+                if isinstance(answer, BaseException):
+                    raise answer
+                return answer
+
+        def connect_gateway(endpoint=None):
+            self.calls.append(("connect_gateway", endpoint))
+            return Client()
+
+        out, code = io.StringIO(), 0
+        with fake_modules(hermes_cli__gateway_client={"connect_gateway": connect_gateway},
+                          hermes_cli__gateway_runtime={"attachable": lambda result: result.endpoint is not None,
+                                                       "discover_gateway_endpoint": lambda home: found},
+                          hermes_constants={"get_hermes_home": lambda: Path("/nowhere")}):
+            with contextlib.redirect_stdout(out):
+                try:
+                    self.module.use_routes_command(None)
+                except SystemExit as stop:
+                    code = stop.code
+        return code, out.getvalue()
+
+    def test_prints_the_answer_of_the_method(self):
+        self.assertEqual((0, '{"applied": true, "routes": 2}\n'), self.run_command(answer={"applied": True, "routes": 2}))
+        self.assertEqual([("connect_gateway", "the endpoint"), "plugin.issue-flow-projects.routes"], self.calls)
+
+    def test_says_absent_without_a_gateway_and_does_not_connect(self):
+        self.assertEqual((0, '{"applied": false, "reason": "absent"}\n'), self.run_command(state="absent"))
+        self.assertEqual([], self.calls)
+
+    def test_prints_a_code_and_never_the_text_of_an_error(self):
+        class GatewayRPCError(ValueError):
+            pass
+
+        for state, error, code in (("ready", GatewayRPCError("unknown_method"), "unknown_method"),
+                                   ("ready", GatewayRPCError("Token: secret"), "GatewayRPCError"),
+                                   ("ready", OSError("/home/secret"), "OSError"),
+                                   ("starting", None, "starting")):
+            with self.subTest(code=code):
+                self.assertEqual((1, '{"failed": "%s"}\n' % code), self.run_command(state, error))
+
+    def test_register_adds_the_method_and_the_command(self):
+        methods, commands = {}, {}
+        ctx = mock.Mock(spec=["register_rpc", "register_cli_command"])
+        ctx.register_rpc.side_effect = methods.__setitem__
+        ctx.register_cli_command.side_effect = lambda name, *how: commands.__setitem__(name, how)
+        self.module.register(ctx)
+        self.assertEqual(["call", "code", "routes", "wait"], sorted(methods))
+        self.assertIs(self.module._routes, methods["routes"])
+        self.assertEqual(["issue-flow-use-routes", "issue-flow-reload-plugins"], list(commands))
+        self.assertIs(self.module.use_routes_command, commands["issue-flow-use-routes"][2])
+
+
+class PluginCopy(unittest.TestCase):
+    """A copy of the plugin whose files a test changes, with its `__init__.py` loaded."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="reload-test-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.plugin = self.tmp / "plugin"
+        shutil.copytree(PLUGIN, self.plugin, ignore=shutil.ignore_patterns("__pycache__"))
+        keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+        self.addCleanup(setattr, sys, "dont_write_bytecode", keep)
+        self.module = load_api(self.plugin / "__init__.py", "ifp_reload_init")
+        self.addCleanup(sys.modules.pop, "ifp_reload_init", None)
+        self.addCleanup(sys.modules.pop, self.module._MODULE, None)
+        sys.modules.pop(self.module._MODULE, None)
+
+    def change(self, name, text="MARK = 2\n"):
+        with open(self.plugin / name, "a", encoding="utf-8") as out:
+            out.write(text)
+
+
+class ReloadedApi(PluginCopy):
+    """Contract 12.181: `_api()` loads `dashboard/plugin_api.py` again when a Python file of the plugin changed."""
+
+    def test_gives_the_same_module_when_no_python_file_changed(self):
+        first = self.module._api()
+        self.change("dashboard/dist/index.js", "// more\n")
+        self.assertIs(first, self.module._api())
+
+    def test_gives_the_new_module_after_a_change_of_the_file(self):
+        first = self.module._api()
+        self.change("dashboard/plugin_api.py")
+        second = self.module._api()
+        self.assertIsNot(first, second)
+        self.assertEqual(2, second.MARK)
+        self.assertIs(second, sys.modules[self.module._MODULE])
+        self.assertIs(second, self.module._api())
+
+    def test_a_file_that_does_not_load_raises_and_the_old_module_stays(self):
+        first = self.module._api()
+        whole = (self.plugin / "dashboard/plugin_api.py").read_text()
+        self.change("dashboard/plugin_api.py", "raise RuntimeError('broken')\n")
+        with self.assertRaisesRegex(RuntimeError, "broken"):
+            self.module._api()
+        self.assertIs(first, sys.modules[self.module._MODULE])
+        self.assertIs(first, self.module._api(), "the next call uses the old module")
+        (self.plugin / "dashboard/plugin_api.py").write_text(whole + "MARK = 3\n")
+        self.assertEqual(3, self.module._api().MARK)
+
+    def test_a_module_of_an_older_plugin_loads_again(self):
+        first = self.module._api()
+        del first.DISK
+        self.assertIsNot(first, self.module._api())
+
+    def test_a_job_keeps_its_answer_and_the_ticket_child_of_the_old_module_ends(self):
+        first = self.module._api()
+        release = threading.Event()
+        first.JOBS.run = lambda *how: (release.wait(10), (200, {"ok": True}))[1]
+        job = first.JOBS.start("GET", "/settings", None)
+        with mock.patch.object(first.TICKETS, "close") as close:
+            self.change("dashboard/plugin_api.py")
+            second = self.module._api()
+        close.assert_called_once_with()
+        release.set()
+        self.assertEqual({"done": True, "status": 200, "body": {"ok": True}}, second.rpc_wait({"job": job}))
+
+
+class CodeMethod(PluginCopy):
+    """Contract 12.181: the method `code` says whether the gateway runs the files on the disk."""
+
+    def answer(self, skew=None, failed=(), remount=None, detect=None):
+        self.mounted = 0
+
+        def mount():
+            self.mounted += 1
+            if remount:
+                raise remount
+            return {"remounted": [], "failed": list(failed)}
+
+        with fake_modules(gateway__code_skew={"detect_code_skew": detect or (lambda: skew)},
+                          hermes_cli__web_server_plugin_remount={"remount_updated_plugin_apis": mount}):
+            return self.module._code({}, session_id=None)
+
+    def warnings_of(self, call):
+        """(the answer of `call`, each record of the log of the plugin)."""
+        with self.assertLogs(self.module.log, "DEBUG") as logged:
+            answer = call()
+        return answer, [(r.levelname, r.getMessage(), r.exc_info) for r in logged.records]
+
+    def test_a_dropped_error_of_the_skew_leaves_one_warning_without_its_text(self):
+        def broken():
+            raise RuntimeError("token: secret")
+
+        answer, records = self.warnings_of(lambda: self.answer(detect=broken))
+        self.assertEqual({"skew": True, "current": True, "pageFailed": False}, answer)
+        self.assertEqual([("WARNING", "issue-flow-projects: the look for an update of Hermes failed: RuntimeError",
+                           None)], records)
+
+    def test_a_dropped_error_of_the_mount_leaves_one_warning_without_its_text(self):
+        answer, records = self.warnings_of(lambda: self.answer(remount=AttributeError("token: secret")))
+        self.assertEqual({"skew": False, "current": True, "pageFailed": True}, answer)
+        self.assertEqual([("WARNING", "issue-flow-projects: the new mount of the page failed: AttributeError", None)],
+                         records)
+
+    def test_a_dropped_error_of_the_files_leaves_one_warning_without_its_text(self):
+        self.change("dashboard/plugin_api.py", "raise RuntimeError('token: secret')\n")
+        answer, records = self.warnings_of(self.answer)
+        self.assertEqual({"skew": False, "current": False, "pageFailed": False}, answer)
+        self.assertEqual([("WARNING", "issue-flow-projects: the read of the plugin files failed: RuntimeError", None)],
+                         records)
+
+    def test_all_current(self):
+        self.assertEqual({"skew": False, "current": True, "pageFailed": False}, self.answer())
+        self.assertEqual(1, self.mounted)
+
+    def test_hermes_was_updated_after_the_start_and_no_route_is_mounted_again(self):
+        self.assertEqual({"skew": True, "current": True, "pageFailed": False}, self.answer(skew=("a", "b")))
+        self.assertEqual(0, self.mounted)
+
+    def test_the_skew_cannot_be_read(self):
+        def broken():
+            raise RuntimeError("no git")
+
+        self.assertEqual({"skew": True, "current": True, "pageFailed": False}, self.answer(detect=broken))
+        self.assertEqual(0, self.mounted)
+
+    def test_hermes_names_the_plugin_under_failed(self):
+        self.assertEqual({"skew": False, "current": True, "pageFailed": True},
+                         self.answer(failed=["issue-flow-projects"]))
+
+    def test_another_plugin_under_failed_does_not_count(self):
+        self.assertEqual({"skew": False, "current": True, "pageFailed": False}, self.answer(failed=["other"]))
+
+    def test_a_remount_that_cannot_run_counts_as_failed(self):
+        self.assertEqual({"skew": False, "current": True, "pageFailed": True},
+                         self.answer(remount=AttributeError("secret")))
+
+    def test_the_python_half_that_changed_is_not_current(self):
+        self.change("__init__.py")
+        self.assertEqual({"skew": False, "current": False, "pageFailed": False}, self.answer())
+
+    def test_a_changed_page_that_does_not_load_is_not_current(self):
+        self.module._api()
+        self.change("dashboard/plugin_api.py", "raise RuntimeError('broken')\n")
+        self.assertEqual({"skew": False, "current": False, "pageFailed": False}, self.answer())
+        self.assertEqual({"skew": False, "current": False, "pageFailed": False}, self.answer(), "also the next call")
+
+
+class ReloadPluginsCommand(unittest.TestCase):
+    """Contract 12.181: `hermes issue-flow-reload-plugins` prints one JSON line and never starts a gateway."""
+
+    DEFAULT, PM, WATCH = "/h", "/h/profiles/if-pm", "/h/profiles/planner"
+    GOOD = {"skew": False, "current": True, "pageFailed": False}
+
+    def setUp(self):
+        self.module = load_init()
+
+    def run_command(self, answers=(GOOD, GOOD), state="ready", loaded=None):
+        """(exit code, stdout). `answers` are the ones of the method `code`. `loaded`: the answer for a home."""
+        self.calls, self.homes = [], []
+        found = types.SimpleNamespace(state=state, endpoint="the endpoint" if state == "ready" else None)
+        test, left = self, list(answers)
+
+        class Client:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                return False
+
+            async def rpc(self, method):
+                test.calls.append(method)
+                answer = left.pop(0)
+                if isinstance(answer, BaseException):
+                    raise answer
+                return answer
+
+        def reload(home, *, profile_home):
+            self.assertEqual(Path(self.DEFAULT), home)
+            self.homes.append(str(profile_home))
+            return (loaded or {}).get(str(profile_home), {"reloaded": True})
+
+        out, code = io.StringIO(), 0
+        with fake_modules(hermes_cli__gateway_client={"connect_gateway": lambda endpoint=None: Client()},
+                          hermes_cli__gateway_runtime={"attachable": lambda result: result.endpoint is not None,
+                                                       "discover_gateway_endpoint": lambda home: found},
+                          hermes_constants={"get_hermes_home": lambda: Path(self.DEFAULT)},
+                          gateway__control_socket={"reload_gateway_plugins": reload}):
+            with contextlib.redirect_stdout(out):
+                try:
+                    self.module.reload_plugins_command(
+                        types.SimpleNamespace(homes=[self.DEFAULT, self.PM, self.WATCH]))
+                except SystemExit as stop:
+                    code = stop.code
+        return code, out.getvalue()
+
+    def not_reloaded(self, reason):
+        return 0, '{"reloaded": false, "reason": "%s"}\n' % reason
+
+    def test_success_loads_each_home_between_two_questions(self):
+        self.assertEqual((0, '{"reloaded": true, "gateway": "running"}\n'), self.run_command())
+        self.assertEqual([self.DEFAULT, self.PM, self.WATCH], self.homes)
+        self.assertEqual(["plugin.issue-flow-projects.code"] * 2, self.calls)
+
+    def test_no_gateway(self):
+        self.assertEqual((0, '{"reloaded": true, "gateway": "absent"}\n'), self.run_command(state="absent"))
+        self.assertEqual(([], []), (self.calls, self.homes))
+
+    def test_a_gateway_without_the_method_loads_no_home(self):
+        class GatewayRPCError(ValueError):
+            unknown_method = True
+
+        self.assertEqual(self.not_reloaded("the plugin in the gateway is older"),
+                         self.run_command([GatewayRPCError("unknown_method")]))
+        self.assertEqual([], self.homes)
+
+    def test_skew_loads_no_home(self):
+        self.assertEqual(self.not_reloaded("Hermes was updated after the start of the gateway"),
+                         self.run_command([{**self.GOOD, "skew": True}]))
+        self.assertEqual([], self.homes)
+
+    def test_a_home_that_is_refused_or_has_no_answer(self):
+        for home, name in ((self.DEFAULT, "default"), (self.PM, "if-pm"), (self.WATCH, "planner")):
+            for answer in ({"reloaded": False, "error": "home is not served by this gateway"}, None):
+                with self.subTest(name=name, answer=answer):
+                    self.assertEqual(self.not_reloaded(f"the gateway did not load the plugins of {name} again"),
+                                     self.run_command(loaded={home: answer}))
+                    self.assertEqual(home, self.homes[-1])
+
+    def test_a_page_that_is_still_old(self):
+        for label, after in (("current is false", {**self.GOOD, "current": False}),
+                             ("pageFailed is true", {**self.GOOD, "pageFailed": True})):
+            with self.subTest(label):
+                self.assertEqual(self.not_reloaded("the gateway still runs the old page"),
+                                 self.run_command([self.GOOD, after]))
+
+    def test_an_error_is_a_code_and_exit_1(self):
+        for state, answers, code in (("starting", (), "starting"), ("ready", [OSError("/home/secret")], "OSError"),
+                                     ("ready", [self.GOOD, TimeoutError("secret")], "TimeoutError")):
+            with self.subTest(code=code):
+                self.assertEqual((1, '{"failed": "%s"}\n' % code), self.run_command(answers, state=state))
+
+    def test_the_command_takes_the_homes(self):
+        commands = {}
+        ctx = mock.Mock(spec=["register_cli_command"])
+        ctx.register_cli_command.side_effect = lambda name, *how: commands.__setitem__(name, how)
+        self.module.register(ctx)
+        _, setup, handler = commands["issue-flow-reload-plugins"]
+        parser = argparse.ArgumentParser()
+        setup(parser)
+        self.assertEqual(["/a", "/b"], parser.parse_args(["/a", "/b"]).homes)
+        self.assertIs(self.module.reload_plugins_command, handler)
 
 
 class RpcTransport(PluginBase):
@@ -1367,7 +1783,7 @@ class RpcTransport(PluginBase):
             ctx = mock.Mock(spec=["register_rpc"])
             ctx.register_rpc.side_effect = lambda name, handler: added.__setitem__(name, handler)
             self.assertIsNone(module.register(ctx))
-            self.assertEqual(sorted(added), ["call", "wait"])
+            self.assertEqual(sorted(added), ["call", "code", "routes", "wait"])
             self.addCleanup(sys.modules.pop, module._MODULE, None)
             answer = added["call"]({"method": "GET", "path": "/settings"}, session_id=None, later="ignored")
             self.assertEqual((answer["done"], answer["status"]), (True, 200))
@@ -1783,8 +2199,9 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.16.2")
-        self.assertIn('\nversion: "0.16.2"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.18.0")
+        self.assertIn('\nversion: "0.18.0"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertIn('\nversion: "0.4.0"\n', (ROOT / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
         m = self.manifest
@@ -1816,16 +2233,20 @@ class Manifest(unittest.TestCase):
         self.assertIn("def register(ctx)", text)
 
 
-def version_answer(message, restart=False, state=None, last="issue-flow 0123456 is in use.", **more):
-    """An answer of GET /version, with a last result of `update` when there is a state. `more` are more keys of it."""
+def version_answer(message, restart=False, state=None, last="issue-flow 0123456 is in use.", due=None, **more):
+    """An answer of GET /version, with a last result of `update` when there is a state. `more` are more keys of it.
+
+    An older `projects.py` gives no `restartDue`, so the key is there only with `due`."""
     update = {"version": 1, "at": "2026-12-26T10:00:00Z", "state": state, "checkout": None, "message": last,
               "restartSince": None, **more}
     return {"applied": None, "checkout": None, "pinned": None, "mainAhead": None, "latest": None, "message": message,
-            "update": update if state else None, "restart": restart}
+            "update": update if state else None, "restart": restart, **({} if due is None else {"restartDue": due})}
 
 
-# The answers of GET /version for eleven loads of the page, null for a 404, the notices of each load, and the lines at the
-# foot that are not only the message of the answer (contract 12.68 and 12.72). An `update` without `open` is of 12.68.
+# The answers of GET /version for fifteen loads of the page, null for a 404, the notices of each load, and the lines at
+# the foot that are not only the message of the answer (contract 12.68 and 12.72). An `update` without `open` is of
+# 12.68. The last four loads are of 12.185.
+RESTART_DUE_NOTICE = "Restart the gateway of this machine: a plugin of issue-flow still runs the old version."
 RESTART_NOTICE = ("Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
                   "this page still runs the old version.")
 STOPPED_NOTICE = "issue-flow 0123456 is here and not in use: another run of install.sh is at work."
@@ -1847,10 +2268,15 @@ VERSION_ANSWERS = [version_answer("issue-flow 0123456 is in use. main is not ahe
                    version_answer("issue-flow 0123456 is in use.", state="current", open=[OPEN_SOUL, OPEN_BOARD]),
                    version_answer(OFF_TEXT, state="off", last="a text of off", open=[]),
                    version_answer(OFF_TEXT, restart=True, state="off", last="a text of off", open=[]),
-                   version_answer("issue-flow 0123456 is in use.", state="applied", open=[])]
+                   version_answer("issue-flow 0123456 is in use.", state="applied", open=[]),
+                   version_answer("issue-flow 0123456 is in use.", due=True),
+                   version_answer("issue-flow 0123456 is in use.", restart=True, due=True),
+                   version_answer("issue-flow 0123456 is in use.", due=False),
+                   version_answer("issue-flow 0123456 is in use.")]
 VERSION_NOTICES = [[], [RESTART_NOTICE], [RESTART_NOTICE, STOPPED_NOTICE], [FAILED_NOTICE], [], [],
                    [RESTART_NOTICE, f"1 point needs a person: {OPEN_BOARD}."],
-                   [f"2 points need a person: {OPEN_SOUL}; {OPEN_BOARD}."], [], [RESTART_NOTICE], []]
+                   [f"2 points need a person: {OPEN_SOUL}; {OPEN_BOARD}."], [], [RESTART_NOTICE], [],
+                   [RESTART_DUE_NOTICE], [RESTART_NOTICE], [], []]
 VERSION_FEET = {5: f"issue-flow 0123456 is in use. {WAITING_TEXT}"}
 
 
@@ -3263,7 +3689,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(remove["deleteCall"], [["DELETE", "/projects/widgets?archive_board=true", None, 620000]])
         self.assertTrue(remove["disabledWhileBusy"], "one request in flight: the control is disabled meanwhile")
         self.assertEqual(remove["reloadCalls"], ["/projects?cards=true&open=true", "/clients/full", "/settings", "/ideas", "/version"])
-        self.assertIn("The route of the channel is dropped after the gateway is restarted", remove["confirmShown"])
+        self.assertIn("The route of the channel goes, too.", remove["confirmShown"])
         usage = sc["usage"]
         self.assertTrue(usage["loading"])
         self.assertEqual(usage["call"], [["GET", "/projects/widgets/usage", None, 620000]])
@@ -3281,6 +3707,8 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(s["again"], s["two"])      # the page was left and opened again
         self.assertEqual(s["closed"], [])
         self.assertEqual(s["none"], [])
+        self.assertEqual(self.sc["removeRestart"],    # contract 12.180
+                         {"gateway": ["widgets was removed. Restart the gateway of this machine."]})
         self.assertEqual((s["quiet"], s["after"]), ([], s["before"]))
         self.assertEqual(s["changed"], ["Client changed. Warning: the third one"])
         self.assertTrue(s["inRow"])
@@ -3289,9 +3717,11 @@ class DesktopHalf(unittest.TestCase):
     def check_channel_warnings(self):
         """Contract 12.174: the note of the row has each warning, and a refused `Create channel` stays in the form."""
         s = self.sc["channelWarnings"]
-        changed = "Channel changed. A new or removed Discord route applies after the gateway is restarted."
+        changed = "Channel changed."
         self.assertEqual(s["two"], [changed + " Warning: the first one Warning: the second one"])
         self.assertEqual(s["none"], [changed])
+        # The line on the restart comes only from `gateway` in the answer (contract 12.180).
+        self.assertEqual(s["gateway"], [changed + " Restart the gateway of this machine."])
         self.assertEqual(s["created"], [changed + " Warning: the third one"])
         self.assertEqual(s["refusal"], "projects.py: the channel gadgets says that it belongs to another project; "
                                        "choose another channel, or make one with another name")
@@ -3310,7 +3740,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertIn("discord channel '1' is not valid", c["patchError"])
         self.assertEqual(c["create"], [["POST", "/discord/channels", {"name": "gadgets", "client": "acme"}, 130000]])
         self.assertEqual(c["thenPatch"], [["PATCH", "/projects/gadgets", {"discordChannel": "600000000000000004"}, 620000]])
-        self.assertIn("applies after the gateway is restarted", c["afterCreate"])
+        self.assertIn("Channel changed. Restart the gateway of this machine.", c["afterCreate"])    # contract 12.180
         self.assertEqual(c["unbind"], [["PATCH", "/projects/widgets", {"discordChannel": None}, 620000]])
         f = self.sc["channelFallback"]
         self.assertIn("Discord channels: the bot may not read this server's channels", f["error"])
@@ -3347,7 +3777,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertTrue(r["busy"])
         self.assertIn("is disabled", r["noSecondRequest"], "one request in flight")
         self.assertIn("Project newone was added.", r["afterAdd"])
-        self.assertIn("applies after the gateway is restarted (hermes gateway restart)", r["afterAdd"])
+        self.assertIn("applies after the gateway is restarted (hermes -p default gateway restart)", r["afterAdd"])
         self.assertIn("a warning", r["afterAdd"])
         self.assertIn("Close", r["afterAdd"])
         self.assertEqual(r["reload"][:1], ["/projects?cards=true&open=true"])

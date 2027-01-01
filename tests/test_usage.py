@@ -78,6 +78,7 @@ class UsageTest(unittest.TestCase):
         self.env = dict(os.environ, ISSUE_FLOW_HERMES_BIN=str(FAKE_HERMES),
                         FAKE_HERMES_USAGE=str(self.state), FAKE_HERMES_LOG=str(self.log))
         self.env.pop("ISSUE_FLOW_BOARD", None)
+        self.env["HERMES_HOME"] = str(self.home / "profiles" / "if-pm")     # a run from a card of the PM
         self.cards = {
             # two runs on different models, then a completion run with no owner_admitted event
             "t_1": card("t_1", "#13 clamp", "if-worker", "if-issue:13",
@@ -280,6 +281,22 @@ class UsageTest(unittest.TestCase):
             self.assertEqual(one, six)
         self.assertEqual([c["card"] for c in self.report("--jobs", "6")["cards"]],
             ["t_1", "t_2", "t_3", "t_4", "t_5", "t_6"])  # order of `list`
+
+    def test_each_call_names_the_default_profile_only_for_a_default_home(self):
+        """The home is the HERMES_HOME that `hermes` gets, not `--hermes-home` (contract 12.183)."""
+        self.cards = {"t_1": self.cards["t_1"]}
+        self.write_board()
+        for home, profile in ((str(self.home), ["-p", "default"]), (None, ["-p", "default"]),
+                              (str(self.home / "profiles" / "if-pm"), [])):
+            with self.subTest(home=home):
+                env = {key: value for key, value in self.env.items() if key != "HERMES_HOME"}
+                if home is not None:
+                    env["HERMES_HOME"] = home
+                self.log.unlink(missing_ok=True)
+                self.run_script("--board", "b", env=env)
+                calls = [json.loads(line)["argv"] for line in self.log.read_text().splitlines()]
+                start = [*profile, "kanban", "--board", "b"]
+                self.assertEqual(calls, [[*start, "list", "--archived", "--json"], [*start, "show", "t_1", "--json"]])
 
     def test_jobs_must_be_positive(self):
         done = self.run_script("--board", "b", "--jobs", "0", check=False)

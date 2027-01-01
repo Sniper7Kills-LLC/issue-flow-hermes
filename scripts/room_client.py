@@ -19,6 +19,7 @@ import struct
 import subprocess
 import time
 import urllib.parse
+from pathlib import Path
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 PROTOCOL = "hermes-gateway-v1"
@@ -42,6 +43,14 @@ class ConnectionLost(RoomError):
 
 def hermes_bin():
     return os.environ.get("ISSUE_FLOW_HERMES_BIN") or "hermes"
+
+
+def _profile_words(home):
+    """`-p default` for the default home, nothing for the home of a profile (contract 12.182)."""
+    path = Path(str(home))
+    if ".." in path.parts:
+        path = path.resolve()
+    return [] if path.parent.name == "profiles" else ["-p", "default"]
 
 
 # ---- step 1: the ticket ---------------------------------------------------------------------
@@ -68,7 +77,7 @@ def get_ticket(home, timeout):
     """(api_origin, ticket). The ticket is returned to the caller and goes nowhere else."""
     env = dict(os.environ, HERMES_HOME=str(home))
     try:
-        done = subprocess.run([hermes_bin(), "gateway", "tickets", "--serve"], input=TICKET_REQUEST,
+        done = subprocess.run([hermes_bin(), *_profile_words(home), "gateway", "tickets", "--serve"], input=TICKET_REQUEST,
                               capture_output=True, text=True, env=env, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise RoomError("no gateway ticket: timeout")

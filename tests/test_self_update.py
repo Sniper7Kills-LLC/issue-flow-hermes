@@ -32,6 +32,8 @@ FILES = {"skills/issue-flow-worker/SKILL.md": "profiles/if-worker/skills/issue-f
          "plugins/issue-flow-projects/dashboard/plugin_api.py": "plugins/issue-flow-projects/dashboard/plugin_api.py"}
 RESTART = (" Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
            "a plugin of issue-flow still runs the old version.")
+# These installs have no enabled page plugin, so `hermes` has no command that loads the plugins again (12.181).
+ASKS = " The gateway did not load them again: hermes ended with code 64." + RESTART
 
 
 class FakeContext:
@@ -259,7 +261,7 @@ class WholeWay(OneRunBase):
         new = self.new_commit()
         self.pull()
         self.assert_in_use(self.first)
-        self.assertEqual(self.task(), [("INFO", f"{self.name(new)} is in use." + RESTART)])
+        self.assertEqual(self.task(), [("INFO", f"{self.name(new)} is in use." + ASKS)])
         self.assert_in_use(new)
         self.assertEqual(self.task(), [("INFO", f"{self.name(new)} is in use.")])
         self.assertFalse((self.tmp / "another-home").exists())
@@ -277,7 +279,7 @@ class WholeWay(OneRunBase):
                                   "message": message, "restartSince": None, "open": [],
                                   "waitingSince": {"checkout": new, "at": stored["at"], "told": False}})
         self.card("done")
-        self.assertEqual(self.task(), [("INFO", f"{self.name(new)} is in use." + RESTART)])
+        self.assertEqual(self.task(), [("INFO", f"{self.name(new)} is in use." + ASKS)])
         self.assert_in_use(new)
 
     def test_a_changed_skill_is_an_open_point(self):
@@ -313,7 +315,7 @@ class WholeWay(OneRunBase):
         stored = self.stored()
         self.assertEqual((stored["state"], stored["message"], stored["open"]), ("failed", message, [point]))
         del self.env["FAKE_TOOLS_FAIL"]
-        self.assertEqual(self.task(), [("INFO", f"{self.name(new)} is in use." + RESTART + sentence)])
+        self.assertEqual(self.task(), [("INFO", f"{self.name(new)} is in use." + ASKS + sentence)])
         self.assert_in_use(new)
         self.assertEqual((self.stored()["state"], self.stored()["open"]), ("applied", [point]))
         self.new_commit()
@@ -325,7 +327,7 @@ class WholeWay(OneRunBase):
         """Contract 12.85. Changed Python of the enabled plugin asks for the restart. Without it, the point is open."""
         rel = "plugins/issue-flow-channels/__init__.py"
         for lists, restart, points in (
-                ({"enabled": ["issue-flow-channels"]}, RESTART, []),
+                ({"enabled": ["issue-flow-channels"]}, ASKS, []),
                 ({}, "", ["the plugin issue-flow-channels of if-pm is not enabled, so a mention starts no thread and no chat "
                           "is filed; run: hermes -p if-pm plugins enable issue-flow-channels"])):
             with self.subTest(lists=lists):
@@ -357,7 +359,7 @@ class WholeWay(OneRunBase):
         self.assertEqual((version.returncode, version.stderr), (0, ""))
         self.assertEqual(json.loads(version.stdout), {
             "applied": self.first, "checkout": self.first, "pinned": True, "mainAhead": None, "latest": None,
-            "message": message + " The install is pinned.", "update": stored})
+            "message": message + " The install is pinned.", "update": stored, "restartDue": False})
         self.assertEqual(stored, {"version": 1, "at": stored["at"], "state": "current", "checkout": self.first,
                                   "message": message, "restartSince": None, "open": []})
 

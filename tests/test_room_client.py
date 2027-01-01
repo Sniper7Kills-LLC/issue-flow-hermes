@@ -228,7 +228,16 @@ class CallTests(Base):
         self.gateway.table["m"] = lambda params: {}
         self.rc.call(self.home, "m", {})
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
-        self.assertEqual(calls, [{"argv": ["gateway", "tickets", "--serve"], "home": str(self.home)}])
+        self.assertEqual(calls, [{"argv": ["gateway", "tickets", "--serve"], "home": str(self.home),
+                                  "full": ["-p", "default", "gateway", "tickets", "--serve"]}])
+
+    def test_the_ticket_call_for_the_home_of_a_profile_has_no_profile_option(self):
+        self.gateway.table["m"] = lambda params: {}
+        home = self.home / "profiles" / "if-pm"
+        self.rc.call(home, "m", {})
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertEqual(calls, [{"argv": ["gateway", "tickets", "--serve"], "home": str(home),
+                                  "full": ["gateway", "tickets", "--serve"]}])
 
     def test_one_ticket_for_each_call_and_close_frame_sent(self):
         self.gateway.table["m"] = lambda params: {"n": 1}
