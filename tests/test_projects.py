@@ -6497,7 +6497,8 @@ class FileChats(OwnerBase):
         self.refuse_routes()
         self.make_db(dict(id="a"), dict(id="b", chat_id=CHANNEL2), dict(id="c", chat_id=CHANNEL2))
         new = {**entry, "hermesProject": "p_fake"}
-        self.assertEqual({"project": new, "warnings": [NO_TOKEN]},
+        # The same channel again asks, too, and this gateway refuses (contract 12.199).
+        self.assertEqual({"project": new, "gateway": self.GATEWAY, "warnings": [NO_TOKEN]},
                          self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL))
         filed = {"a": "p_fake", "b": None, "c": None}
         self.assertEqual(([new], filed), (self.entries(), self.projects()))
@@ -6505,7 +6506,7 @@ class FileChats(OwnerBase):
         self.assertEqual({"project": new, "gateway": self.GATEWAY, "warnings": [self.EARLIER.format(2), NO_TOKEN]},
                          self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL2))
         self.assertEqual(([new], filed), (self.entries(), self.projects()))
-        self.assertEqual({"project": new, "warnings": [NO_TOKEN]},
+        self.assertEqual({"project": new, "gateway": self.GATEWAY, "warnings": [NO_TOKEN]},
                          self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL2))
         self.assertEqual({"a": "p_fake", "b": "p_fake", "c": "p_fake"}, self.projects())
         # One chat, and none.

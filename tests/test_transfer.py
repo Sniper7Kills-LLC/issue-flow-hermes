@@ -502,6 +502,17 @@ class TransferTo(TransferBase):
                 self.assertEqual((entry["owner"], entry["discordIgnored"]), (self.name, True))
                 self.assertEqual(json.loads((self.source.home / "fake-config.json").read_text()), IGNORES)
 
+    def test_a_target_that_has_the_route_already_is_not_asked(self):
+        """Contract 12.199: a transfer keeps its rule. Its `add` on the target asks only after a changed route."""
+        self.begin("to")
+        route = {"name": "issue-flow-widgets", "platform": "discord", "guild_id": GUILD, "chat_id": CHANNEL,
+                 "profile": "if-pm"}
+        (self.target.home / "fake-config.json").write_text(json.dumps({"gateway.profile_routes": [route], **HELD}))
+        self.edit_state(self.target, useRoutes=REFUSED)
+        self.target.log.unlink(missing_ok=True)
+        self.assertEqual(self.transfer(), self.expected(target={
+            "path": str(self.copy), "board": "if-widgets", "created": {**self.created(), "route": False}}))
+
     def test_a_target_with_an_entry_takes_the_project_back(self):
         self.begin("to")
         self.had_before()

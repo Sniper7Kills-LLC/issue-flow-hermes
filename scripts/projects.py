@@ -4677,7 +4677,9 @@ def cmd_add(home, args):
                                     "run the same command again to continue")
             raise
     # Without the lock: the gateway has 30 seconds to answer, and the channel is some calls of Discord.
-    add_gateway(home, result, result["created"], ask=bool(result["project"]["discordChannel"]))
+    # A transfer asks only after a changed route (12.180). Its step `take` gives `guide` to this command.
+    add_gateway(home, result, result["created"],
+                ask=not hasattr(args, "guide") and bool(result["project"]["discordChannel"]))
     if result["project"]["discordChannel"]:
         name_earlier_chats(home, settings, result)
     return start_project(home, result, "gateway" in result)

@@ -22214,7 +22214,8 @@ last.
 
 **The same command again.** `add` and `set --discord-channel <id>` ask the gateway whenever the project has a channel
 after the command, also when no route changed. A command without a channel option does as before: `set --client` or
-`set --notify-target` asks only after a changed route. `transfer`, `remove` and `idea hand-off` keep their rules.
+`set --notify-target` asks only after a changed route. `transfer`, `remove` and `idea hand-off` keep their rules: the
+`add` that a transfer runs on its target asks only after a changed route.
 
 **The text on an update.** `README.md` (the row on the Python files of a plugin) has these sentences, and 12.181 says
 the same: the update loads all plugins of these profiles again, and not only those of issue-flow. So changed code of
@@ -22281,6 +22282,7 @@ $ hermes issue-flow-use-routes: {"applied": false, "reason": "absent"} [exit 0]
   12.180, so this one test also passes on the code before this section.
 - `tests/test_projects.py`, `Guide`: a failed pin; the own message after a gone one, and its failures; a refused edit of
   the own message, after a stored message of another bot and after a gone one; another failure of that edit.
+- `tests/test_transfer.py`: a target that has the route already is not asked.
 - `tests/test_update_command.py`, `ReloadedPlugins`: the sentence of the README.
 - `tests/test_project_channels_spike.py`: the part `routes` runs the command for `if-pm`.
 
@@ -22289,6 +22291,8 @@ $ hermes issue-flow-use-routes: {"applied": false, "reason": "absent"} [exit 0]
 - `tests/test_projects_plugin.py`, `RoutesMethod`: its fake of Hermes has the two homes now.
 - `tests/test_projects.py`, `UsedRoutes.test_a_change_without_a_route_asks_nothing`: `set --discord-channel` with the
   same channel asks now. The two cases that used it use `--notify-target` and `--client`.
+- `tests/test_projects.py`, `FileChats.test_set_files_the_chats_of_its_own_channel_and_names_those_of_another_one`: its
+  gateway refuses, so the same channel again has `gateway` now.
 - `tests/test_projects.py`, `NewChannel`, the two tests on the line about the restart: a gateway that has the route
   already has to say that it took the routes, because `add` asks now.
 - `tests/test_update_command.py` and `tests/test_self_update.py`: the new noun.
