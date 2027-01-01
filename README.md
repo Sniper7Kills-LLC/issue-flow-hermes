@@ -939,7 +939,7 @@ Before the first transfer, do these steps in this order.
    - Its default profile does not start reviewers, and does not change a card in `triage`. It is
      the profile whose gateway runs the Kanban dispatcher. The source needs both settings too.
      Without `kanban.review_dispatch: false`, `transfer` refuses a project with a card in
-     `review`. `transfer` does not read `kanban.auto_decompose`:
+     `review`. Without `kanban.auto_decompose: false`, it refuses a project with a card in `triage`:
 
    ```bash
    hermes -p default config set kanban.review_dispatch false
@@ -953,6 +953,27 @@ Before the first transfer, do these steps in this order.
    P=~/.hermes/issue-flow/projects.py
    python3 $P settings set --key discord.guildId --value <server id>
    ```
+
+**Cards that stop a transfer.** `transfer` refuses while Hermes can start a card of the board on the source. One
+refusal names each such card with its step. A card in `blocked` does not stop a transfer. A card in `scheduled`
+without a deadline does not stop it.
+
+A card in `scheduled` with a deadline becomes `ready` when the deadline passes, and `block` does not take such a
+card. Run these commands on the source, in this order, to take the deadline away. The card is never `ready` in
+between. `<board>` is the board in the refusal, and `<card>` is the card. `create` prints the id of a new card:
+that is `<hold>`.
+
+```bash
+hermes kanban --board <board> create "Hold for the move" --initial-status blocked
+hermes kanban --board <board> link <hold> <card>
+hermes kanban --board <board> unblock <card>
+hermes kanban --board <board> schedule <card> "held for the move"
+hermes kanban --board <board> unlink <hold> <card>
+hermes kanban --board <board> archive <hold>
+```
+
+You can archive the card instead. `archive` removes the workspace and the worktree of the card. Hermes keeps a
+worktree that has changes or commits that are not pushed.
 
 5. **Look first, then transfer.** Use the page as above or run these commands on the machine that calls:
 
