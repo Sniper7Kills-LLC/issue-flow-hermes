@@ -676,6 +676,9 @@ a project:
 - Each new chat of the channel and of its threads is filed under the Hermes project of that project. The project list of
   the classic side bar does not show Discord chats, filed or not.
 
+Leave `plugins.isolation` of Hermes at its default `in_process`: with `host`, this plugin does nothing, a new channel and
+new plugin code need a restart of the gateway, and `projects.py version` says so.
+
 Without the plugin, a mention stays in the conversation of the channel, and no chat is filed. `install.sh` puts the plugin
 into the PM profile and keeps it current. It does not enable it. Enable it once, and then restart the gateway:
 

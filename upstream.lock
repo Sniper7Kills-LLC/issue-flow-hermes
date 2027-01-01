@@ -1038,6 +1038,30 @@ upstream_sha256 = ""
 notes = "Port-only file."
 
 [[file]]
+path = "spikes/project-channels/fast-housekeeping/sitecustomize.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/hermes_names.json"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/hermes_names.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/test_hermes_names.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
 path = "plugins/issue-flow-channels/__init__.py"
 mode = "new"
 upstream_sha256 = ""

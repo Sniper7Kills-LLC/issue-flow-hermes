@@ -7887,9 +7887,11 @@ main is not ahead.
 Hermes has not looked at main for this version yet.
 The install is pinned.
 There is no tracked install.
+<the sentence of 12.198 for a plugin that does not work with plugins.isolation: host>
 ```
 
-The first two exclude each other. Without a checkout, only one of them and the last sentence are there. The third one is
+The first two exclude each other. Without a checkout, only one of them, the sentence on the tracked install and the ones of
+12.198 are there. The third one is
 also there when `applied` is null. The sixth one is also there when the look of Hermes failed. A pinned install has none
 of the three sentences on `main`.
 
@@ -9215,7 +9217,7 @@ hook of a plugin in the home of the PM profile gives them. A second hook files e
 #### How it was run
 
 ```
-TMPDIR=<folder outside /home/hermes> bash spikes/project-channels/run.sh [settings] [plugin] [project]
+TMPDIR=<folder outside /home/hermes> bash spikes/project-channels/run.sh [settings] [plugin] [project] [routes] [reload] [isolation]
 ```
 
 The run of 2026-12-26 used Hermes 1.1.0 (`install-stamp.json`), commit `064c0c9df2`. It starts the real gateway
@@ -9868,7 +9870,8 @@ The plugin version does not change.
 
 ### 12.79 In a project channel, a mention starts a thread: the plugin
 
-Issue #165, the first part of #149. The facts are in section 12.76, and the design there was the start for this one.
+Issue #165, the first part of #149. The facts are in section 12.76, and the design there was the start for this one. With
+`plugins.isolation: host`, the plugin makes no thread (12.198).
 
 **Cause.** In the Discord channel of a project, Hermes answers a mention of the bot in the conversation of the channel.
 The owner wants a conversation of its own in a thread for it. A message without a mention must stay in the channel. No
@@ -10535,7 +10538,8 @@ The plugin version does not change.
 
 ### 12.83 The chats of a project's Discord channel are filed under its Hermes project
 
-Issue #172. It builds #146. The facts and the design are in section 12.76, questions 5 to 9.
+Issue #172. It builds #146. The facts and the design are in section 12.76, questions 5 to 9. With
+`plugins.isolation: host`, the plugin files no chat (12.198).
 
 **Cause.** The chats of a project's Discord channel are in the list of all chats of the PM profile, and not under the Hermes
 project of that project. Hermes accepts the project for such a chat (12.76, question 5), and nobody sets it.
@@ -21366,7 +21370,8 @@ Two older tests changed for the new order of the warnings.
 
 ### 12.180 A channel change is in use without a restart of the gateway
 
-Issue #454, part of #453. It changes sections 11.3, 12.23 and 12.88, and the limit of 12.168 on a new channel.
+Issue #454, part of #453. It changes sections 11.3, 12.23 and 12.88, and the limit of 12.168 on a new channel. With
+`plugins.isolation: host`, a new route still needs a restart (12.198).
 
 #### Cause
 
@@ -21514,7 +21519,8 @@ The plugin `issue-flow-projects` is `0.17.0`. The top `plugin.yaml` is `0.4.0`.
 
 ### 12.181 New plugin code is in use without a restart of the gateway
 
-Issue #455, part of #453. It changes sections 12.63, 12.67, 12.68 and 12.72. It uses the parts of section 12.180.
+Issue #455, part of #453. It changes sections 12.63, 12.67, 12.68 and 12.72. It uses the parts of section 12.180. With
+`plugins.isolation: host`, new plugin code still needs a restart (12.198).
 
 #### Cause
 
@@ -22347,7 +22353,177 @@ Reserved for issue #489.
 
 ### 12.198 A new Hermes is checked for the private functions that our plugins use
 
-Reserved for issue #490.
+Issue #490, part of #503. It changes sections 12.68 and 12.76, and it adds a limit to sections 12.79, 12.83, 12.180 and
+12.181. `issue-flow-channels` gets the version 0.4.0, and `issue-flow-projects` the version 0.19.0.
+
+**Cause.** Our plugins use functions that Hermes does not publish. Hermes can rename one in any version, and a machine
+takes a new Hermes when the operator runs an update. Then threads, moves without a restart and updates of the plugins
+stop, and the operator sees it first. And nobody had tried our plugins with `plugins.isolation: host`, where Hermes runs
+them in a process of their own. `hermes plugins validate` says for each of them
+`Isolation — runs in the plugin host (plugins.isolation: host)`. For two of them that is not the whole truth.
+
+#### The names
+
+A name is **public** when the page `apps/docs/content/en/developer-guide/plugins/public-api.md` of the checkout of Hermes
+lists it. The table has each name of Hermes that the code uses, in the order of the alphabet. It also has the members of an
+object that Hermes gives us, such as `adapters` of the gateway.
+
+| Name | Used by | What for | Public replacement | What stops when it is gone |
+|---|---|---|---|---|
+| `gateway.code_skew.detect_code_skew` | issue-flow-projects | Sees that Hermes was updated after the start of the gateway | none | New plugin code needs a restart of the gateway |
+| `gateway.config.GatewayConfig.loaded_from_home` | issue-flow-projects | Sees that the gateway runs with another configuration file | is public | A new route needs a restart of the gateway |
+| `gateway.config.GatewayConfig.profile_routes` | issue-flow-projects | Takes the new routes | is public | A new route needs a restart of the gateway |
+| `gateway.config.load_gateway_config` | issue-flow-projects | Reads the routes from `config.yaml` | is public | A new route needs a restart of the gateway |
+| `gateway.control_socket.reload_gateway_plugins` | issue-flow-projects | Asks the gateway to load the plugins again | none | New plugin code needs a restart of the gateway |
+| `gateway.platforms.base.BasePlatformAdapter.build_source` | issue-flow-channels | Names the thread as the place of a message | is public | A mention starts no thread |
+| `gateway.platforms.base.BasePlatformAdapter.handle_message` | issue-flow-channels | Gives the message to the thread | is public | A mention starts no thread |
+| `gateway.platforms.event.MessageEvent._gateway_accepted` | issue-flow-channels | Sees that the gateway took the message | none | A message that the gateway refused gets no answer |
+| `gateway.run` | issue-flow-projects | The module that knows the running gateway | none | A new route needs a restart of the gateway |
+| `gateway.run.GatewayRunner._authorize_source_prepared` | issue-flow-channels | Asks Hermes whether the person may use the bot | none | A mention starts no thread |
+| `gateway.run.GatewayRunner.adapters` | issue-flow-channels | Finds the connection to Discord | none | A mention starts no thread |
+| `gateway.run.GatewayRunner.config` | issue-flow-projects | The configuration of the running gateway | none | A new route needs a restart of the gateway |
+| `gateway.run._gateway_runner_ref` | issue-flow-projects | Gives the running gateway | none | A new route needs a restart of the gateway |
+| `gateway.session_context.get_session_env` | issue-flow-channels | The channel of a new chat | is public | A new chat is not filed |
+| `hermes_cli.config.load_config_readonly` | issue-flow-channels, issue-flow-projects | Reads `plugins.isolation` | is public | The log does not have the sentence on `host` |
+| `hermes_cli.gateway_client.GatewayClient.rpc` | issue-flow-channels, issue-flow-projects | Calls a method of the running gateway | none | No chat is filed; a new route and new plugin code need a restart |
+| `hermes_cli.gateway_client.GatewayRPCError` | issue-flow-channels, issue-flow-projects | The code of a refused call | none | A line of the log or of a command has the class of an error and not its code; an older plugin in the gateway is not recognized |
+| `hermes_cli.gateway_client.connect_gateway` | issue-flow-channels, issue-flow-projects | Connects to the running gateway | none | No chat is filed; a new route and new plugin code need a restart |
+| `hermes_cli.gateway_runtime.attachable` | issue-flow-channels, issue-flow-projects | Sees that the gateway takes calls, so that no call starts one | none | No chat is filed; a new route and new plugin code need a restart |
+| `hermes_cli.gateway_runtime.discover_gateway_endpoint` | issue-flow-channels, issue-flow-projects | Finds the running gateway | none | No chat is filed; a new route and new plugin code need a restart |
+| `hermes_cli.profiles.get_active_profile_name` | issue-flow-oversight | The name of the calling profile | `ctx.profile_name`, but it says `default` after an error; 12.197 removes the name | Each tool refuses each call |
+| `hermes_cli.web_server_plugin_remount.remount_updated_plugin_apis` | issue-flow-projects | Loads the HTTP routes of a changed page | none | New plugin code needs a restart of the gateway |
+| `hermes_constants.get_hermes_home` | issue-flow-oversight, issue-flow-projects | The home of the running process | is public | The tools that write refuse each call; a new route and new plugin code need a restart |
+
+**No private name can be replaced now.** The public list of 1.1.2 and the methods of `ctx` have no call of a method of the
+gateway from another process, no check of a person, no way to file a chat and no way to load routes or plugins again.
+`reconcile_running_gateway_platforms` of `hermes_cli.gateway_platform_live` is public, but it does not read the routes.
+`load_gateway_config` is in the list now, so it is no private name any more. For the one name with a public way, see the
+table.
+
+#### The test
+
+`tests/fixtures/hermes_names.json` has one line for each name: who uses it, whether it is public, the arguments and the
+kind of the answer. A new name needs one line there and one row in the table above.
+
+**`HermesNames`** of `tests/test_hermes_names.py` needs no Hermes. It reads the Python files of `plugins/`, `scripts/`,
+`hooks/` and `skills/` and the top `__init__.py`. Each of these is a name of Hermes:
+
+- an import of a module that is no part of Python, of this repository or of `fastapi`, also inside a function
+- a name that the code reads from such a module
+- an argument of `import_module` or `__import__`
+- an attribute that starts with one `_`, of any object but `self` and `cls`
+
+A name that the JSON file does not have for this plugin fails the test:
+
+```
+<file>:<line> uses <name>, and tests/fixtures/hermes_names.json does not have it. Add one line there and one row to the table of contract 12.198.
+```
+
+The test cannot see a public member of an object, such as `adapters`. Such a line is written by hand.
+
+**`RealHermesNames`** looks at each name in the real Hermes. It imports the name, gives it our arguments and compares the
+answer. A method that needs the running gateway is not called: the test compares its arguments and its kind. It uses a new
+home, starts no gateway and writes nothing into the checkout. By default, it takes the installed Hermes. This command
+takes another checkout:
+
+```bash
+HERMES_SOURCE=<checkout of Hermes> python3 -m unittest tests.test_hermes_names
+```
+
+`HERMES_PYTHON` names another Python with the packages of Hermes. A name that does not fit gives its reason, for example
+`hermes_cli.gateway_runtime has no attachable` or `it does not take the arguments: missing a required argument: 'endpoint'`.
+`test_the_table_says_which_names_are_public` fails also when a private name became public. Then the plugin can use it, and
+the table gets the new value.
+
+#### `plugins.isolation: host`
+
+`spikes/project-channels/run.sh isolation` runs the real gateway with the four plugins, once with each value. It printed
+this on 2027-01-01 with Hermes 1.1.2 (without the lines on the model):
+
+```
+== isolation: each plugin with plugins.isolation: in_process
+-- issue-flow-channels
+no mention: #project -> #project; new threads: 0
+a mention: #project -> thread of #project; new threads: 1
+   chats of if-pm: 2
+     S1: #project, project p_e3af7653, cwd None, end None
+     S2: thread of #project, project p_e3af7653, cwd None, end None
+$ hermes -p if-pm issue-flow-file-chat ...: {"project": "p_e3af7653", "filed": false} [exit 0]
+-- issue-flow-projects
+$ hermes -p default issue-flow-use-routes ...: {"applied": true, "routes": 1} [exit 0]
+$ hermes -p default issue-flow-reload-plugins ...: {"reloaded": true, "gateway": "running"} [exit 0]
+an RPC call of the page: 400 owner 'local' is not valid: name another machine
+an HTTP request of the page: 400 owner 'local' is not valid: name another machine
+-- issue-flow-oversight
+   the tool answered: {"projects": [{"slug": "demo", "client": null, "owner": "local", "cards": null, "parked": [], "error": "the project has no board"}]}
+-- issue-flow
+   the idle task: ok; projects.py: there is no tracked install: the commit of <spike>/isolation-in_process/home/.hermes/plugins/issue-flow cannot be read
+
+== isolation: each plugin with plugins.isolation: host
+-- issue-flow-channels
+no mention: #project -> #project; new threads: 0
+a mention: #project -> #project; new threads: 0
+   chats of if-pm: 1
+     S1: #project, project None, cwd None, end None
+$ hermes -p if-pm issue-flow-file-chat ...: Run `hermes --help` to see all commands. [exit 2]
+-- issue-flow-projects
+$ hermes -p default issue-flow-use-routes ...: Run `hermes --help` to see all commands. [exit 2]
+$ hermes -p default issue-flow-reload-plugins ...: Run `hermes --help` to see all commands. [exit 2]
+an RPC call of the page: 400 owner 'local' is not valid: name another machine
+an HTTP request of the page: 400 owner 'local' is not valid: name another machine
+-- issue-flow-oversight
+   the tool answered: {"projects": [{"slug": "demo", "client": null, "owner": "local", "cards": null, "parked": [], "error": "the project has no board"}]}
+-- issue-flow
+   the idle task: ok; projects.py: there is no tracked install: the commit of <spike>/isolation-host/home/.hermes/plugins/issue-flow cannot be read
+```
+
+| Plugin | With `host` |
+|---|---|
+| `issue-flow-channels` | Does not work. A mention starts no thread, no chat is filed, and the command is not there |
+| `issue-flow-projects` | The page works, over the RPC and over HTTP. The two commands are not there, so a new route and new plugin code need a restart |
+| `issue-flow-oversight` | Works |
+| `issue-flow` | Works: the idle task runs and starts `projects.py`. The rig has no Git checkout, so both runs end with the same error of `projects.py` |
+
+The reason is in Hermes. It gives a hook in another process a placeholder for the gateway and for the message of Discord, it
+gives the hook no context of the chat, and it skips `ctx.register_cli_command`. The gateway polls the idle tasks one hour
+after its start. In the rig, `fast-housekeeping/` shortens that hour to one minute and changes nothing else.
+
+Each of the two plugins that do not work writes one warning at each load. `projects.py version` has the same sentence at the
+end of its `message`. The page shows it, because it takes that `message`. `<profile>` is the profile that has the plugin:
+
+```
+issue-flow-channels makes no thread and files no chat while plugins.isolation is host: run `hermes -p <profile> config set plugins.isolation in_process` and restart the gateway.
+issue-flow-projects gives a running gateway no new routes and no new plugin code while plugins.isolation is host: run `hermes -p <profile> config set plugins.isolation in_process` and restart the gateway.
+```
+
+- Hermes writes a warning of a plugin in another process into `agent.log` of the home, and not into `gateway.log`.
+- `version` names a plugin only when it is enabled: `issue-flow-projects` in the default home, and `issue-flow-channels` in
+  the PM profile. It asks `hermes config get --json plugins`, and only when the `config.yaml` of the home or of the
+  administrator (`$HERMES_MANAGED_DIR`, else `/etc/hermes`) has the word `isolation`. So on most machines it still makes no
+  call of `hermes`.
+- When the setting cannot be read, `version` and the plugin say nothing on it.
+- A setting of the administrator wins, and `hermes config set` then refuses the change. That refusal says so.
+- No plugin is built again for `host`. The default is `in_process`.
+
+#### The gate of a batch
+
+`hermes plugins validate` runs for each of the four plugins, and its result goes into the pull request. `docs/HANDOFF.md`,
+*Before each batch goes into `dev`*, has the commands. The top plugin is checked in an export of the commit, because the
+checkout has the worktrees of the cards below it, and the scan then does not end in three minutes.
+
+#### Tests
+
+- `tests/test_hermes_names.py`: the code, the JSON file and the table above have the same names. An added private import,
+  a new name of a known module, a private attribute and a name of another plugin are found, each with the whole sentence.
+  With the real Hermes: each name fits. A folder with links to Hermes and one changed file shows that each renamed name is
+  found, and that other arguments and another answer are found.
+- `tests/test_channels_plugin.py` and `tests/test_projects_plugin.py`: the warning, and no warning with `in_process`, with no
+  setting and without Hermes.
+- `tests/test_update_command.py`, `HostMode`: the message of `version` with both sentences, with one, and with none.
+- `tests/test_project_channels_spike.py`: the part `isolation` uses the four plugins of the product.
+
+Two older tests of `tests/test_channels_plugin.py` changed. `test_names_its_version_and_its_hooks` has the version 0.4.0.
+`test_uses_only_the_standard_library_outside_of_a_call` has the import of `hermes_cli.config`, which reads the setting.
 
 ### 12.199 What the review of v0.4.0 found
 

@@ -5,6 +5,30 @@ machine", "Next: phase 2" and "Phase 3 and the gap closing" are a record of 2026
 later sections have their own dates. The present state is on the tracker. For the next
 working session, read `design.md` first.
 
+## Before each batch goes into `dev`
+
+Run these commands at the commit of the batch, and put the last lines of each into the pull request
+(contract section 12.198). `hermes plugins validate` must end with `Validation passed.` Its warning
+`private core imports` stays: the first command checks these names.
+
+```bash
+python3 -m unittest tests.test_hermes_names
+for plugin in plugins/*/; do hermes plugins validate "$plugin"; done
+folder=$(mktemp -d) && git archive HEAD | tar -x -C "$folder" && hermes plugins validate "$folder"
+```
+
+The last command checks the top plugin in an export, because the scan does not end in a checkout with
+worktrees.
+
+**Before a machine takes a new Hermes**, run the first command against its checkout. It writes
+nothing there and starts no gateway. `HERMES_PYTHON` names a Python with the packages of that Hermes:
+
+```bash
+HERMES_SOURCE=<checkout of Hermes> HERMES_PYTHON=<python> python3 -m unittest tests.test_hermes_names
+```
+
+Each name that it prints is in the table of section 12.198, with what stops when it is gone.
+
 ## Before each promotion into `main`
 
 Check out the commit that goes into `main`, and run this command:
