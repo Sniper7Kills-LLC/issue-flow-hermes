@@ -21,9 +21,9 @@ import unittest
 from pathlib import Path
 
 try:
-    from tests.test_projects import hermes_for_a_new_home
+    from tests.test_projects import hermes_for_a_new_home, hermes_source
 except ImportError:      # `unittest discover -s tests` imports the modules by their bare names
-    from test_projects import hermes_for_a_new_home
+    from test_projects import hermes_for_a_new_home, hermes_source
 
 ROOT = Path(__file__).resolve().parent.parent
 TABLE = ROOT / "tests" / "fixtures" / "hermes_names.json"
@@ -281,11 +281,7 @@ class RealHermesNames(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.python = os.environ.get("HERMES_PYTHON") or str(Path(hermes_for_a_new_home()).parent / "python")
-        cls.source = os.environ.get("HERMES_SOURCE")
-        if not cls.source:
-            asked = subprocess.run([shutil.which("hermes"), "--print-runtime-command"], capture_output=True, text=True)
-            cls.source = re.search(r"sys\.path\.insert\(0, '([^']+)'\)", asked.stdout)[1]
-        cls.source = Path(cls.source).resolve()
+        cls.source = Path(os.environ.get("HERMES_SOURCE") or hermes_source()).resolve()
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="hermes-names-real-")).resolve()

@@ -1,8 +1,12 @@
-"""One caller in the REAL Hermes, for contract 12.197: what the plugin SDK says on it, and what issue-flow-oversight answers.
+"""One caller in the REAL Hermes, for contract 12.197: what the tools of the plugins in its home answer.
 
-Arguments: the source folder of Hermes, the caller. HERMES_HOME is the home of the caller. Its `plugins/` has the plugin
-`sdk-facts` and issue-flow-oversight. The environment of a card or of a started process is set before this process starts,
-as Hermes does it. The last line of the output is JSON: {"sdk": <the facts>, "plugin": <the answer of the plugin>}.
+Arguments: the source folder of Hermes, the caller, then a folder (optional). HERMES_HOME is the home of the caller. The
+environment of a card or of a started process is set before this process starts, as Hermes does it. Stdin is a JSON list
+of calls, each [the tool, its arguments]. The last line of the output is JSON: {"answers": [<one for each call>],
+"tools": {<tool of issue-flow-oversight>: <what the model gets>}}.
+
+With a folder, it then takes the place of the installed issue-flow-oversight, as an update does it. This same process
+loads the plugins again, as a gateway does it, and makes the calls once more. The output is then a list of the two.
 
 The callers that are made here:
 
@@ -12,10 +16,13 @@ The callers that are made here:
 - `person`: nothing is special."""
 import contextlib
 import json
+import os
+import shutil
 import sys
+from pathlib import Path
 from unittest import mock
 
-source, caller = sys.argv[1:3]
+source, caller, *update = sys.argv[1:]
 sys.path.insert(0, source)      # first, so that it wins over a copy in the Python environment
 
 from agent import delegation_context                # noqa: E402
@@ -28,24 +35,34 @@ CALLERS = {
     "no name": lambda: mock.patch.object(profiles, "get_active_profile_name", side_effect=RuntimeError("no answer")),
     "person": contextlib.nullcontext,
 }
-
-
-def call(manager, tool, **args):
-    return json.loads(registry.dispatch(tool, args, scope=manager.scope_key))
-
-
+calls = json.load(sys.stdin)
 manager = plugins.get_plugin_manager()
-manager.discover_and_load()
-try:
+
+
+def answers():
     wrong = [f"{one.manifest.name}: {one.error}" for one in manager.failed_loads()]
     if wrong:
         raise SystemExit("\n".join(wrong))
+    scope = manager.scope_key
     with CALLERS[caller]():
-        answers = {"sdk": call(manager, "sdk_facts"),
-                   "plugin": call(manager, "issue_flow_parked_show", slug="demo", card="t_ab12")}
+        given = [json.loads(registry.dispatch(tool, args, scope=scope)) for tool, args in calls]
+    names = {entry.name for entry in registry.get_all_entries(scope=scope) if entry.toolset == "issue-flow-oversight"}
+    told = [one["function"] for one in registry.get_definitions(names)]
+    return {"answers": given, "tools": {one["name"]: one for one in told}}
+
+
+try:
+    manager.discover_and_load()
+    out = answers()
+    if update:
+        place = Path(os.environ["HERMES_HOME"], "plugins", "issue-flow-oversight")
+        shutil.rmtree(place)
+        shutil.copytree(update[0], place, ignore=shutil.ignore_patterns("__pycache__"))
+        manager.discover_and_load(force=True)
+        out = [out, answers()]
 finally:
     manager.unload()
     host = manager._running_plugin_host()
     if host:
         host.shutdown()
-print(json.dumps(answers))
+print(json.dumps(out))
