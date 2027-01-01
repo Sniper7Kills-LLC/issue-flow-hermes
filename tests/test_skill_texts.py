@@ -77,9 +77,15 @@ class PmHeldCardTest(TextCase):
             "A second check that waits for a quota stays a missing check. Never drop it, and never run it on the "
             "provider of the first check.",
             "Waiting for a quota is no repair round and no failure of the worker.",
-            "`hermes kanban --board <slug> set-model <id> <model> --provider <provider>`",
-            "Never change the model of a checker card in this way.",
         ])
+
+    def test_a_long_wait_for_a_quota_goes_in_the_digest_and_the_model_stays(self):
+        self.assert_rules(self.stage, [
+            "When `heldUntil` is more than one hour away, or a wait without `heldUntil` lasts longer than one "
+            "hour, name the card and the time in the digest, and go on with other work. The model of the card "
+            "stays.",
+        ])
+        self.assertNotIn("set-model", self.stage)
 
     def test_the_digest_names_a_card_that_waits_for_a_quota(self):
         self.assert_rules(read("issue-flow-pm/SKILL.md"), [

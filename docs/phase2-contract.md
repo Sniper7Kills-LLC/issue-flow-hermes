@@ -22310,19 +22310,13 @@ cards.py: requeue: card <id> is held by Hermes: <reason>; requeue does not lift 
 ```
 
 **PM texts.** Stage C of `SKILL.md` has one next step for each reason, as a table, and the rules for a wait on a quota.
-A second check that waits for a quota stays a missing check. For a long wait, the PM gives a worker card the other
-provider with `hermes kanban set-model`. "Long" is more than one hour. The digest (Stage E) names each card that waits
-for a quota, with the time. `references/worktrees.md` names `set-model` as the one step outside the commands of
-`cards.py` that changes the model of a card.
-
-Section 4.3 of `docs/design.md` said that `cards.py escalate` is the only path that changes the model of a card. It
-names the exception now.
+A second check that waits for a quota stays a missing check. When `heldUntil` is more than one hour away, or a wait
+without it lasts longer than one hour, the PM names the card and the time in the digest and goes on with other work. The
+model of the card stays. The digest (Stage E) names each card that waits for a quota, with the time.
 
 **Named limits.**
 
-- `profiles/if-pm/SOUL.md` still says that the PM changes the model of a card only through `cards.py escalate`. This
-  contradicts the step for a long wait on a quota.
-
+- A card waits for its quota, also for hours, because the persona of the PM permits no change of its model for that.
 - `requeue` reads the reason as `wait` does. When the newest `respawn_guarded` is older than 180 seconds, it does not
   see `blocker_auth`, and it assigns nothing for that reason.
 - A dispatcher that looks less often than each 180 seconds can leave a hold unseen between two looks.

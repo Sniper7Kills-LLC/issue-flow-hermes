@@ -1041,12 +1041,10 @@ the session (verified in the exit test of 2026-12-01). `cards.py wait` is the on
   `--held <id>:<reason>` names a hold that you know. Give it once for each such card, and keep
   the card in the list. Its entry still has `held`, and the wait ends only for a new reason.
 - **A quota.** Waiting for a quota is no repair round and no failure of the worker. When
-  `heldUntil` is more than one hour away, or a wait without `heldUntil` lasts more than one
-  hour, give a worker card the other provider (*Repair rounds*), when the configuration names
-  one: `hermes kanban --board <slug> set-model <id> <model> --provider <provider>`. Hermes lifts
-  the hold when the model of the card changes. Never change the model of a checker card in this
-  way. A second check that waits for a quota stays a missing check. Never drop it, and never run
-  it on the provider of the first check.
+  `heldUntil` is more than one hour away, or a wait without `heldUntil` lasts longer than one
+  hour, name the card and the time in the digest, and go on with other work. The model of the
+  card stays. A second check that waits for a quota stays a missing check. Never drop it, and
+  never run it on the provider of the first check.
 - With an operator at the keyboard: run it in the background,
   `terminal(background=true, notify=true)`, and end your turn. Its exit notice starts your
   next turn. Start it again after each exit while cards are open.

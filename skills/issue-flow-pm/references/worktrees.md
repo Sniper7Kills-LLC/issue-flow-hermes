@@ -87,8 +87,7 @@ Verified against Hermes v0.23.5 and the port's spike:
   completion or archive.
 - `hermes kanban set-model` on a card that already ran applies to its next run (measured).
   `cards.py escalate`, `cards.py step-up` and repair round 2 of `cards.py rework` use this;
-  they are the only commands that change a card's model. The one step outside them is for a
-  worker card that waits long for a quota (SKILL.md, Stage C, **A quota**).
+  they are the only commands that change a card's model.
 - **The scratch directory is not isolated.** Workers share the temporary root of their
   profile, so each card makes its own directory under it, `card-<board>-<card id>` (the worker
   runbook, Worktree boundary). `cards.py check-verdict`, `verify-verdict`, `finish` and `merge`
