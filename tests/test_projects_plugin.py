@@ -1183,7 +1183,7 @@ class VersionRoute(PluginBase):
     def answer(self, restart):
         return {"applied": self.COMMIT, "checkout": None, "pinned": None, "mainAhead": None, "latest": None,
                 "message": "issue-flow 0123456 is in use. There is no tracked install.", "update": self.UPDATE,
-                "restart": restart}
+                "restartDue": False, "restart": restart}
 
     def http(self):
         """A process that loads the routes now: a function that asks GET /version."""
@@ -2233,16 +2233,20 @@ class Manifest(unittest.TestCase):
         self.assertIn("def register(ctx)", text)
 
 
-def version_answer(message, restart=False, state=None, last="issue-flow 0123456 is in use.", **more):
-    """An answer of GET /version, with a last result of `update` when there is a state. `more` are more keys of it."""
+def version_answer(message, restart=False, state=None, last="issue-flow 0123456 is in use.", due=None, **more):
+    """An answer of GET /version, with a last result of `update` when there is a state. `more` are more keys of it.
+
+    An older `projects.py` gives no `restartDue`, so the key is there only with `due`."""
     update = {"version": 1, "at": "2026-12-26T10:00:00Z", "state": state, "checkout": None, "message": last,
               "restartSince": None, **more}
     return {"applied": None, "checkout": None, "pinned": None, "mainAhead": None, "latest": None, "message": message,
-            "update": update if state else None, "restart": restart}
+            "update": update if state else None, "restart": restart, **({} if due is None else {"restartDue": due})}
 
 
-# The answers of GET /version for eleven loads of the page, null for a 404, the notices of each load, and the lines at the
-# foot that are not only the message of the answer (contract 12.68 and 12.72). An `update` without `open` is of 12.68.
+# The answers of GET /version for fifteen loads of the page, null for a 404, the notices of each load, and the lines at
+# the foot that are not only the message of the answer (contract 12.68 and 12.72). An `update` without `open` is of
+# 12.68. The last four loads are of 12.185.
+RESTART_DUE_NOTICE = "Restart the gateway of this machine: a plugin of issue-flow still runs the old version."
 RESTART_NOTICE = ("Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
                   "this page still runs the old version.")
 STOPPED_NOTICE = "issue-flow 0123456 is here and not in use: another run of install.sh is at work."
@@ -2264,10 +2268,15 @@ VERSION_ANSWERS = [version_answer("issue-flow 0123456 is in use. main is not ahe
                    version_answer("issue-flow 0123456 is in use.", state="current", open=[OPEN_SOUL, OPEN_BOARD]),
                    version_answer(OFF_TEXT, state="off", last="a text of off", open=[]),
                    version_answer(OFF_TEXT, restart=True, state="off", last="a text of off", open=[]),
-                   version_answer("issue-flow 0123456 is in use.", state="applied", open=[])]
+                   version_answer("issue-flow 0123456 is in use.", state="applied", open=[]),
+                   version_answer("issue-flow 0123456 is in use.", due=True),
+                   version_answer("issue-flow 0123456 is in use.", restart=True, due=True),
+                   version_answer("issue-flow 0123456 is in use.", due=False),
+                   version_answer("issue-flow 0123456 is in use.")]
 VERSION_NOTICES = [[], [RESTART_NOTICE], [RESTART_NOTICE, STOPPED_NOTICE], [FAILED_NOTICE], [], [],
                    [RESTART_NOTICE, f"1 point needs a person: {OPEN_BOARD}."],
-                   [f"2 points need a person: {OPEN_SOUL}; {OPEN_BOARD}."], [], [RESTART_NOTICE], []]
+                   [f"2 points need a person: {OPEN_SOUL}; {OPEN_BOARD}."], [], [RESTART_NOTICE], [],
+                   [RESTART_DUE_NOTICE], [RESTART_NOTICE], [], []]
 VERSION_FEET = {5: f"issue-flow 0123456 is in use. {WAITING_TEXT}"}
 
 

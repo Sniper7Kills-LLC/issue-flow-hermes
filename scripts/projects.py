@@ -1579,11 +1579,13 @@ def name_earlier_chats(home, settings, out):
     return add_warnings(out, warnings)
 
 
-def come_back(home, settings, out, own):
+def come_back(home, settings, out, own, comment=True):
     """Finish the way back of a project to this machine: its Hermes project, its chats and its channel (contract
     12.88), and then its cards (contract 12.177).
 
     `own` says that the project had this channel here before, so the chats are its own. Else they are only named.
+    Without `comment`, the cards get no `Back:` comment: a transfer writes them after the source is silent
+    (contract 12.185).
     Call it without a lock, after the entry is written. Each failure is a warning in `out`.
     """
     entry = out["project"]
@@ -1603,7 +1605,7 @@ def come_back(home, settings, out, own):
     if entry.get("discordChannel"):
         describe_bound(home, (file_bound_chats if own else name_earlier_chats)(home, settings, out))
     # The comments are last (contract 12.179): a board has many cards, and a caller can stop before the end.
-    return say_back(home, out)
+    return say_back(home, out) if comment else out
 
 
 def local_cards(home, board, env=None):
@@ -5262,8 +5264,13 @@ def check_target_board(home, board, path):
 
 
 def step_take(home, request):
-    """Make this machine the owner: the steps of `add --clone`, or those of `set --owner local`."""
+    """Make this machine the owner: the steps of `add --clone`, or those of `set --owner local`.
+
+    With `backLater` in the request, no card gets the `Back:` comment here. The caller runs the step `back`
+    after the source is silent (contract 12.185).
+    """
     slug, origin, dest, project = request["slug"], request["origin"], request["dest"], request["project"]
+    later = request.get("backLater") is True
     channel, notify = project["discordChannel"], project["notifyTarget"]
     data = load_registry(home)
     entry = next((e for e in data["projects"] if e.get("slug") == slug), None)
@@ -5290,7 +5297,9 @@ def step_take(home, request):
                 data = load_registry(home)
                 find(data, slug).update(kept)
                 write_json_atomic(registry_path(home), data)
-        return take_output(say_back(home, out), out["created"], [])     # a board of an earlier entry can be there
+        if not later:
+            say_back(home, out)             # a board of an earlier entry can be there
+        return take_output(out, out["created"], [], later)
     path = Path(entry["path"])
     check_target_board(home, entry["board"], path)
     warnings = []
@@ -5327,13 +5336,19 @@ def step_take(home, request):
         own = owner_of(entry) != "local" and old_channel == channel
         out, bound = change_owner(home, settings, data, entry, "local")
     add_gateway(home, out, change, bound)
-    return take_output(come_back(home, settings, out, own), created, warnings)
+    return take_output(come_back(home, settings, out, own, comment=not later), created, warnings, later)
 
 
-def take_output(out, created, warnings):
+def take_output(out, created, warnings, later):
+    said = {"backLater": True} if later else {"commentedBack": out.get("commentedBack", [])}
     return {"target": {"path": out["project"]["path"], "board": out["project"]["board"], "created": created},
-            "commentedBack": out.get("commentedBack", []), "gateway": out.get("gateway"),
-            "warnings": warnings + out.get("warnings", [])}
+            **said, "gateway": out.get("gateway"), "warnings": warnings + out.get("warnings", [])}
+
+
+def step_back(home, request):
+    """Write the `Back:` comments of a transfer. It writes nothing in the registry (contract 12.185)."""
+    out = say_back(home, {"project": find(load_registry(home), request["slug"])})
+    return {"commentedBack": out.get("commentedBack", []), "warnings": out.get("warnings", [])}
 
 
 def step_release(home, request):
@@ -5359,7 +5374,8 @@ def step_release(home, request):
     return {"commented": commented, "gateway": out.get("gateway"), "warnings": out.get("warnings", [])}
 
 
-TRANSFER_STEPS = {"inspect": step_inspect, "push": step_push, "take": step_take, "release": step_release}
+TRANSFER_STEPS = {"inspect": step_inspect, "push": step_push, "take": step_take, "release": step_release,
+                  "back": step_back}
 
 
 def cmd_transfer_step(home, args):
@@ -5500,12 +5516,23 @@ def run_move(args, slug, source, target, ends, name, last_key, enter):
 
     pushed = do("push", source, "source", {})
     taken = do("take", target, "target", {"origin": found["origin"], "project": found["project"], "dest": args.dest,
-                                          "keep": checked["done"]})
+                                          "keep": checked["done"], "backLater": True})
     released = do("release", source, "source", {"target": name})
-    warnings += [f"target: {text}" for text in taken["warnings"]]
+    # Only now is the source silent, so the `Back:` comments come here (contract 12.185). A target of an older
+    # version wrote them in `take`, and it does not know the step `back`.
+    if taken.get("backLater") is True:
+        # No call of `enter`: the move is complete, and the pages read `release` as its last step.
+        try:
+            back = target("back", {"slug": slug})
+        except (ProjectsError, OSError) as error:
+            board = taken["target"]["board"]
+            back = {"commentedBack": [], "warnings": [f"the cards of board {board} {NOT_SAID_BACK}: {error}"]}
+    else:
+        back = {"commentedBack": taken.get("commentedBack", []), "warnings": []}     # 12.177: older ones give none
+    warnings += [f"target: {text}" for text in [*taken["warnings"], *back["warnings"]]]
     warnings += [f"source: {text}" for text in released["warnings"]]
     return {**out, "pushed": pushed["pushed"], "target": taken["target"], "commented": released["commented"],
-            "commentedBack": taken.get("commentedBack", []),     # a target of an older version gives none (12.177)
+            "commentedBack": back["commentedBack"],
             "left": found["left"], "replaces": replaces,
             "gateway": {"source": released["gateway"], "target": taken["gateway"]}, "warnings": warnings}
 
@@ -9448,7 +9475,8 @@ def cmd_version(home, args):
         else:
             message.append(f"main is ahead: {commit_name(home, latest)}." if ahead else "main is not ahead.")
     return {"applied": applied, "checkout": commit, "pinned": pinned, "mainAhead": ahead, "latest": latest,
-            "message": " ".join(message), "update": read_quiet(home / "issue-flow" / "update.json") or None}
+            "message": " ".join(message), "update": read_quiet(home / "issue-flow" / "update.json") or None,
+            "restartDue": restart_due(home)}
 
 
 class Parser(argparse.ArgumentParser):

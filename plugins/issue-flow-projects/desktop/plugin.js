@@ -3903,6 +3903,7 @@ const VIEW = { tab: null, idea: '' }
 const TABS = [{ key: 'projects', label: 'Projects' }, { key: 'ideas', label: 'Ideas' }, { key: 'clients', label: 'Clients' }]
 
 const RESTART = 'Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: this page still runs the old version.'
+const RESTART_DUE = 'Restart the gateway of this machine: a plugin of issue-flow still runs the old version.'
 
 // What the operator must know about the version in use (contract 12.68 and 12.72), from GET /version.
 function noticesOf(version) {
@@ -3910,6 +3911,8 @@ function noticesOf(version) {
   const open = Array.isArray(update.open) ? update.open : [] // an older update.json has no `open`
   const notices = []
   if (version && version.restart === true) notices.push(RESTART)
+  // An older `projects.py` gives no `restartDue` (contract 12.185).
+  else if (version && version.restartDue === true) notices.push(RESTART_DUE)
   if ((update.state === 'stopped' || update.state === 'failed') && update.message) notices.push(update.message)
   if (open.length) notices.push((open.length === 1 ? '1 point needs' : open.length + ' points need') + ' a person: ' + open.join('; ') + '.')
   return notices
