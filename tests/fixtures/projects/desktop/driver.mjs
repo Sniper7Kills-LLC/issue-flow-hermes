@@ -2947,13 +2947,18 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   await reply(h, path, empty)
   ;[full[0], 'No branch has to be pushed.', note].forEach(line)
   assert.deepEqual(lines().filter(t => full.includes(t)), [full[0], note])
+  // Contract 12.188: a move that carries the board makes no new one.
+  await click(again)
+  await reply(h, path, { ...empty, board: { cards: 2, open: [], retired: { source: null, target: null }, leftOnOldBoard: [] } })
+  line('The board moves with its cards. A file such as .env is not copied.')
+  assert.ok(!lines().includes(note))
   await click(ask)
   line('Move widgets to lab?')
   assert.equal(button('Confirm').props['aria-describedby'], undefined)
   const before = h.calls.length
   await click('Cancel')
   assert.equal(h.calls.length, before)
-  assert.deepEqual(posts(h), Array(5).fill(preview))
+  assert.deepEqual(posts(h), Array(6).fill(preview))
   await click(ask)
   const twice = async label => {
     const send = button(label).props.onClick
@@ -2961,9 +2966,9 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   }
   await twice('Confirm')
   const send = ['POST', path, { to: 'lab', dryRun: false }]
-  assert.deepEqual(posts(h), Array(5).fill(preview)) // the page reads the last move first
+  assert.deepEqual(posts(h), Array(6).fill(preview)) // the page reads the last move first
   await reply(h, path, none)
-  assert.deepEqual(posts(h), [...Array(5).fill(preview), send])
+  assert.deepEqual(posts(h), [...Array(6).fill(preview), send])
   const running = { slug: 'widgets', from: 'local', to: 'lab', state: 'running', step: 'push', startedAt: 'a start', message: null, result: null }
   const poll = async (host, status) => {
     assert.equal(host.polls.size, 1)
@@ -3299,7 +3304,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const is = (says, offers, note = '') => assert.deepEqual({ says: lines().filter(t => sentence.test(t)).sort(), offers: controls().sort() },
     { says: [...says].sort(), offers: [...offers].sort() }, note)
   const STEP = { inspect: 'Check both machines', push: 'Push the branches', take: 'Set up on the new machine', release: 'Hand over' }
-  const at = (step, state) => STEP[step] + ': ' + state
+  // The step `board` shows the line of `take` (contract 12.188).
+  const at = (step, state) => STEP[step === 'board' ? 'take' : step] + ': ' + state
 
   // ---- the table of all states ----
   const rows = out.scenarios.moveTable = []
@@ -3397,7 +3403,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.ok(!hasButton('Edit channel') && !hasButton('Remove'))
   }
   for (const state of states) for (const [way, push] of [[out_, PUSH(HERE)], [in_, PUSH_IN]]) {
-    for (const [step, text] of [['inspect', INSPECT], ['push', push]]) {
+    for (const [step, text] of [['inspect', INSPECT], ['push', push], ['board', way === out_ ? TAKE(HERE, 'lab') : PUSH_IN]]) {
       for (const owned of [false, null, HOLD]) await report('5', worldOf('local', file(way, step, state), { lab: owned }), [text], [[], [MOVE]])
       await report('6', worldOf('local', file(way, step, state), { lab: true }), [text, T2('lab')], [[T2('lab')], [MOVE, ...both]], both)
     }
@@ -3412,7 +3418,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
       await report('10', worldOf('local', file(way, step, state), { lab: false, box: true }), [T2('box')], [[T2('box')], [MOVE, RUN_ON('box'), RUN_HERE]], [RUN_ON('box'), RUN_HERE])
     }
   }
-  const early = [[out_, 'inspect', INSPECT], [out_, 'push', PUSH(HERE)], [out_, 'take', TAKE(HERE, 'lab')], [in_, 'inspect', INSPECT], [in_, 'push', PUSH_IN]]
+  const early = [[out_, 'inspect', INSPECT], [out_, 'push', PUSH(HERE)], [out_, 'board', TAKE(HERE, 'lab')], [out_, 'take', TAKE(HERE, 'lab')],
+    [in_, 'inspect', INSPECT], [in_, 'push', PUSH_IN], [in_, 'board', PUSH_IN]]
   for (const [way, step, text] of early) for (const state of states) for (const silent of [null, HOLD]) {
     rows.push('6a')
     const world = worldOf('local', file(way, 'release', 'stopped'), { lab: silent })
@@ -3586,6 +3593,13 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     world.move = HOLD
     await settlePost(h, refusal('projects.py: step push failed on the source machine: the hook; run the same command again to continue'))
     is([at('push', 'failed'), BACK, PUSH(HERE)], [CONTINUE, CLOSE], 'a refusal is a failure at once')
+  }
+  {
+    const world = worldOf('local', none, { lab: false })
+    const h = await start(world, MOVE)
+    world.move = HOLD
+    await settlePost(h, refusal('projects.py: step board failed on the source machine: x; run the same command again to continue'))
+    is([at('board', 'failed'), BACK, TAKE(HERE, 'lab')], [CONTINUE, CLOSE], 'the page reads the step `board` in a refusal')
   }
 
   // ---- point 2: the result of a move that ended while the page was closed ----

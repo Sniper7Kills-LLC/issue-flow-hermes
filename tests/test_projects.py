@@ -2983,6 +2983,18 @@ class ReadmeTwoMachines(unittest.TestCase):
         self.assertEqual(block.splitlines(), list(README_HOLD))
         self.assertIn("`archive` removes the workspace and the worktree of the card.", " ".join(paragraph.split()))
 
+    def test_the_board_moves_with_the_project(self):
+        """Contract 12.188."""
+        text = " ".join(self.section.split())
+        for sentence in ("The board moves with all of its cards.",
+                         "A card in `todo` does not stop it while one of its parents is open. With `--no-cards`, each card "
+                         "in `todo` stops it.",
+                         "**The board moves with the project.** Each card keeps its id, its state, its comments and its "
+                         "attachments.",
+                         "With `--no-cards`, the new machine gets an empty board."):
+            self.assertIn(sentence, text)
+        self.assertNotIn("The new machine gets a new board", text)
+
     def test_each_command_of_projects_py_is_accepted(self):
         module = load_module()
         calls = [shlex.split(line.replace("<server id>", CHANNEL))[2:] for line in self.lines

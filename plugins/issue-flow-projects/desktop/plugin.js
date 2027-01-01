@@ -2424,6 +2424,8 @@ function moveView({ slug, owner, move, hidden, released, answers, machines, noti
       : `The project still runs on ${source}. Some branches can be on GitHub already.`],
     ['take', `The project still runs on ${source}. ${target} can have a part of it.`]
   ])
+  // The board moves before `take` writes the owner (contract 12.188).
+  texts.set('board', texts.get(local && to === 'local' ? 'push' : 'take'))
 
   if (local) {
     const other = ended ? otherMachine(move) : ''
@@ -2524,7 +2526,8 @@ function MovePreview({ answer }) {
     ...(replaces || []).map(r => h('div', { key: r.field },
       `On ${target}, the ${REPLACED.get(r.field) || r.field} changes from ${value(r.old)} to ${value(r.new)}.`)),
     ...warnings.map(w => div(null, w)),
-    div(S.quiet, 'The new machine gets a new board. A file such as .env is not copied.'))
+    div(S.quiet, (answer.board ? 'The board moves with its cards.' : 'The new machine gets a new board.')
+      + ' A file such as .env is not copied.'))
 }
 
 function MoveReport({ report, move, repeat, close }) {
@@ -2546,7 +2549,8 @@ function MoveReport({ report, move, repeat, close }) {
       at ? div(S.row, sbtn('Close', close)) : null)
   }
   const steps = [['inspect', 'Check both machines'], ['push', 'Push the branches'], ['take', 'Set up on the new machine'], ['release', 'Hand over']]
-  const current = steps.findIndex(([name]) => name === step)
+  // The step `board` has no line of its own yet (contract 12.188).
+  const current = steps.findIndex(([name]) => name === (step === 'board' ? 'take' : step))
   return div(moveStyle,
     report.kind === 'running' || report.denied ? null : div(S.group,
       report.text ? div(null, report.text) : null,
@@ -2571,7 +2575,7 @@ function refusalOf(error) {
 
 // The step of a failure. projects.py names each step but `inspect` in its text.
 function stepOf(refusal, last) {
-  const named = /^projects\.py: step (push|take|release) failed on the /.exec(refusal)
+  const named = /^projects\.py: step (push|board|take|release) failed on the /.exec(refusal)
   return named ? named[1] : refusal.startsWith('projects.py: ') ? 'inspect' : last
 }
 
