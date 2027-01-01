@@ -155,7 +155,9 @@ Batch independent calls into one request. Chain shell steps with `&&`. A check i
      an input in your scratch directory, and compare the output with the criterion text
      exactly. Code reading alone is not enough when you can run the program.
    - **If the criterion says "every" or "all"**, check every instance it names: every
-     command, every field, every layer. One instance is not all of them.
+     command, every field, every layer. One instance is not all of them. When the criterion
+     also asks for tests, name the test of each instance in the evidence. An instance without a
+     test is `unmet`.
 5. **Look for weakened tests.** In the diff, find each existing test that the branch deletes,
    skips or weakens. A test is weakened when it asserts less than at the base. Examples are a
    removed assertion, a wider limit and fewer cases. A test that only moves or gets another

@@ -433,7 +433,8 @@ order, chain them with `&&` in one `terminal` call rather than taking a turn eac
 - **`execute_code` and inline interpreter code are refused in a headless run** (`python3 -c`,
   `node -e`, a heredoc into an interpreter or into a script). Do not try them, also not for a
   probe. Edit files with `patch` and `write_file`. A test in the suite is the evidence for a
-  criterion.
+  criterion. A refused call of this kind is no blocker, because nothing ran. Go on with
+  `write_file`, `patch` or a script file, and do not return `blocked` for it.
 - **A proof deletes nothing.** Make a new directory with `mktemp -d` inside your scratch
   directory, and leave it there. The policy refuses a delete, and then nothing of that command
   runs. The one exception is the `git rm` of the pre-patch check (runbook step 5): the same
@@ -572,6 +573,11 @@ This section runs on every run of the card, continuation runs included. The brie
    criterion changes. Name each such edit and its criterion in the `evidence` of that criterion.
    The checker looks for these edits, and an edit that no criterion requires is `unmet`. When you
    cannot finish the issue without such an edit, return `needs-feedback` and name the test.
+
+   **Before the verdict, look at each assertion that the branch took away.** In the diff of the
+   tests against the base, read each removed line that holds an assertion. Find the assertion
+   that covers the same fact now. When there is none, put it back, or name the criterion that
+   takes the fact away.
 
    **Build vertically, not horizontally.** When the issue crosses layers (data → service
    → API → UI), build one thin end-to-end slice first — a stubbed endpoint, the minimal

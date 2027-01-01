@@ -3017,7 +3017,8 @@ stays.
 
 A criterion with `above`, `below`, `listed here` or `this issue` gives a warning, not an
 error. The card is created. The words match whole words in any letter case. Words in
-backquotes do not count. The check also finds the numbered forms and `the finding` of 12.49.
+backquotes do not count. Section 12.184 adds: `above` and `below` are no pointer when a text
+in backquotes follows directly after them. The check also finds the numbered forms and `the finding` of 12.49.
 The output then has the key `warnings`, with one text for each
 criterion and word. Without a warning the output has no `warnings` key.
 
@@ -3273,7 +3274,8 @@ script. The changed files:
 
 Section 12.97 adds point 10: a criterion on many texts names the cases of a table, or a rule that a script can count.
 Section 12.150 adds point 11: a criterion is one line. Section 12.164 adds point 12, on data that can change between two
-reads, and point 13, on a place in a page.
+reads, and point 13, on a place in a page. Section 12.184 adds point 14: a criterion on several commands or cases names
+each one, and asks for a test of each.
 
 The PM reads each criterion of a member against this list before the first launch. When a
 criterion breaks a point, the PM rewrites it in the issue body and posts a decision comment. The
@@ -13004,7 +13006,7 @@ file.
   link to a new part has a target. The rules with a scan, a browser or an auditor have the case without it. For each
   leftover, the text that holds now, and the old text is gone. This section has one row for each rule and each leftover.
   The steps of rule 6 stand in the order of the walk, and each place that the walk found has its new sentence.
-- `CriteriaListTest`: the ten points, since section 12.150 the eleven points, and since section 12.164 the thirteen points. No text of a skill names eight or nine points.
+- `CriteriaListTest`: the ten points, since section 12.150 the eleven points, since section 12.164 the thirteen points, and since section 12.184 the fourteen points. No text of a skill names eight or nine points.
 - `RunRulesTest`: the rule on `docs/specs/program/` stands in the new part of Stage C2.
 - `PmRunRulesTest`: the trigger of a complete batch comes after the quick tests.
 
@@ -19571,7 +19573,7 @@ or a project of the owner. The new text has none of them.
 
 - `WorkerStopsTooEarlyTest` asserts the whole text of behaviour 1 at its place. It asserts the whole list of triggers with
   the paragraph of behaviour 4, and so the texts 2 and 3.
-- `CriteriaListTest` asserts 13 points, each with a bad and a good example, and the whole points 12 and 13.
+- `CriteriaListTest` asserts 13 points, since section 12.184 14 points, each with a bad and a good example, and the whole points 12 and 13.
 - The test of the whole point 11 now ends its text at point 12.
 
 The tests of `WorkerStopsTooEarlyTest`, the test of the 13 points and the test of the points 12 and 13 fail on the texts
@@ -20756,6 +20758,9 @@ Each text stands word for word at its place. Line breaks may differ.
 
 The last sentence of this text is of 12.175.
 
+Section 12.184 adds to the worker skill that a refused call of inline code is no blocker. It adds to *Unattended run*
+point 2 the rule on a step that the policy refuses and a script holds.
+
 The commit of a base merge keeps its own command (`git commit --no-edit`). Two other commits of a worker keep their message
 in the command line, because a runbook gives the whole message there: the merge of 12.140, and the empty commit of a CI
 trigger in `references/forge.md`.
@@ -21743,3 +21748,81 @@ These older tests changed, because the behaviour changed:
 - Each test that compared an old restart command compares the new one.
 - `tests/test_usage.py` sets the home of a profile for the older tests, so that their lists of arguments stay. The fake
   `hermes` of these tests takes `-p default`.
+
+### 12.184 Six rules from the PM runs of 2026-12-31 and 2027-01-01
+
+Issue #463. This section changes sections 12.27 and 12.173. It also adds point 14 to the list of the acceptance
+criteria, which sections 12.29, 12.97 and 12.164 count. Each place names it.
+
+#### Cause
+
+The PM runs of 2026-12-31 and 2027-01-01 wrote six findings. Each one cost a run, a repair round or a check, or passed a
+limit without notice.
+
+1. Workers call `execute_code` by habit. The refusal is clean, but one worker returned `blocked` for it and lost a run.
+2. A branch changed an older test, and the test asserted less than before. Two checks did not see it. The third one did.
+3. A criterion on "a command that changes a route" covers five commands. The tests covered three. Both checkers said
+   `met` two times before they said `unmet`.
+4. The PM named the test modules of an issue from memory. The module that reads the README was missing, so its red test
+   came out at the batch gate.
+5. `cards.py check` warns about the word "below" in "a home below `profiles/`". That is a path and no pointer.
+6. A PM restarted a shared service from a script file. The policy refuses that command in a command line, and it does
+   not read a script.
+
+#### Behaviour
+
+Each text stands word for word at its place. Line breaks may differ.
+
+**1. `skills/issue-flow-worker/SKILL.md`**, "Worktree boundary", at the end of the point that begins with "`execute_code`
+and inline interpreter code are refused in a headless run":
+
+> A refused call of this kind is no blocker, because nothing ran. Go on with `write_file`, `patch` or a script file, and do not return `blocked` for it.
+
+**2. `skills/issue-flow-worker/SKILL.md`**, runbook, a paragraph of its own directly after the one that begins with "Do
+not weaken an existing test.":
+
+> **Before the verdict, look at each assertion that the branch took away.** In the diff of the tests against the base, read each removed line that holds an assertion. Find the assertion that covers the same fact now. When there is none, put it back, or name the criterion that takes the fact away.
+
+**3. `skills/issue-flow-pm/references/criteria.md`**, a new point 14 of the list, directly after point 13:
+
+> 14. **A criterion on several commands or cases names each one, and asks for a test of each.** Without the names, the tests cover some of them, and a check can miss the rest.
+>    - Bad: Each command that changes a route asks the gateway one time, and a test asserts it.
+>    - Good: `add`, `set`, `remove` and both halves of `transfer` ask the gateway one time, and one test for each of the five asserts it.
+
+**4. `skills/issue-flow-checker/SKILL.md`**, at the end of the point that begins with "If the criterion says "every" or
+"all"":
+
+> When the criterion also asks for tests, name the test of each instance in the evidence. An instance without a test is `unmet`.
+
+**5. `skills/issue-flow-pm/SKILL.md`**, Stage B step 3, in the point "Comment a short plan on the issue", directly before
+"**Name the worker's model tier in the plan":
+
+> **Find the test modules with a search, not from memory.** Search the test folder for the name of each file that the plan changes, documents included. Each module that reads such a file belongs into the criterion that names the modules.
+
+**6. `skills/issue-flow-pm/SKILL.md`**, *Unattended run* point 2, directly after the sentence "When the policy refuses
+what a command does, such as a delete, do not reach the same result another way.":
+
+> The policy reads the command line and not the script that it starts. So a script of yours never holds a step that the policy refuses in a command line, such as a restart of a service. Park such a step as a card `OPS: <step>`.
+
+#### `cards.py check`
+
+In a criterion, the words `above` and `below` are no pointer when a text in backquotes follows directly after them, as in
+"below `profiles/`". Only white space can stand between the word and the text. A fenced block is a text in backquotes,
+too. Each other case stays as it is: such a word before other words gives its warning, also when another place of the
+same criterion names a path. The words `listed here` and `this issue` and the forms of 12.49 do not change.
+
+#### Named limits
+
+- No script enforces the six texts.
+- A pointer with a text in backquotes directly after it gives no warning. An example is "the case below `x` fails".
+- No version changes: 0.4.0 is not released yet.
+
+#### Tests
+
+- `tests/test_skill_texts.py`, `RulesOfTheLaterPmRunsTest`: each of the six texts, whole and at its place.
+- `tests/test_cards.py`, `CheckBriefTest`: no warning for "The files below `src/` and above `lib/` stay.", and the two
+  whole warnings for "The `demo` cases below and above pass.". The older tests of the warnings stay as they are.
+
+These older tests changed, because the list has a new point:
+
+- `CriteriaListTest` asserts 14 points. Its test of the points 12 and 13 ends their text before point 14.
