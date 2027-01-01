@@ -23111,8 +23111,7 @@ Children and auxiliary calls are not counted: the state database has no rows for
 - One child; a child of a child; a child, its child and an auxiliary call of the run. Each asserts the whole JSON and
   the whole text.
 - An auxiliary call of a child, a voice turn and a cache keep-alive, a child whose session is also the session of
-  another run, a loop of
-  parents, and rows that are no delegated child.
+  another run, a loop of parents, and rows that are no delegated child.
 - A database with no rows of a child or of an auxiliary call, and databases of another form.
 
 Older tests that changed: `test_two_runs_on_different_models` asserts the whole object of a run, so it now has the keys
