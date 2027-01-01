@@ -3839,7 +3839,8 @@ class ReadmeInstallTest(TextCase):
                 "name that issue-flow does not use, is never touched.",
                 "The gateway is never restarted by an update. When the Python files of the Projects page, of the "
                 "oversight plugin or of the enabled plugin for the Discord channels changed, the update loads them "
-                "into the running gateway by itself. It asks for a restart only when that did not work.",
+                "into the running gateway by itself. It asks for a restart only when that did not work. The message then "
+                "says why, and `a plugin of issue-flow still runs the old version.`",
                 "When a card runs, or a board cannot be read, the version waits. While a gateway runs, a version that waits "
                 "is tried each 10 seconds. It comes into use at the first look without a running card.",
                 "When a version has waited for more than 12 hours because a card runs each time, the channel of the "

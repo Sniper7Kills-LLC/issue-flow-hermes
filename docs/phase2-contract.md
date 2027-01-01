@@ -5297,7 +5297,7 @@ branches again, so a commit that came after step 1 stops it.
 
 **A project that was moved by hand.** README, section "Two machines", has a point on it: on the machine
 that does not run the project any more, run `python3 $P set --slug <slug> --owner <machine>` for each
-such project, then restart the gateway. It comes after the install on both machines and before the first
+such project, then restart the gateway only when `set` asks for it (12.183). It comes after the install on both machines and before the first
 transfer. `docs/HANDOFF.md` says the same for the three projects that it names (section 12.55).
 
 Not in this section: the branch names of `.issue-flow.json`, integration branches (`epic/`, `batch/`) and
@@ -13050,10 +13050,9 @@ calls `local_cards`). `parked show` and `parked answer` read their card with the
 - `HERMES_KANBAN_DB` or `HERMES_KANBAN_TASK` is set, because Hermes then chooses the board another way.
 - One of the three names `HERMES_KANBAN_HOME`, `HERMES_KANBAN_DB` and `HERMES_KANBAN_TASK` stands anywhere in a `.env` file that `hermes` loads, also
   in a comment. The read drops the NUL bytes of the file first, so it finds a name in a UTF-16 file. It does not parse the file. A wrong hit costs one
-  second and never gives a wrong count. The read looks at these files (`env_names_boards`), each with the `.op.env` beside it:
+  second and never gives a wrong count. Our calls name the default profile, so `hermes` reads no file of another profile (12.183). The read
+  looks at these files (`env_names_boards`), each with the `.op.env` beside it:
   - The `.env` of the Hermes home.
-  - The `.env` of the profile that `active_profile` in the root of the Hermes home names, in `<Hermes home>/profiles/<name>`. Hermes takes this
-    profile when the Hermes home is a root. A Hermes home that is a profile has no such folder. The name `default` names no profile.
   - The `.env` in `HERMES_MANAGED_DIR`, else in `/etc/hermes`. This one has no `.op.env`.
 - The name of the board is not a valid name of Hermes.
 - The board is not `default`, and `board.json` is not there, cannot be read, or says `archived`.
@@ -13064,7 +13063,6 @@ The way back must stay, because a new version of Hermes can change the table.
 **Limits.** No decision uses the read, so each case changes only what the page shows.
 
 - The read skips the checks of the database that Hermes does. So a damaged file can show counts where the command fails.
-- When `active_profile` names a profile that does not exist, the command fails and the read shows counts.
 - The read does not look at the `.env` in the install directory of Hermes. The `hermes` command is a wrapper, so that directory is not known without
   a start of `hermes`. Hermes ships no such file.
 - The read does not see a secret source outside these files that sets one of the three names.
@@ -21527,8 +21525,10 @@ line. The first case that is true counts:
 
 #### `projects.py update`
 
-When `install.sh` says that the Python files of a plugin changed, `update` runs
-`hermes -p default issue-flow-reload-plugins` one time, with a limit of 90 seconds. It names these homes: the default
+When `install.sh` says that the Python files of a plugin changed, `update` first writes `update.json` with the state
+`applied`, `restartSince` and the sentence about the restart (12.183). Then `update` runs
+`hermes -p default issue-flow-reload-plugins` one time, with a limit of 90 seconds. After the answer, it writes
+`update.json` again. It names these homes: the default
 profile, the PM profile (the setting `pmProfile`), and each other profile that has the folder or the link
 `plugins/issue-flow-oversight`.
 
@@ -21590,6 +21590,13 @@ The plugin `issue-flow-projects` is `0.18.0`. The top `plugin.yaml` is `0.4.0`.
   child, and that child stays until the gateway ends.
 - The method uses parts of Hermes that are no fixed interface. A failure there gives the restart note. Run the part
   `reload` again after an update of Hermes.
+- While the gateway loads plugins again, Hermes takes all hooks out for a moment and then adds them again. A tool call
+  of an open chat in that moment meets no guard, and a mention can get no thread. Hermes does the same when it updates a
+  plugin by itself (12.183).
+- When the look of Hermes for changed pages fails as a whole, Hermes names no plugin under `failed`. Then the answer is
+  `reloaded` true, and the page says by itself that it runs the old version (12.183).
+- The command looks only at `issue-flow-projects` after the load. Another plugin whose new code does not load is in the
+  log of the gateway. A restart would not load it, either (12.183).
 
 #### Tests
 
@@ -21639,7 +21646,8 @@ The log of the fake of the projects tests holds the whole list of arguments as `
 command without `-p default`. The calls of `issue-flow-use-routes` and `issue-flow-reload-plugins` keep `-p default`
 in both.
 
-`cards.py` and `usage.py` run with the home of the PM profile, so they do not change. No version changes here.
+`cards.py` runs with the home of the PM profile, so it does not change. `usage.py` also runs with the default home,
+from the Projects page, so it follows rule 1 (12.183). No version changes here.
 
 #### Named limits
 
@@ -21658,3 +21666,80 @@ in both.
 - `tests/test_room_client.py`, `CallTests`, and `tests/test_idea_routes.py`, `TicketServer`: the whole list of
   arguments for a default home and for the home of a profile.
 - `tests/test_install.py`, `HomeOfACall` and `DashboardPlugin`: `at_home` for both homes, and the two printed commands.
+
+### 12.183 What the review of the epic #453 found
+
+Issue #460, part of #453. It changes sections 12.47, 12.98, 12.180, 12.181 and 12.182, and one quoted text of the page.
+
+#### Cause
+
+The batch review and the audit of the parts read 12.180, 12.181 and 12.182 together. They found these faults:
+
+- `update` asks the gateway for up to 90 seconds, after `install.sh` wrote `applied.json`. A run that was killed
+  then left no note. The next run said `current`, and nobody learned that old plugin code still ran.
+- The Projects page starts `usage.py` with the default home. Its calls of `hermes kanban` had no `-p default`.
+- `env_names_boards` still read the `.env` of the profile that `active_profile` names.
+- The texts of the product said `hermes gateway restart`. Without a profile, the command acts on the active profile.
+- The plugin dropped errors, and no log showed them.
+- A test of the README asserted a sentence that the README no longer had.
+- Section 12.47 said to restart the gateway after each move by hand.
+- Section 12.181 did not name three limits.
+
+#### Behaviour
+
+1. **`projects.py update`** writes `update.json` before it asks the gateway to load the plugins: the state `applied`,
+   the message with the sentence about the restart, `restartSince` with the present time, and the open points. After
+   the answer it writes the file again, as 12.181 says. After a load that worked, `restartSince` is null.
+2. **`usage.py`** follows rule 1 of 12.182. The home is the `HERMES_HOME` that `hermes` gets, not `--hermes-home`.
+   Not set means the default home. The start of each call is `hermes -p default kanban --board <board>` for a default
+   home, and `hermes kanban --board <board>` for the home of a profile.
+3. **`env_names_boards`** reads no file of the profile that `active_profile` names. Our calls name the default
+   profile, so `hermes` does not read that file.
+4. **The restart command** is `hermes -p default gateway restart` in each text of the product. The text of the page for
+   an older backend also says `hermes -p default plugins enable issue-flow-projects`. `docs/HANDOFF.md` is a record and
+   stays.
+5. **An error that the plugin drops** leaves one warning in the log of the gateway:
+
+```
+issue-flow-projects: <step> failed: <name of the class of the error>
+```
+
+| Place | `<step>` |
+|---|---|
+| `_routes`, the read of the configuration | `the read of the configuration` |
+| `_code`, the look for a skew | `the look for an update of Hermes` |
+| `_code`, the mount of the page | `the new mount of the page` |
+| `_code`, the read of the files | `the read of the plugin files` |
+
+The warning never has the text of the error or its traceback.
+
+No message of `projects.py` changes, but the restart command. No version changes.
+
+#### Named limits
+
+- A run that is killed during the question posts nothing in the channels. The next run says `current`. The note stays
+  on the page and in the pinned message.
+- The page can show the restart note while the gateway still loads the plugins.
+
+#### Tests
+
+- `tests/test_update_command.py`, `ReloadedPlugins`: a run that is killed during the question, with the whole
+  `update.json`, and the next `update`. A load that worked ends with `restartSince` null.
+- `tests/test_usage.py`: the whole list of arguments for a default home, for a home that is not set and for the home of
+  a profile.
+- `tests/test_projects.py`, `BoardFileHere` and `BoardFileThere`: the file answers, although the `.env` of the active
+  profile names the boards.
+- `tests/test_skill_texts.py`, `RestartCommandTest`: the command in `README.md`, `scripts/projects.py` and
+  `desktop/plugin.js`, and no old command in a file of the product or of the tests.
+- `tests/test_projects_plugin.py`, `RoutesMethod` and `CodeMethod`: each whole warning.
+- `tests/test_skill_texts.py`, `ReadmeInstallTest`: point 3 of "What happens then" of the README.
+
+These older tests changed, because the behaviour changed:
+
+- `BoardFileHere`: the test of the `.env` of the active profile asserted that the command answers. It asserts now that
+  the file answers and that no command runs (point 3).
+- `ReadmeInstallTest` asserted that the message says when a restart is needed, with the words of the README before
+  12.181. It asserts the present sentences, also that the message says why.
+- Each test that compared an old restart command compares the new one.
+- `tests/test_usage.py` sets the home of a profile for the older tests, so that their lists of arguments stay. The fake
+  `hermes` of these tests takes `-p default`.
