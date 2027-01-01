@@ -22507,7 +22507,34 @@ A larger change is not part of this section. Two are left:
 
 ### 12.197 `issue-flow-oversight` uses the plugin SDK of Hermes
 
-Reserved for issue #489.
+Issue #489, part of #503. The plugin does not use the SDK yet. This section has the proof that comes before the change.
+
+#### What the SDK says on a caller
+
+Run with Hermes 1.1.2 (`d8778557d325`) in new homes, by `RealHermesCallers` in `tests/test_oversight_hermes.py`. The
+plugin `sdk-facts` of the tests reads `services.profile`, `session.in_delegated_child(include_subprocesses=True)`,
+`session.kanban_task_id` and `services.process_role`. The SDK gives the same facts with `plugins.isolation` `in_process`
+and `host`. The last two columns are version 0.1.0 of `issue-flow-oversight`, which uses `register(ctx)`.
+
+| Caller | Profile | Child | Card | Role | 0.1.0, `in_process` | 0.1.0, `host` |
+|---|---|---|---|---|---|---|
+| The named profile | `planner` | no | none | `cli` | allowed | allowed |
+| A `delegate_task` child | `planner` | yes | none | `cli` | refused | refused |
+| A process that a child started | `planner` | yes | none | `cli` | refused | refused |
+| A Kanban worker | `planner` | no | `t_ab12` | `worker` | refused | **allowed** |
+| A child of a Kanban worker | `planner` | yes | none | `worker` | refused | refused |
+| A scheduled job that a Kanban worker runs | `planner` | no | **none** | `worker` | refused | **allowed** |
+| The profile `planner`, and Hermes cannot name it | **`default`** | no | none | `cli` | refused | allowed |
+| The default profile, and Hermes cannot name it | **`default`** | no | none | `cli` | refused | allowed |
+| A home that is no profile | `custom` | no | none | `cli` | refused | refused |
+
+- **`services.profile` is weaker than the check of 0.1.0.** After an error, Hermes gives `default` and no error. When the
+  setting names `default`, such a call is allowed. The error is made by the test. No real cause of it is known.
+- **`session.kanban_task_id` alone is weaker.** It is none for a scheduled job in a worker. `services.process_role` is
+  `worker` there, because it reads `HERMES_KANBAN_TASK` as 0.1.0 does.
+- **With `host`, 0.1.0 allows a Kanban worker.** The process of the plugins does not get `HERMES_KANBAN_TASK`. The SDK asks
+  the Hermes process, so it sees the card. In the two rows without a name, the error is made in the Hermes process, and
+  0.1.0 asks in its own process. So these two rows say nothing on 0.1.0 with `host`.
 
 ### 12.198 A new Hermes is checked for the private functions that our plugins use
 
