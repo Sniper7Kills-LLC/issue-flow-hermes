@@ -189,8 +189,8 @@ missing steps. On failure the stderr line names the step that failed.
 | `rework --issue N --card ID --findings-file F [--conflict] [--remote origin]` | The next repair round of the issue, or with `--conflict` a return that is no round. Card status must be `review` or `blocked`, else exit 2. For `triage`, the message names `answer` (12.122). Another open worker card of the issue: exit 2, no change (12.118). Refuse findings over 2048 characters. Section 12.110 has the steps, the models and the count. No label change, except when round 3 runs again for its missing comment (12.114). | `{"card", "issue", "requeued": true}`, and for a round the further keys of 12.110 |
 | `checkpoint --issue N --card ID --remaining TEXT` | 1. Card status must be `review`, else exit 2. For `triage`, the message names `answer` (12.122). Another open worker card of the issue: exit 2, no change (12.121). A step of `step-up` or `escalate` that stopped: exit 2, no change (12.123). 2. `k` = 1 + the number of issue comments that start with `checkpoint `. For a card whose branch starts with `fix/`, only the comments `checkpoint <k>: ` with the line `branch: <its branch>` count (12.138). When one of them names this card with its present number of runs, `k` is its number, and step 3 is done (12.123). 3. Issue comment `checkpoint <k>: <TEXT>, replacement spawned`, with the lines of 12.110. 4. Card comment `checkpoint <k>: continue from the pushed branch. Remaining: <TEXT>`. 5. `reopen-review ID --reason "checkpoint <k>"` (12.27). No label change. `TEXT` is one line; a newline in it is an error. | `{"card", "issue", "k"}` |
 | `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M] [--remote origin]` | It counts as one repair round, after the last round it exits 3, and it refuses a card on another provider (12.110). 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Since 12.143, for a card whose branch starts with `fix/`, only the comments with the line `branch: <its branch>` count. Exception, for a rerun after a failure part-way: one such comment names this card, and the card did not run since then (12.110, 12.123), or the only one is a comment of an older version whose step did not reach the card (12.118); then continue. 2. Card status must be `review`, `blocked` or `triage`, else exit 2. For `triage`, a new card takes the place of the steps 5 to 7 (12.122). Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. Another open worker card of the issue: exit 2, no change (12.120). 4. Issue comment `escalated: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
-| `wait --card ID [--card ID ...] [--timeout S] [--interval S] [--seen TEXT]` | Read only. See 12.25 and 12.41. | `{"reason", "cards", "parked", "seen", "waited"}` |
-| `requeue --card ID` | Free a `ready` card that the guard `active_pr` holds. Status not `ready`: exit 2. See 12.41. | `{"card", "requeued": true}` |
+| `wait --card ID [--card ID ...] [--timeout S] [--interval S] [--seen TEXT] [--held ID:REASON ...]` | Read only. See 12.25, 12.41 and 12.195. | `{"reason", "cards", "parked", "seen", "waited"}` |
+| `requeue --card ID` | Free a `ready` card that the guard `active_pr` holds. Status not `ready`: exit 2. Another reason of a hold: refused (12.195). See 12.41. | `{"card", "requeued": true}` |
 | `merge --issue N --card ID --pr P --check ID [--check2 ID] --title T [--remote origin]` | Merge one member with green checks on its head commit, then `finish` it, which removes the scratch directory of the card (12.43). See 12.26. | `{"card", "issue", "pr", "headSha", "mergeSha", "base", "criteria", ...}` and the keys of `finish` |
 | `finish --issue N --card ID [--summary TEXT] [--status status:batched] [--keep-remote-branch] [--remote origin]` | For use after a verified merge. `cards.py merge` (12.26) does these steps for a member. 0. With `--status status:batched`: the pull request of the card's branch must be merged, else exit 1 and no change (12.26). 1. `complete ID --summary`, unless the card is already `done`. 2. When the card's worktree directory is gone and the card's branch starts with `issue/`: delete the local branch (`git branch -D`), and delete the remote branch (`git push <remote> --delete <branch>`) unless `--keep-remote-branch`; a remote branch that is already gone is not an error. When the worktree is still there (Hermes kept it because it is dirty or unpushed): delete nothing and report it. 3. With `--status`: `status-set N <status>`. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "worktreeRemoved": bool, "branchDeleted": bool, "remoteBranchDeleted": bool, "status", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
 
@@ -2790,14 +2790,15 @@ had a shell loop that compared the whole board. It ended on each `finish`, `answ
 that brought nothing. An answer to a parked card must still reach the PM. Two live PM
 sessions each wrote their own script for this.
 
-    cards.py wait --card ID [--card ID ...] [--timeout SECONDS] [--interval SECONDS] [--seen TEXT]
+    cards.py wait --card ID [--card ID ...] [--timeout SECONDS] [--interval SECONDS] [--seen TEXT] [--held ID:REASON ...]
 
-The command only reads. It blocks until one of these is true, then prints one JSON line and
+The command only reads. `--held`, and the reasons of a hold other than `active_pr`, are in
+12.195. It blocks until one of these is true, then prints one JSON line and
 exits 0:
 
 - A named card is in `review`, `blocked`, `triage` (12.122), `done` or `archived`. This also ends it when the
   card is so at the start.
-- A named card is in `ready`, and the guard `active_pr` holds it (12.41).
+- A named card is in `ready`, and Hermes holds it (12.41, 12.195).
 - A parked card changed. A parked card has no assignee, and its title starts with `WILL:`,
   `OPS:` or `AIBOX:`. It changed when it has another status or another number of comments
   than in the baseline, is new, or is gone. The baseline is `--seen`, else the first look
@@ -2863,7 +2864,8 @@ background with a notification, and starts it again after each exit while cards 
 a run with no operator, it runs the command in the foreground again and again, and `timeout`
 is not an event. It names only cards whose result it has not handled. It passes `seen` to the
 next wait with `--seen`. After `parked` it reads the last comment of that card. After `held`
-it runs `cards.py requeue` (12.41).
+it runs `cards.py requeue` (12.41) for `active_pr`, and for another reason it takes the step of
+12.195.
 
 Tests: `WaitTest`, `WaitSeenTest` and `WaitHeldTest` in `tests/test_cards.py`, with the fake
 `hermes` and a replaced clock and pause, so that no test sleeps. The fake `list` leaves
@@ -4638,7 +4640,8 @@ The rule is the rule of 12.27, from the comments and the events of the card:
 
 `wait` then ends with the reason `held`. The entry of that card in `cards` has `"held": true`.
 No other entry has the key. When a named card is ready, the reason is `card`. `held` comes
-before `parked`.
+before `parked`. Section 12.195 adds the other reasons of a hold, the keys `heldReason` and
+`heldUntil`, `--held`, and the refusal of `requeue`.
 
 **`requeue`.**
 
@@ -21998,7 +22001,79 @@ Reserved for issue #486.
 
 ### 12.195 `cards.py wait` says why Hermes holds a card
 
-Reserved for issue #487.
+Issue #487. This section changes sections 12.25 and 12.41. It changes `cards.py` and Stage C of `SKILL.md` of the PM.
+
+**Cause.** Since v1.1.2, Hermes waits with a card whose provider has no quota left. The card stays in `ready`, and it costs
+no failed start. `cards.py wait` knew one reason why a `ready` card does not start: a pull request URL in a comment
+(12.27, 12.41). For each other reason it waited until its timeout, again and again, and the run looked stuck. No board of
+this machine had such a stop before. The gap was found by reading.
+
+**Facts of Hermes 1.1.2** (`d8778557d325`, files in `hermes_cli/`):
+
+| Fact | Source |
+|---|---|
+| At each tick in which the guard holds a card, the dispatcher writes the event `respawn_guarded` with `{"reason": <reason>}` | `kanban_db_dispatch.py` lines 1914 to 1926 |
+| The reasons are `infrastructure_cooldown`, `rate_limit_cooldown`, `blocker_auth`, `recent_success` and `active_pr` | `kanban_db_respawn_guard.py`, `check_respawn_guard`, lines 541, 465 to 488, 568, 583 and 600 |
+| `show --json` lists the events from the oldest to the newest | `kanban_db.py` lines 1777 and 1778 |
+| The `metadata` of a `rate_limited` run can have `quota_resets_at` (seconds since 1970) and `failure_reason` | `kanban_db_respawn_guard.py` lines 263 to 285 |
+| Without a time of the provider, Hermes doubles its wait from 5 minutes up to 6 hours, and writes no time | `kanban_db_respawn_guard.py` lines 443 to 488 |
+| A new assignee, model or provider, and `unblock`, lift `rate_limit_cooldown` | `kanban_db_respawn_guard.py` lines 355 to 418 |
+| `unblock` takes a card in `blocked` or `scheduled` only. It refuses a card in `ready` | `kanban_db.py`, `unblock_task`, from line 3501 |
+
+**When a card is held.** `wait` looks at each named card in `ready`. The card is held when one of these is true:
+
+1. Its newest `respawn_guarded` event is at most 180 seconds old, and no event after it in the list has a kind other than
+   `commented`, `respawn_guarded` or `heartbeat`. The reason is the one of that event. The order of the list decides which
+   event is later, because many events share one second. The dispatcher looks about each 60 seconds, so 180 seconds are
+   three looks. An older event is from a hold that ended, or from a dispatcher that does not run.
+2. Else the rule of 12.41 holds it. The reason is `active_pr`. This rule knows the hold before the first tick.
+
+`cards.py` copies no other rule of Hermes. A reason that it does not know is given as it is.
+
+**Output.** A held card in `cards` has `"held": true` and `"heldReason": <reason>`. It has
+`"heldUntil": "YYYY-MM-DDTHH:MM:SSZ"` (UTC) only when the newest run that ended is `rate_limited` and its
+`quota_resets_at` is in the future. The output holds no text of a run and no error of a provider, because such a text can
+hold a part of a key. A card that is not held has none of the three keys, so each other output is as before.
+
+**`--held`.** `wait --held <card id>:<reason>` can be given more than once. It names a hold that the caller knows. Such a
+card still has its keys, and that hold does not end the wait. Another reason for the card ends it with `held`. A card id
+is as in 12.41. A reason has letters, digits, `_`, `.` and `-`. Each other text is refused before the first look (exit 1):
+
+```
+cards.py: wait: --held is not <card id>:<reason>: '<text>'
+```
+
+**`requeue`.** It stays the step for `active_pr`. For each other reason it refuses before it writes anything (exit 1):
+
+```
+cards.py: requeue: card <id> is held by Hermes: <reason>; requeue does not lift it
+```
+
+**PM texts.** Stage C of `SKILL.md` has one next step for each reason, as a table, and the rules for a wait on a quota.
+A second check that waits for a quota stays a missing check. For a long wait, the PM gives a worker card the other
+provider with `hermes kanban set-model`. "Long" is more than one hour. The digest (Stage E) names each card that waits
+for a quota, with the time. `references/worktrees.md` names `set-model` as the one step outside the commands of
+`cards.py` that changes the model of a card.
+
+**Named limits.**
+
+- The table of the PM gives `unblock <id>` for `blocker_auth`. A card with that reason is in `ready`, and Hermes 1.1.2
+  refuses `unblock` for such a card (the last row of the facts). The table has the step of issue #487.
+- A dispatcher that looks less often than each 180 seconds can leave a hold unseen between two looks.
+- Before the first tick, `wait` knows no reason but `active_pr`.
+- A hold that ends and comes back with the same reason does not end a wait that has `--held` for it.
+- A card in the review lane can be held, too. `wait` ends for such a card because it is in `review`, as before.
+- `cards.py` does not change the provider of a card.
+- A Hermes without `respawn_guarded` events behaves as before.
+
+**Tests.** `WaitReasonTest`, `WaitHeldTest` and `RequeueCommandTest` in `tests/test_cards.py` use the fake `hermes` with
+events and `metadata` in the form of Hermes 1.1.2. `CardHold` in `tests/test_projects.py` uses the real Hermes in a new
+home. Its dispatcher makes one `rate_limit_cooldown`, with and without a time of the provider, and `wait` and `requeue`
+read it. No provider runs: a small process ends with the exit code of a quota (`tests/fixtures/cards/quota_card.py`).
+The real Hermes test does not make the other four reasons. The lines in the table of facts are the source for the rows
+of the tests with the fake. `PmHeldCardTest` in `tests/test_skill_texts.py` covers the PM texts. One older test changed:
+the entry of a held card in `WaitHeldTest` now has `"heldReason": "active_pr"`, because each held card has the key.
+Not run live: a quota of a real provider.
 
 ### 12.196 The facts on Hermes are checked against 1.1.2
 

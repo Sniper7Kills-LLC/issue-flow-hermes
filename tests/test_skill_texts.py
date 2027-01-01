@@ -47,6 +47,45 @@ class TextCase(unittest.TestCase):
                 self.assertIn(rule, text)
 
 
+class PmHeldCardTest(TextCase):
+    """Contract 12.195: the next step of the PM for each hold of Hermes."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.stage = between(read("issue-flow-pm/SKILL.md"), "**How an event reaches you.**", "- With an operator at")
+
+    def test_the_table_has_one_next_step_for_each_reason(self):
+        rows = [line.strip() for line in self.stage.splitlines() if line.strip().startswith("|")]
+        self.assertEqual(rows, [
+            "| `heldReason` | The next step |",
+            "|---|---|",
+            "| `active_pr` | `cards.py requeue --card <id>`, then wait again |",
+            "| `rate_limit_cooldown` | Go on with other work, and wait again with `--held <id>:rate_limit_cooldown`. "
+            "Name the card and `heldUntil` in the digest. It is no repair round. Do not start another card on this "
+            "provider |",
+            "| `infrastructure_cooldown` | Wait again with `--held`. When it holds longer than 30 minutes, name it in "
+            "the digest as a fault of the machine |",
+            "| `blocker_auth` | The login of the provider failed. Park one card `OPS: log in to <provider> on "
+            "<machine>`. After the login, run `hermes kanban --board <slug> unblock <id>` |",
+            "| `recent_success` | A run of this card ended well within the last hour. Read its verdict before "
+            "anything else |",
+            "| another one | Name it in the digest, and wait again with `--held` |",
+        ])
+
+    def test_a_second_check_that_waits_for_a_quota_stays_a_missing_check(self):
+        self.assert_rules(self.stage, [
+            "A second check that waits for a quota stays a missing check. Never drop it, and never run it on the "
+            "provider of the first check.",
+            "Waiting for a quota is no repair round and no failure of the worker.",
+            "`hermes kanban --board <slug> set-model <id> <model> --provider <provider>`",
+            "Never change the model of a checker card in this way.",
+        ])
+
+    def test_the_digest_names_a_card_that_waits_for_a_quota(self):
+        self.assert_rules(read("issue-flow-pm/SKILL.md"), [
+            "It names each card that waits for a quota, with its `heldUntil` when `cards.py wait` gave one."])
+
+
 class PmUnattendedTest(TextCase):
     @classmethod
     def setUpClass(cls):
