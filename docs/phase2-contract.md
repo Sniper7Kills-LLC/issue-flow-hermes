@@ -22352,3 +22352,15 @@ Reserved for issue #490.
 ### 12.199 What the review of v0.4.0 found
 
 Reserved for issue #491.
+
+### 12.200 A shell that reads its commands from stdin, in each form
+
+Reserved for issue #496.
+
+### 12.201 A planning room changes no board and no account
+
+Reserved for issue #493.
+
+### 12.202 A setting lets a worker card change the provider for a quota
+
+Reserved for issue #501.
