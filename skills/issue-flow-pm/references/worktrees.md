@@ -23,9 +23,10 @@ below prevent.
   the worktree when it is clean and fully pushed — see
   [Teardown](#teardown-is-still-the-pms-job).
 
-All Hermes behaviour recorded here was read from the source of Hermes Agent v0.23.5 or
-measured in the port's spike on 2026-12-01; re-verify against the running version if
-something reads as stale.
+All Hermes behaviour recorded here was checked with the source of Hermes Agent v1.1.2 on
+2027-01-01, or measured in the port's spike on 2026-12-01. Not checked in v1.1.2: that no
+setting pins a session to a worktree, that two cards on one path have no lock, and what
+guards a shell command. Re-verify against the running version if something reads as stale.
 
 ## Why: one worktree per card
 
@@ -68,7 +69,7 @@ here. The hazards that do exist are these:
 
 ## What `cards.py launch` does instead
 
-Verified against Hermes v0.23.5 and the port's spike:
+Checked with Hermes v1.1.2 and the port's spike:
 
 - `worktree.py create` fetches `<remote>`, resolves the base, and runs
   `git worktree add -b issue/<n>-<slug> .worktrees/worker_<n> <base sha>`. When the local
@@ -204,7 +205,8 @@ leftover worktree under `.worktrees/worker_<n>` on that branch is reused by
 
 Hermes removes a card's worktree when the card completes (or is archived) **and** the tree
 is clean **and** every commit in it is on a remote-tracking ref. A dirty or unpushed tree is
-kept. Hermes keeps the branch: it deletes only the default `wt/<card id>` branches it names
+kept. So is a tree with submodule work, an embedded repository or ignored files that Hermes
+cannot read. Hermes keeps the branch: it deletes only the default `wt/<card id>` branches it names
 itself, and `cards.py launch` always names the branch.
 
 So one command merges a member and tears it down:

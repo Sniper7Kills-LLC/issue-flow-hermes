@@ -5755,7 +5755,7 @@ class TriageTest(TriageCase):
                      ["checkpoint", "--issue", "19", "--card", card, "--remaining", "the tests"]):
             with self.subTest(argv=argv):
                 self.assert_refused(argv, (
-                    f"show: card {card} is triage; a second block for the same reason put it there, "
+                    f"show: card {card} is triage; a second block of the same kind put it there, "
                     "so use cards.py answer"), 2)
 
 

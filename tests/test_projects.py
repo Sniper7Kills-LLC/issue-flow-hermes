@@ -8346,6 +8346,14 @@ class HermesVersionFloor(unittest.TestCase):
                                  "plugins/issue-flow-oversight/plugin.yaml": [],
                                  "plugins/issue-flow-projects/plugin.yaml": []})
 
+    def test_the_list_of_facts_names_1_1_2_and_each_section_says_what_was_done(self):
+        parts = (ROOT / "docs" / "hermes-capabilities.md").read_text(encoding="utf-8").split("\n## ")
+        self.assertIn("- **Checked with:** Hermes Agent v1.1.2, commit `d8778557d325`, on 2027-01-01", parts[0])
+        self.assertEqual([part.split("\n")[0] for part in parts[1:]
+                          if not part.split("\n")[2].startswith(("Checked with v1.1.2 on 2027-01-01", "Not used here."))],
+                         [])
+        self.assertEqual(len(parts), 22)          # the head, 20 sections and the appendix
+
     def test_the_readme_names_the_oldest_hermes(self):
         text = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("It needs Hermes 1.1.2 or newer.", text)

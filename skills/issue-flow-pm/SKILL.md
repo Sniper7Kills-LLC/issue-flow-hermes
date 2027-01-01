@@ -995,7 +995,7 @@ A worker's result reaches you as an event on its card. The events that matter ar
 `review_requested` (the worker called `kanban_request_review` with the verdict
 `ready-to-merge` or `checkpoint`), `blocked` (the verdict `needs-feedback` or `blocked`, or
 Hermes blocked the card after repeated failed runs), `block_loop_detected` (a second block for
-the same reason: the card is in `triage`) and `completed` (a checker card; a
+the same kind: the card is in `triage`) and `completed` (a checker card; a
 worker card completes only through `cards.py merge` or `cards.py finish`). `gave_up`, `crashed` and
 `timed_out` also end a run.
 
@@ -1057,12 +1057,12 @@ Read each event in this order:
    watch inside its run.)
 3. **A worker card in `review`, `blocked` or `triage`, or a checker card in `done`, with verdict
    JSON** → read it with `hermes kanban --board <slug> show <card> --json`. **Hermes puts a card that
-   blocks twice for the same reason into `triage`. Read it and act on it as on a `blocked` card.** For `review`,
+   blocks twice for the same kind of block into `triage`. Read it and act on it as on a `blocked` card.** For `review`,
    the verdict is the `metadata` of the last run (the worker verdict, `outcome` included).
    For `blocked`, it is the block reason, the verdict JSON as a string: run
    `python3 ${HERMES_SKILL_DIR}/scripts/cards.py block-reason --card <id>`, whose `verdict`
    field is the worker verdict when the reason parses as JSON (`null` otherwise). The
-   worker's last card comment before the `BLOCKED: <reason>` comment that Hermes adds holds
+   worker's last card comment holds
    the question or the blocker in full. For a checker card, run
    `cards.py check-verdict` (C1 step 1c). Act on its `outcome` (C1 below, or the C2 step
    that launched it).
@@ -1283,7 +1283,7 @@ of its branch took over, go on with that card. The old card then holds no slot, 
      is not complete. After that PR is merged, run `cards.py finish --issue <member> --card
      <id> --status status:batched`. Then do step 4b.
   6. **Then the bookkeeping.** Tick its checkbox
-     on the epic/batch tracking issue (edit only your own marker block — see [collaboration.md](references/collaboration.md)). Then read what `cards.py merge` printed. `"worktreeRemoved": false` means Hermes kept the tree because it holds uncommitted or unpushed work, and nothing was deleted: look at it (`git -C <worktree> status --short`). Once you know the merged PR holds the work, remove it with `python3 ${HERMES_SKILL_DIR}/scripts/worktree.py remove --project . --task worker_<n> --merged` (it still refuses uncommitted changes: list those in the digest and ask the user) and run `cards.py finish` again to delete the branches ([worktrees.md](references/worktrees.md#teardown-is-still-the-pms-job)). Launch any member that was sequenced behind it. Free the slot → Stage A/B.
+     on the epic/batch tracking issue (edit only your own marker block — see [collaboration.md](references/collaboration.md)). Then read what `cards.py merge` printed. `"worktreeRemoved": false` means Hermes kept the tree, and nothing was deleted. Most often the tree holds uncommitted or unpushed work. Hermes also keeps a tree with submodule work or an embedded repository. Look at it (`git -C <worktree> status --short`). Once you know the merged PR holds the work, remove it with `python3 ${HERMES_SKILL_DIR}/scripts/worktree.py remove --project . --task worker_<n> --merged` (it still refuses uncommitted changes: list those in the digest and ask the user) and run `cards.py finish` again to delete the branches ([worktrees.md](references/worktrees.md#teardown-is-still-the-pms-job)). Launch any member that was sequenced behind it. Free the slot → Stage A/B.
 
   **Standalone/hotfix (`ci: run`) has no sub-merge** — its PR targets dev and runs provider CI. Gate it like a batch PR into dev: the batch-PR column of `prAuthority` (under the default `batch-review`, a human approving review), CI green for the head SHA, threads resolved, criteria evidenced. In a repository without CI, the suite run of C2 step 3 on that head takes the place of CI. The same holds when CI never ran. `cards.py merge` refuses such a PR: it merges only into an `epic/` or `batch/` branch. Before the merge, look for the hold on dev (C2 step 5). Merge with `--squash`, without `--delete-branch`, because the card's worktree still has the branch checked out (C2 step 5's message-and-check rules apply). **The one exception to `--squash` is a hotfix that brings reverted work back: merge it with a merge commit, and do the two checks of [deploy.md](references/deploy.md#land-the-reverted-work-again).** Then **close the issue**: `Closes #` auto-closes only when dev is the default branch — otherwise close it manually with a comment linking the PR — and clear its lingering status label either way. Clear it with `forge.py status-clear <n>`. Run `cards.py finish --issue <n> --card <id>` to complete the card; it deletes the branch once Hermes has removed the worktree. Then hand off to Stage D. Before the merge, run the criteria check of step 1c on the PR head, with `base` set to dev. For an `unmet` or `unclear` criterion, first look whether a new check of the same commit is enough (step 1c). When it is not enough, the criterion goes back to the worker. The repair rounds of step 1c hold here, too. The rules of step 1c on weakened tests and on a red run hold here, too.
 
@@ -1525,7 +1525,7 @@ File a `type:spec-update` issue when the **documented behaviour** anywhere under
    For a tracking issue that closes now, and for each member that you close by hand, use one command. First write the comment that links the batch PR to a file. Then run `python3 ${HERMES_SKILL_DIR}/scripts/forge.py close <n> --body-file <file>`. It posts the comment once, removes every `status:` label and closes the issue. An issue that is already closed is not an error.
 
    A member that `Closes #` closed keeps its `status:batched` label: clear it with `python3 ${HERMES_SKILL_DIR}/scripts/forge.py status-clear <m>`.
-7. Tear down: sweep for leftovers with `git worktree list --porcelain`. For each tree under `.worktrees/` on this batch's `issue/*` branches, find its card. A card that is still open owns its tree. When its pull request is merged, run `cards.py finish` on it. When its issue is parked, leave it. List it in the digest. A tree whose card is `done` or `archived` is one Hermes kept because it held uncommitted or unpushed work: inspect it, then remove it with `worktree.py remove --task worker_<n> --merged` once its work is merged. Remove a leftover `.worktrees/check_<n>` with `git worktree remove -f -f` (`-f -f`: a killed run leaves a lock). Then `git worktree prune`, delete any member branch that `cards.py merge` or `cards.py finish` reported as kept, and delete the integration branch, but only when no open pull request has it as its base (step 5). The merge did it already when the repository deletes merged branches. This is `forge.branch.delete`: on GitHub, when the merge did not delete it, run `git push <remote> --delete <integration-branch>`; on Gitea, `tea pr clean <pr>` or the same `git push`.
+7. Tear down: sweep for leftovers with `git worktree list --porcelain`. For each tree under `.worktrees/` on this batch's `issue/*` branches, find its card. A card that is still open owns its tree. When its pull request is merged, run `cards.py finish` on it. When its issue is parked, leave it. List it in the digest. A tree whose card is `done` or `archived` is one Hermes kept, most often because it held uncommitted or unpushed work: inspect it, then remove it with `worktree.py remove --task worker_<n> --merged` once its work is merged. Remove a leftover `.worktrees/check_<n>` with `git worktree remove -f -f` (`-f -f`: a killed run leaves a lock). Then `git worktree prune`, delete any member branch that `cards.py merge` or `cards.py finish` reported as kept, and delete the integration branch, but only when no open pull request has it as its base (step 5). The merge did it already when the repository deletes merged branches. This is `forge.branch.delete`: on GitHub, when the merge did not delete it, run `git push <remote> --delete <integration-branch>`; on Gitea, `tea pr clean <pr>` or the same `git push`.
 8. **Carry the late decisions over.** A decision of steps 2 to 7 came after the trigger. So its Changelog line and its ADR go into the next batch. Until then, keep them in your `flow:status` block. Never push them to dev.
 8b. **Stop a defect that comes back.** After the merge, compare the `rework:` lines of this batch with the lines of the 10 batches that closed before it. When a type of defect is there again, propose one check in a comment on the tracking issue of this batch, and ask the operator. Never add the check without approval. [batching.md](references/batching.md#a-type-of-defect-that-comes-back) has the steps.
 9. Post a **status digest** (Stage E reporting). Hand off to **Stage D** if a deploy target exists.
@@ -1859,7 +1859,8 @@ same numbers as one JSON object. `--hermes-home <dir>` names the Hermes home whe
 only. The script is read only. It reads the board's cards and runs and the session of each
 run, and reports requests, tokens and cost per card, per role and per model. The cost is
 Hermes's own estimate; there is no price table. A run that you completed by hand has no
-session: it is listed as `missing` and counts as zero.
+session: it is listed as `missing` and counts as zero. Only the session of the run counts. The
+`delegate_task` children of the run and its auxiliary calls are not in the numbers.
 `--jobs N` sets how many card reads run at the same time. The command can still take a
 minute or more on a large board. Run it with a `terminal` timeout of at least 300 seconds,
 or in the background.

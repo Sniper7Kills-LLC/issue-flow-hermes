@@ -184,8 +184,8 @@ comment written the same way.
 }
 ```
 
-Keep the `kanban_complete` object under 4096 characters, because Hermes truncates a
-longer one. The commits and files are on the branch, so shorten in this order: the
+Keep the `kanban_complete` object under 4096 characters, because Hermes cuts a
+longer one in a large card context (more than 100,000 characters). The commits and files are on the branch, so shorten in this order: the
 `detail` of each `repairsMade` entry, then `testRun`, then each `commits` entry to its
 SHA. Never drop an entry of `repairsMade`, and never drop `notesForPM`.
 

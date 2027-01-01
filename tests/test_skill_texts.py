@@ -2989,7 +2989,7 @@ class OneLaunchTest(TextCase):
             "look whether "
             "the newest round has its card (point 2). That look has the step for this case. Go on only when it is "
             "`review`, `blocked` or `triage`. Two cards must never work in one tree. Hermes puts a card that blocks "
-            "twice for the same reason into `triage`. Go on from it with a new card, as from a `blocked` card.",
+            "twice for the same kind of block into `triage`. Go on from it with a new card, as from a `blocked` card.",
         ])
         self.assert_rules(section, ["The old card stays in `review`, `blocked` or `triage`. Name it in the result."])
         self.assert_rules(between(self.headless, "1. **Look for a card first.**", "2. "), [
@@ -4485,12 +4485,12 @@ class TriageCardTest(TextCase):
 
     def test_stage_c_reads_a_card_in_triage(self):
         self.assert_rules(between(self.skill, "### Reading a worker notification", "### C1"), [
-            "`block_loop_detected` (a second block for the same reason: the card is in `triage`)",
+            "`block_loop_detected` (a second block of the same kind: the card is in `triage`)",
             "`reason` `card`: a named card is in `review`, `blocked`, `triage`, `done` or `archived`;",
             "Its `ready` is true when that status is `review`, `blocked`, `triage`, `done` or `archived`.",
             "3. **A worker card in `review`, `blocked` or `triage`, or a checker card in `done`, with verdict JSON** → "
             "read it with",
-            "**Hermes puts a card that blocks twice for the same reason into `triage`. Read it and act on it as on a "
+            "**Hermes puts a card that blocks twice for the same kind of block into `triage`. Read it and act on it as on a "
             "`blocked` card.**",
         ])
 

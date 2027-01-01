@@ -217,6 +217,7 @@ metadata=<the verdict object>)`. The `summary` is always this text, whatever the
 
 Hermes shows the `summary` to later cards of your profile, so a result there would reach the
 next check of the same commit. `metadata` is the object itself, not a string. Keep the
-object under 4096 characters, because Hermes truncates a longer one. You cannot write to the
+object under 4096 characters, because Hermes cuts a longer one in a large card context (more
+than 100,000 characters). You cannot write to the
 tracker, so shorten the evidence instead: quote the decisive line of output, not the whole
 output. After `kanban_complete`, make no further tool call.

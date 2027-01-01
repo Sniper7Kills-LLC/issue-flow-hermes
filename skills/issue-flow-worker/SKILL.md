@@ -298,9 +298,9 @@ Within your worktree you have wide latitude to get the issue done well:
   sub-implementations). One `delegate_task` call takes a batch of tasks, so use one call for
   a deterministic fan-out (e.g. parallel specialist review of your diff). Spawn only what you
   will wait for — rule 4 below. A child cannot write to the board and cannot ask questions.
-  Your run is headless, so its number of children is small
-  (`delegation.oneshot_max_children`, default 2). A call with more tasks than are left starts
-  none. Then put several lenses into one task, or do the work inline.
+  A card has no limit for the children of the whole run. One call takes at most
+  `delegation.max_concurrent_children` tasks (default 10). Each child costs tokens, so put
+  lenses that read the same files into one task, or do the work inline.
 
 ### Batch independent tool calls into one request
 
@@ -863,7 +863,8 @@ call it while you wait on CI or on a long test run.
 
 ## Return contract (your verdict is a Kanban tool call — return ONLY this object)
 
-Build this object. Keep it under 4096 characters: Hermes truncates anything longer. When
+Build this object. Keep it under 4096 characters: in a card context of more than 100,000
+characters, Hermes cuts anything longer. When
 evidence is long, post it as a PR comment or an issue comment and cite that comment in the
 `evidence` field.
 
@@ -913,9 +914,8 @@ evidence is long, post it as a PR comment or an issue comment and cite that comm
 - `blocked`: call `kanban_comment` with the detail of the blocker (at most 2048 characters),
   then `kanban_block(kind="capability", reason=<the verdict JSON as a string>)`.
 - **In a card comment, write a pull request as `#34`, never as a full URL.** Hermes does not
-  start a card again for 24 hours after a comment with such a URL. The `reason` of
-  `kanban_block` becomes a card comment, too. A link to a PR comment holds the URL: write
-  `#34, comment <id>`.
+  start a card again for 24 hours after a comment with such a URL. A link to a PR comment
+  holds the URL: write `#34, comment <id>`.
 - Never call `kanban_complete`. After the board call, stop. Make no further tool call.
 
 The PM reads the metadata or the reason, not your closing text. Send only a one-line plain
