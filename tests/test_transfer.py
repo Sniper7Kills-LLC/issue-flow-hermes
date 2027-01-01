@@ -301,6 +301,71 @@ class TransferTo(TransferBase):
         self.assertEqual(self.transfer(), self.expected())
         self.assert_moved()
 
+    def record_answers(self):
+        """Give `ssh` a file that gets each answer of the other machine, and return the file."""
+        script, answers, last = self.tmp / "answering-ssh", self.tmp / "answers", self.tmp / "answer"
+        cat = shutil.which("cat")
+        script.write_text(f'#!/bin/sh\n"{FIX / "ssh"}" "$@" > "{last}"\ncode=$?\n'
+                          f'{cat} "{last}" >> "{answers}"\n{cat} "{last}"\nexit $code\n')
+        script.chmod(0o755)
+        self.env["ISSUE_FLOW_SSH_BIN"] = str(script)
+        return answers
+
+    def test_the_own_message_of_a_machine_does_not_travel(self):
+        """Contract 12.186: each machine keeps its own `discordGuideOwn`, and none goes over the connection."""
+        source_own = {"channel": CHANNEL, "message": "500000000000000001"}
+        target_own = {"channel": CHANNEL, "message": "500000000000000002"}
+        travels = {"client": "acme", "board": "if-widgets", "discordChannel": CHANNEL,
+                   "notifyTarget": f"discord:{CHANNEL}"}
+        for way in ("to", "from"):
+            for had_it in (False, True):
+                with self.subTest(way=way, had_it=had_it):
+                    self.setUp()
+                    self.begin(way)
+                    if had_it:
+                        self.on(self.source, "set", "--slug", "widgets", "--owner", "elsewhere")
+                        self.had_before(discordGuideOwn=target_own)
+                        self.on(self.source, "set", "--slug", "widgets", "--owner", "local")
+                    self.set_entry(self.source, discordGuideOwn=source_own)
+                    answers = self.record_answers()
+                    self.transfer()
+                    commands = [json.loads(line)[-1] for line in self.ssh_log.read_text().splitlines()]
+                    self.assertEqual([], [command for command in commands if "discordGuideOwn" in command])
+                    if way == "to":     # the request of `take` goes to the other machine
+                        (project,) = [json.loads(words[-1])["project"] for words in map(shlex.split, commands)
+                                      if words[2:4] == ["transfer-step", "take"]]
+                    else:               # the answer of the source comes from the other machine
+                        (project,) = [answer["project"] for answer in map(json.loads, answers.read_text().splitlines())
+                                      if "origin" in answer]
+                    self.assertEqual(travels, project)
+                    self.assertEqual(target_own if had_it else None, self.entry(self.target).get("discordGuideOwn"))
+                    self.assertEqual(source_own, self.entry(self.source)["discordGuideOwn"])
+
+    def test_a_move_there_and_back_with_two_bots_pins_the_message_of_the_machine_that_has_the_project(self):
+        """Contract 12.186: each bot keeps one message, and only the one of the owner is pinned."""
+        discord = FakeDiscord([{"id": GUILD, "name": "Acme HQ"}], {GUILD: []})
+        self.addCleanup(discord.stop)
+        discord.bots = ["token-of-thebeast"]
+        self.env.pop("DISCORD_BOT_TOKEN", None)
+        self.env.update(ISSUE_FLOW_DISCORD_API=discord.url)
+        for side, token, machine in ((self.here, TOKEN, "laptop"), (self.box, "token-of-thebeast", "thebeast")):
+            (side.home / ".env").write_text(f"DISCORD_BOT_TOKEN={token}\n")
+            self.on(side, "settings", "set", "--key", "machineName", "--value", machine)
+
+        def pinned():
+            return [(discord.authors[id_], re.search(r"\*\*Machine:\*\* (\S+)", m["content"])[1])
+                    for id_, m in discord.messages.items() if m["pinned"]]
+
+        self.begin("to")
+        self.assertEqual([("Bot " + TOKEN, "laptop")], pinned())
+        self.transfer()
+        self.assertEqual([("Bot token-of-thebeast", "thebeast")], pinned())
+        self.assertEqual(2, len(discord.messages))
+        self.ok("transfer", "--slug", "widgets", "--from", "thebeast", "--as", "laptop")
+        self.assertEqual("local", self.entry(self.here)["owner"])
+        self.assertEqual([("Bot " + TOKEN, "laptop")], pinned())
+        self.assertEqual(2, len(discord.messages))
+
     def test_the_message_of_the_channel_goes_with_the_project(self):
         """Contract 12.84: the target keeps `discordGuide`, so it posts no second message."""
         guide = {"message": "500000000000000001", "topic": "a topic"}
