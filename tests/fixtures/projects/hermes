@@ -14,8 +14,20 @@ the "fail" strings (joined by spaces) exits 1 with "boom". `config get` of a mis
 import json, os, sys
 
 argv = sys.argv[1:]
+# As the real CLI (contract 12.182): with the default home as HERMES_HOME, only `-p` wins over `hermes profile use`.
+# So the fake refuses such a call without `-p default`.
+default_home = os.path.basename(os.path.dirname(os.path.normpath(os.environ.get("HERMES_HOME") or ""))) != "profiles"
+named = argv[:2] == ["-p", "default"]
+# "argv" of the log holds the words of the command, and "full" holds the whole list. The calls of the two plugin
+# commands keep their `-p default` in both.
+plugin_commands = (["issue-flow-use-routes"], ["issue-flow-reload-plugins"])
+words = argv[2:] if default_home and named and argv[2:3] not in plugin_commands else argv
 with open(os.environ["FAKE_HERMES_LOG"], "a") as handle:
-    handle.write(json.dumps({"argv": argv, "home": os.environ.get("HERMES_HOME")}) + "\n")
+    handle.write(json.dumps({"argv": words, "full": argv, "home": os.environ.get("HERMES_HOME")}) + "\n")
+if default_home and not named:
+    print("fake hermes: HERMES_HOME is the default home, and -p default is missing", file=sys.stderr)
+    sys.exit(97)
+argv = words
 state_file = os.environ["FAKE_HERMES_STATE"]
 state = json.load(open(state_file)) if os.path.exists(state_file) else {}
 state.setdefault("boards", {"default": {"slug": "default", "name": "Default", "archived": False,

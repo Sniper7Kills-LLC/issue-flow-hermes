@@ -564,7 +564,9 @@ Unbinding (`set --discord-channel none`, `remove`) removes exactly those three. 
 channel itself is never deleted. How each key is written (the `hermes config` CLI where it
 can express the value, else the fail-closed text edit of 10.3 extended to these keys) is
 decided on a temporary Hermes home with the real CLI, and every write is read back through
-`hermes config get` and rolled back when the read-back differs. Since section 12.180, a command that changed a route
+`hermes config get` and rolled back when the read-back differs. Since section 12.182, each of these calls for the default
+home is `hermes -p default config …`. Without `-p default`, `hermes` writes and reads the keys of the profile that
+`hermes profile use` made the active one. Since section 12.180, a command that changed a route
 asks the running gateway to use it. The output says that the gateway must be restarted only when the gateway did not
 take the route. A change of only the ignored channels, the prompt or the free channels needs no restart.
 
@@ -767,7 +769,8 @@ call(home, method, params, timeout=30.0) -> dict      # the JSON-RPC result
 
 One `call` is one ticket and one connection (a ticket is single-use and lasts 30 seconds):
 
-1. Ticket (run live). Run `[hermes, "gateway", "tickets", "--serve"]` (executable from
+1. Ticket (run live). Run `[hermes, "-p", "default", "gateway", "tickets", "--serve"]` for the default home, and
+   `[hermes, "gateway", "tickets", "--serve"]` for the home of a profile (section 12.182) (executable from
    `ISSUE_FLOW_HERMES_BIN`, environment `HERMES_HOME=<home>`) with the stdin line
    `{"id":1,"purpose":"interactive"}` and then end of file. Stdout holds JSON lines:
    `{"type":"hello","protocol":1,"endpoint":{"api_origin":"http://127.0.0.1:9121",...}}` and
@@ -12448,6 +12451,7 @@ issue-flow-oversight stays in the list plugins.enabled of default. It does nothi
 - The run reads `hermes config get --json plugins.enabled`. It writes nothing.
 - A home or a profile without `config.yaml` has no list, and the run makes no call of `hermes`.
 - For the default profile the call has `-p default`. Without it, `hermes` reads the profile of `hermes profile use`.
+  Since section 12.182, each call of `hermes` for the default home has it.
 
 No plugin changes, so no version changes.
 
@@ -12461,7 +12465,7 @@ No plugin changes, so no version changes.
   `-p default`. No uninstall of the three kinds names `plugins disable`.
 - `DashboardPlugin` and `OversightPlugin`: the two older tests follow the new behaviour.
 
-The fake `hermes` takes `-p default`. Without it, `config get` follows the file `active_profile`, as the real CLI does.
+The fake `hermes` takes `-p default`. Since section 12.182, it refuses a call for the default home without it.
 
 ### 12.95 remove and set wait for a move, and the preview names what it writes over
 
@@ -21596,3 +21600,61 @@ The plugin `issue-flow-projects` is `0.18.0`. The top `plugin.yaml` is `0.4.0`.
   limit, and the calls of the fake `hermes`.
 - `tests/test_self_update.py`, `WholeWay`: with the real `install.sh` and no enabled page plugin, the restart stays.
 - `tests/test_project_channels_spike.py`: the part `reload` uses the command of the product and asks over both ways.
+
+### 12.182 A hermes call for the default home names the default profile
+
+Issue #457, part of #453. It changes sections 11.3 and 12.94, and the ticket call of the room client.
+
+#### Cause
+
+`hermes profile use <name>` writes the file `active_profile` into the default Hermes home. From then on, a `hermes`
+command follows that file also when `HERMES_HOME` names the default home (`hermes_cli/main.py:378-396`). Only `-p` or
+a `HERMES_HOME` of a profile wins over it. issue-flow called `hermes` with `HERMES_HOME` as the default home and without
+`-p`. So `projects.py add`, `set`, `remove` and `transfer` wrote the route and the lists of the channel into the other
+profile. The look after the write read the same file, so it said that all was well. The channel had no PM.
+
+#### Behaviour
+
+A home of a profile is a home whose folder is in a folder `profiles` (`<root>/profiles/<name>`). Parts `..` are applied
+first. Each other home is a default home, also a `HERMES_HOME` that is not set.
+
+1. A call of `hermes` with a default home has `-p default` directly after the name of the program. A call with the home
+   of a profile has no profile option.
+2. `scripts/projects.py`: the function `hermes_argv` makes the arguments for a home, and each call uses it. The two
+   scripts for the other machine that call `hermes` hold the source of the function.
+3. `get_ticket` of `scripts/room_client.py` and `TicketServer` of the plugin `issue-flow-projects` follow rule 1.
+4. `install.sh`: `at_home` follows rule 1. The printed commands for the dashboard plugin and for the web dashboard name
+   the root home, and they have `-p default`.
+5. No message and no output of `projects.py` changes. The message of a failed call names the command without
+   `-p default`.
+
+The two fakes of `hermes` (`tests/fixtures/projects/hermes` and `tests/fixtures/install/hermes`) refuse a call with a
+default home and without `-p default`. The exit code is 97, and the line on stderr is:
+
+```
+fake hermes: HERMES_HOME is the default home, and -p default is missing
+```
+
+The log of the fake of the projects tests holds the whole list of arguments as `full`. Its `argv` holds the words of the
+command without `-p default`. The calls of `issue-flow-use-routes` and `issue-flow-reload-plugins` keep `-p default`
+in both.
+
+`cards.py` and `usage.py` run with the home of the PM profile, so they do not change. No version changes here.
+
+#### Named limits
+
+- A machine on which this happened before keeps the wrong settings in the other profile. Nobody can tell there what a
+  person wrote. After this version, `projects.py set --slug <slug> --discord-channel <id>` writes the right ones.
+- The other profile is not cleaned up.
+
+#### Tests
+
+- `tests/test_projects.py`, `HermesArguments`: both results of `hermes_argv`, a home that is not set, a home with `..`,
+  and a read of the source that finds no other list of arguments that starts with `hermes`.
+- `tests/test_projects.py`, `HermesHomeCalls`: the calls of `add`, the message of a failed call, and the fake that
+  refuses. `RemoteSsh` and `ParkedAnswer`: the calls of the two scripts for the other machine.
+- `tests/test_projects.py`, `RealHermesConfig`: with the real Hermes and `active_profile`, `add` writes the route, the
+  prompt and the free channel into `<root>/config.yaml`. The `config.yaml` of the other profile keeps its bytes.
+- `tests/test_room_client.py`, `CallTests`, and `tests/test_idea_routes.py`, `TicketServer`: the whole list of
+  arguments for a default home and for the home of a profile.
+- `tests/test_install.py`, `HomeOfACall` and `DashboardPlugin`: `at_home` for both homes, and the two printed commands.

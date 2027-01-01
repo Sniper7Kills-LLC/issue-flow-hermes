@@ -939,6 +939,7 @@ class SayLogRemoveTests(Base):
         self.assertNotIn(TICKET, self.log.read_text())
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         self.assertTrue(all(c["argv"] == ["gateway", "tickets", "--serve"] and c["home"] == str(self.home)
+                            and c["full"] == ["-p", "default", "gateway", "tickets", "--serve"]
                             for c in calls), calls)
 
 

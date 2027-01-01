@@ -22,7 +22,7 @@ MESSAGE = ("run.sh: %s would be below /home/hermes: %s. No hermes command ran. "
            "Set TMPDIR to a folder outside /home/hermes.\n")
 FAKE = """#!/bin/sh
 here=$(dirname "$0")
-case "$1" in profile|config|tools) FAKE_LOG="$HOME/install.log" exec ROOT/tests/fixtures/install/hermes "$@";; esac
+case "$*" in profile\\ *|config\\ *|tools\\ *|"-p default profile "*|"-p default config "*|"-p default tools "*) FAKE_LOG="$HOME/install.log" exec ROOT/tests/fixtures/install/hermes "$@";; esac
 echo "fake hermes: args=$* HOME=$HOME HERMES_HOME=$HERMES_HOME BOARD=$HERMES_KANBAN_BOARD"
 { echo "$*" >> "$here/calls"; } 2>/dev/null || true
 [ "$1" != spike-scan ] || cat "$here/scan" 2>/dev/null || true
