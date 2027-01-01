@@ -305,7 +305,7 @@ class TransferTo(TransferBase):
         source_own = {"channel": CHANNEL, "message": "500000000000000001"}
         target_own = {"channel": CHANNEL, "message": "500000000000000002"}
         travels = {"client": "acme", "board": "if-widgets", "discordChannel": CHANNEL,
-                   "notifyTarget": f"discord:{CHANNEL}"}
+                   "notifyTarget": f"discord:{CHANNEL}", "hold": None}
         for way in ("to", "from"):
             for had_it in (False, True):
                 with self.subTest(way=way, had_it=had_it):
@@ -574,7 +574,7 @@ class TransferTo(TransferBase):
         script = 'python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step '
         hermes = {"hermes": str(FIX / "hermes")}
         project = {"client": "acme", "board": "if-widgets", "discordChannel": CHANNEL,
-                   "notifyTarget": f"discord:{CHANNEL}"}
+                   "notifyTarget": f"discord:{CHANNEL}", "hold": None}
         requests = [("inspect", {"side": "target", "slug": "widgets", "origin": str(self.origin),
                                  "board": "if-widgets", "given": False}),
                     ("take", {"slug": "widgets", "origin": str(self.origin), "project": project, "dest": None,
