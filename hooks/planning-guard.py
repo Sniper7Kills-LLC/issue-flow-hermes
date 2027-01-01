@@ -12,7 +12,8 @@ hooks/readonly-guard.py:
    state.db: only `write_file` and `patch` below docs/specs/program/ are blocked (contract 12.32),
    and every other call exits 0 at once (the PM's normal work is not this guard's business). A
    database that cannot be read after 3 tries blocks.
-2. In a room turn: execute_code, skill_manage, delegate_task and cronjob are blocked.
+2. In a room turn: execute_code, skill_manage, delegate_task, cronjob_manage, browser_exec and browser_cdp are
+   blocked, and process_manage with the action write or submit (contract 12.193).
 3. Writes (write_file, patch, and every write the engine finds in a terminal command) must land
    in a planning folder (the `ideas` of <Hermes home>/issue-flow/projects.json that are not
    handed off) at idea.md, open-questions.md, docs/specs/**.{md,json,html,css,svg,png,jpg,jpeg,
@@ -59,9 +60,13 @@ BLOCKED_TOOLS = {
     "execute_code": "execute_code runs code this guard cannot inspect",
     "skill_manage": "skill_manage writes skill files",
     "delegate_task": "delegate_task starts another agent outside the room's rules",
-    "cronjob": "cronjob schedules work outside the room",
+    "cronjob_manage": "cronjob_manage schedules work outside the room",
+    "cronjob": "cronjob schedules work outside the room",   # the old name of cronjob_manage
+    "browser_exec": "browser_exec runs code this guard cannot inspect",
+    "browser_cdp": "browser_cdp sends browser commands this guard cannot inspect",
 }
-CHECKED_TOOLS = {"terminal", "write_file", "patch"}
+PROCESS_TOOLS = {"process_manage", "process"}   # `process` is the old name
+CHECKED_TOOLS = {"terminal", "write_file", "patch"} | PROCESS_TOOLS
 
 PLAN_FILES = {"idea.md", "open-questions.md", "questions.json", "docs/specs/render-spec.py", "docs/specs/assets/mermaid.min.js"}
 SPEC_SUFFIXES = {".md", ".json", ".html", ".css", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp"}
@@ -741,6 +746,8 @@ def room_rules(payload, environ, roots, profile_home, interview=False):
     E = load_engine()
     if E is None:
         return "the guard engine %s is missing beside planning-guard.py" % ENGINE_FILE
+    if tool in PROCESS_TOOLS:
+        return E.process_input(tool, args)
     folders = planning_folders(hermes_home_of(profile_home))
     cwd = payload.get("cwd")
     cwd = E.real(cwd) if isinstance(cwd, str) and cwd.startswith("/") else None

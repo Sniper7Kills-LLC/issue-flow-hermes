@@ -124,7 +124,9 @@ These paragraphs are short forms. The contract sections have the exceptions.
 
 "Guarded" means a `pre_tool_call` hook ([`hooks/readonly-guard.py`](hooks/readonly-guard.py))
 blocks file writes outside scratch directories, git state changes, forge writes and
-`hermes` CLI writes. The guard is best effort, not a sandbox: it cannot see what a script
+`hermes` CLI writes. It also blocks the tools that run code or start other work, and input for a
+program that runs. `browser_exec` stays open for `if-verifier` and `if-explorer`, which work with it.
+The guard is best effort, not a sandbox: it cannot see what a script
 or a test suite does when it runs.
 
 The `if-pm` profile also gets the planning skills: `project-planner`, `project-inherit`,

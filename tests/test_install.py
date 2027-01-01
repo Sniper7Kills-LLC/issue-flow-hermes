@@ -52,8 +52,11 @@ CHANNELS = "issue-flow-channels"                                    # contract 1
 READERS = (PM, "if-worker")                                          # contract 12.104: the tracker-read guard
 READ_GUARD = "tracker-read-guard.py"
 UNGUARDED = tuple(r for r in ALL_ROLES if r not in GUARDED + READERS + (INTERVIEWER,))
-READONLY_MATCHER = "terminal|write_file|patch|execute_code|skill_manage"
-PLANNING_MATCHER = "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob"
+READONLY_MATCHER = ("terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|"
+                    "process_manage|process")
+PLANNING_MATCHER = READONLY_MATCHER
+OLD_READONLY_MATCHER = "terminal|write_file|patch|execute_code|skill_manage"                          # before contract 12.193
+OLD_PLANNING_MATCHER = OLD_READONLY_MATCHER + "|delegate_task|cronjob"
 CARD_ROLES = tuple(r for r in ALL_ROLES if r not in ("if-pm", ARCHITECT2, CHALLENGER))   # get ISSUE_FLOW_MODEL_STANDARD on creation
 SKILL_CARD_ROLES = tuple(r for r in ROLES if r != "if-pm")         # card roles that carry one skill
 NEW_ROLES = ("if-auditor", "if-explorer", "if-scribe")
@@ -3744,6 +3747,39 @@ class GuardEntries(RecordBase):
         sets = [c.split(" config set ")[1].split(" ")[0] for c in self.calls() if " config set " in c]
         self.assertEqual(sorted(set(sets)), ["hooks.pre_tool_call.0", "hooks.pre_tool_call.1"])
         self.assertEqual(len(sets), len(GUARDED) + 2, "no list is written back")
+
+    def old_entries(self):
+        """An install from before contract 12.193: each guard has the older matcher, and the record knows its entry."""
+        old = {role: dict(self.guard_entry(role), matcher=OLD_READONLY_MATCHER if role in GUARDED else OLD_PLANNING_MATCHER)
+               for role in GUARDED + (PM, INTERVIEWER)}
+        for role, entry in old.items():
+            self.set_hooks(role, [OTHER_HOOK, entry])
+        self.change_record(guards=dict({role: entry_sum(entry) for role, entry in old.items()}, **self.read_sums()))
+        return old
+
+    def test_an_update_brings_the_matcher_of_12_193_and_keeps_the_other_entry(self):
+        for option in ("--update", "--all"):
+            with self.subTest(option):
+                self.old_entries()
+                out = self.ok(option)
+                for role in GUARDED + (PM, INTERVIEWER):
+                    self.assertEqual(self.hooks(role), [OTHER_HOOK, self.guard_entry(role)], role)
+                # Hermes approves a hook by its command, so the approval of the older entry still counts.
+                self.assertEqual(self.open_lines(out), [])
+                self.assertEqual(self.record(), self.finished(self.sha))
+
+    def test_a_run_without_all_says_that_an_entry_has_the_older_matcher(self):
+        old = self.old_entries()
+        out = self.ok().splitlines()
+        labels = dict({role: "guard" for role in GUARDED}, **self.LABELS)
+        for role in GUARDED + (PM, INTERVIEWER):
+            self.assertEqual(self.hooks(role), [OTHER_HOOK, old[role]], role)
+        self.assertEqual([l for l in out if l.startswith("ACTION NEEDED: the ")], [
+            "ACTION NEEDED: the %s entry of %s in config.yaml does not have the tools of this version, so the guard does not "
+            "run for all of them. Run install.sh --all to replace it." % (labels[role], role)
+            for role in ALL_ROLES if role in labels])
+        self.ok("--all")
+        self.assertEqual([l for l in self.ok().splitlines() if l.startswith("ACTION NEEDED: the ")], [])
 
     def test_update_keeps_an_edited_entry_and_all_replaces_it(self):
         old = self.record()["guards"]
