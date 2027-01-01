@@ -358,10 +358,23 @@ NEW_BLOCKED_TOOLS = {   # contract 12.193, and the old name of cronjob_manage
 }
 
 
+BOARD_REASONS = {   # contract 12.201
+    tool: "%s changes a board, and a planning room starts no work" % tool for tool in (
+        "kanban_create", "kanban_unblock", "kanban_link", "kanban_complete", "kanban_block", "kanban_comment",
+        "kanban_request_review", "kanban_request_changes", "kanban_attach", "kanban_attach_url", "kanban_schedule",
+        "kanban_heartbeat")
+}
+BOARD_READS = ("kanban_list", "kanban_show", "kanban_attachments")
+CONNECTION_ACTIONS = ("connect", "reconnect", "display", "rename", "install", "enable", "disable", "remove",
+                      "authorize")   # each action of Hermes 1.1.2 but status
+CONNECTION_REASON = "manage_connections %s changes the accounts or servers of this machine"
+
+
 class Tools(Base):
     def test_the_matcher_of_each_guard_has_each_tool_that_the_guard_knows(self):
         install = (ROOT / "install.sh").read_text(encoding="utf-8")
-        for key, known in (("GUARD_MATCHER", ro.GUARDED_TOOLS), ("PLANNING_MATCHER", pg.CHECKED_TOOLS | set(pg.BLOCKED_TOOLS))):
+        for key, known in (("GUARD_MATCHER", ro.GUARDED_TOOLS),
+                           ("PLANNING_MATCHER", pg.CHECKED_TOOLS | set(pg.BLOCKED_TOOLS) | pg.BOARD_TOOLS)):
             with self.subTest(key=key):
                 self.assertEqual(sorted(re.search("^%s='([^']+)'" % key, install, re.M)[1].split("|")), sorted(known))
 
@@ -403,6 +416,44 @@ class Tools(Base):
         for tool in [*NEW_BLOCKED_TOOLS, "process_manage", "process"]:
             with self.subTest(tool=tool):
                 self.assertIsNone(self.ev(tool, session="cli-1", action="submit", session_id="p", data="x"))
+
+    def test_a_board_tool_that_changes_something_is_blocked(self):
+        for interview in (False, True):
+            for tool, reason in BOARD_REASONS.items():
+                with self.subTest(tool=tool, interview=interview):
+                    self.assertEqual(self.ask(tool, interview), reason)
+
+    def test_a_board_tool_that_only_reads_passes(self):
+        for interview in (False, True):
+            for tool in BOARD_READS:
+                with self.subTest(tool=tool, interview=interview):
+                    self.assertIsNone(self.ask(tool, interview))
+
+    def test_each_action_of_manage_connections_but_status_is_blocked(self):
+        for interview in (False, True):
+            for action in CONNECTION_ACTIONS:
+                with self.subTest(action=action, interview=interview):
+                    self.assertEqual(self.ask("manage_connections", interview, action=action), CONNECTION_REASON % action)
+
+    def test_the_status_of_manage_connections_passes_with_and_without_the_action(self):
+        for interview in (False, True):
+            for args in ({}, {"action": "status"}, {"action": " Status "}, {"action": ""}, {"action": None}):
+                with self.subTest(args=args, interview=interview):
+                    self.assertIsNone(self.ask("manage_connections", interview, **args))
+
+    def test_manage_connections_without_arguments_is_blocked(self):
+        for interview in (False, True):
+            payload = dict(self.payload("manage_connections"), tool_input=None)
+            self.assertEqual(pg.evaluate(payload, environ=self.env, roots=[], profile_home=str(self.profile), interview=interview),
+                             "tool_input missing or not an object for manage_connections")
+
+    def test_the_board_and_account_tools_pass_outside_a_room(self):
+        for tool in [*BOARD_REASONS, *BOARD_READS]:
+            with self.subTest(tool=tool):
+                self.assertIsNone(self.ev(tool, session="cli-1"))
+        for action in (*CONNECTION_ACTIONS, "status"):
+            with self.subTest(action=action):
+                self.assertIsNone(self.ev("manage_connections", session="cli-1", action=action))
 
     def ask(self, tool, interview, **tool_input):
         return pg.evaluate(self.payload(tool, **tool_input), environ=self.env, roots=[str(self.scratch)],
@@ -1046,6 +1097,16 @@ class Wire(Base):
                    "process_manage %s sends input to a program that this guard cannot inspect" % action) for action in ("write", "submit")]
         for tool, args, reason in calls:
             with self.subTest(tool=tool, args=args):
+                r = self.run_hook(self.payload(tool, **args))
+                message = "issue-flow planning guard: %s. %s" % (reason, TAIL)
+                self.assertEqual((r.returncode, json.loads(r.stdout)), (2, {"action": "block", "message": message}))
+                r = self.run_hook(self.payload(tool, session="cli-1", **args))
+                self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+    def test_the_whole_message_of_a_board_tool_and_of_a_new_connection(self):
+        for tool, args, reason in (("kanban_create", {}, BOARD_REASONS["kanban_create"]),
+                                   ("manage_connections", {"action": "install"}, CONNECTION_REASON % "install")):
+            with self.subTest(tool=tool):
                 r = self.run_hook(self.payload(tool, **args))
                 message = "issue-flow planning guard: %s. %s" % (reason, TAIL)
                 self.assertEqual((r.returncode, json.loads(r.stdout)), (2, {"action": "block", "message": message}))

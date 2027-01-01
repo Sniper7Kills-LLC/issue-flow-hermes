@@ -1216,6 +1216,32 @@ class ToolsOfHermes112(GuardCase):
         self.assertEqual(guard.evaluate(payload, environ=self.env, roots=[]),
                          "tool_input missing or not an object for process_manage")
 
+    def test_a_role_reports_with_the_board_tools(self):
+        """Contract 12.201: a card is no room turn, and a read-only role returns its verdict there."""
+        for role in BROWSER_ROLES + OTHER_READ_ONLY_ROLES:
+            for tool in ("kanban_complete", "kanban_block", "kanban_comment"):
+                with self.subTest(role=role, tool=tool):
+                    self.assertIsNone(self.of_role(role, tool, summary="x"))
+
+    def test_every_role_is_blocked_from_a_change_of_the_accounts_and_servers(self):
+        for role in BROWSER_ROLES + OTHER_READ_ONLY_ROLES:
+            for action in ("connect", "reconnect", "display", "rename", "install", "enable", "disable", "remove", "authorize"):
+                with self.subTest(role=role, action=action):
+                    self.assertEqual(self.of_role(role, "manage_connections", action=action),
+                                     "manage_connections %s changes the accounts or servers of this machine" % action)
+            for args in ({}, {"action": "status"}):
+                with self.subTest(role=role, args=args):
+                    self.assertIsNone(self.of_role(role, "manage_connections", **args))
+
+    def test_the_whole_message_of_a_blocked_connection(self):
+        script = self.base / "profiles" / "if-checker" / "hooks" / "readonly-guard.py"
+        script.parent.mkdir(parents=True)
+        shutil.copy2(GUARD, script)
+        r = subprocess.run([sys.executable, str(script)], input=json.dumps(self.payload("manage_connections", action="install")),
+                           capture_output=True, text=True, cwd=str(self.work))
+        message = MESSAGE % "manage_connections install changes the accounts or servers of this machine"
+        self.assertEqual((r.returncode, json.loads(r.stdout)), (2, {"action": "block", "message": message}))
+
     def test_every_role_is_blocked_from_a_schedule_and_from_another_agent(self):
         for role in BROWSER_ROLES + OTHER_READ_ONLY_ROLES:
             for tool, reason in NEW_BLOCKED_TOOLS.items():

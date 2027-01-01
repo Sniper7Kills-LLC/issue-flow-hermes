@@ -116,13 +116,13 @@ HERMES_ROOT="${HERMES_HOME:-$HOME/.hermes}"
 HERMES_BIN="${ISSUE_FLOW_HERMES_BIN:-hermes}"
 SHARED_REFS=(forge.md ste.md external-apis.md finding-policy.md)
 GUARD_NAME=readonly-guard.py
-# The names of the tools that the guards know (contract 12.193). Hermes compares the whole name.
-GUARD_MATCHER='terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process'
+# The names of the tools that the guards know (contracts 12.193 and 12.201). Hermes compares the whole name.
+GUARD_MATCHER='terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process|manage_connections'
 PM_ROLE=if-pm                     # the lead of a planning room: gets the planning guard
 READ_GUARD_NAME=tracker-read-guard.py   # refuses a direct read of tracker text (contract 12.104)
 READ_ROLES=(if-pm if-worker)      # they get it. if-pm has two guards, so the key of this one is <profile>+read
 PLANNING_GUARD_NAME=planning-guard.py
-PLANNING_MATCHER='terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process'
+PLANNING_MATCHER='terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process|manage_connections|kanban_create|kanban_unblock|kanban_link|kanban_complete|kanban_block|kanban_comment|kanban_request_review|kanban_request_changes|kanban_attach|kanban_attach_url|kanban_schedule|kanban_heartbeat'
 INTERVIEW_ROLE=if-interviewer     # the interview before a planning room: gets the planning guard in interview mode
 INTERVIEW_FLAG=--interview
 ARCHITECT2_ROLE=if-architect-2    # another model family: provider and model of its own
