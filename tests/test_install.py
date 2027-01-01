@@ -408,6 +408,28 @@ class UninstallNotes(InstallBase):
                     self.assertIn("remove ", r.stdout)
 
 
+class HomeOfACall(InstallBase):
+    """Contract 12.182: at_home names the default profile for the default home only."""
+
+    def calls_by_home(self):
+        r = self.run_install("--create-profiles")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        root = "HERMES_HOME=%s " % self.home
+        profile = "HERMES_HOME=%s/" % (self.home / "profiles")
+        return ([c[len(root):] for c in self.all_calls() if c.startswith(root)],
+                [c.split(" ", 1)[1] for c in self.all_calls() if c.startswith(profile)])
+
+    def test_each_call_for_the_default_home_has_p_default_after_the_program(self):
+        root, _ = self.calls_by_home()
+        self.assertTrue(root)
+        self.assertEqual([c for c in root if not c.startswith("-p default ")], [])
+
+    def test_no_call_for_the_home_of_a_profile_has_a_profile_option(self):
+        _, profile = self.calls_by_home()
+        self.assertTrue(profile)
+        self.assertEqual([c for c in profile if c.startswith("-p ")], [])
+
+
 class DashboardPlugin(InstallBase):
     """install.sh --dashboard-plugin: plugins/issue-flow-projects/ and scripts/projects.py."""
 
@@ -440,9 +462,15 @@ class DashboardPlugin(InstallBase):
         r = self.run_install("--dashboard-plugin")
         actions = [l for l in r.stdout.splitlines() if l.startswith("ACTION NEEDED")]
         self.assertEqual(len(actions), 2, r.stdout)       # the enable command, then the step in the app
-        self.assertTrue(actions[0].endswith(f"HERMES_HOME={self.home} {FAKE} plugins enable issue-flow-projects"),
+        self.assertTrue(actions[0].endswith(f"HERMES_HOME={self.home} {FAKE} -p default plugins enable issue-flow-projects"),
                         actions[0])
         self.assertIn("restart the dashboard", r.stdout)
+
+    def test_the_printed_command_for_the_web_dashboard_names_the_default_profile(self):
+        r = self.run_install("--dashboard-plugin")
+        notes = [l for l in r.stdout.splitlines() if l.startswith("NOTE: for the web dashboard")]
+        self.assertEqual(notes, [f"NOTE: for the web dashboard instead: restart the dashboard (stop it, run: HERMES_HOME="
+                                 f"{self.home} {FAKE} -p default dashboard) and reload the page; the tab is called Projects."])
 
     def test_second_run_changes_nothing(self):
         self.run_install("--dashboard-plugin")
@@ -2913,9 +2941,9 @@ class AllInOneRun(OneRunBase):
 
     def test_a_creation_that_fails_halfway_leaves_no_new_profile_with_the_soul_of_hermes(self):
         hermes = self.executable("hermes", "#!/bin/sh\ncase \"$*\" in\n"
-                                 "  'profile create if-qa '*) [ -e '%s/again' ] || { touch '%s/again'; exit 1; } ;;\nesac\n"
+                                 "  '-p default profile create if-qa '*) [ -e '%s/again' ] || { touch '%s/again'; exit 1; } ;;\nesac\n"
                                  "'%s' \"$@\" || exit $?\ncase \"$*\" in\n"
-                                 "  'profile create '*) echo 'the default of Hermes' > \"$HERMES_HOME/profiles/$3/SOUL.md\" ;;\nesac\n"
+                                 "  '-p default profile create '*) echo 'the default of Hermes' > \"$HERMES_HOME/profiles/$5/SOUL.md\" ;;\nesac\n"
                                  % (self.tmp, self.tmp, FAKE))
         env = {"ISSUE_FLOW_HERMES_BIN": str(hermes), "ISSUE_FLOW_MODEL_STANDARD": "std-m"}
         r = self.run_install("--all", "--create-profiles", env=env)
