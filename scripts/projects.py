@@ -122,8 +122,9 @@ name the chats that are there, because they can belong to another project (contr
 
 `discord describe` (contract 12.84) sets the topic of a project's channel, and posts and pins one message that says how
 the channel works. `add` and `set --discord-channel` do the same. `set` to another channel or to none, and `remove`,
-unpin the message and empty the topic that this script wrote. The entry keeps both in `discordGuide`. What Discord
-refused then is in the list `discordLeft` of the registry, and the next `describe` tries it again (contract 12.88).
+unpin the message and empty the topic that this script wrote. The entry keeps both in `discordGuide`. It keeps the
+last message that this machine posted itself in `discordGuideOwn`, which no transfer sends (contract 12.186). What
+Discord refused then is in the list `discordLeft` of the registry, and the next `describe` tries it again (12.88).
 A channel whose topic names another project is left alone, unless `describe` has `--force` (contract 12.93).
 
 `discord status` (contract 12.167) keeps one message with the state of a project in its channel, and edits it. `discord
@@ -2780,15 +2781,19 @@ def guide_lock(home):
         os.close(fd)
 
 
-def write_guide(channel, slug, topic, message, stored, force, keep, left=()):
+def write_guide(channel, slug, topic, message, stored, own, force, keep, left=()):
     """Bring the topic, the message and the pin of one channel up to date, each step on its own.
+
+    `own` is `discordGuideOwn`: the last message that this machine posted itself. Discord lets only the author edit
+    a message. So after a move, this machine uses its own message when the stored one is of another bot (12.186).
 
     `left` holds the topics of earlier bindings. They are of this script, too, so the new one replaces them.
 
     Another topic of this script that names another project stops all three steps without `force` (contract 12.93).
     The other machine can have given the channel to that project, maybe one of another client.
 
-    `keep` stores a `discordGuide`. It is called right after a post, so a run that ends in the next step loses no id.
+    `keep` stores a `discordGuide`, and a `discordGuideOwn` when it gets one. It is called right after a post, so a
+    run that ends in the next step loses no id.
 
     Returns (output, the failures that give exit code 1, the new value of `discordGuide` or None).
     """
@@ -2834,23 +2839,53 @@ def write_guide(channel, slug, topic, message, stored, force, keep, left=()):
             return out, failed, stored or None
 
     body = {"content": message, "allowed_mentions": {"parse": []}}
-    found, unknown = None, False
+    found, unknown, other = None, False, None     # `other`: the stored message, when another bot wrote it
+
+    def read(wanted):
+        """The message, or None when the channel does not have it."""
+        try:
+            return discord_request("GET", f"{where}/messages/{wanted}", step=True)
+        except DiscordRefused as error:
+            if error.status != 404:
+                raise
+        return None
+
+    def post():
+        made = str(discord_request("POST", f"{where}/messages", body, step=True)["id"])
+        out["message"] = "posted"
+        keep({"message": made, "topic": new_topic}, {"channel": channel, "message": made})
+        return made
+
+    def edit(wanted, current):
+        if guide_without_time(current.get("content") or "") != guide_without_time(message):
+            discord_request("PATCH", f"{where}/messages/{wanted}", body, step=True)
+            out["message"] = "edited"
+
     try:
         if message_id:
             try:
-                found = discord_request("GET", f"{where}/messages/{message_id}", step=True)
-            except DiscordRefused as error:
-                if error.status != 404:
-                    unknown = True      # it can be there, so no second one is posted
-                    raise
+                found = read(message_id)
+            except DiscordRefused:
+                unknown = True      # it can be there, so no second one is posted
+                raise
+            if found is None:
                 message_id = None
         if found is None:
-            message_id = str(discord_request("POST", f"{where}/messages", body, step=True)["id"])
-            out["message"] = "posted"
-            keep({"message": message_id, "topic": new_topic})
-        elif guide_without_time(found.get("content") or "") != guide_without_time(message):
-            discord_request("PATCH", f"{where}/messages/{message_id}", body, step=True)
-            out["message"] = "edited"
+            message_id = post()
+        else:
+            try:
+                edit(message_id, found)
+            except DiscordRefused as error:
+                if error.status != 403:
+                    raise
+                mine = own.get("message") if own.get("channel") == channel else None
+                again = read(mine) if mine and mine != message_id else None
+                if again is None:
+                    mine = post()
+                else:
+                    edit(mine, again)
+                # Only now: after a failure above, the stored id and its pin stay as they are.
+                other, message_id, found = message_id, mine, again
     except DiscordRefused as error:
         out["message"] = "failed"
         refused(f"the message of {slug} was not posted", error)
@@ -2862,6 +2897,14 @@ def write_guide(channel, slug, topic, message, stored, force, keep, left=()):
             out["pinned"] = True
         except DiscordRefused as error:
             refused(f"the message of {slug} was not pinned", error, "Pin Messages")
+
+    if other:       # its text is about another machine, so its pin goes. The message stays.
+        try:
+            discord_request("DELETE", f"{where}/messages/pins/{other}", step=True)
+        except DiscordRefused as error:
+            if error.status != 404:         # what is gone needs nothing
+                refused(f"the old pinned message {other} of {slug} is of another bot and stays pinned", error,
+                        "Pin Messages", fails=False)
 
     guide = {"message": message_id, "topic": new_topic} if message_id or new_topic else None
     return out, failed, guide
@@ -2892,15 +2935,20 @@ def describe_project(home, slug, force=False, only_changed=False):
                 return None
             discord_token()
 
-        def keep(guide):
+        def keep(guide, own=None):
             with registry_lock(home):
                 data = load_registry(home)
                 entry = find(data, slug)
-                if entry.get("discordChannel") == channel and entry.get("discordGuide") != guide:
-                    if guide:
-                        entry["discordGuide"] = guide
-                    else:
-                        del entry["discordGuide"]
+                if entry.get("discordChannel") != channel:
+                    return entry
+                before = dict(entry)
+                if guide:
+                    entry["discordGuide"] = guide
+                else:
+                    entry.pop("discordGuide", None)
+                if own:
+                    entry["discordGuideOwn"] = own
+                if entry != before:
                     write_json_atomic(registry_path(home), data)
                 return entry
 
@@ -2913,7 +2961,8 @@ def describe_project(home, slug, force=False, only_changed=False):
                 left.append(record)
                 warnings += more
                 errors += failures
-        out, failed, guide = write_guide(channel, slug, topic, message, entry.get("discordGuide") or {}, force, keep,
+        out, failed, guide = write_guide(channel, slug, topic, message, entry.get("discordGuide") or {},
+                                         entry.get("discordGuideOwn") or {}, force, keep,
                                          [record["topic"] for record in left if record.get("topic")])
         # A message that failed keeps no mark, so the next `update --tell` tries it again. The channel of another
         # project keeps one: without a new text, no run asks Discord again. After a failed read of the topic, the
@@ -4812,6 +4861,7 @@ def change_project(home, args):
                 new.pop("discordFirst", None)
                 new.pop("discordStatus", None)
                 new.pop("discordQuestions", None)
+                new.pop("discordGuideOwn", None)
                 old_guide, was_ignored = new.pop("discordGuide", None), new.pop("discordIgnored", None)
             if args.notify_target is not None:
                 new["notifyTarget"] = None if args.notify_target == "none" else check_notify(args.notify_target)
