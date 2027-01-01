@@ -3850,8 +3850,8 @@ class RequeueCommandTest(GuardCase):
 
     def test_refuses_a_card_that_hermes_holds_for_another_reason(self):
         # contract 12.195
-        for reason in ("rate_limit_cooldown", "infrastructure_cooldown", "blocker_auth",
-                       "recent_success", "a_new_reason"):
+        for reason in ("rate_limit_cooldown", "infrastructure_cooldown", "recent_success",
+                       "a_new_reason"):
             with self.subTest(reason):
                 card = self.make()
                 self.patch_card(card, events=held_events(reason))
@@ -3862,6 +3862,16 @@ class RequeueCommandTest(GuardCase):
                 self.assertEqual(self.hermes_writes(), [])
                 self.assertEqual(self.hermes(), before)
                 self.assertEqual(self.gh_calls(), [])
+
+    def test_assigns_again_a_card_that_hermes_holds_for_a_login(self):
+        # contract 12.195: with and without a PR URL, and with no other reason to assign
+        for url in (False, True):
+            with self.subTest(url=url):
+                card = self.make(url=url)
+                self.patch_card(card, events=held_events("blocker_auth", "spawn_failed"))
+                self.assertEqual(self.ok("requeue", "--card", card), {"card": card, "requeued": True})
+                self.assertEqual(self.hermes_writes(), [["assign", card, "none"],
+                                                        ["assign", card, "if-worker"]])
 
     def test_frees_a_card_that_hermes_holds_for_the_url(self):
         card = self.make()

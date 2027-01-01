@@ -7473,8 +7473,9 @@ class CardNotice(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
 class CardHold(unittest.TestCase):
-    """Contract 12.195: `cards.py wait` reads a hold that the REAL Hermes wrote. The dispatcher of Hermes makes one
-    `rate_limit_cooldown` on a board of a new home. No provider, no worker client and no gateway starts."""
+    """Contract 12.195: `cards.py` reads a hold that the REAL Hermes wrote. The dispatcher of Hermes makes one
+    `rate_limit_cooldown` or `blocker_auth` on a board of a new home. No provider, no worker client and no gateway
+    starts."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="card-hold-")).resolve()
@@ -7495,17 +7496,18 @@ class CardHold(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.splitlines()[-1]
 
-    def held_card(self, resets):
+    def fixture(self, name, *args):
+        """Run a script of `tests/fixtures/cards` with the Python and the source of Hermes."""
         asked = subprocess.run([shutil.which("hermes"), "--print-runtime-command"], capture_output=True, text=True)
         source = re.search(r"sys\.path\.insert\(0, '([^']+)'\)", asked.stdout)[1]
-        return self.run_json(str(self.hermes.with_name("python")), str(ROOT / "tests" / "fixtures" / "cards" / "quota_card.py"),
-                             source, "quota", resets)
+        return self.run_json(str(self.hermes.with_name("python")), str(ROOT / "tests" / "fixtures" / "cards" / name),
+                             source, "quota", *args)
 
     def cards(self, *args):
         return [sys.executable, str(ROOT / "skills" / "issue-flow-pm" / "scripts" / "cards.py"), "--project", str(self.tmp), "--board", "quota", *args]
 
     def check(self, resets, until):
-        card = self.held_card(resets)
+        card = self.fixture("quota_card.py", resets)
         out = json.loads(self.run_json(*self.cards("wait", "--card", card, "--timeout", "0")))
         self.assertIsInstance(out.pop("waited"), int)
         self.assertEqual(out, {"reason": "held", "parked": [], "seen": "", "cards": [
@@ -7522,6 +7524,19 @@ class CardHold(unittest.TestCase):
 
     def test_wait_names_a_quota_without_a_time(self):
         self.check("", {})
+
+    def test_requeue_lifts_a_failed_login(self):
+        card = self.fixture("login_card.py", "make")
+        out = json.loads(self.run_json(*self.cards("wait", "--card", card, "--timeout", "0")))
+        self.assertIsInstance(out.pop("waited"), int)
+        self.assertEqual(out, {"reason": "held", "parked": [], "seen": "", "cards": [
+            {"id": card, "status": "ready", "title": "#19 demo", "ready": False, "held": True,
+             "heldReason": "blocker_auth"}]})
+        self.assertEqual(json.loads(self.fixture("login_card.py", "look")),
+                         {"held": [[card, "blocker_auth"]], "would_start": []})
+        self.assertEqual(json.loads(self.run_json(*self.cards("requeue", "--card", card))),
+                         {"card": card, "requeued": True})
+        self.assertEqual(json.loads(self.fixture("login_card.py", "look")), {"held": [], "would_start": [card]})
 
 
 class SpecBase(Base):

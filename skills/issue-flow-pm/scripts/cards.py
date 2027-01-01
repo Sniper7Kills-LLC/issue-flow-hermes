@@ -423,13 +423,15 @@ def require_profile(ctx, data, card, step):
                    f"hermes kanban --board {ctx.board} assign {card} if-worker")
 
 
-def requeue(ctx, card, status, reason):
+def requeue(ctx, card, status, reason, reassign=False):
     """Make Hermes start a card that is in `review`, `blocked` or `ready`.
 
     Hermes does not start a `ready` card with a recent pull request URL in a comment, until a
     later event hands the card over. `reopen-review` writes such an event, `unblock` does not.
     So a blocked or ready card with such a URL is unassigned and assigned again (contracts
     12.27 and 12.41). Only a blocked card needs `unblock`, and only it uses `reason` there.
+    `reassign` unassigns and assigns also a card with no such URL, which lifts `blocker_auth`
+    (contract 12.195).
     """
     data = ctx.show(card)
     newest = newest_pr_url(data.get("comments"))
@@ -442,7 +444,7 @@ def requeue(ctx, card, status, reason):
     assigned = data["task"].get("assignee")
     # A run that failed between the two calls left the card without an assignee.
     profile = card_profile(data)
-    if profile and (newest is not None or not assigned):
+    if profile and (reassign or newest is not None or not assigned):
         if assigned:
             ctx.kanban("assign", "assign", card, "none")
         ctx.kanban("assign", "assign", card, profile)
@@ -1435,16 +1437,16 @@ def cmd_answer(ctx, args):
 
 
 def cmd_requeue(ctx, args):
-    """Free a `ready` card that the guard `active_pr` holds (contracts 12.41 and 12.195)."""
+    """Free a `ready` card that the guard `active_pr` or `blocker_auth` holds (contracts 12.41 and 12.195)."""
     data = ctx.show(args.card)
     require_status(data, args.card, ("ready",))
     # A new assignment lifts other holds too, so each other reason is refused before a write.
     reason = held_reason(data)
-    if reason not in (None, "active_pr"):
+    if reason not in (None, "active_pr", "blocker_auth"):
         fail("requeue", f"card {args.card} is held by Hermes: {reason}; requeue does not lift it")
     require_profile(ctx, data, args.card, "requeue")
     check_worker_limit(ctx, args.card)
-    requeue(ctx, args.card, "ready", "requeued")
+    requeue(ctx, args.card, "ready", "requeued", reassign=reason == "blocker_auth")
     return {"card": args.card, "requeued": True}
 
 

@@ -1034,7 +1034,7 @@ the session (verified in the exit test of 2026-12-01). `cards.py wait` is the on
   | `active_pr` | `cards.py requeue --card <id>`, then wait again |
   | `rate_limit_cooldown` | Go on with other work, and wait again with `--held <id>:rate_limit_cooldown`. Name the card and `heldUntil` in the digest. It is no repair round. Do not start another card on this provider |
   | `infrastructure_cooldown` | Wait again with `--held`. When it holds longer than 30 minutes, name it in the digest as a fault of the machine |
-  | `blocker_auth` | The login of the provider failed. Park one card `OPS: log in to <provider> on <machine>`. After the login, run `hermes kanban --board <slug> unblock <id>` |
+  | `blocker_auth` | The login of the provider failed. Park one card `OPS: log in to <provider> on <machine>`. After the login, run `cards.py requeue --card <id>`, then wait again |
   | `recent_success` | A run of this card ended well within the last hour. Read its verdict before anything else |
   | another one | Name it in the digest, and wait again with `--held` |
 
