@@ -28,10 +28,10 @@ from unittest import mock
 
 try:
     from tests.test_projects import (CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, guide_message,
-                                     guide_mark, key_of, load_module, timeless, GATEWAY, REFUSED, USE_ROUTES)
+                                     guide_mark, key_of, load_module, timeless, GATEWAY, REFUSED)
 except ImportError:
     from test_projects import (CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, guide_message,
-                               guide_mark, key_of, load_module, timeless, GATEWAY, REFUSED, USE_ROUTES)
+                               guide_mark, key_of, load_module, timeless, GATEWAY, REFUSED)
 
 LOCAL = ".issue-flow.hermes.local.json"
 GUILD = "3" * 18
@@ -376,16 +376,15 @@ class TransferTo(TransferBase):
 
     # -- the routes of the running gateways (contract 12.180) --
 
-    def asked(self, side):
-        return [json.loads(line)["argv"] for line in side.log.read_text().splitlines()].count(USE_ROUTES)
-
     def test_each_side_asks_its_gateway_one_time(self):
         for way in self.both_ways():
             with self.subTest(way=way):
                 self.source.log.unlink()
                 self.target.log.unlink(missing_ok=True)
                 self.assertEqual(self.transfer(), self.expected())
-                self.assertEqual((self.asked(self.source), self.asked(self.target)), (1, 1))
+                for name, side in (("source", self.source), ("target", self.target)):
+                    with self.subTest(side=name):
+                        self.asked_once_after_the_last_write(side.log)
 
     def test_a_side_whose_gateway_did_not_take_the_routes_says_so(self):
         for way in self.both_ways():

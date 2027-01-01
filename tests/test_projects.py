@@ -151,8 +151,17 @@ class Base(unittest.TestCase):
     def entries(self):
         return json.loads(self.registry.read_text())["projects"]
 
-    def calls(self):
-        return [json.loads(l)["argv"] for l in self.log.read_text().splitlines()] if self.log.exists() else []
+    def calls(self, log=None):
+        if log is None:
+            log = self.log
+        return [json.loads(line)["argv"] for line in log.read_text().splitlines()] if log.exists() else []
+
+    def asked_once_after_the_last_write(self, log=None):
+        calls = self.calls(log)
+        self.assertEqual(1, calls.count(USE_ROUTES), calls)
+        writes = [i for i, call in enumerate(calls) if call[:2] in (["config", "set"], ["config", "unset"])]
+        self.assertTrue(writes, calls)
+        self.assertLess(writes[-1], calls.index(USE_ROUTES), calls)
 
     def fake_state(self, **kw):
         data = json.loads(self.state.read_text()) if self.state.exists() else {}
@@ -6470,6 +6479,14 @@ class Ignored(OwnerBase):
         data["projects"][0]["owner"] = "local"
         self.registry.write_text(json.dumps(data))
 
+    def test_set_owner_asks_once_after_the_last_write(self):
+        self.bound()
+        for command in (self.AWAY, self.HERE):
+            with self.subTest(owner=command[-1]):
+                self.log.unlink()
+                self.ok(*command)
+                self.asked_once_after_the_last_write()
+
     def test_away_again_and_back(self):
         self.bound()
         bound = self.config()
@@ -6579,12 +6596,6 @@ class UsedRoutes(Base):
 
     def note(self, reason):
         return {"restartNeeded": True, "reason": self.BEGINS + reason + self.ENDS, "command": "hermes gateway restart"}
-
-    def asked_once_after_the_last_write(self):
-        calls = self.calls()
-        self.assertEqual(1, calls.count(USE_ROUTES), calls)
-        later = calls[calls.index(USE_ROUTES):]
-        self.assertEqual([], [c for c in later if c[:2] in (["config", "set"], ["config", "unset"])])
 
     def output_of_set(self, **answer):
         self.setUp()

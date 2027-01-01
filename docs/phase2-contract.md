@@ -21455,8 +21455,11 @@ The plugin `issue-flow-projects` is `0.17.0`. The top `plugin.yaml` is `0.4.0`.
   no connection without a gateway, and no text of an error. The page: the note, the restart line and the question.
 - `tests/test_projects.py`, `UsedRoutes`: the whole output for each answer, one question after the last write, no
   question without a changed route, and `add` and `remove`. `NewChannel`: the first message without the line.
-- `tests/test_transfer.py`, `TransferTo`: one question on each side, both answers, and the channel in the ignored ones
-  before the first comment, with the owner written after the last one.
+- `tests/test_projects.py`, `Ignored.test_set_owner_asks_once_after_the_last_write`: `set --owner` asks once after
+  the last write for a saved machine and for `local`.
+- `tests/test_transfer.py`, `TransferTo.test_each_side_asks_its_gateway_one_time`: each side asks once after its last
+  write in both directions. `TransferTo` also checks both answers. The source ignores the channel before the first
+  comment and writes the owner after the last comment.
 - `tests/test_handoff.py`, `NewChannels`: a repeated hand-off asks the gateway again.
 - `tests/test_handoff.py`, `OtherMachine`: a repeated hand-off that finishes the transfer takes the answer of the
   target. A project that the other machine owns already keeps the line on the restart.
