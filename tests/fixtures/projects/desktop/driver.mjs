@@ -539,6 +539,7 @@ for (const [name, error] of Object.entries(failures)) {
   if (hasButton('Cancel')) await click('Cancel') // the form of an earlier case stays for the next mount of the page
   await use({ project: REGISTRY[1], warnings: ['the first one', 'the second one'] }); s.two = rowNotes()
   await use({ project: REGISTRY[1] }); s.none = rowNotes()
+  await use({ project: REGISTRY[1], gateway: { restartNeeded: true, command: 'hermes gateway restart' } }); s.gateway = rowNotes()
   await edit(); await click('Create channel "gadgets"')
   await reply(h, '/discord/channels', { channel: { id: '600000000000000004', name: 'gadgets', category: null }, created: { category: false, channel: true } })
   await reply(h, '/projects/gadgets', { project: REGISTRY[1], warnings: ['the third one'] }); s.created = rowNotes()
@@ -587,6 +588,18 @@ for (const [name, error] of Object.entries(failures)) {
   await click('Edit', 0); s.editing = notes()
   await click('Cancel', 0); s.cancelled = notes()
   out.scenarios.writeWarnings = s
+}
+{
+  // contract 12.180: after a removal, the line on the restart comes only from `gateway` in the answer
+  const h = await loaded(); const s = {}
+  await openProject('widgets')
+  if (hasButton('Cancel')) await click('Cancel')
+  await click('Remove'); await click('Confirm remove')
+  await reply(h, '/projects/widgets', { removed: 'widgets', gateway: { restartNeeded: true, command: 'hermes gateway restart' } })
+  await reply(h, '/projects?cards=true&open=true', { projects: REGISTRY.filter(p => p.slug !== 'widgets') })
+  const notices = () => findAll('div', x => x.props.role === 'status' && textOf(x).includes(' was removed.')).map(textOf)
+  s.gateway = notices()
+  out.scenarios.removeRestart = s
 }
 {
   const h = await loaded(); const n = h.calls.length; const s = {}
@@ -4885,7 +4898,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     }
     late['a move leaves the note, the error and the state of the usage'] = async () => {
       const USAGE = '/projects/widgets/usage', LOADING = 'Loading usage. This can take up to a minute.'
-      const NOTE = 'Channel changed. A new or removed Discord route applies after the gateway is restarted.'
+      const NOTE = 'Channel changed.'
       const running = { [MOVES[0]]: { slug: 'widgets', from: 'local', to: 'lab', state: 'running', step: 'push', message: null, result: null } }
       const h = await open()
       const texts = () => { const all = flat(textOf(findAll('div', n => n.props['data-ifp-row'] === 'widgets')[0])); return [LOADING, NOTE, 'It broke.'].map(text => all.split(text).length - 1) }
@@ -5190,7 +5203,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
 
     // The channel.
     const path = '/projects/widgets', A = '700000000000000007', B = '700000000000000008', away = alone([remote])
-    const CHANGED = 'Channel changed. A new or removed Discord route applies after the gateway is restarted.'
+    const CHANGED = 'Channel changed.'
     const input = () => findAll('input', n => n.props.placeholder === 'channel id')[0]
     const typeId = text => { input().props.onChange({ target: { value: text } }); render() }
     const editing = async text => {
@@ -6809,7 +6822,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     startTab = 'projects'
     const h = await loaded()
     const question = () => findAll('span', n => textOf(n).startsWith('Remove ')).map(textOf)
-    const START = 'Remove widgets from the registry and unbind its channel? ', ROUTE = ' The route of the channel is dropped after the gateway is restarted.'
+    const START = 'Remove widgets from the registry and unbind its channel? ', ROUTE = ' The route of the channel goes, too.'
     await openProject('widgets'); await click('Remove')
     assert.deepEqual(question(), [START + 'The clone and the board stay.' + ROUTE])
     await tickBox(true); assert.deepEqual(question(), [START + 'The clone stays. The board is archived.' + ROUTE])
@@ -6938,7 +6951,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.deepEqual([manage().props.open, textOf(manage())], [false, 'Manage Remove'])
     manage().props.onToggle({ currentTarget: { open: true } }); render()
     await click('Remove', 0); assert.deepEqual(inFocus(), ['input', 'checkbox'])
-    assert.ok(textOf(manage()).includes('Remove widgets from the registry and unbind its channel? The clone and the board stay. The route of the channel is dropped after the gateway is restarted.'))
+    assert.ok(textOf(manage()).includes('Remove widgets from the registry and unbind its channel? The clone and the board stay. The route of the channel goes, too.'))
     await click('Cancel'); assert.deepEqual(inFocus(), ['button', 'Remove'])
     assert.equal(findAll('div', r => r.props['data-ifp-row'] === 'widgets').length, 1)
     await click('Edit channel', 0)

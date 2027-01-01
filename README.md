@@ -648,8 +648,12 @@ profile's `config.yaml`: a `gateway.profile_routes` entry that sends the channel
 profile, a channel prompt that names the project's repository and board, and the channel id
 in `discord.free_response_channels` so that the PM answers without an @mention.
 
-- **Restart the gateway after you bind or unbind a channel.** Hermes reads the routes once,
-  when it starts. The page says when a restart is needed.
+- **A bound channel needs no restart of the gateway, as a rule.** Hermes takes the channel lists with the next
+  message, and a channel prompt within about 30 seconds. It reads the routes only at its start. So after a changed
+  route, `projects.py` asks the running gateway to take the new routes, with the plugin `issue-flow-projects`.
+- **Restart the gateway only when the command or the page asks for it.** It does so, for example, when the plugin is
+  not enabled in the default profile, when the gateway still runs an older plugin, or when the gateway gives no
+  answer. A change that you make in `config.yaml` by hand needs a restart, too.
 - The bot needs **View Channels** to list channels and **Manage Channels** to create one.
 - The bot token is taken from the gateway's environment or from `~/.hermes/.env`. It is
   never printed or stored anywhere else.
@@ -880,8 +884,8 @@ After setup (below), use the page on the machine with the saved SSH connection. 
   If the move ended while the page was closed, the page shows the result, its time, the warnings and the
   gateways to restart. They stay there until you choose **Close**.
   If the connection is lost, the move can still run. The page says so and asks again.
-  If the move stops, fix the problem and choose **Continue**. After the handover, restart the gateways
-  that the page names, in the order shown. To undo a finished move, move the project back.
+  If the move stops, fix the problem and choose **Continue**. When the page names a gateway after the handover,
+  restart it, in the order shown. To undo a finished move, move the project back.
 
 Before the first transfer, do these steps in this order.
 
@@ -899,7 +903,8 @@ Before the first transfer, do these steps in this order.
 2. **A project that was moved by hand.** Do this after step 1 and before the first transfer. On
    the machine that does not run the project any more, use **It runs on thebeast** if the connection is ready.
    Otherwise use these commands. Run `set` once for each
-   such project. `<machine>` is the id of the machine that runs the project now:
+   such project. `<machine>` is the id of the machine that runs the project now. Run the restart only when `set`
+   asks for it:
 
    ```bash
    P=~/.hermes/issue-flow/projects.py
@@ -965,16 +970,17 @@ Before the first transfer, do these steps in this order.
    that runs, or how the last one ended. `python3 $P machine-projects --machine thebeast` lists the projects in
    the registry of the other machine and says which of them it owns.
 
-6. **Restart both gateways, the source first.** A gateway reads its routes only when it starts.
-   Until then, both machines can answer in the Discord channel. The machine that gave the project away then ignores this
-   channel and its threads, and its gateway needs the restart for that:
+6. **Restart a gateway only when the output names it.** Under `gateway`, the output has `source` and `target`. A
+   side with `null` needs nothing. For each other side, restart the gateway of that machine, the source first. The
+   machine that gave the project away ignores the channel and its threads before the cards get their comments, and
+   that needs no restart:
 
    ```bash
    hermes gateway restart
    ```
 
-7. **To go back**, transfer in the other direction from the same machine. Then restart both
-   gateways again, the source first. Each open card that the first move marked with "Moved: ..."
+7. **To go back**, transfer in the other direction from the same machine. Restart a gateway only when the output
+   names it, as in step 6. Each open card that the first move marked with "Moved: ..."
    then gets the comment "Back: ...", because the project runs there again.
    The source is now `thebeast`:
 

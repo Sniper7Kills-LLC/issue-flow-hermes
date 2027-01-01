@@ -40,6 +40,12 @@ FIX = ROOT / "tests" / "fixtures" / "projects"
 CHANNEL = "123456789012345678"
 CHANNEL2 = "223456789012345678"
 PLAN_STATE = ROOT / "skills" / "project-planner" / "scripts" / "plan-state.py"
+USE_ROUTES = ["-p", "default", "issue-flow-use-routes"]
+# A gateway that keeps its old routes (contract 12.180), and what the output of a command says then.
+REFUSED = {"applied": False, "reason": "config_unreadable"}
+NOT_TAKEN = ("the running gateway did not take the new routes: the gateway answered config_unreadable; "
+             "they apply after `hermes gateway restart`")
+GATEWAY = {"restartNeeded": True, "reason": NOT_TAKEN, "command": "hermes gateway restart"}
 
 
 def key_of(*parts):
@@ -145,13 +151,25 @@ class Base(unittest.TestCase):
     def entries(self):
         return json.loads(self.registry.read_text())["projects"]
 
-    def calls(self):
-        return [json.loads(l)["argv"] for l in self.log.read_text().splitlines()] if self.log.exists() else []
+    def calls(self, log=None):
+        if log is None:
+            log = self.log
+        return [json.loads(line)["argv"] for line in log.read_text().splitlines()] if log.exists() else []
+
+    def asked_once_after_the_last_write(self, log=None):
+        calls = self.calls(log)
+        self.assertEqual(1, calls.count(USE_ROUTES), calls)
+        writes = [i for i, call in enumerate(calls) if call[:2] in (["config", "set"], ["config", "unset"])]
+        self.assertTrue(writes, calls)
+        self.assertLess(writes[-1], calls.index(USE_ROUTES), calls)
 
     def fake_state(self, **kw):
         data = json.loads(self.state.read_text()) if self.state.exists() else {}
         data.update(kw)
         self.state.write_text(json.dumps(data))
+
+    def refuse_routes(self):
+        self.fake_state(useRoutes=REFUSED)
 
     def config_text(self):
         f = self.home / "config.yaml"
@@ -1217,8 +1235,8 @@ class Owner(OwnerBase):
         entry = self.bound()
         bound_config = (self.config_text(), json.loads(store.read_text()))
         warning = NO_MACHINE.format("thebeast")
-        gateway = {"restartNeeded": True, "reason": load_module().GATEWAY_RESTART,
-                   "command": "hermes gateway restart"}
+        self.refuse_routes()
+        gateway = GATEWAY
         away = dict(entry, owner="thebeast", discordIgnored=True)
 
         out = self.ok("set", "--slug", "widgets", "--owner", "thebeast")
@@ -2841,7 +2859,7 @@ class ReadmeTwoMachines(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^(\d)\. \*\*(.+?)\*\*", self.section), [
             ("1", "Install this version on both machines."), ("2", "A project that was moved by hand."),
             ("3", "Prepare the machine that calls."), ("4", "Prepare the target"),
-            ("5", "Look first, then transfer."), ("6", "Restart both gateways, the source first."),
+            ("5", "Look first, then transfer."), ("6", "Restart a gateway only when the output names it."),
             ("7", "To go back")])
 
     def test_the_point_on_a_project_that_was_moved_by_hand(self):
@@ -3345,6 +3363,7 @@ class DiscordWithAdd(DiscordBase):
         self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD)
 
     def test_add_discord_create_makes_the_channel_and_binds_it(self):
+        self.refuse_routes()
         repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
         out = self.ok("add", "--slug", "widgets", "--client", "acme", "--path", str(repo), "--discord-create")
         channel = out["project"]["discordChannel"]
@@ -3359,8 +3378,7 @@ class DiscordWithAdd(DiscordBase):
             {"name": "issue-flow-widgets", "platform": "discord", "guild_id": GUILD, "chat_id": channel, "profile": "if-pm"}])
         self.assertEqual(store["discord.free_response_channels"], channel)
         self.assertEqual(list(self.fake_config()), [f"discord.channel_prompts.{channel}"])
-        self.assertTrue(out["gateway"]["restartNeeded"])
-        self.assertIn("hermes gateway restart", out["gateway"]["command"])
+        self.assertEqual(GATEWAY, out["gateway"])
         stored = json.loads(self.registry.read_text())["clients"][0]["discordCategory"]
         self.assertIsNotNone(stored)
         self.assertEqual(posts[1]["parent_id"], stored)
@@ -4188,17 +4206,19 @@ class Guide(DiscordBase):
         return json.loads(r.stdout)
 
     def gateway_note(self):
-        return {"restartNeeded": True, "reason": load_module().GATEWAY_RESTART, "command": "hermes gateway restart"}
+        return GATEWAY
 
     def test_set_owner_local_writes_nothing_into_the_channel_of_another_project(self):
         self.bound()
         bound = self.entries()[0]
         self.ok("set", "--slug", "widgets", "--owner", "thebeast")
+        self.refuse_routes()
         out = self.run_kept("set", "--slug", "widgets", "--owner", "local")
         self.assertEqual({"project": bound, "gateway": self.gateway_note(), "warnings": [self.ANOTHER]}, out)
         self.assertEqual([bound], self.entries())
 
     def test_add_writes_nothing_into_the_channel_of_another_project(self):
+        self.refuse_routes()
         out = self.run_kept("add", "--slug", "widgets", "--client", "acme", "--path", str(self.repo),
                             "--discord-channel", CHANNEL)
         entry = {"slug": "widgets", "client": "acme", "path": str(self.repo), "board": "if-widgets",
@@ -4213,6 +4233,7 @@ class Guide(DiscordBase):
 
     def test_set_discord_channel_writes_nothing_into_the_channel_of_another_project(self):
         before = self.add("widgets", "acme", self.repo)["project"]
+        self.refuse_routes()
         out = self.run_kept("set", "--slug", "widgets", "--discord-channel", CHANNEL)
         entry = {**before, "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}
         self.assertEqual({"project": entry, "gateway": self.gateway_note(), "warnings": [self.ANOTHER]}, out)
@@ -4662,11 +4683,12 @@ class NewChannel(DiscordBase):
     LAST = "\nI answer after the next restart of the gateway of this machine."
     FIND = [("GET", "/users/@me/guilds", None), ("GET", f"/guilds/{GUILD}/channels", None)]
     TOPIC = Guide.TOPIC
-    gateway = {"restartNeeded": True, "reason": load_module().GATEWAY_RESTART, "command": "hermes gateway restart"}
+    gateway = GATEWAY
 
     def setUp(self):
         super().setUp()
         self.maxDiff = None
+        self.refuse_routes()
         self.ok("settings", "set", "--key", "machineName", "--value", "box")
         self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
         self.args = ("add", "--slug", "widgets", "--client", "acme", "--path", str(self.repo))
@@ -4977,6 +4999,15 @@ class NewChannel(DiscordBase):
                                       "pinned": False}, first)
                     state = self.RESTART if restart else "waits for the first message"
                     self.assertEqual(self.handed_over(channel=CH_2, pm={"state": state, "step": said}), out["handedOver"])
+
+    def test_the_first_message_of_a_route_that_the_gateway_took_has_no_line_on_the_restart(self):
+        self.fake_state(useRoutes={"applied": True, "routes": 1})
+        self.seed_channels()
+        out = self.ok(*self.args)
+        self.assertNotIn("gateway", out)
+        self.assertEqual(self.handed_over("waits for the first message", channel=CH_2), out["handedOver"])
+        self.assertEqual(self.HEAD + "`Plan this project.`",
+                         self.discord.messages[out["project"]["discordFirst"]]["content"])
 
     def test_a_refused_first_message_is_a_warning(self):
         self.seed_channels()
@@ -6046,9 +6077,10 @@ class FileChats(OwnerBase):
                          (r.returncode, r.stdout, r.stderr))
 
     # -- add and set --
-    GATEWAY = {"restartNeeded": True, "reason": load_module().GATEWAY_RESTART, "command": "hermes gateway restart"}
+    GATEWAY = GATEWAY
 
     def add_bound(self, **env):
+        self.refuse_routes()
         return self.ok("add", "--slug", "widgets", "--client", "acme", "--path", str(self.repo), "--discord-channel", CHANNEL,
                        env=env)
 
@@ -6116,6 +6148,7 @@ class FileChats(OwnerBase):
 
     def test_set_files_the_chats_of_its_own_channel_and_names_those_of_another_one(self):
         entry = self.bound()
+        self.refuse_routes()
         self.make_db(dict(id="a"), dict(id="b", chat_id=CHANNEL2), dict(id="c", chat_id=CHANNEL2))
         new = {**entry, "hermesProject": "p_fake"}
         self.assertEqual({"project": new, "warnings": [NO_TOKEN]},
@@ -6163,7 +6196,9 @@ class FileChats(OwnerBase):
         self.ok("set", "--slug", "widgets", "--client", "globex")
         self.ok("remove", "--slug", "widgets")
         self.assertEqual({"a": None, "b": "p_fake"}, self.projects())
-        self.assertEqual({"config"}, {c[0] for c in self.calls()})
+        # Only `set --discord-channel none` removes a route. So one question to the gateway is the only other call.
+        self.assertEqual([USE_ROUTES], [c for c in self.calls() if c[0] != "config"])
+        self.assertEqual({"config"}, {c[0] for c in self.calls() if c != USE_ROUTES})
 
     def test_an_entry_without_the_key_works_as_before(self):
         entry = self.bound()
@@ -6190,6 +6225,7 @@ class FileChats(OwnerBase):
         entry = self.bound()
         self.make_db(dict(id="a"), self.thread("b"), dict(id="c", project_id="p_other"))
         self.ok("set", "--slug", "widgets", "--owner", "thebeast")
+        self.refuse_routes()
         new = {**entry, "hermesProject": "p_fake"}
         self.assertEqual({"project": new, "gateway": self.GATEWAY, "warnings": [NO_TOKEN]},
                          self.ok("set", "--slug", "widgets", "--owner", "local"))
@@ -6200,6 +6236,7 @@ class FileChats(OwnerBase):
         self.make_db(dict(id="a"))
         here, away = ("set", "--slug", "widgets", "--owner", "local"), ("set", "--slug", "widgets", "--owner", "thebeast")
         self.ok(*away)
+        self.refuse_routes()
         self.fake_state(projects={}, fail=["project create"])
         self.assertEqual({"project": entry, "gateway": self.GATEWAY,
                           "warnings": ["no Hermes project was made: boom", self.NO_PROJECT, NO_TOKEN]}, self.ok(*here))
@@ -6423,6 +6460,7 @@ class Ignored(OwnerBase):
         self.ok("settings", "set", "--key", "discord.guildId", "--value", "3" * 18)
         self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
         self.store = self.home / "fake-config.json"
+        self.refuse_routes()
 
     def bound(self, **config):
         """The project with its channel. `config` holds other keys of the configuration, which must stay."""
@@ -6441,15 +6479,23 @@ class Ignored(OwnerBase):
         data["projects"][0]["owner"] = "local"
         self.registry.write_text(json.dumps(data))
 
+    def test_set_owner_asks_once_after_the_last_write(self):
+        self.bound()
+        for command in (self.AWAY, self.HERE):
+            with self.subTest(owner=command[-1]):
+                self.log.unlink()
+                self.ok(*command)
+                self.asked_once_after_the_last_write()
+
     def test_away_again_and_back(self):
         self.bound()
         bound = self.config()
-        self.assertTrue(self.ok(*self.AWAY)["gateway"]["restartNeeded"])
+        self.assertEqual(GATEWAY, self.ok(*self.AWAY)["gateway"])
         ignored = {**self.keep, "discord.ignored_channels": CHANNEL}
         self.assertEqual(([self.away], ignored), (self.entries(), self.config()))
         self.assertNotIn("gateway", self.ok(*self.AWAY))
         self.assertEqual(([self.away], ignored), (self.entries(), self.config()))
-        self.assertTrue(self.ok(*self.HERE)["gateway"]["restartNeeded"])
+        self.assertEqual(GATEWAY, self.ok(*self.HERE)["gateway"])
         self.assertEqual(([self.entry], bound), (self.entries(), self.config()))
 
     def test_a_project_that_was_given_away_before_gets_what_is_missing(self):
@@ -6459,8 +6505,11 @@ class Ignored(OwnerBase):
         del data["projects"][0]["discordIgnored"]
         self.registry.write_text(json.dumps(data))
         self.store.write_text(json.dumps(self.keep))
+        self.log.unlink()
         out = self.ok(*self.AWAY)
-        self.assertEqual({"project": self.away, "gateway": FileChats.GATEWAY, "warnings": [NO_MACHINE.format("thebeast")]}, out)
+        # Only the list of the ignored channels changes, and Hermes takes it with the next message (contract 12.180).
+        self.assertEqual({"project": self.away, "warnings": [NO_MACHINE.format("thebeast")]}, out)
+        self.assertEqual([], [c for c in self.calls() if c == USE_ROUTES])
         self.assertEqual({**self.keep, "discord.ignored_channels": CHANNEL}, self.config())
 
     def test_a_channel_that_the_operator_had_put_there_stays(self):
@@ -6498,7 +6547,8 @@ class Ignored(OwnerBase):
                 self.assertEqual([] if change is None else [{**self.entry, **change}], self.entries())
                 self.assertEqual(f"111,{CHANNEL2}", self.config()["discord.ignored_channels"])
                 self.assertEqual("x", self.config()["model.default"])
-                self.assertEqual(change is not None, "gateway" in out)
+                # Only a bound channel writes a route here: the route of the other commands was gone already.
+                self.assertEqual(command[-1] in (CHANNEL, CHANNEL2), "gateway" in out)
 
     def test_a_list_in_config_yaml_is_kept_a_list(self):
         self.bound()
@@ -6530,6 +6580,99 @@ class Ignored(OwnerBase):
         self.ok(*self.HERE)
         self.assertEqual([self.entry], self.entries())
         self.assertNotIn("discord.ignored_channels", self.config())
+
+
+class UsedRoutes(Base):
+    """Contract 12.180: a command that changed a route asks the gateway, one time, after its last write."""
+
+    ENDS = "; they apply after `hermes gateway restart`"
+    BEGINS = "the running gateway did not take the new routes: "
+
+    def setUp(self):
+        super().setUp()
+        self.maxDiff = None
+        self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD)
+        self.repo = self.make_repo("widgets", remote="https://github.com/acme/widgets.git")
+
+    def note(self, reason):
+        return {"restartNeeded": True, "reason": self.BEGINS + reason + self.ENDS, "command": "hermes gateway restart"}
+
+    def output_of_set(self, **answer):
+        self.setUp()
+        before = self.add("widgets", "acme", self.repo)["project"]
+        self.fake_state(**answer)
+        self.log.unlink()
+        out = self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL)
+        self.asked_once_after_the_last_write()
+        return out, {**before, "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}
+
+    def test_the_gateway_of_set_for_each_answer(self):
+        older = "the plugin issue-flow-projects is older there"
+        for label, answer, reason in (
+                ("applied", {"applied": True, "routes": 1}, None),
+                ("absent", {"applied": False, "reason": "absent"}, None),
+                ("unknown_method", {"failed": "unknown_method"}, older),
+                ("config_unreadable", REFUSED, "the gateway answered config_unreadable"),
+                ("another failure", {"failed": "GatewayUnavailableError"}, "the gateway answered GatewayUnavailableError"),
+                ("no JSON line", 2, "hermes ended with code 2; the plugin issue-flow-projects is not enabled there, "
+                                    "or it is older")):
+            with self.subTest(label):
+                out, entry = self.output_of_set(useRoutes=answer)
+                gateway = {"gateway": self.note(reason)} if reason else {}
+                self.assertEqual({"project": entry, **gateway, "warnings": [NO_TOKEN]}, out)
+
+    def test_no_answer_in_the_time_limit(self):
+        """The real limit is 30 seconds. The test gives the fake `hermes` half a second instead."""
+        before = self.add("widgets", "acme", self.repo)["project"]
+        self.fake_state(useRoutes="hang")
+        module, real, limits = load_module(), subprocess.run, []
+
+        def short(argv, **how):
+            if argv[1:] == USE_ROUTES:
+                limits.append(how["timeout"])
+                how["timeout"] = 0.5
+            return real(argv, **how)
+
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.object(module.subprocess, "run", short), \
+                contextlib.redirect_stdout(out):
+            code = module.main(["--hermes-home", str(self.home), "set", "--slug", "widgets", "--discord-channel", CHANNEL])
+        self.assertIn(code, (None, 0))
+        self.assertEqual([30], limits)
+        entry = {**before, "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}
+        self.assertEqual({"project": entry, "gateway": self.note("no answer in 30 seconds"), "warnings": [NO_TOKEN]},
+                         json.loads(out.getvalue()))
+
+    def test_add_and_remove_follow_the_same_rule(self):
+        for answer, gateway in (({"applied": True, "routes": 1}, None),
+                                (REFUSED, GATEWAY)):
+            with self.subTest(answer=answer):
+                self.setUp()
+                self.fake_state(useRoutes=answer)
+                out = self.add("widgets", "acme", self.repo, "--discord-channel", CHANNEL)
+                self.assertEqual(gateway, out.get("gateway"))
+                self.asked_once_after_the_last_write()
+                self.log.unlink()
+                out = self.ok("remove", "--slug", "widgets")
+                self.assertEqual({"removed": "widgets", "boardArchived": False,
+                                  **({"gateway": gateway} if gateway else {})}, out)
+                self.asked_once_after_the_last_write()
+
+    def test_a_change_without_a_route_asks_nothing(self):
+        self.add("widgets", "acme", self.repo, "--discord-channel", CHANNEL)
+        self.refuse_routes()
+        store = self.home / "fake-config.json"
+        for label, args, gone in (("nothing", ("--discord-channel", CHANNEL), None),
+                                  ("the prompt", ("--client", "globex"), None),
+                                  ("the free channels", ("--discord-channel", CHANNEL), "discord.free_response_channels")):
+            with self.subTest(label):
+                if gone:
+                    data = json.loads(store.read_text())
+                    del data[gone]
+                    store.write_text(json.dumps(data))
+                self.log.unlink()
+                self.assertNotIn("gateway", self.ok("set", "--slug", "widgets", *args))
+                self.assertNotIn(USE_ROUTES, self.calls())
 
 
 class Binding(Base):
@@ -6635,10 +6778,10 @@ class Binding(Base):
                    text="top level")
 
     def test_the_restart_note_is_given_for_a_new_route_only(self):
+        self.refuse_routes()
         out = self.add("w", "acme", None, "--discord-channel", CHANNEL)
-        self.assertTrue(out["gateway"]["restartNeeded"])
-        self.assertIn("gateway restart", out["gateway"]["command"])
-        self.assertNotIn("gateway", self.ok("set", "--slug", "w", "--discord-channel", "none"))
+        self.assertEqual(GATEWAY, out["gateway"])
+        self.assertEqual(GATEWAY, self.ok("set", "--slug", "w", "--discord-channel", "none")["gateway"])
         self.assertEqual(self.store()["gateway.profile_routes"] if "gateway.profile_routes" in self.store() else [], [])
         self.assertNotIn("gateway", self.add("v", "acme"))
         self.assertNotIn("gateway", self.ok("set", "--slug", "v", "--notify-target", "x:1"))

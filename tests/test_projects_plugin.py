@@ -9,8 +9,10 @@ imported by node against stub SDK modules (tests/fixtures/projects/desktop/) and
 test renderer; no Hermes app, gateway or network is involved.
 """
 
+import contextlib
 import fcntl
 import importlib.util
+import io
 import json
 import os
 import re
@@ -20,6 +22,7 @@ import sys
 import tempfile
 import textwrap
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -301,6 +304,7 @@ class SecondVersionRoutes(PluginBase):
         self.assertNotIn(TOKEN, err.detail)
 
     def test_add_with_a_new_repository_and_a_new_channel(self):
+        self.fake_state(useRoutes={"applied": False, "reason": "config_unreadable"})
         fake = FakeDiscord(channels={GUILD: []})
         self.addCleanup(fake.stop)
         with mock.patch.dict(os.environ, {"DISCORD_BOT_TOKEN": TOKEN, "ISSUE_FLOW_DISCORD_API": fake.url}):
@@ -313,7 +317,11 @@ class SecondVersionRoutes(PluginBase):
         calls = [json.loads(l) for l in self.gh_log.read_text().splitlines()]
         self.assertEqual(calls[1], ["repo", "create", "acme-org/widgets", "--internal", "--add-readme",
                                     "--description", "-A description"])
-        self.assertTrue(out["gateway"]["restartNeeded"])
+        self.assertEqual({
+            "restartNeeded": True,
+            "reason": "the running gateway did not take the new routes: the gateway answered config_unreadable; "
+                      "they apply after `hermes gateway restart`",
+            "command": "hermes gateway restart"}, out["gateway"])
 
     def test_add_new_fields_are_validated_before_any_process(self):
         base = {"slug": "w", "client": "acme"}
@@ -1245,6 +1253,153 @@ class VersionRoute(PluginBase):
         self.assertEqual(answer, {"done": True, "status": 404, "body": {"detail": "Not Found"}})
 
 
+def load_init():
+    spec = importlib.util.spec_from_file_location("issue_flow_projects_init_routes", PLUGIN / "__init__.py")
+    module = importlib.util.module_from_spec(spec)
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
+    return module
+
+
+def fake_modules(**modules):
+    """`sys.modules` entries with these attributes. A key `a_b__c` is the module `a_b.c`, a part of `a_b`."""
+    made = {}
+    for key, attributes in modules.items():
+        name = key.replace("__", ".")
+        parent, _, child = name.rpartition(".")
+        made[name] = types.ModuleType(name)
+        made[name].__dict__.update(attributes)
+        if parent:
+            setattr(made.setdefault(parent, types.ModuleType(parent)), child, made[name])
+    return mock.patch.dict(sys.modules, made)
+
+
+class RoutesMethod(unittest.TestCase):
+    """Contract 12.180: the method `routes` sets `profile_routes` of the running configuration, and nothing else."""
+
+    def setUp(self):
+        self.module = load_init()
+        self.config = types.SimpleNamespace(loaded_from_home=True, profile_routes=["old"], platforms={"discord": 1})
+        self.runner = types.SimpleNamespace(config=self.config)
+        self.fresh = types.SimpleNamespace(profile_routes=["one", "two"], platforms={})
+        self.strict = []
+
+    def load(self, *, strict=False):
+        self.strict.append(strict)
+        if isinstance(self.fresh, BaseException):
+            raise self.fresh
+        return self.fresh
+
+    def answer(self, load=None, **run):
+        run = run or {"_gateway_runner_ref": lambda: self.runner}
+        with fake_modules(gateway__run=run, gateway__config={"load_gateway_config": load or self.load}):
+            return self.module._routes({}, session_id=None)
+
+    def assert_kept(self, reason, **how):
+        self.assertEqual({"applied": False, "reason": reason}, self.answer(**how))
+        self.assertEqual(["old"], self.config.profile_routes)
+
+    def test_sets_only_the_routes_and_answers_their_number(self):
+        before = dict(vars(self.config))
+        self.assertEqual({"applied": True, "routes": 2}, self.answer())
+        self.assertEqual({**before, "profile_routes": ["one", "two"]}, vars(self.config))
+        self.assertIs(self.runner.config, self.config)
+        self.assertEqual([True], self.strict)
+
+    def test_keeps_the_routes_of_a_configuration_that_is_not_from_the_home(self):
+        self.config.loaded_from_home = False
+        self.assert_kept("other_config")
+        self.assertEqual([], self.strict)
+
+    def test_keeps_the_routes_when_a_part_of_hermes_is_not_there(self):
+        for label, how in (("no runner", {"_gateway_runner_ref": lambda: None}),
+                           ("no name of the runner", {"other": 1}),
+                           ("a load without `strict`", {"load": lambda: self.fresh})):
+            with self.subTest(label):
+                self.assert_kept("other_hermes", **how)
+        with self.subTest("no loaded_from_home"):
+            del self.config.loaded_from_home
+            self.assert_kept("other_hermes")
+
+    def test_keeps_the_routes_when_the_configuration_cannot_be_read(self):
+        self.fresh = ValueError("token: secret")
+        self.assert_kept("config_unreadable")
+
+
+class UseRoutesCommand(unittest.TestCase):
+    """Contract 12.180: `hermes issue-flow-use-routes` prints one JSON line and never starts a gateway."""
+
+    def setUp(self):
+        self.module = load_init()
+        self.calls = []
+
+    def run_command(self, state="ready", answer=None):
+        found = types.SimpleNamespace(state=state, endpoint="the endpoint" if state == "ready" else None)
+        test = self
+
+        class Client:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                return False
+
+            async def rpc(self, method):
+                test.calls.append(method)
+                if isinstance(answer, BaseException):
+                    raise answer
+                return answer
+
+        def connect_gateway(endpoint=None):
+            self.calls.append(("connect_gateway", endpoint))
+            return Client()
+
+        out, code = io.StringIO(), 0
+        with fake_modules(hermes_cli__gateway_client={"connect_gateway": connect_gateway},
+                          hermes_cli__gateway_runtime={"attachable": lambda result: result.endpoint is not None,
+                                                       "discover_gateway_endpoint": lambda home: found},
+                          hermes_constants={"get_hermes_home": lambda: Path("/nowhere")}):
+            with contextlib.redirect_stdout(out):
+                try:
+                    self.module.use_routes_command(None)
+                except SystemExit as stop:
+                    code = stop.code
+        return code, out.getvalue()
+
+    def test_prints_the_answer_of_the_method(self):
+        self.assertEqual((0, '{"applied": true, "routes": 2}\n'), self.run_command(answer={"applied": True, "routes": 2}))
+        self.assertEqual([("connect_gateway", "the endpoint"), "plugin.issue-flow-projects.routes"], self.calls)
+
+    def test_says_absent_without_a_gateway_and_does_not_connect(self):
+        self.assertEqual((0, '{"applied": false, "reason": "absent"}\n'), self.run_command(state="absent"))
+        self.assertEqual([], self.calls)
+
+    def test_prints_a_code_and_never_the_text_of_an_error(self):
+        class GatewayRPCError(ValueError):
+            pass
+
+        for state, error, code in (("ready", GatewayRPCError("unknown_method"), "unknown_method"),
+                                   ("ready", GatewayRPCError("Token: secret"), "GatewayRPCError"),
+                                   ("ready", OSError("/home/secret"), "OSError"),
+                                   ("starting", None, "starting")):
+            with self.subTest(code=code):
+                self.assertEqual((1, '{"failed": "%s"}\n' % code), self.run_command(state, error))
+
+    def test_register_adds_the_method_and_the_command(self):
+        methods, commands = {}, {}
+        ctx = mock.Mock(spec=["register_rpc", "register_cli_command"])
+        ctx.register_rpc.side_effect = methods.__setitem__
+        ctx.register_cli_command.side_effect = lambda name, *how: commands.__setitem__(name, how)
+        self.module.register(ctx)
+        self.assertEqual(["call", "routes", "wait"], sorted(methods))
+        self.assertIs(self.module._routes, methods["routes"])
+        self.assertEqual(["issue-flow-use-routes"], list(commands))
+        self.assertIs(self.module.use_routes_command, commands["issue-flow-use-routes"][2])
+
+
 class RpcTransport(PluginBase):
     """Contract 12.15: `dispatch` runs a route of the router without HTTP; `rpc_call` / `rpc_wait` run it in a thread."""
 
@@ -1367,7 +1522,7 @@ class RpcTransport(PluginBase):
             ctx = mock.Mock(spec=["register_rpc"])
             ctx.register_rpc.side_effect = lambda name, handler: added.__setitem__(name, handler)
             self.assertIsNone(module.register(ctx))
-            self.assertEqual(sorted(added), ["call", "wait"])
+            self.assertEqual(sorted(added), ["call", "routes", "wait"])
             self.addCleanup(sys.modules.pop, module._MODULE, None)
             answer = added["call"]({"method": "GET", "path": "/settings"}, session_id=None, later="ignored")
             self.assertEqual((answer["done"], answer["status"]), (True, 200))
@@ -1783,8 +1938,9 @@ class Manifest(unittest.TestCase):
         self.assertRegex(yaml_text, r"(?m)^name: issue-flow-projects$")
 
     def test_the_version_is_the_same_in_both_files(self):
-        self.assertEqual(self.manifest["version"], "0.16.2")
-        self.assertIn('\nversion: "0.16.2"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertEqual(self.manifest["version"], "0.17.0")
+        self.assertIn('\nversion: "0.17.0"\n', (PLUGIN / "plugin.yaml").read_text())
+        self.assertIn('\nversion: "0.4.0"\n', (ROOT / "plugin.yaml").read_text())
 
     def test_optional_fields_are_valid(self):
         m = self.manifest
@@ -3263,7 +3419,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(remove["deleteCall"], [["DELETE", "/projects/widgets?archive_board=true", None, 620000]])
         self.assertTrue(remove["disabledWhileBusy"], "one request in flight: the control is disabled meanwhile")
         self.assertEqual(remove["reloadCalls"], ["/projects?cards=true&open=true", "/clients/full", "/settings", "/ideas", "/version"])
-        self.assertIn("The route of the channel is dropped after the gateway is restarted", remove["confirmShown"])
+        self.assertIn("The route of the channel goes, too.", remove["confirmShown"])
         usage = sc["usage"]
         self.assertTrue(usage["loading"])
         self.assertEqual(usage["call"], [["GET", "/projects/widgets/usage", None, 620000]])
@@ -3281,6 +3437,8 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(s["again"], s["two"])      # the page was left and opened again
         self.assertEqual(s["closed"], [])
         self.assertEqual(s["none"], [])
+        self.assertEqual(self.sc["removeRestart"],    # contract 12.180
+                         {"gateway": ["widgets was removed. Restart the gateway of this machine."]})
         self.assertEqual((s["quiet"], s["after"]), ([], s["before"]))
         self.assertEqual(s["changed"], ["Client changed. Warning: the third one"])
         self.assertTrue(s["inRow"])
@@ -3289,9 +3447,11 @@ class DesktopHalf(unittest.TestCase):
     def check_channel_warnings(self):
         """Contract 12.174: the note of the row has each warning, and a refused `Create channel` stays in the form."""
         s = self.sc["channelWarnings"]
-        changed = "Channel changed. A new or removed Discord route applies after the gateway is restarted."
+        changed = "Channel changed."
         self.assertEqual(s["two"], [changed + " Warning: the first one Warning: the second one"])
         self.assertEqual(s["none"], [changed])
+        # The line on the restart comes only from `gateway` in the answer (contract 12.180).
+        self.assertEqual(s["gateway"], [changed + " Restart the gateway of this machine."])
         self.assertEqual(s["created"], [changed + " Warning: the third one"])
         self.assertEqual(s["refusal"], "projects.py: the channel gadgets says that it belongs to another project; "
                                        "choose another channel, or make one with another name")
@@ -3310,7 +3470,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertIn("discord channel '1' is not valid", c["patchError"])
         self.assertEqual(c["create"], [["POST", "/discord/channels", {"name": "gadgets", "client": "acme"}, 130000]])
         self.assertEqual(c["thenPatch"], [["PATCH", "/projects/gadgets", {"discordChannel": "600000000000000004"}, 620000]])
-        self.assertIn("applies after the gateway is restarted", c["afterCreate"])
+        self.assertIn("Channel changed. Restart the gateway of this machine.", c["afterCreate"])    # contract 12.180
         self.assertEqual(c["unbind"], [["PATCH", "/projects/widgets", {"discordChannel": None}, 620000]])
         f = self.sc["channelFallback"]
         self.assertIn("Discord channels: the bot may not read this server's channels", f["error"])

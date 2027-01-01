@@ -33,6 +33,7 @@ from tests.fakes.platforms import discord_standin                               
 
 HERE = Path(__file__).resolve().parent
 PRODUCT = HERE.parent.parent / "plugins" / "issue-flow-channels"
+PROJECTS_PLUGIN = HERE.parent.parent / "plugins" / "issue-flow-projects"
 SHIM = Path(discord_standin.__file__).resolve().parent / "discord_shim"
 BOT, GUILD = discord_standin.BOT_ID, discord_standin.GUILD_ID
 USER = "200000000000000111"
@@ -443,6 +444,47 @@ def part_project():
         rig.restart()
         rig.send("no mention, after the restart", PROJECT)
         rig.sessions()
+
+
+def running_gateways():
+    """The processes of `gateway run`. run.sh gives the spike a process namespace of its own."""
+    found = 0
+    for entry in Path("/proc").iterdir():
+        with contextlib.suppress(OSError):
+            if entry.name.isdigit() and b"\0gateway\0run\0" in (entry / "cmdline").read_bytes():
+                found += 1
+    return found
+
+
+# ---- the routes of a running gateway (contract 12.180) -------------------------------------------
+def part_routes():
+    title("routes: a running gateway with the plugin issue-flow-projects in the default home")
+    rig = Rig("routes", {"free_response_channels": [PROJECT, FREE], "channel_prompts": {}}, route=False)
+    shutil.copytree(PROJECTS_PLUGIN, rig.home / "plugins" / "issue-flow-projects",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    rig.configure(rig.home, plugins={"enabled": ["issue-flow-projects"]})
+
+    def use_routes():
+        done = rig.gateway.run_cli("-p", "default", "issue-flow-use-routes")
+        print(f"$ hermes issue-flow-use-routes: {done.stdout.strip()} [exit {done.returncode}]")
+
+    with rig:
+        rig.send("before the route", PROJECT)
+        rig.configure(rig.home, gateway={"profile_routes": ROUTES})
+        use_routes()
+        rig.send("at once after the new route", PROJECT)
+        rig.send("another channel", FREE)
+        rig.configure(rig.home, gateway={"profile_routes": []})
+        use_routes()
+        rig.send("at once after the route is removed", PROJECT)
+        rig.configure(rig.home, discord={"ignored_channels": [PROJECT]})
+        rig.send("at once after the channel is ignored", PROJECT, seconds=8, mention=True)
+        print(f"processes of `gateway run`: {running_gateways()}")
+        rig.gateway.stop()
+        print(f"the gateway is stopped. processes of `gateway run`: {running_gateways()}")
+        use_routes()
+        time.sleep(5)
+        print(f"5 seconds later. processes of `gateway run`: {running_gateways()}")
 
 
 print("Hermes: " + json.loads((Path(sys.modules["hermes_yaml"].__file__).parent / "install-stamp.json")

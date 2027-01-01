@@ -564,9 +564,9 @@ Unbinding (`set --discord-channel none`, `remove`) removes exactly those three. 
 channel itself is never deleted. How each key is written (the `hermes config` CLI where it
 can express the value, else the fail-closed text edit of 10.3 extended to these keys) is
 decided on a temporary Hermes home with the real CLI, and every write is read back through
-`hermes config get` and rolled back when the read-back differs. The command output says
-whether the gateway must be restarted for a new route (from the source, cited). It says so for a change
-of the ignored channels, too (section 12.88).
+`hermes config get` and rolled back when the read-back differs. Since section 12.180, a command that changed a route
+asks the running gateway to use it. The output says that the gateway must be restarted only when the gateway did not
+take the route. A change of only the ignored channels, the prompt or the free channels needs no restart.
 
 ### 11.4 New repositories
 
@@ -2587,11 +2587,12 @@ the state of the move on the calling machine before each step (section 12.91).
    - A clone that is there already gets `git fetch origin` in both cases.
    - Without an entry, the comments `Back:` come after the steps of `add` (section 12.177).
 4. **`release`**, on the source. It refuses cards that can start again, with the texts of step 1: a
-   card can have started since, and `kanban.review_dispatch` can have changed. It comments on each
-   card that is not `done` or `archived`. A card
+   card can have started since, and `kanban.review_dispatch` can have changed. Since section 12.180, it then puts the
+   channel into the ignored ones of the source, so the source gives no answer there while the comments are written. It
+   comments on each card that is not `done` or `archived`. A card
    whose newest mark is this comment gets no second one (section 12.177). Then it does the steps of `set --owner M`.
    It writes
-   the owner last, so the owner marks the end of the transfer. From then on, the source ignores the channel
+   the owner last, so the owner marks the end of the transfer. The source ignores the channel
    (section 12.88). The comment is:
 
 ```
@@ -2620,8 +2621,8 @@ Moved: this project now runs on machine 'thebeast'. This card stays here as a re
 - `detached` holds each worktree with a detached `HEAD` whose commit is on no branch of `origin`
   and on no branch that this command pushes.
 - `replaces` holds the values of the target that `take` writes over (section 12.95).
-- `gateway` holds the `gateway` object of `set` for each side. It is null when neither a route nor the list of the
-  ignored channels changed (section 12.88).
+- `gateway` holds the `gateway` object of `set` for each side. It is null when no route changed, when the gateway
+  of that side took the new routes, and when no gateway runs there (section 12.180).
 - Each text of `warnings` starts with `source: ` or `target: `.
 
 With `--dry-run` only step 1 runs. The output is `{"slug", "from", "to", "dryRun": true, "pushed",
@@ -2680,10 +2681,11 @@ target: the project is at <path> already; --dest was not used
 - `transfer` protects the names of sections 12.47 and 12.55 and the default branch. It does not read the
   branch names of `.issue-flow.json`, and an integration branch (`epic/`, `batch/`) is pushed like any other
   branch.
-- Between step 3 and step 4 both machines hold the channel. A route and the list of the ignored channels (section
-  12.88) apply only after a restart of the gateway, and `gateway` names both sides. Restart the gateway of the source first.
-- After a failed run, restart the gateway on both machines. The next run names only the changes that it makes
-  itself, to a route or to the list of the ignored channels (section 12.88).
+- Between step 3 and step 4 both machines hold the channel. The source ignores it from the start of step 4, with its
+  next message. Each side asks its gateway to use its routes (section 12.180). Only a side that `gateway` names needs
+  a restart, the source first.
+- After a failed run, a side can have a route that its gateway did not take, and the next run does not ask for a route
+  that it does not change. Restart that gateway when the channel gets no answer (section 12.180).
 - An ignored file such as `.env` is neither copied nor listed. Copy it by hand.
 - A stash and a tag are neither pushed nor listed.
 - A target that had the project before keeps its old board and the old cards on it. Look at them
@@ -9561,7 +9563,7 @@ each other must not make threads. The case "from a bot" was not run. The tests o
 |---|---|
 | `add`, `set --discord-channel` | Write nothing more than today. The registry entry is enough |
 | `set --discord-channel none`, `remove` | Take away nothing more than today. A thread that is there loses the route with the channel (read, not run) |
-| Restart of the gateway | Once, after the plugin is enabled or gets a new version. A binding needs the restart for its route, as today |
+| Restart of the gateway | Once, after the plugin is enabled or gets a new version. A binding needs the restart for its route only when the gateway did not take the route (12.180) |
 | A channel without a project | No change: the hook returns nothing |
 | `discord.free_response_auto_thread` | Stays off. When it is on, Hermes makes a thread for each message before the hook |
 | `discord.freeResponse` off in the settings of issue-flow | Hermes itself makes a thread for a mention, and gives no answer without one (third row of question 1) |
@@ -9587,7 +9589,7 @@ run changes nothing.
 |---|---|
 | `add`, `set --discord-channel` | Write `hermesProject` into the entry. Then file the chats that are there. A gateway that does not run is a warning, not an error. Since 12.88, only `set` with the channel that the project has files them |
 | `set --discord-channel none`, `remove` | Leave the chats where they are |
-| Restart of the gateway | None for the filing. The route needs it, as today: chats before it are in the default profile, and they stay there (question 9) |
+| Restart of the gateway | None for the filing. The route needs it only when the gateway did not take the route (12.180): chats before it are in the default profile, and they stay there (question 9) |
 | A channel without a project, a project of another machine | No change |
 
 The wanted "the owner sees the chats under the project" depends on the app (question 8). #146 is built although the project
@@ -11588,7 +11590,7 @@ the channel into `discord.ignored_channels` of its default profile, and the entr
 - The list keeps its form, as `discord.free_response_channels` does: a text with commas is written with
   `hermes config set`, and a YAML list is edited as text. Each write is read back. The errors of that list name
   `discord.ignored_channels` here. The other keys stay.
-- `gateway` is in the output of `set` and of a transfer when the list changed, with the same text as for a changed route.
+- A change of the list gives no `gateway`: Hermes takes the list with the next message (section 12.180).
 
 **What Hermes does with the list.** For each message in a server, `adapter.py:5468-5481` collects the id and the name of the
 channel, and for a thread also the ones of its parent channel (`adapter.py:4465-4490`). When one of them is in the list, the
@@ -11702,7 +11704,8 @@ The topic in the cases `thread` and `named`, then the `<mention>` of `thread`, t
 
 #### README
 
-"Two machines" says that the machine that gave a project away ignores its channel, and that its gateway needs a restart.
+"Two machines" says that the machine that gave a project away ignores its channel. Since section 12.180, that needs no
+restart of its gateway.
 "Discord channels" has a sentence on the chats from before the binding.
 
 #### Tests
@@ -13421,6 +13424,7 @@ Remove <slug> from the registry and unbind its channel? The clone stays. The boa
 ```
 
 For a project with a channel, ` The route of the channel is dropped after the gateway is restarted.` follows, as before.
+Section 12.180 replaces that sentence with ` The route of the channel goes, too.`.
 
 #### The clients and the settings are sources
 
@@ -20129,7 +20133,9 @@ starts with `To start, name me here and write: ` when `discord.freeResponse` is 
 
 - The entry keeps the id of the message as `discordFirst`. It is `null` from the write of the entry until the message is posted. The
   next hand-off posts the message for an entry with `null`, and none for an entry with an id. So a run that stopped in between makes
-  no second channel and no second message. That run cannot know whether the gateway was restarted, so its message has the last line.
+  no second channel and no second message. That run asks the gateway of this machine again (section 12.180). When it
+  finishes a transfer, it takes the answer of the target. For a project that another machine owns already, and that the
+  run does not move, it cannot ask, so its message has the last line.
   The earlier run can have posted the message and stopped before the write of the id. So the next run first reads the newest 100
   messages of the channel. It takes the id of a message that starts with the first line of the text, and posts none.
 - With `--machine`, this machine posts the message after the transfer of the project is complete. A transfer takes an id to the
@@ -20206,7 +20212,8 @@ Read in Hermes at commit `d8778557d325ba4ad5c7da02ec9717c7e7b72e66`:
 
 **Limits.**
 
-- The PM answers in a new channel only after a restart of the gateway, because Hermes reads the routes at its start.
+- The PM answers in a new channel when the gateway has the route. Hermes reads the routes at its start, and section
+  12.180 gives them to a running gateway. When that fails, the PM answers after a restart of the gateway.
 - A hand-off that stops at a project gives no `handedOver` of the projects before it to the page, because the route then gives only
   the reason. The channels have their first messages.
 - A person can create a card from another chat against the rule. Nothing in this repository stops it.
@@ -20823,7 +20830,7 @@ sends no `PATCH`.
 
 After a change of the channel that ended well, the two pages show each text of `warnings` of the answer.
 
-- Desktop: the note of the row is `Channel changed. A new or removed Discord route applies after the gateway is restarted.`, and
+- Desktop: the note of the row is `Channel changed.` (section 12.180), and
   behind it ` Warning: <text>` for each warning.
 - Web dashboard: the row shows one line `Warning: <text>` for each warning, in an element with `role="status"`. The next action
   of that row removes the lines.
@@ -21309,3 +21316,151 @@ A board that is archived and belongs to another folder gets the first one.
 Two older tests changed for the new order of the warnings.
 
 `tests/test_skill_texts.py`, `RedRunTest`: the two texts end their points. The test compares the whole list of points.
+
+### 12.180 A channel change is in use without a restart of the gateway
+
+Issue #454, part of #453. It changes sections 11.3, 12.23 and 12.88, and the limit of 12.168 on a new channel.
+
+#### Cause
+
+`projects.py` said "restart the gateway" after each change of a route and of the list of the ignored channels. A run of
+the real gateway of Hermes 1.1.2 showed what a running gateway takes from `config.yaml`:
+
+| Key | In use |
+|---|---|
+| `discord.ignored_channels`, `discord.free_response_channels` | with the next message |
+| `discord.channel_prompts` | within about 30 seconds, when Hermes connects Discord again |
+| `gateway.profile_routes` | only at the start |
+
+An RPC method of a plugin runs inside the gateway, so it can set the routes there. In a transfer, `take` binds the
+channel on the target, and `release` then commented on each card of the source before the source ignored the channel.
+Both machines answered there for minutes.
+
+#### The plugin `issue-flow-projects`
+
+The RPC method `plugin.issue-flow-projects.routes` reads the configuration of the gateway again with
+`load_gateway_config(strict=True)`. It sets `profile_routes` of the running configuration, and nothing else. It answers
+`{"applied": true, "routes": <number>}`. In each other case the old routes stay:
+
+| Case | Answer |
+|---|---|
+| The configuration of the gateway does not come from its home (`loaded_from_home` is false) | `{"applied": false, "reason": "other_config"}` |
+| A part of Hermes that the method needs is not there | `{"applied": false, "reason": "other_hermes"}` |
+| The configuration cannot be read | `{"applied": false, "reason": "config_unreadable"}` |
+
+The command `hermes issue-flow-use-routes` calls that method and prints one JSON line. It never starts a gateway: it
+looks for one first. Without a running gateway it prints `{"applied": false, "reason": "absent"}` with exit code 0. An
+error gives `{"failed": "<code>"}` with exit code 1. The code is a code of Hermes or the name of the class of the error,
+and no text of an error comes out. A gateway that is there and takes no call, for example one that starts, is a failure
+with its state as the code.
+
+#### `projects.py`
+
+After its last write to `config.yaml`, a command that changed a route runs
+`hermes -p default issue-flow-use-routes`, one time. `HERMES_HOME` is the home of the default profile, and the limit is
+30 seconds. Without `-p default`, `hermes` takes the profile that `hermes profile use` made the active one. A change of
+only the ignored channels, the prompt or the free channels asks nothing. `idea hand-off` makes its projects one after the
+other. Each project is an `add` of its own, and with `--machine` a transfer of its own, too. So a hand-off asks for each
+of these steps.
+
+| Answer | `gateway` in the output |
+|---|---|
+| `applied` is true | not there |
+| `absent` | not there: a gateway reads the routes when it starts |
+| `unknown_method` | there, with the reason `the plugin issue-flow-projects is older there` |
+| another `reason` or `failed` | there, with the reason `the gateway answered <code>` |
+| no JSON line | there, with the reason `hermes ended with code <n>; the plugin issue-flow-projects is not enabled there, or it is older` |
+| no answer in 30 seconds | there, with the reason `no answer in 30 seconds` |
+
+`gateway` keeps its keys `restartNeeded`, `reason` and `command`. `reason` is:
+
+```
+the running gateway did not take the new routes: <reason>; they apply after `hermes gateway restart`
+```
+
+- This holds for `add`, `set`, `set --owner`, `remove` and each half of a transfer. In a transfer, a side that took its
+  routes is `null` in `gateway`.
+- `remove` gets `gateway` only when a restart is needed.
+- The question never stops a command and never changes its exit code.
+- The first message of a new project has the line `I answer after the next restart of the gateway of this machine.` only
+  when the gateway did not take the routes. The state `waits for a restart of the gateway` follows the same rule.
+- A repeated hand-off asks the gateway of this machine again, for a project of this machine.
+- A repeated hand-off with `--machine` that finishes the transfer takes the answer of the target from that transfer, as
+  the first run does.
+- A project that another machine owns already, and that the run does not move, keeps the line and the state. This
+  machine cannot ask there.
+
+#### A transfer
+
+`release` puts the channel into the ignored ones of the source before it comments on the cards. The entry gets
+`discordIgnored` first, as in section 12.88. The owner is still written last. A repeated `release` finds the channel in
+the list and goes on. When a run stops at a comment and nobody repeats it, `set --owner local` takes the channel out of
+the list again.
+
+#### The page
+
+- After a changed channel, the note of the row is `Channel changed.`
+- `Restart the gateway of this machine.` follows after a change of a channel or a removal only when the answer has
+  `gateway`.
+- The question before a removal says ` The route of the channel goes, too.` for a project with a channel.
+
+#### The run with the real gateway
+
+`spikes/project-channels/run.sh routes` runs the real gateway with the plugin of the product, a fake Discord, a fake
+model and no network. It printed this on 2027-01-01:
+
+```
+Hermes: 1.1.2
+
+== routes: a running gateway with the plugin issue-flow-projects in the default home
+before the route: #project -> #project; new threads: 0
+   the model got: profile default; channel prompt no; messages of the person ['m1']
+$ hermes issue-flow-use-routes: {"applied": true, "routes": 1} [exit 0]
+at once after the new route: #project -> #project; new threads: 0
+   the model got: profile if-pm; channel prompt no; messages of the person ['m2']
+another channel: #free -> #free; new threads: 0
+   the model got: profile default; channel prompt no; messages of the person ['m3']
+$ hermes issue-flow-use-routes: {"applied": true, "routes": 0} [exit 0]
+at once after the route is removed: #project -> #project; new threads: 0
+   the model got: profile default; channel prompt no; messages of the person ['m1', 'm4']
+at once after the channel is ignored: #project -> no answer; new threads: 0
+processes of `gateway run`: 1
+the gateway is stopped. processes of `gateway run`: 0
+$ hermes issue-flow-use-routes: {"applied": false, "reason": "absent"} [exit 0]
+5 seconds later. processes of `gateway run`: 0
+```
+
+#### Versions
+
+The plugin `issue-flow-projects` is `0.17.0`. The top `plugin.yaml` is `0.4.0`.
+
+#### Named limits
+
+- A new channel prompt comes into use within about 30 seconds, when Hermes connects Discord again.
+- The plugin must be enabled in the default profile (`hermes plugins enable issue-flow-projects`). Without it, the
+  restart note stays.
+- A machine with an older version on one side of a transfer answers as before.
+- The method uses parts of Hermes that are no fixed interface. A failure there gives the restart note. Run the part
+  `routes` again after an update of Hermes.
+- A change that a person makes in `config.yaml` by hand needs a restart.
+- A command that stops with an error after the write of a route does not ask. The route applies with the next question
+  of the gateway or with a restart.
+- A transfer asks the target only when the step `take` changes a route. An earlier run can have completed that step and
+  stopped later. Then the repeated transfer does not ask the target, also when the target did not take the routes in the
+  earlier run. So the repeated hand-off gives no line on the restart then.
+
+#### Tests
+
+- `tests/test_projects_plugin.py`, `RoutesMethod` and `UseRoutesCommand`: the whole answers, the old routes that stay,
+  no connection without a gateway, and no text of an error. The page: the note, the restart line and the question.
+- `tests/test_projects.py`, `UsedRoutes`: the whole output for each answer, one question after the last write, no
+  question without a changed route, and `add` and `remove`. `NewChannel`: the first message without the line.
+- `tests/test_projects.py`, `Ignored.test_set_owner_asks_once_after_the_last_write`: `set --owner` asks once after
+  the last write for a saved machine and for `local`.
+- `tests/test_transfer.py`, `TransferTo.test_each_side_asks_its_gateway_one_time`: each side asks once after its last
+  write in both directions. `TransferTo` also checks both answers. The source ignores the channel before the first
+  comment and writes the owner after the last comment.
+- `tests/test_handoff.py`, `NewChannels`: a repeated hand-off asks the gateway again.
+- `tests/test_handoff.py`, `OtherMachine`: a repeated hand-off that finishes the transfer takes the answer of the
+  target. A project that the other machine owns already keeps the line on the restart.
+- `tests/test_project_channels_spike.py`: the part `routes` uses the plugin and the command of the product.
