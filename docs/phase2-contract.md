@@ -2590,7 +2590,9 @@ the state of the move on the calling machine before each step (section 12.91).
    - A clone that is there already gets `git fetch origin` in both cases.
    - Without an entry, the comments `Back:` come after the steps of `add` (section 12.177).
    - Since section 12.185, the caller of a transfer puts `"backLater": true` into the request. Then `take` writes no
-     comment `Back:`, and step 5 writes them. The two points above hold for a request without this key.
+     comment `Back:`, and step 5 writes them. Only a request without this key makes `take` write them: after the
+     steps of section 12.88 for a target with an entry, and after the steps of `add` for a target without one.
+     The `git fetch origin` does not depend on the key.
 4. **`release`**, on the source. It refuses cards that can start again, with the texts of step 1: a
    card can have started since, and `kanban.review_dispatch` can have changed. Since section 12.180, it then puts the
    channel into the ignored ones of the source, so the source gives no answer there while the comments are written. It
@@ -21951,8 +21953,9 @@ These older tests changed, because the behaviour changed:
   and there is one more call, for `back`.
 - `tests/test_transfer.py`, `SaysBack`, the target of an older version: its script now ignores `backLater` too. The test
   asserts the same output and end state as before, and that no step `back` runs.
-- `tests/test_update_command.py`, `Version` and `Uninstalled`, `tests/test_self_update.py` and
-  `tests/test_projects_plugin.py`, `VersionRoute`: the whole output of `version` has the key `restartDue`.
+- `tests/test_update_command.py`, `Version` and `Uninstalled`, `tests/test_self_update.py`,
+  `WholeWay.test_a_pin_keeps_its_commit`, and `tests/test_projects_plugin.py`, `VersionRoute`: the whole output of
+  `version` has the key `restartDue`.
 - `tests/test_projects_plugin.py`, `DashboardOwner` and `DesktopHalf`: four more loads. The older loads and their
   notices stay.
 - `tests/test_skill_texts.py`, `RulesOfTheLaterPmRunsTest`: the rule has the new sentences.
