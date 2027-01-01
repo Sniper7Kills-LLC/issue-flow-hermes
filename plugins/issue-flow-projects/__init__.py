@@ -19,11 +19,13 @@ import hashlib
 import importlib.util
 import inspect
 import json
+import logging
 import re
 import sys
 import threading
 from pathlib import Path
 
+log = logging.getLogger(__name__)       # Hermes loads a plugin below `hermes_plugins`, which gateway.log takes
 _MODULE = "issue_flow_projects_plugin_api"
 _LOCK = threading.Lock()
 _CHECKSUM = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()     # of the code that runs here (contract 12.68)
@@ -94,6 +96,14 @@ def not_applied(reason):
     return {"applied": False, "reason": reason}
 
 
+def warn(step, error):
+    """Log one warning for an error that the answer drops (contract 12.183).
+
+    It names the step and the class of the error. The text of an error can hold a token or a value of config.yaml.
+    """
+    log.warning("issue-flow-projects: %s failed: %s", step, type(error).__name__)
+
+
 def _routes(params=None, **context):
     """Set `profile_routes` of the running gateway to the routes of its config.yaml (contract 12.180).
 
@@ -115,7 +125,8 @@ def _routes(params=None, **context):
     try:
         # Without `strict`, a broken config.yaml gives a configuration without its routes.
         routes = load_gateway_config(strict=True).profile_routes
-    except Exception:
+    except Exception as error:
+        warn("the read of the configuration", error)
         return not_applied("config_unreadable")
     config.profile_routes = routes
     return {"applied": True, "routes": len(routes)}
@@ -129,19 +140,22 @@ def _code(params=None, **context):
     try:
         from gateway.code_skew import detect_code_skew
         skew = detect_code_skew() is not None
-    except Exception:
+    except Exception as error:
+        warn("the look for an update of Hermes", error)
         skew = True         # new plugin code must not load into a Hermes that may be older than its files
     page_failed = False
     if not skew:
         try:
             from hermes_cli.web_server_plugin_remount import remount_updated_plugin_apis
             page_failed = "issue-flow-projects" in remount_updated_plugin_apis()["failed"]
-        except Exception:
+        except Exception as error:
+            warn("the new mount of the page", error)
             page_failed = True
     try:
         api = _api()
         current = api.python_files() == api.LOADED
-    except Exception:
+    except Exception as error:
+        warn("the read of the plugin files", error)
         current = False
     return {"skew": skew, "current": current, "pageFailed": page_failed}
 
