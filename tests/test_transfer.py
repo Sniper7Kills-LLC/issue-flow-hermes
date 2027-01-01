@@ -3397,7 +3397,7 @@ class BoardRefusals(BoardBase):
         self.begin("to")
         self.cards(self.source, t_a="blocked")
         self.dispatch_reviews(self.target, None)
-        self.transfer()
+        self.assertEqual(self.transfer()["board"]["cards"], 1)
         self.assertNotIn("config get --json kanban.", "\n".join(self.calls_of(self.target)))
 
     def test_a_card_in_todo_needs_a_parent_that_is_open(self):
