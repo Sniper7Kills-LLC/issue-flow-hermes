@@ -64,7 +64,8 @@ class Names(ast.NodeVisitor):
             if self.is_hermes(alias.name):
                 self.found.append((node.lineno, alias.name))
                 # `import a.b` gives the name `a`, and the code then reads `a.b.c`.
-                self.modules[alias.asname or alias.name.split(".")[0]] = alias.name if alias.asname else alias.name.split(".")[0]
+                name = alias.asname or alias.name.split(".")[0]
+                self.modules[name] = alias.name if alias.asname else name
 
     def visit_ImportFrom(self, node):
         if node.level == 0 and self.is_hermes(node.module):
@@ -107,9 +108,9 @@ def names_of(path, own):
 def missing(root, table):
     """One sentence for each name in the code below `root` that the table does not have."""
     parts = code_files(root)
-    own = {path.stem for paths in parts.values() for path in paths} - {"__init__"}
     told = []
     for part, paths in parts.items():
+        own = {path.stem for path in paths} - {"__init__"}      # a part imports its own files by their bare names
         known = [row["name"] for row in table if part in row["used"]]
         for path in paths:
             for line, name in names_of(path, own):
@@ -245,7 +246,11 @@ class RealHermesNames(unittest.TestCase):
         return place
 
     def test_each_name_is_as_we_use_it(self):
-        self.assertEqual(self.look(self.source), {row["name"]: None for row in rows()})
+        found = self.look(self.source)
+        self.assertEqual(list(found), [row["name"] for row in rows()])
+        # The failure names each name that does not fit, and why.
+        wrong = [f"{name}: {reason}" for name, reason in found.items() if reason is not None]
+        self.assertEqual(wrong, [], "\n".join(wrong))
 
     def test_a_renamed_name_is_found(self):
         def why(row):
