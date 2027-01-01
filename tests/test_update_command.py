@@ -77,7 +77,7 @@ TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 EARLIER = "2026-12-01T10:00:00Z"
 NEED_RESTART = (" Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
                 "a plugin of issue-flow still runs the old version.")
-NOT_LOADED = " The gateway did not load them again: {}."
+NOT_LOADED = " The gateway did not load the plugins again: {}."
 # What `update` says when the fake `hermes` keeps its default answer to the reload (contract 12.181).
 RESTART = NOT_LOADED.format("the plugin in the gateway is older") + NEED_RESTART
 RELOAD = ["-p", "default", "issue-flow-reload-plugins"]

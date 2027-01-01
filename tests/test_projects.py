@@ -4206,6 +4206,106 @@ class Guide(DiscordBase):
                 self.ok("set", "--slug", "widgets", "--discord-channel", value)
                 self.assertEqual(own, self.own())
 
+    # -- three gaps of the takeover (contract 12.199) --
+    def whole(self, error=None, **result):
+        """`describe`: the exit code, and the whole output."""
+        r = self.cli("discord", "describe", "--slug", "widgets")
+        self.assertEqual((1, f"projects.py: {error}\n") if error else (0, ""), (r.returncode, r.stderr))
+        self.assertEqual(self.result(**result), json.loads(r.stdout))
+        self.assert_token_nowhere(r)
+
+    def test_a_failed_pin_of_the_own_message_keeps_the_old_pin(self):
+        self.of_another_bot()
+        self.refuse("PUT", f"{self.POSTS}/pins/{self.ID2}")
+        error = self.NO_PIN_RIGHT
+        self.whole(error, message="posted", pinned=False, warnings=[error])
+        self.assertEqual(self.takeover_calls(*self.posted_calls()[:2]), timeless(self.discord.calls()))
+        self.assert_new_message()
+        self.assertEqual([True, False], [m["pinned"] for m in self.discord.messages.values()])
+
+    def own_and_stored(self):
+        """The stored message is ID2, of another bot. The own message of this machine is ID, and it is not pinned."""
+        self.bound()
+        self.discord.messages[self.ID]["pinned"] = False
+        content = self.discord.messages[self.ID]["content"]
+        self.discord.messages[self.ID2] = {"channel": CHANNEL, "content": content, "pinned": True}
+        self.discord.authors[self.ID2] = self.OTHER_BOT
+        self.edit_entry(discordGuide=self.stored(id_=self.ID2))
+        self.ok("settings", "set", "--key", "machineName", "--value", "other")
+
+    def test_a_stored_message_that_is_gone_gives_the_own_message(self):
+        self.own_and_stored()
+        del self.discord.messages[self.ID2]
+        self.whole(message="edited")
+        body = {"content": self.message(machine="other"), "allowed_mentions": {"parse": []}}
+        self.assertEqual([("GET", self.CH, None), ("GET", f"{self.POSTS}/{self.ID2}", None),
+                          ("GET", f"{self.POSTS}/{self.ID}", None), ("PATCH", f"{self.POSTS}/{self.ID}", body),
+                          ("PUT", f"{self.POSTS}/pins/{self.ID}", None)], timeless(self.discord.calls()))
+        self.assertEqual(self.stored(self.message(machine="other")), self.guide())
+        self.assertEqual({"channel": CHANNEL, "message": self.ID}, self.own())
+        self.assertEqual([self.ID], list(self.discord.messages))
+
+    def test_an_own_message_that_cannot_be_used_after_a_gone_one_changes_nothing(self):
+        for method, status in (("GET", 500), ("GET", 403), ("PATCH", 500)):
+            with self.subTest(method=method, status=status):
+                self.setUp()
+                self.own_and_stored()
+                del self.discord.messages[self.ID2]
+                self.refuse(method, f"{self.POSTS}/{self.ID}", status)
+                error = f"the message of widgets was not posted: {status}"
+                self.whole(error, message="failed", pinned=False, warnings=[error])
+                self.assertNotIn("POST", [sent for sent, _, _ in self.discord.calls()])
+                self.assertEqual([], [path for sent, path in self.writes() if sent == "PUT"])
+                self.assertEqual((self.ID2, {"channel": CHANNEL, "message": self.ID}),
+                                 (self.guide()["message"], self.own()))
+                self.discord.script.clear()
+                self.assertEqual(self.result(message="edited"), self.describe())     # the next run uses it
+
+    def new_bot_calls(self, *before_post, unpinned=()):
+        """The calls when the edit of the stored message ID2 and of the own message ID both get 403."""
+        body = {"content": self.message(machine="other"), "allowed_mentions": {"parse": []}}
+        third = "500000000000000003"
+        return [("GET", self.CH, None), ("GET", f"{self.POSTS}/{self.ID2}", None), *before_post,
+                ("GET", f"{self.POSTS}/{self.ID}", None), ("PATCH", f"{self.POSTS}/{self.ID}", body),
+                ("POST", self.POSTS, body), ("PUT", f"{self.POSTS}/pins/{third}", None),
+                *(("DELETE", f"{self.POSTS}/pins/{old}", None) for old in unpinned)]
+
+    def new_bot(self):
+        """The two messages of `own_and_stored` are of other bots, and the fake gives the third id next."""
+        self.own_and_stored()
+        self.discord.authors[self.ID] = "Bot the-first-bot-of-this-machine"
+        self.discord.counter = 500000000000000002          # the id of the next post ends with 3
+
+    def test_a_refused_edit_of_the_own_message_gives_a_new_message(self):
+        self.new_bot()
+        self.whole(message="posted")
+        body = {"content": self.message(machine="other"), "allowed_mentions": {"parse": []}}
+        edit = ("PATCH", f"{self.POSTS}/{self.ID2}", body)
+        self.assertEqual(self.new_bot_calls(edit, unpinned=[self.ID2]), timeless(self.discord.calls()))
+        third = "500000000000000003"
+        self.assertEqual(self.stored(self.message(machine="other"), third), self.guide())
+        self.assertEqual({"channel": CHANNEL, "message": third}, self.own())
+
+    def test_a_refused_edit_of_the_own_message_after_a_gone_one_gives_a_new_message(self):
+        """The own message is still pinned here, so its pin goes, as the pin of each message of another bot does."""
+        self.new_bot()
+        del self.discord.messages[self.ID2]
+        self.discord.messages[self.ID]["pinned"] = True
+        self.whole(message="posted")
+        self.assertEqual(self.new_bot_calls(unpinned=[self.ID]), timeless(self.discord.calls()))
+        third = "500000000000000003"
+        self.assertEqual(self.stored(self.message(machine="other"), third), self.guide())
+        self.assertEqual({"channel": CHANNEL, "message": third}, self.own())
+
+    def test_another_failure_of_the_edit_of_the_own_message_stays_a_failure(self):
+        self.new_bot()
+        self.discord.script[("PATCH", f"{self.POSTS}/{self.ID}")] = [(500, {}, {})]
+        error = "the message of widgets was not posted: 500"
+        self.whole(error, message="failed", warnings=[error])
+        self.assertNotIn("POST", [sent for sent, _, _ in self.discord.calls()])
+        self.assertEqual([], [sent for sent, _ in self.writes() if sent == "DELETE"])
+        self.assertEqual((self.ID2, {"channel": CHANNEL, "message": self.ID}), (self.guide()["message"], self.own()))
+
     # -- the channel is left --
     def leave_calls(self):
         return [("DELETE", f"{self.POSTS}/pins/{self.ID}", None), ("GET", self.CH, None),
@@ -5232,8 +5332,9 @@ class NewChannel(DiscordBase):
                 with self.subTest(step=step, restart=restart):
                     self.setUp()
                     self.seed_channels()
-                    if not restart:         # the gateway has this route already
+                    if not restart:         # the gateway has this route already, and it says so (contract 12.199)
                         (self.home / "fake-config.json").write_text(json.dumps({"gateway.profile_routes": [route]}))
+                        self.fake_state(useRoutes={"applied": True, "routes": 1})
                     for name, text in files.items():
                         (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
                         (self.repo / name).write_text(text)
@@ -5270,8 +5371,9 @@ class NewChannel(DiscordBase):
                 self.setUp()
                 self.ok("settings", "set", "--key", "discord.freeResponse", "--value", "false")
                 self.seed_channels()
-                if not restart:         # the gateway has this route already
+                if not restart:         # the gateway has this route already, and it says so (contract 12.199)
                     (self.home / "fake-config.json").write_text(json.dumps({"gateway.profile_routes": [route]}))
+                    self.fake_state(useRoutes={"applied": True, "routes": 1})
                 out = self.ok(*self.args)
                 first = self.discord.messages[out["project"]["discordFirst"]]
                 self.assertEqual(head + "`Plan this project.`" + (self.LAST if restart else ""), first["content"])
@@ -6902,13 +7004,55 @@ class UsedRoutes(Base):
                                   **({"gateway": gateway} if gateway else {})}, out)
                 self.asked_once_after_the_last_write()
 
+    def test_the_same_channel_again_asks_and_says_the_restart_both_times(self):
+        """Contract 12.199: the first run changed the route. The second one changes nothing, and it asks, too."""
+        before = self.add("widgets", "acme", self.repo)["project"]
+        self.refuse_routes()
+        entry = {**before, "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}
+        for run in ("first", "second"):
+            with self.subTest(run):
+                self.log.unlink()
+                out = self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL)
+                self.assertEqual({"project": entry, "gateway": self.note("the gateway answered config_unreadable"),
+                                  "warnings": [NO_TOKEN]}, out)
+                self.assertEqual(1, self.calls().count(USE_ROUTES))
+
+    def test_the_same_channel_again_has_no_gateway_when_the_routes_are_taken(self):
+        before = self.add("widgets", "acme", self.repo)["project"]
+        entry = {**before, "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}
+        for run in ("first", "second"):
+            with self.subTest(run):
+                self.log.unlink()
+                out = self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL)
+                self.assertEqual({"project": entry, "warnings": [NO_TOKEN]}, out)
+                self.assertEqual(1, self.calls().count(USE_ROUTES))
+
+    def test_add_asks_for_a_route_that_is_there_already(self):
+        """Contract 12.199: `add` asks because the project has a channel, not because the route changed."""
+        route = {"name": "issue-flow-widgets", "platform": "discord", "guild_id": GUILD, "chat_id": CHANNEL,
+                 "profile": "if-pm"}
+        (self.home / "fake-config.json").write_text(json.dumps({"gateway.profile_routes": [route]}))
+        self.refuse_routes()
+        out = self.add("widgets", "acme", self.repo, "--discord-channel", CHANNEL)
+        self.assertFalse(out["created"]["route"])
+        self.assertEqual(self.note("the gateway answered config_unreadable"), out["gateway"])
+
+    def test_the_note_for_the_routes_of_another_home(self):
+        self.add("widgets", "acme", self.repo)
+        self.fake_state(useRoutes={"applied": False, "reason": "other_home"})
+        out = self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL)
+        self.assertEqual({"restartNeeded": True,
+                          "reason": "the running gateway did not take the new routes: the gateway answered other_home; "
+                                    "they apply after `hermes -p default gateway restart`",
+                          "command": "hermes -p default gateway restart"}, out["gateway"])
+
     def test_a_change_without_a_route_asks_nothing(self):
         self.add("widgets", "acme", self.repo, "--discord-channel", CHANNEL)
         self.refuse_routes()
         store = self.home / "fake-config.json"
-        for label, args, gone in (("nothing", ("--discord-channel", CHANNEL), None),
+        for label, args, gone in (("the notify target", ("--notify-target", "x:1"), None),
                                   ("the prompt", ("--client", "globex"), None),
-                                  ("the free channels", ("--discord-channel", CHANNEL), "discord.free_response_channels")):
+                                  ("the free channels", ("--client", "acme"), "discord.free_response_channels")):
             with self.subTest(label):
                 if gone:
                     data = json.loads(store.read_text())

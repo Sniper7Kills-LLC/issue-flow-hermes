@@ -2215,22 +2215,23 @@ def routes_refused(home):
     return NO_PLUGIN_ANSWER.format(code)
 
 
-def gateway_note(home, *changes):
-    """The `gateway` object of an output when the gateway did not take a changed route, else None.
+def gateway_note(home, *changes, ask=False):
+    """The `gateway` object of an output when the gateway did not take the routes, else None.
 
-    Without a changed route it does not ask. The list of the ignored channels, the prompt and the free channels need no
+    Without a changed route it does not ask, unless `ask` is true: the gateway can still have the old routes from an
+    earlier run (contract 12.199). The list of the ignored channels, the prompt and the free channels need no
     question: Hermes reads them again.
     """
-    if not any(change.get("route") for change in changes):
+    if not ask and not any(change.get("route") for change in changes):
         return None
     reason = routes_refused(home)
     return reason and {"restartNeeded": True, "reason": GATEWAY_RESTART.format(reason),
                        "command": "hermes -p default gateway restart"}
 
 
-def add_gateway(home, out, *changes):
+def add_gateway(home, out, *changes, ask=False):
     """Put `gateway` into `out` when it is needed. Call it after the last write to config.yaml, without a lock."""
-    note = gateway_note(home, *changes)
+    note = gateway_note(home, *changes, ask=ask)
     if note:
         out["gateway"] = note
     return out
@@ -2839,7 +2840,8 @@ def write_guide(channel, slug, topic, message, stored, own, force, keep, left=()
             return out, failed, stored or None
 
     body = {"content": message, "allowed_mentions": {"parse": []}}
-    found, unknown, other = None, False, None     # `other`: the stored message, when another bot wrote it
+    found, unknown, gone = None, False, False
+    others = []             # the messages of another bot, whose pin goes
 
     def read(wanted):
         """The message, or None when the channel does not have it."""
@@ -2861,6 +2863,24 @@ def write_guide(channel, slug, topic, message, stored, own, force, keep, left=()
             discord_request("PATCH", f"{where}/messages/{wanted}", body, step=True)
             out["message"] = "edited"
 
+    def take_own():
+        """Edit the own message of this channel and return (id, message). None when there is none for this bot.
+
+        It is tried before a post, so that a bot never gets a second message (contract 12.199)."""
+        mine = own.get("message") if own.get("channel") == channel else None
+        again = read(mine) if mine and mine != message_id else None
+        if again is None:
+            return None
+        try:
+            edit(mine, again)
+        except DiscordRefused as error:
+            if error.status != 403:
+                raise
+            if again.get("pinned"):         # this machine has a new bot, so the message is of another one
+                others.append(mine)
+            return None
+        return mine, again
+
     try:
         if message_id:
             try:
@@ -2868,29 +2888,29 @@ def write_guide(channel, slug, topic, message, stored, own, force, keep, left=()
             except DiscordRefused:
                 unknown = True      # it can be there, so no second one is posted
                 raise
-            if found is None:
-                message_id = None
-        if found is None:
+            if found is not None:
+                try:
+                    edit(message_id, found)
+                except DiscordRefused as error:
+                    if error.status != 403:
+                        raise
+                    # Only after the new message: after a failure, the stored id and its pin stay as they are.
+                    taken = take_own() or (post(), None)
+                    others.append(message_id)
+                    message_id, found = taken
+            else:
+                gone = True         # until the own message is read and edited, the stored id stays
+                taken = take_own()
+                gone = False
+                message_id, found = taken or (None, None)
+        if message_id is None:
             message_id = post()
-        else:
-            try:
-                edit(message_id, found)
-            except DiscordRefused as error:
-                if error.status != 403:
-                    raise
-                mine = own.get("message") if own.get("channel") == channel else None
-                again = read(mine) if mine and mine != message_id else None
-                if again is None:
-                    mine = post()
-                else:
-                    edit(mine, again)
-                # Only now: after a failure above, the stored id and its pin stay as they are.
-                other, message_id, found = message_id, mine, again
     except DiscordRefused as error:
+        others.clear()
         out["message"] = "failed"
         refused(f"the message of {slug} was not posted", error)
 
-    if message_id:
+    if message_id and not gone:
         try:
             if unknown or not (found or {}).get("pinned"):
                 discord_request("PUT", f"{where}/messages/pins/{message_id}", step=True)
@@ -2898,7 +2918,9 @@ def write_guide(channel, slug, topic, message, stored, own, force, keep, left=()
         except DiscordRefused as error:
             refused(f"the message of {slug} was not pinned", error, "Pin Messages")
 
-    if other:       # its text is about another machine, so its pin goes. The message stays.
+    # A text of another bot is about another machine, so its pin goes, and the message stays. Without the own pin,
+    # the old one stays: else the channel has no pinned message (contract 12.199).
+    for other in others if out["pinned"] else ():
         try:
             discord_request("DELETE", f"{where}/messages/pins/{other}", step=True)
         except DiscordRefused as error:
@@ -4655,7 +4677,7 @@ def cmd_add(home, args):
                                     "run the same command again to continue")
             raise
     # Without the lock: the gateway has 30 seconds to answer, and the channel is some calls of Discord.
-    add_gateway(home, result, result["created"])
+    add_gateway(home, result, result["created"], ask=bool(result["project"]["discordChannel"]))
     if result["project"]["discordChannel"]:
         name_earlier_chats(home, settings, result)
     return start_project(home, result, "gateway" in result)
@@ -4889,7 +4911,8 @@ def change_project(home, args):
             left = note_left(data, old_channel, old_guide)
             write_json_atomic(registry_path(home), data)
         warnings += retire_guide(home, new["slug"], left)
-    out = add_gateway(home, {"project": new}, *changes)
+    # The same command again asks, too: an earlier run can have left the gateway with the old routes (contract 12.199).
+    out = add_gateway(home, {"project": new}, *changes, ask=args.discord_channel is not None and bool(channel))
     if warnings:
         out["warnings"] = warnings
     if not channel or (args.discord_channel is None and args.client is None):
@@ -8850,7 +8873,7 @@ INSTALL_OPEN = "OPEN: "         # a line on stdout for each point that needs a p
 RELOAD_PLUGINS = "issue-flow-reload-plugins"    # a command of the plugin issue-flow-projects (contract 12.181)
 RELOAD_SECONDS = 90          # it asks the gateway to load the plugins of each home, one after the other
 OVERSIGHT = "issue-flow-oversight"
-NOT_LOADED = "The gateway did not load them again: {}."
+NOT_LOADED = "The gateway did not load the plugins again: {}."
 BOARD_GONE = "the board {} of the project {} is not there"
 UNINSTALLED = ("issue-flow was uninstalled on this machine, and nothing is updated. "
                "Remove the plugin: hermes -p default plugins remove issue-flow")
