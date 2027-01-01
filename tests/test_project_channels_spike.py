@@ -138,6 +138,13 @@ class ProductPlugin(unittest.TestCase):
         self.assertIn('session.call("plugin.issue-flow-projects.call"', probe)
         self.assertIn('f"{origin}/api/plugins/issue-flow-projects{path}"', probe)
 
+    def test_the_part_isolation_runs_each_plugin_of_the_product_with_both_values(self):
+        probe = (SPIKE / "probe.py").read_text(encoding="utf-8").split("def part_isolation():")[1]
+        self.assertIn('for mode in ("in_process", "host"):', probe)
+        self.assertIn('plugins={"isolation": mode, "enabled": ["issue-flow", "issue-flow-projects"]}', probe)
+        self.assertIn('"isolation": mode, "enabled": ["issue-flow-channels", "issue-flow-oversight"]', probe)
+        self.assertIn('for name in ("plugin.yaml", "__init__.py", "scripts/projects.py"):', probe)
+
     def test_the_run_uses_the_plugin_and_the_command_of_the_product(self):
         probe = (SPIKE / "probe.py").read_text(encoding="utf-8")
         self.assertIn('PRODUCT = HERE.parent.parent / "plugins" / "issue-flow-channels"\n', probe)

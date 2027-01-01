@@ -3,6 +3,8 @@
 #
 # Usage: TMPDIR=<folder outside /home/hermes> bash spikes/project-channels/run.sh [part ...]
 # Parts: settings, plugin, project, routes, reload. Without a part, all of them run.
+# The part `isolation` runs only when it is named: each plugin of the product with both values of `plugins.isolation`
+# (contract 12.198).
 #
 # HERMES_HOME of the calling shell can be a live profile. So the script makes a new folder below TMPDIR,
 # puts HOME and HERMES_HOME into it, and refuses a folder below /home/hermes. The run has an empty
