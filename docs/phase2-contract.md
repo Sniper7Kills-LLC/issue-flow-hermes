@@ -173,9 +173,9 @@ hermes kanban --board B list --json [--status S] [--archived]
 ```
 
 Card statuses: `triage`, `todo`, `scheduled`, `ready`, `running`, `blocked`, `review`,
-`done`, `archived`. A card body over 8192 characters is truncated for the worker, and a
-card comment over 2048 characters can be truncated in the card context (12.194); `cards.py`
-refuses both (exit 1) and writes nothing.
+`done`, `archived`. Only in a card context of more than 100,000 characters, Hermes cuts a card
+body after 8192 characters and a card comment after 2048 (12.196). `cards.py` refuses a longer
+body or comment (exit 1) and writes nothing.
 
 Every command is safe to run again after a failure part-way: it checks what already
 exists (worktree, card by idempotency key, comment by exact body) and does only the
@@ -216,8 +216,9 @@ Copied from the Codex port (`scripts/worktree.py`), unchanged. Task names are
 - Checker: `kanban_complete(summary, metadata=<checker verdict JSON>)`. The `summary` is the neutral
   text of 12.53.
 - A worker never calls `kanban_complete`. A checker never calls `kanban_request_review`.
-- A verdict JSON over 4096 characters is truncated by Hermes. The runbooks tell the agent
-  to keep it under that and to put long evidence in the PR or an issue comment.
+- Only in a card context of more than 100,000 characters, Hermes cuts a verdict JSON after
+  4096 characters (12.196). The runbooks tell the agent to keep it under that and to put long
+  evidence in the PR or an issue comment.
 
 ## 8. Additions after the exit test
 
@@ -228,8 +229,8 @@ Facts verified against the real CLI on 2026-12-01 (Hermes v0.23.5):
   `model_override`, `skills`, `created_at`, `started_at`, `completed_at` and more. Two
   calls with no change between them print the same bytes.
 - A blocked card: the block reason is `runs[-1].summary` of `show --json`, and also the
-  `reason` of the last `blocked` or `block_loop_detected` event (`events[].payload.reason`, 12.122). Hermes also adds the
-  card comment `BLOCKED: <reason>`.
+  `reason` of the last `blocked` or `block_loop_detected` event (`events[].payload.reason`, 12.122). Only the command
+  `hermes kanban block` also adds the card comment `BLOCKED: <reason>`. The tool `kanban_block` adds none (12.196).
 - After `hermes kanban --board B archive <id>`, `create` with the same
   `--idempotency-key` makes a new card. So "archive, then launch or check again" works.
 - A card made through the CLI does not wake the PM chat session. The PM waits for its cards
@@ -22260,6 +22261,22 @@ Hermes adds for an option of the command is in the list, too.
 
 No older test changed. Each new test failed on the text before this change.
 
+#### After the review of the batch
+
+The worker runbook, *Start of every run*, changes one text of 12.127. The newest comment of the PM is the whole work
+only when the earlier run gave a verdict:
+
+> **When this card has an earlier run of its own that gave a verdict, the newest comment of the PM on the card is the
+> work, and the last block of the brief is history.**
+
+A run can end without a verdict, for example at a quota, a crash or a reclaim:
+
+> **When the newest earlier run ended without a verdict, for example at a quota, a crash or a reclaim, the work is the
+> unfinished work of the issue plus the newest comment.** The open findings of the last block are a part of that work.
+
+The exception for an answer to a question stays. `NextCardTest` covers both texts. The asserted sentence of 12.127
+changed with it.
+
 ### 12.195 `cards.py wait` says why Hermes holds a card
 
 Issue #487. This section changes sections 12.25 and 12.41. It changes `cards.py` and Stage C of `SKILL.md` of the PM.
@@ -22317,6 +22334,15 @@ cards.py: requeue: card <id> is held by Hermes: <reason>; requeue does not lift 
 A second check that waits for a quota stays a missing check. When `heldUntil` is more than one hour away, or a wait
 without it lasts longer than one hour, the PM names the card and the time in the digest and goes on with other work. The
 model of the card stays. The digest (Stage E) names each card that waits for a quota, with the time.
+
+After the review of the batch, two more texts of Stage C follow the table:
+
+- The second check: a card that Hermes holds for a quota stays in `ready`. The PM waits with `--held`, and does not
+  archive it or start another one. The rule for a card without a verdict holds only for a card that ended, for example
+  after a rejected login. The second check is never dropped.
+- The events: a `ready` card with `held` is the exception to "Take no action".
+
+`HeldSecondCheckTest` in `tests/test_skill_texts.py` covers both.
 
 **Named limits.**
 
@@ -22432,6 +22458,15 @@ session, which `usage.py` does already.
 
 Older texts that changed with these facts: 12.28 on the comment of `kanban_block`; the message of `cards.py show` and
 the asserted texts on `triage` of 12.122 and 12.125.
+
+After the review of the batch, these texts changed, too:
+
+- `docs/hermes-capabilities.md`, on rate limits: the cooldown after a quota is the time of the provider, or else it
+  doubles from 5 minutes to 6 hours (12.195).
+- Sections 5, 7 and 8 of this contract: Hermes cuts a card body, a comment or a verdict only in a card context of more
+  than 100,000 characters. Only the command `hermes kanban block` adds the comment `BLOCKED: <reason>`.
+- The worker runbook, on the CI logs: it names the limit of one `delegate_task` call, and no number of children for the
+  whole run.
 
 A larger change is not part of this section. Two are left:
 

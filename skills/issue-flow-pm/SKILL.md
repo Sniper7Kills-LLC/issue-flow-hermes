@@ -1072,7 +1072,8 @@ Read each event in this order:
    wait). A second report is not new work.
 2. **A card that is `running` or `ready`** → not an outcome, whatever the message says.
    Take no action and keep the slot; the verdict follows. (A worker waits for its own CI
-   watch inside its run.)
+   watch inside its run.) A `ready` card with `held` is the exception: take the step of the table
+   for its `heldReason`.
 3. **A worker card in `review`, `blocked` or `triage`, or a checker card in `done`, with verdict
    JSON** → read it with `hermes kanban --board <slug> show <card> --json`. **Hermes puts a card that
    blocks twice for the same kind of block into `triage`. Read it and act on it as on a `blocked` card.** For `review`,
@@ -1194,7 +1195,7 @@ of its branch took over, go on with that card. The old card then holds no slot, 
      - For each `unmet` or `unclear` criterion of either verdict, first look at *What a failed check leads to*. When a new check is not enough, the criterion goes back to the worker in the repair round. Quote it with the `status` and `evidence` of each checker, and name the model of each.
      - When the two verdicts disagree on a criterion, do not pick one. Unless a new check of the same commit is enough, the findings state both. The worker then answers the stricter one with evidence. See *What a failed check leads to*.
      - No verdict JSON from one of the two: archive that card and run that check once more. If it fails again, do not merge on one verdict. Keep the member `status:in-review` and name it in the next digest.
-     - When the provider of the second check cannot run (rate limit, login), the card ends without a verdict: the same rule applies. Never drop the second check to keep the batch moving.
+     - When the provider of the second check cannot run, look at the card first. A card that Hermes holds for a quota stays in `ready`. Take the step of the table for its `heldReason`: wait with `--held`, and do not archive it or start another one. When the card ended without a verdict, for example after a rejected login, the same rule applies as in the point above. Never drop the second check to keep the batch moving.
      The re-check after a repair round runs the same checks again, on the new head. For a change of texts only, that is the one check (below). After round 3, it is always both checks.
 
      **Repair rounds.** `cards.py rework` starts the next repair round of an issue, counts it, and gives it its model. The count is on the issue, in the comments `repair round <k> of <max>: <model>`. A tier step and an escalation of the issue count as a round, too. Never write such a comment by hand. Only a session of a card does it, because it cannot run the command ([headless-card.md](references/headless-card.md#send-a-worker-back)), and you do it for a card in `triage` (the point on it below).

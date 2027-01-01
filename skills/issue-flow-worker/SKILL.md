@@ -70,9 +70,11 @@ A run that finds **Prior attempts** or a comment thread in its context is not a 
 The branch and the PR already exist. Never reset the branch, never force-push it, and never
 open a second PR. Decide which kind of run you are in.
 
-**When this card has an earlier run of its own, the newest comment of the PM on the card is the work, and the last
-block of the brief is history.** The rules on the last block hold only for the first run of a card. When the card
-has no comment of the PM, that first run ended too early: do its work.
+**When this card has an earlier run of its own that gave a verdict, the newest comment of the PM on the card is the
+work, and the last block of the brief is history.** The rules on the last block hold only for the first run of a
+card. When the card has no comment of the PM, that first run ended too early: do its work.
+**When the newest earlier run ended without a verdict, for example at a quota, a crash or a reclaim, the work is the
+unfinished work of the issue plus the newest comment.** The open findings of the last block are a part of that work.
 **One exception: when the newest comment answers a question of yours, the work is what the earlier run did not
 finish, with this answer.** Findings of the last block that are still open stay a part of it.
 
@@ -755,7 +757,8 @@ This section runs on every run of the card, continuation runs included. The brie
      wait and re-read before you act. Neither is a failure to fix in code. Follow *Recovering from `no-run-registered`* in
      forge.md; if it ends at "runner or workflow file", return `blocked` naming that.
      The PM then goes on with a local gate, and that is not your call. On failure, read failing logs
-     (`forge.run.log`; fan out a `delegate_task` child per job if many, within your number of children), fix in the worktree,
+     (`forge.run.log`; fan out a `delegate_task` child per job if many, with at most
+     `delegation.max_concurrent_children` tasks in one call), fix in the worktree,
      push, re-watch. CI red for reasons unrelated to your change (broken on base too,
      flaky infra) → return `blocked` naming it.
 
