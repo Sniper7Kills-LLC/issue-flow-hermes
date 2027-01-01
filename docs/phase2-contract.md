@@ -22395,7 +22395,8 @@ A shell is one of `sh`, `bash`, `zsh`, `dash`, `ksh`, `ash` and `fish`. "Stdin a
 4. **`xargs`.** A shell with `-c` under `xargs` is blocked when the word of the code has the replacement text of `-I`, `-i` or
    `--replace`. It is also blocked when there is no word of code, because `xargs` then appends the words that become the code.
    The guard reads each option of `xargs`, also in a group such as `-0I{}`. `-i`, `-e` and `-l` take only the rest of their own word.
-   This rule for the options holds for each command under `xargs`, so `xargs -i rm {}` is blocked.
+   This rule for the options holds for each command under `xargs`, so `xargs -i rm {}` is blocked. The other way round,
+   `xargs -i {} rm y` passes now: its command is `{}`, not `rm`. The guard took `{}` for the value of `-i` before.
 5. **An option that names a file** is checked with the names of stdin: `-f`, `-F`, `--file` and `--process-file` of `php`, `-r`,
    `--require`, `--import`, `--loader` and `--experimental-loader` of `node`, `-r` of `ruby`, and `-r`, `--preload`, `--require` and
    `--import` of `bun`.
