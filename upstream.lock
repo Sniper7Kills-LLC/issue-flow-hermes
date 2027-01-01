@@ -594,6 +594,12 @@ upstream_sha256 = ""
 notes = "Port-only file."
 
 [[file]]
+path = "tests/fixtures/usage/hermes-state-1.1.2.sql"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
 path = "tests/test_usage.py"
 mode = "new"
 upstream_sha256 = ""
