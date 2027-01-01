@@ -22472,12 +22472,13 @@ not change. A record is for a reader. No step decides by it whether work is done
 - `steps` has the end time of each step that this side knows of. A side knows the steps that ran on it. The caller also
   puts into each request the end times of the steps before it, and the step `note` gets all of them.
 - `warnings` has the warnings of this side only, without `source: ` and `target: `. A credential in them is `***`. The
-  address of the saved machine is `<address>`, and the path of its key is `<key>`.
+  address of the saved machine and each other IP address are `<address>`, and the path of its key is `<key>`.
 - `key` is the identity of the project (section 12.106), as this machine reads it.
 - `board` is there when the board moved. `retired` is the folder of the retired board of this machine, or null.
   `leftOnOldBoard` is the list of section 12.188.
 - `todo` is empty until the end of the move.
-- A record of another `run` is written over.
+- A record of another `run` is written over. A caller of an older version sends no `run`. Then `take` and `release`
+  write over the record, and `back` adds to it.
 
 **2. The end.** After its last step, the caller runs the internal step `note` on the source and then on the target. The
 request has `side`, the `todo` list of the whole move, the warnings of that side, the end times of the steps and the

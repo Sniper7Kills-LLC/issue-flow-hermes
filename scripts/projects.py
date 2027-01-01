@@ -162,6 +162,7 @@ import html as htmllib
 import http.client
 import inspect
 import io
+import ipaddress
 import json
 import os
 import posixpath
@@ -5881,9 +5882,14 @@ def last_record(home, slug):
     found = []
     for kind in RECORD_KINDS:
         record = read_record(home, slug, kind)
-        if record:
-            # Two moves can end in one second. Then the time of the file decides.
-            found.append((str(record.get("at")), record_path(home, slug, kind).stat().st_mtime_ns, record))
+        if not record:
+            continue
+        try:
+            written = record_path(home, slug, kind).stat().st_mtime_ns
+        except OSError:         # `remove` deleted it after the read
+            continue
+        # Two moves can end in one second. Then the time of the file decides.
+        found.append((str(record.get("at")), written, record))
     return max(found, key=lambda row: row[:2])[2] if found else None
 
 
@@ -5897,8 +5903,18 @@ def machine_name_of(value):
     return None if value == "local" else matching(value, MACHINE_ID)
 
 
+def hidden_address(match):
+    """`<address>` for an IP address. A time and a version number look alike, and they stay."""
+    text = match.group(0).rstrip(".:")
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        return match.group(0)
+    return "<address>" + match.group(0)[len(text):]
+
+
 def record_text(text):
-    """A warning as a record keeps it: without a credential.
+    """A warning as a record keeps it: without a credential and without an IP address.
 
     A value in capitals is the name of a variable, such as `DISCORD_BOT_TOKEN`, and stays.
     """
@@ -5906,17 +5922,20 @@ def record_text(text):
         value = match.group(0)[len(match.group(1)):]
         return match.group(0) if re.fullmatch(r"[A-Z][A-Z0-9_]*", value) else match.group(1) + "***"
 
-    return TOKENS.sub("***", SECRET_VALUES.sub(hidden, scrub(str(text))))
+    safe = TOKENS.sub("***", SECRET_VALUES.sub(hidden, scrub(str(text))))
+    # SSH names the address that a host name led to, and no saved value holds it.
+    return re.sub(r"(?<![\w.:])[0-9a-fA-F]*(?:[.:][0-9a-fA-F]*){2,}(?![\w])", hidden_address, safe)
 
 
-def write_record(home, kind, request, change):
+def write_record(home, kind, request, change, starts=False):
     """Write the record of `kind` after `change(record)` changed it.
 
-    A record of an earlier run is replaced. Raises OSError when the file cannot be written.
+    A record of an earlier run is replaced. A caller without a `run` starts a new one when `starts` is true.
+    Raises OSError when the file cannot be written.
     """
     slug, run_id = request["slug"], matching(request.get("run"), RECORD_RUN)
     record = read_record(home, slug, kind)
-    if record is None or record.get("run") != run_id:
+    if record is None or record.get("run") != run_id or (run_id is None and starts):
         # A caller of an older version names no machine. This machine still knows its own name.
         names = {"given": (short_host_name(), request.get("target")), "received": (None, short_host_name())}[kind]
         record = {"version": 1, "slug": slug, "run": run_id,
@@ -5947,7 +5966,7 @@ def record_step(home, kind, step, request, out, board=None):
             record["board"] = board
 
     try:
-        write_record(home, kind, request, change)
+        write_record(home, kind, request, change, starts=step != "back")     # `back` adds to the record of `take`
     except OSError as error:
         out["warnings"] = [*out["warnings"], NOT_WRITTEN.format(error.strerror)]
     return out

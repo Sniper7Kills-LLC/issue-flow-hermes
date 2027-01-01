@@ -4051,6 +4051,25 @@ class Records(TransferBase):
         self.assertEqual(self.status_of(self.box), {"slug": "widgets", "state": "none", "last": None})
         self.assertNotIn("movedFrom", self.show(self.box))
 
+    def test_a_caller_of_an_older_version_starts_a_new_record_with_release(self):
+        """It sends no `run`, so nothing else tells two of its moves apart."""
+        module = load_module()
+        for target, warning in (("first", "one"), ("second", "two")):
+            module.record_step(self.here.home, "given", "release", {"slug": "widgets", "target": target},
+                               {"warnings": [warning]})
+        record = self.stored(self.here, "given")
+        self.assertEqual((record["to"], record["warnings"], list(record["steps"])), ("second", ["two"], ["release"]))
+
+    def test_a_record_that_goes_away_during_a_look_does_not_count(self):
+        module = load_module()
+        with mock.patch.object(module, "read_record", return_value={"at": "2027-01-01T01:02:03Z"}):
+            self.assertIsNone(module.last_record(self.here.home, "widgets"))
+
+    def test_a_record_hides_an_ip_address_and_keeps_a_time_and_a_version(self):
+        self.assertEqual(
+            load_module().record_text("closed by 10.0.0.5 port 22, then fe80::1. At 01:02:03 with Hermes 1.1.2."),
+            "closed by <address> port 22, then <address>. At 01:02:03 with Hermes 1.1.2.")
+
     def test_a_record_hides_a_credential_in_a_warning_and_keeps_the_name_of_a_variable(self):
         record_text = load_module().record_text
         self.assertEqual(record_text("refused: token=abc123 and https://u:pw@example.com/a?x=1"),
