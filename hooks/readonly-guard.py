@@ -10,7 +10,9 @@ Registered as a Hermes *shell hook* on `pre_tool_call` (agent/shell_hooks.py):
 
 Policy. The checker may read the worktree and run tests. It may write only inside a scratch
 directory outside the worktree (`mktemp -d`, `$TMPDIR`, /tmp, /var/tmp). Blocked:
-  * write_file, patch, execute_code, skill_manage, and write_file/patch targets outside scratch;
+  * execute_code, skill_manage, delegate_task, cronjob_manage, and write_file/patch targets outside scratch;
+  * browser_exec and browser_cdp, but not for if-verifier and if-explorer (contract 12.193);
+  * process_manage with the action write or submit, and an interpreter that reads its program from stdin;
   * shell redirections and file-writing commands (rm, mv, cp, tee, sed -i, dd of=, tar x, ...)
     whose target is not provably inside scratch;
   * git: only an allowlist of read-only sub-commands (status, diff, log, show, ...) passes;
@@ -45,11 +47,25 @@ import shutil
 import sys
 
 BLOCK_EXIT = 2
-GUARDED_TOOLS = {"terminal", "write_file", "patch", "execute_code", "skill_manage"}
+PROFILE_HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ALWAYS_BLOCKED_TOOLS = {
     "execute_code": "execute_code runs arbitrary code that this guard cannot inspect",
     "skill_manage": "skill_manage writes skill files",
+    "delegate_task": "delegate_task starts another agent that this guard may not check",
+    "cronjob_manage": "cronjob_manage schedules work outside the card",
+    "cronjob": "cronjob schedules work outside the card",
 }
+# The toolset of these tools is off on the platform `cli` only. A room on another machine gives a role the tools of
+# the platform `api_server` (contract 12.193).
+BROWSER_TOOLS = {
+    "browser_exec": "browser_exec runs code this guard cannot inspect",
+    "browser_cdp": "browser_cdp sends browser commands this guard cannot inspect",
+}
+BROWSER_ROLES = {"if-verifier", "if-explorer"}   # their runbooks work with the browser
+# Hermes changes an old name to the new one before the hook runs. Both stay, because an older Hermes gives the old one.
+PROCESS_TOOLS = {"process_manage", "process"}
+PROCESS_INPUT = {"write", "submit"}
+GUARDED_TOOLS = {"terminal", "write_file", "patch"} | set(ALWAYS_BLOCKED_TOOLS) | set(BROWSER_TOOLS) | PROCESS_TOOLS
 DOLLAR = "\ue000"   # a `$` that must not be expanded (single quotes, backslash)
 UNKNOWN = "\ue001"  # a value this guard cannot compute (command substitution)
 MAX_DEPTH = 8
@@ -604,6 +620,69 @@ INLINE_CODE = re.compile(
 WRITE_SCRIPTS = {"forge.py", "cards.py", "worktree.py", "state_cas.py"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "ash", "fish"}
 INTERPRETERS = {"node": "e", "nodejs": "e", "perl": "e", "ruby": "e", "php": "r", "lua": "e"}
+PYTHON = re.compile(r"^(python|pypy)(\d+(\.\d+)*)?$")
+# The options that say where an interpreter gets its program (contract 12.193). `value` takes the next word, `attached`
+# only the rest of its own word. `program` gives the program, `info` prints something and ends, `prompt` reads stdin.
+PROGRAM_OPTIONS = {
+    "python": {"value": "WX", "program": "cm", "info": "Vh?", "prompt": "i", "long_value": ("--check-hash-based-pycs",)},
+    "node": {"value": "rC", "program": "ep", "info": "vh", "prompt": "i", "long_prompt": ("--interactive",),
+             "long_value": ("--require", "--import", "--loader", "--experimental-loader", "--conditions"),
+             "long_program": ("--eval", "--print", "--test", "--run")},
+    "perl": {"value": "I", "attached": "MmiFDlx0C", "program": "eE", "info": "vVh?"},
+    "ruby": {"value": "rICE", "attached": "KWTxi0F", "program": "e", "info": "vh"},
+    "php": {"value": "cdz", "program": "rflswSBRFE", "info": "vimh?", "prompt": "a", "long_prompt": ("--interactive",),
+            "long_program": ("--run", "--file", "--syntax-check", "--server", "--ini")},
+    "lua": {"value": "l", "program": "e", "info": "v", "prompt": "i"},
+}
+STDIN_PATHS = {"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}
+STDIN_MODULES = {"code", "asyncio", "pdb"}   # `python -m` with one of them runs the Python text that it reads
+
+
+def program_from_stdin(name, words):
+    """True when the interpreter `name` reads its program from stdin with these arguments."""
+    options = PROGRAM_OPTIONS[name]
+    program = info = False
+    script = None
+    i = 0
+    while i < len(words):
+        t = words[i]
+        i += 1
+        if t == "--":
+            script = words[i] if i < len(words) else None
+            break
+        if not t.startswith("-") or t == "-":
+            script = t
+            break
+        if t.startswith("--"):
+            option, eq, _ = t.partition("=")
+            if option in options.get("long_prompt", ()):
+                return True
+            if option == "--version" or option.startswith("--help"):
+                info = True
+            elif option in options.get("long_program", ()):
+                program = True
+                i += 0 if eq else 1
+            elif option in options.get("long_value", ()):
+                i += 0 if eq else 1
+            continue
+        for k, letter in enumerate(t[1:], 2):
+            if letter in options.get("prompt", ""):
+                return True
+            if letter in options.get("attached", ""):
+                break
+            if letter in options["info"]:
+                info = True
+            elif letter in options["program"] or letter in options["value"]:
+                value = t[k:] or (words[i] if i < len(words) else "")
+                i += 0 if t[k:] else 1
+                if letter in options["program"]:
+                    program = True
+                    if name == "python":   # the words after it belong to the program
+                        return letter == "m" and value in STDIN_MODULES
+                break
+    return script in STDIN_PATHS or not (program or info or script)
+
+
 # Commands that run another command or reach the forge/board by a path this guard does not parse.
 BLOCKED_COMMANDS = {
     "sqlite3": "sqlite3 can write the Kanban database directly",
@@ -984,7 +1063,7 @@ class Guard:
         if cmd == "sed":
             return self.run_sed(args, st)
         if cmd in INTERPRETERS or cmd.startswith("python") or cmd == "pypy" or cmd == "pypy3":
-            return self.run_interp(cmd, args, st, seg)
+            return self.run_interp(cmd, args, st, seg, xargs)
         if cmd == "find":
             return self.run_find(args, st, depth)
         if cmd == "tar":
@@ -1096,7 +1175,8 @@ class Guard:
         if pos and posixpath.basename(pos[0].lit()) in WRITE_SCRIPTS:
             raise Block("%s writes to the forge or to Kanban; the checker must not run it" % pos[0].lit())
 
-    def run_interp(self, cmd, args, st, seg):
+    def run_interp(self, cmd, args, st, seg, xargs=False):
+        stdin = ""   # the text that a here-document or a here-string gives to the program
         codeflags = {"python": "c", "node": "e", "nodejs": "e", "perl": "e", "ruby": "e", "php": "r", "lua": "e"}
         base = "python" if (cmd.startswith("python") or cmd.startswith("pypy")) else cmd
         flag = codeflags.get(base)
@@ -1121,12 +1201,23 @@ class Guard:
             i += 1
         if seg is not None:
             for r in seg.redirs:
+                if r.op.startswith("<"):
+                    stdin = ""   # the last one counts
                 if r.heredoc is not None and r.heredoc.body:
-                    code.append(r.heredoc.body)
+                    stdin = r.heredoc.body
+                elif r.op == "<<<" and r.target is not None and UNKNOWN not in r.target.text:
+                    stdin = r.target.lit()
+                if stdin:
+                    code.append(stdin)
         for c in code:
             m = INLINE_CODE.search(c)
             if m:
                 raise Block("inline %s code that writes files or runs commands (%r); put a read-only check in the test command instead" % (cmd, m.group(0)))
+        name = "node" if cmd == "nodejs" else base
+        known = name in PROGRAM_OPTIONS and (base != "python" or PYTHON.match(cmd))
+        # Under xargs, more arguments follow, and the program gets no stdin.
+        if known and not stdin and not xargs and program_from_stdin(name, [a.lit() for a in args]):
+            raise Block("%s reading its program from stdin cannot be inspected" % cmd)
         if cmd == "perl":
             fl, vals, pos = split_opts(args, "eEIiMmlxCV", ())
             if "i" in fl:
@@ -1576,7 +1667,15 @@ def patch_paths(args):
     return paths
 
 
-def evaluate(payload, environ=None, roots=None):
+def process_input(tool, args):
+    """The reason to block a `process_manage` call that sends input to a running program, else None."""
+    action = args.get("action")
+    if action in PROCESS_INPUT:
+        return "%s %s sends input to a program that this guard cannot inspect" % (tool, action)
+    return None
+
+
+def evaluate(payload, environ=None, roots=None, profile_home=None):
     """Return a block reason (str) or None to allow. Raises nothing but returns a reason on error."""
     environ = os.environ if environ is None else environ
     try:
@@ -1589,9 +1688,15 @@ def evaluate(payload, environ=None, roots=None):
             return None
         if tool in ALWAYS_BLOCKED_TOOLS:
             return "%s is blocked on a read-only role: %s" % (tool, ALWAYS_BLOCKED_TOOLS[tool])
+        if tool in BROWSER_TOOLS:
+            if os.path.basename(PROFILE_HOME if profile_home is None else profile_home) in BROWSER_ROLES:
+                return None
+            return "%s is blocked on a read-only role: %s" % (tool, BROWSER_TOOLS[tool])
         args = payload.get("tool_input")
         if not isinstance(args, dict):
             return "tool_input missing or not an object for %s" % tool
+        if tool in PROCESS_TOOLS:
+            return process_input(tool, args)
         cwd = payload.get("cwd")
         if not isinstance(cwd, str) or not cwd:
             cwd = os.getcwd()
