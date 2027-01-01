@@ -7520,12 +7520,34 @@ class RealHermesTools(unittest.TestCase):
                 ("GUARD_MATCHER", self.matcher("GUARD_MATCHER").split("|")),
                 ("PLANNING_MATCHER", self.matcher("PLANNING_MATCHER").split("|")),
                 ("readonly-guard.py", readonly.GUARDED_TOOLS),
-                ("planning-guard.py", planning.CHECKED_TOOLS | set(planning.BLOCKED_TOOLS))):
+                ("planning-guard.py", planning.CHECKED_TOOLS | set(planning.BLOCKED_TOOLS) | planning.BOARD_TOOLS
+                 | planning.BOARD_READ_TOOLS)):
             with self.subTest(where):
                 self.assertEqual(sorted(set(names) - set(OLD_TOOL_NAMES) - set(hermes["names"])), [])
         for old, new in OLD_TOOL_NAMES.items():
             self.assertEqual(hermes["old"].get(old), new)
             self.assertNotIn(old, hermes["names"])
+
+    def test_each_board_tool_of_hermes_is_in_one_of_the_two_lists_of_the_planning_guard(self):
+        """Contract 12.201: a new `kanban_*` tool of Hermes fails here until somebody decides what it does."""
+        board = {name for name in self.python(TOOLS_OF_HERMES, str(self.tmp / "home"))["names"] if name.startswith("kanban_")}
+        planning = self.guard("planning-guard.py")
+        self.assertEqual(sorted(board - planning.BOARD_TOOLS - planning.BOARD_READ_TOOLS), [])
+        self.assertEqual(sorted(planning.BOARD_TOOLS & planning.BOARD_READ_TOOLS), [])
+
+    def test_the_guards_fire_for_the_board_and_account_tools(self):
+        home = self.profile("if-pm", "planning-guard.py", self.matcher("PLANNING_MATCHER"))
+        connection = "manage_connections install changes the accounts or servers of this machine"
+        for tool, args, reason in (
+                ("kanban_create", None, "kanban_create changes a board, and a planning room starts no work"),
+                ("manage_connections", {"action": "install"}, connection)):
+            with self.subTest(tool):
+                self.assertEqual(self.hooks_test(home, tool, args), {"action": "block", "message": self.PLANNING % reason})
+        self.assertIsNone(self.hooks_test(home, "kanban_show"))
+        home = self.profile("if-qa", "readonly-guard.py", self.matcher("GUARD_MATCHER"))
+        self.assertEqual(self.hooks_test(home, "manage_connections", {"action": "install"}),
+                         {"action": "block", "message": self.READ_ONLY % connection})
+        self.assertIsNone(self.hooks_test(home, "kanban_complete"))
 
     def test_the_planning_guard_fires_for_the_tools_of_hermes_1_1_2(self):
         home = self.profile("if-pm", "planning-guard.py", self.matcher("PLANNING_MATCHER"))

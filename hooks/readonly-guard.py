@@ -13,6 +13,7 @@ directory outside the worktree (`mktemp -d`, `$TMPDIR`, /tmp, /var/tmp). Blocked
   * execute_code, skill_manage, delegate_task, cronjob_manage, and write_file/patch targets outside scratch;
   * browser_exec and browser_cdp, but not for if-verifier and if-explorer (contract 12.193);
   * process_manage with the action write or submit, and an interpreter that reads its program from stdin;
+  * manage_connections with another action than status (contract 12.201). The Kanban tools stay open;
   * shell redirections and file-writing commands (rm, mv, cp, tee, sed -i, dd of=, tar x, ...)
     whose target is not provably inside scratch;
   * git: only an allowlist of read-only sub-commands (status, diff, log, show, ...) passes;
@@ -65,7 +66,9 @@ BROWSER_ROLES = {"if-verifier", "if-explorer"}   # their runbooks work with the 
 # Hermes changes an old name to the new one before the hook runs. Both stay, because an older Hermes gives the old one.
 PROCESS_TOOLS = {"process_manage", "process"}
 PROCESS_INPUT = {"write", "submit"}
-GUARDED_TOOLS = {"terminal", "write_file", "patch"} | set(ALWAYS_BLOCKED_TOOLS) | set(BROWSER_TOOLS) | PROCESS_TOOLS
+CONNECTION_TOOL = "manage_connections"   # connects accounts and installs MCP servers (contract 12.201)
+GUARDED_TOOLS = ({"terminal", "write_file", "patch", CONNECTION_TOOL}
+                 | set(ALWAYS_BLOCKED_TOOLS) | set(BROWSER_TOOLS) | PROCESS_TOOLS)
 DOLLAR = "\ue000"   # a `$` that must not be expanded (single quotes, backslash)
 UNKNOWN = "\ue001"  # a value this guard cannot compute (command substitution)
 MAX_DEPTH = 8
@@ -1880,6 +1883,15 @@ def process_input(tool, args):
     return None
 
 
+def connection_change(args):
+    """The reason to block a `manage_connections` call that changes an account or a server, else None."""
+    # Hermes reads the action in this way, so a missing action is `status` (tools/connectors/tool.py).
+    action = str(args.get("action") or "status").strip().lower()
+    if action != "status":
+        return "%s %s changes the accounts or servers of this machine" % (CONNECTION_TOOL, action)
+    return None
+
+
 def evaluate(payload, environ=None, roots=None, profile_home=None):
     """Return a block reason (str) or None to allow. Raises nothing but returns a reason on error."""
     environ = os.environ if environ is None else environ
@@ -1902,6 +1914,8 @@ def evaluate(payload, environ=None, roots=None, profile_home=None):
             return "tool_input missing or not an object for %s" % tool
         if tool in PROCESS_TOOLS:
             return process_input(tool, args)
+        if tool == CONNECTION_TOOL:
+            return connection_change(args)
         cwd = payload.get("cwd")
         if not isinstance(cwd, str) or not cwd:
             cwd = os.getcwd()
