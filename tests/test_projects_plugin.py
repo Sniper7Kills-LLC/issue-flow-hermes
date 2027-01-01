@@ -304,6 +304,7 @@ class SecondVersionRoutes(PluginBase):
         self.assertNotIn(TOKEN, err.detail)
 
     def test_add_with_a_new_repository_and_a_new_channel(self):
+        self.fake_state(useRoutes={"applied": False, "reason": "config_unreadable"})
         fake = FakeDiscord(channels={GUILD: []})
         self.addCleanup(fake.stop)
         with mock.patch.dict(os.environ, {"DISCORD_BOT_TOKEN": TOKEN, "ISSUE_FLOW_DISCORD_API": fake.url}):
@@ -316,7 +317,8 @@ class SecondVersionRoutes(PluginBase):
         calls = [json.loads(l) for l in self.gh_log.read_text().splitlines()]
         self.assertEqual(calls[1], ["repo", "create", "acme-org/widgets", "--internal", "--add-readme",
                                     "--description", "-A description"])
-        self.assertTrue(out["gateway"]["restartNeeded"])
+        self.assertEqual("the running gateway did not take the new routes: the gateway answered config_unreadable; "
+                         "they apply after `hermes gateway restart`", out["gateway"]["reason"])
 
     def test_add_new_fields_are_validated_before_any_process(self):
         base = {"slug": "w", "client": "acme"}

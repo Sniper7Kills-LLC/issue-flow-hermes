@@ -57,6 +57,11 @@ get` and the file is put back as it was when the read-back differs. `remove` nev
 or the Discord channel. Only `request` creates a label. This script never writes `.issue-flow.json` and
 never starts a PM.
 
+Hermes reads `gateway.profile_routes` only at its start. So a command that changed a route asks the running gateway
+to use the new routes, with `hermes issue-flow-use-routes` of the plugin issue-flow-projects (contract 12.180). The
+output has `gateway`, with the restart, only when the gateway did not take them. Hermes reads the ignored channels,
+the prompt and the free channels again without a restart.
+
 Each project has an owner (contract 12.20): `local` or the id of another machine. A project of
 another owner refuses each write to its entry, its clone and its channel. These commands work for every owner:
 `set --owner`, `request`, `parked answer`, `transfer`, and the internal `transfer-step`.
@@ -210,8 +215,12 @@ TOKENS = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10
 SECRET_VALUES = re.compile(r"(?i)((?:token|password|secret|api[_-]?key)\s*[=:]\s*|bearer\s+)\S+")
 RATE_LIMIT_WAIT_MAX = 10.0
 PM_SESSION_WAIT = 2.0        # seconds a busy state.db is retried before pm-session answers null with a warning
-GATEWAY_RESTART = ("gateway.profile_routes is read once when the gateway starts (gateway/config.py "
-                   "GatewayConfig.from_dict); a new or removed route applies after `hermes gateway restart`")
+USE_ROUTES = "issue-flow-use-routes"        # the command of the plugin issue-flow-projects (contract 12.180)
+PLUGIN_SECONDS = 30          # for one command of a plugin; a gateway that hangs must not stop the caller
+GATEWAY_RESTART = "the running gateway did not take the new routes: {}; they apply after `hermes gateway restart`"
+OLDER_PLUGIN = "the plugin issue-flow-projects is older there"
+NO_PLUGIN_ANSWER = ("hermes ended with code {}; the plugin issue-flow-projects is not enabled there, "
+                    "or it is older")
 PROMPT = (
     'This channel is the issue-flow project "{slug}" of client "{client}".\n'
     "Repository: {path}. Kanban board: {board}. Forge: {type} {owner}/{repo}.\n"
@@ -2145,11 +2154,65 @@ def unbind_channel(home, slug, channel, keep_route=False, ignore=None):
     return done
 
 
-def gateway_note(*changes):
-    """The `gateway` object of an output when a route or the list of the ignored channels was changed."""
-    if any(c.get("route") or c.get("ignored") for c in changes):
-        return {"restartNeeded": True, "reason": GATEWAY_RESTART, "command": "hermes gateway restart"}
-    return None
+def plugin_command(home, *words):
+    """Run a command of a plugin in the default profile, for at most PLUGIN_SECONDS seconds.
+
+    Returns (the JSON object of its last line, its exit code). The object is None without such a line, and both are
+    None when no answer came in time.
+    """
+    try:
+        # `-p default`: without it, `hermes` takes the profile that `hermes profile use` made the active one.
+        done = subprocess.run([hermes_bin(), "-p", "default", *words], env=config_env(home), capture_output=True,
+                              text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=PLUGIN_SECONDS)
+    except subprocess.TimeoutExpired:
+        return None, None
+    except OSError:
+        return None, 127            # the code of a shell for a command that it cannot run
+    try:
+        answer = json.loads(done.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        answer = None
+    return answer if isinstance(answer, dict) else None, done.returncode
+
+
+def routes_refused(home):
+    """Ask the running gateway to use the routes of config.yaml. Returns why it did not, or None (contract 12.180).
+
+    Without a running gateway it is None, too: a gateway reads the routes when it starts. It never raises.
+    """
+    answer, code = plugin_command(home, USE_ROUTES)
+    if code is None:
+        return f"no answer in {PLUGIN_SECONDS} seconds"
+    answer = answer or {}
+    if answer.get("applied") is True or answer.get("reason") == "absent":
+        return None
+    said = answer.get("failed") or answer.get("reason")
+    if said == "unknown_method":
+        return OLDER_PLUGIN
+    # Only a code goes into the text. Another value could be a text of an error.
+    if isinstance(said, str) and re.fullmatch(r"[A-Za-z_]{1,80}", said):
+        return f"the gateway answered {said}"
+    return NO_PLUGIN_ANSWER.format(code)
+
+
+def gateway_note(home, *changes):
+    """The `gateway` object of an output: the gateway did not take a changed route. Else None, without a question.
+
+    The list of the ignored channels, the prompt and the free channels need no question: Hermes reads them again.
+    """
+    if not any(change.get("route") for change in changes):
+        return None
+    reason = routes_refused(home)
+    return reason and {"restartNeeded": True, "reason": GATEWAY_RESTART.format(reason),
+                       "command": "hermes gateway restart"}
+
+
+def add_gateway(home, out, *changes):
+    """Put `gateway` into `out` when it is needed. Call it after the last write to config.yaml, without a lock."""
+    note = gateway_note(home, *changes)
+    if note:
+        out["gateway"] = note
+    return out
 
 
 # ---- GitHub ---------------------------------------------------------------------------------
@@ -4522,7 +4585,8 @@ def cmd_add(home, args):
                 raise ProjectsError(f"{error}; the clone at {path} was left in place, "
                                     "run the same command again to continue")
             raise
-    # Without the lock: the channel is some calls of Discord.
+    # Without the lock: the gateway has 30 seconds to answer, and the channel is some calls of Discord.
+    add_gateway(home, result, result["created"])
     if result["project"]["discordChannel"]:
         name_earlier_chats(home, settings, result)
     return start_project(home, result, "gateway" in result)
@@ -4600,19 +4664,53 @@ def finish_add(home, data, settings, slug, client, path, board, channel, notify,
         entry["hermesProject"] = project
         write_json_atomic(registry_path(home), data)
     out = {"project": entry, "created": created}
-    if channel and gateway_note(created):
-        out["gateway"] = gateway_note(created)
     if warnings:
         out["warnings"] = warnings
     return out
 
 
-def change_owner(home, settings, data, entry, owner):
-    """Give the project to `owner` and return the output of `set`. The caller holds the registry lock.
+def note_ignored(home, data, entry):
+    """Store `discordIgnored` for a channel that this script is about to put into the ignored ones.
 
-    The channel is bound only on the owner, so another owner removes the three writes and `local`
-    makes them again. This machine ignores a channel that it gave away (contract 12.88). This function
-    writes the owner last: after a failure the old owner stays,
+    Returns True when this call stored it. The entry is written before config.yaml: when the run ends in between, it
+    must still say who put the channel there. A channel that a person put there gets no `discordIgnored`.
+    """
+    channel = entry["discordChannel"]
+    if entry.get("discordIgnored") or channel in free_ids(free_read(home, IGNORED_LIST), IGNORED_LIST):
+        return False
+    entry["discordIgnored"] = True
+    write_json_atomic(registry_path(home), data)
+    return True
+
+
+def forget_ignored(home, data, entry):
+    """Undo `note_ignored` after config.yaml could not be changed."""
+    del entry["discordIgnored"]
+    write_json_atomic(registry_path(home), data)
+
+
+def ignore_channel(home, data, entry):
+    """Put the channel of a project that leaves this machine into the ignored ones (contract 12.180).
+
+    The bot of this machine then gives no answer there, from its next message on. The caller holds the registry lock.
+    """
+    noted = note_ignored(home, data, entry)
+    if not entry.get("discordIgnored"):
+        return
+    try:
+        free_change(home, entry["discordChannel"], True, IGNORED_LIST)
+    except ProjectsError:
+        if noted:
+            forget_ignored(home, data, entry)
+        raise
+
+
+def change_owner(home, settings, data, entry, owner):
+    """Give the project to `owner`. Returns (the output of `set`, what changed in config.yaml).
+
+    The caller holds the registry lock, and it calls `add_gateway` without the lock. The channel is bound only on the
+    owner, so another owner removes the three writes and `local` makes them again. This machine ignores a channel
+    that it gave away (contract 12.88). This function writes the owner last: after a failure the old owner stays,
     and the same call completes the change.
     """
     check_machine(owner)
@@ -4629,17 +4727,12 @@ def change_owner(home, settings, data, entry, owner):
         change = bind_channel(home, settings, entry, guild)
     elif channel:
         # The bot of this machine can be the one of the owner, and without a route it answers with the default profile.
-        noted = not entry.get("discordIgnored") and channel not in free_ids(free_read(home, IGNORED_LIST), IGNORED_LIST)
-        if noted:
-            # Before the list: when the run ends in between, the entry must still say who put the channel there.
-            entry["discordIgnored"] = True
-            write_json_atomic(registry_path(home), data)
+        noted = note_ignored(home, data, entry)
         try:
             change = unbind_channel(home, entry["slug"], channel, ignore=True if entry.get("discordIgnored") else None)
         except ProjectsError:
             if noted:                           # config.yaml was put back
-                del entry["discordIgnored"]
-                write_json_atomic(registry_path(home), data)
+                forget_ignored(home, data, entry)
             raise
     if clone:
         write_local_file(path, entry["board"], entry.get("notifyTarget"), owner)
@@ -4650,11 +4743,9 @@ def change_owner(home, settings, data, entry, owner):
     if owner != "local" and owner not in {m["id"] for m in load_machines(home)}:
         warnings.append(f"no saved SSH machine {owner!r} on this host; its status cannot be read here")
     out = {"project": entry}
-    if gateway_note(change):
-        out["gateway"] = gateway_note(change)
     if warnings:
         out["warnings"] = warnings
-    return out
+    return out, change
 
 
 def cmd_set(home, args):
@@ -4675,7 +4766,8 @@ def change_project(home, args):
             data = load_registry(home)
             entry = find(data, args.slug)
             was_away = owner_of(entry) != "local"
-            out = change_owner(home, settings, data, entry, args.owner)
+            out, change = change_owner(home, settings, data, entry, args.owner)
+        add_gateway(home, out, change)
         return come_back(home, settings, out, was_away) if args.owner == "local" else out
     warnings, changes = [], []
     with guide_lock(home):
@@ -4718,7 +4810,7 @@ def change_project(home, args):
             if old_channel and old_channel != channel:   # the route is one entry for the project: kept when rebound
                 done = unbind_channel(home, new["slug"], old_channel, keep_route=bool(channel),
                                       ignore=False if was_ignored else None)
-                changes.append({"ignored": done.get("ignored")})
+                changes.append(done)
             if args.discord_channel is not None and channel and not new.get("hermesProject"):
                 project = hermes_project_id(home, settings, new["slug"], new["path"])
                 new.update({"hermesProject": project} if project else {})
@@ -4727,9 +4819,7 @@ def change_project(home, args):
             left = note_left(data, old_channel, old_guide)
             write_json_atomic(registry_path(home), data)
         warnings += retire_guide(home, new["slug"], left)
-    out = {"project": new}
-    if gateway_note(*changes):
-        out["gateway"] = gateway_note(*changes)
+    out = add_gateway(home, {"project": new}, *changes)
     if warnings:
         out["warnings"] = warnings
     if not channel or (args.discord_channel is None and args.client is None):
@@ -5217,9 +5307,8 @@ def step_take(home, request):
         settings = load_settings(home)[1]
         # A run before this one can have added the entry and stopped later. Then the channel can be new here.
         own = owner_of(entry) != "local" and old_channel == channel
-        out = change_owner(home, settings, data, entry, "local")
-    if gateway_note(change):
-        out["gateway"] = gateway_note(change)
+        out, bound = change_owner(home, settings, data, entry, "local")
+    add_gateway(home, out, change, bound)
     return take_output(come_back(home, settings, out, own), created, warnings)
 
 
@@ -5230,18 +5319,25 @@ def take_output(out, created, warnings):
 
 
 def step_release(home, request):
-    """Comment on the open cards, then give the project to the target. The owner is written last."""
+    """Ignore the channel, comment on the open cards, and give the project to the target. The owner is written last."""
     slug, target = request["slug"], request["target"]
     board, text, commented = find(load_registry(home), slug)["board"], MOVED.format(target), []
     cards = open_cards(home, board)
     refuse_startable(home, cards)           # a card can have started while the steps before this one ran
+    # First the channel: the target answers there since `take`, and the comments of many cards need minutes.
+    with registry_lock(home):
+        data = load_registry(home)
+        entry = find(data, slug)
+        if entry.get("discordChannel"):
+            ignore_channel(home, data, entry)
     for card in cards:
         if newest_mark(card_comments(home, board, card["id"])) != text:
             add_comment(home, board, card["id"], text)
             commented.append(card["id"])
     with registry_lock(home):
         data = load_registry(home)
-        out = change_owner(home, load_settings(home)[1], data, find(data, slug), target)
+        out, change = change_owner(home, load_settings(home)[1], data, find(data, slug), target)
+    add_gateway(home, out, change)
     return {"commented": commented, "gateway": out.get("gateway"), "warnings": out.get("warnings", [])}
 
 
@@ -5672,15 +5768,15 @@ def forget_ended_move(home, slug):
 
 def cmd_remove(home, args):
     refuse_during_move(home, args.slug)
-    archived = False
+    archived, change = False, {}
     with guide_lock(home):
         with registry_lock(home):
             data = load_registry(home)
             entry = find(data, args.slug)
             need_owner(entry)
-            if entry.get("discordChannel"):  # a removed route also needs a gateway restart; the output keeps its shape
-                unbind_channel(home, entry["slug"], entry["discordChannel"],
-                               ignore=False if entry.get("discordIgnored") else None)
+            if entry.get("discordChannel"):
+                change = unbind_channel(home, entry["slug"], entry["discordChannel"],
+                                        ignore=False if entry.get("discordIgnored") else None)
             if args.archive_board and entry.get("board"):
                 meta = list_boards(home).get(entry["board"])
                 if meta is not None and not meta.get("archived"):
@@ -5691,7 +5787,7 @@ def cmd_remove(home, args):
             write_json_atomic(registry_path(home), data)
             forgotten = forget_move(home, entry["slug"])
         warnings = [*retire_guide(home, entry["slug"], left), *forgotten]
-    out = {"removed": args.slug, "boardArchived": archived}
+    out = add_gateway(home, {"removed": args.slug, "boardArchived": archived}, change)
     if warnings:
         out["warnings"] = warnings
     return out
@@ -8458,6 +8554,7 @@ def make_project(home, settings, idea, entry, state, layout, plan, commit, priva
                          f"{settings['boardPrefix']}{slug}", None, None, {}, slug if discord else None,
                          {"idea": idea["slug"], "component": entry["name"], **({"sendTo": send_to} if send_to else {})},
                          discord == "default")
+    add_gateway(home, out, out["created"])
     # The next run finds the project, so it cannot say these any more.
     for text in ([NO_CHANNEL_THERE.format(slug=slug, reason=no_channel, machine=send_to)] if no_channel else []) + out.get(
             "warnings", []) + ([out["gateway"]["reason"]] if "gateway" in out else []):
@@ -8596,8 +8693,10 @@ def hand_off(home, args):
                 if waits and waits == send_to:      # an earlier run stopped in the transfer
                     send(name, project["slug"])
                 if waits == send_to if waits else waits_for_first(project):
-                    # The earlier run wrote the route, and nobody knows whether the gateway was restarted after it.
-                    start(name, project["slug"], True, again=True)
+                    # The earlier run wrote the route, and it can have stopped before it asked. So the gateway is asked
+                    # again. This machine cannot ask the gateway of another one: the line on the restart stays there.
+                    mine = owner_of(find(load_registry(home), project["slug"])) == "local"
+                    start(name, project["slug"], not mine or routes_refused(home) is not None, again=True)
                 elif waits:
                     out["warnings"].append(f"{name}: the project was made for machine {waits!r} and is still here; "
                                            f"run the hand-off again with --machine {waits}, or keep it here with: "

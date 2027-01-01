@@ -28,10 +28,10 @@ from unittest import mock
 
 try:
     from tests.test_projects import (CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, guide_message,
-                                     guide_mark, key_of, load_module, timeless)
+                                     guide_mark, key_of, load_module, timeless, GATEWAY, REFUSED, USE_ROUTES)
 except ImportError:
     from test_projects import (CHANNEL, CHANNEL2, FIX, NO_TOKEN, SCRIPT, TOKEN, Base, FakeDiscord, guide_message,
-                               guide_mark, key_of, load_module, timeless)
+                               guide_mark, key_of, load_module, timeless, GATEWAY, REFUSED, USE_ROUTES)
 
 LOCAL = ".issue-flow.hermes.local.json"
 GUILD = "3" * 18
@@ -42,7 +42,6 @@ UNSAVED = "source: no saved SSH machine 'laptop' on this host; its status cannot
 OPEN = ["t_a", "t_b", "t_c"]
 TODO = ("these cards are in todo and Hermes starts them when their parents are done: {}; "
         "archive them on the source machine first")
-GATEWAY = {"restartNeeded": True, "reason": load_module().GATEWAY_RESTART, "command": "hermes gateway restart"}
 
 
 def moved(name):
@@ -208,7 +207,7 @@ class TransferBase(Base):
                     "target": {"path": str(self.copy), "board": "if-widgets", "created": self.created()},
                     "commented": OPEN, "commentedBack": [], "left": {"dirty": [], "detached": [], "cards": OPEN},
                     "replaces": [],
-                    "gateway": {"source": GATEWAY, "target": GATEWAY},
+                    "gateway": {"source": None, "target": None},
                     "warnings": [] if self.way == "to" else [UNSAVED]}, **changes)
         # No machine here has a token. So the target says that it did not describe the channel
         # (12.84 and 12.88). The source says its warning about the owner after that.
@@ -371,8 +370,51 @@ class TransferTo(TransferBase):
         self.fails(*self.args)
         self.edit_state(self.source, fail=[])
         self.on(self.source, "set", "--slug", "widgets", "--discord-channel", "none")
+        self.edit_state(self.box, useRoutes=REFUSED)
         self.assertEqual(self.transfer()["gateway"], {"source": None, "target": GATEWAY})
         self.assertEqual(json.loads((self.box.home / "fake-config.json").read_text()), HELD)
+
+    # -- the routes of the running gateways (contract 12.180) --
+
+    def asked(self, side):
+        return [json.loads(line)["argv"] for line in side.log.read_text().splitlines()].count(USE_ROUTES)
+
+    def test_each_side_asks_its_gateway_one_time(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.source.log.unlink()
+                self.target.log.unlink(missing_ok=True)
+                self.assertEqual(self.transfer(), self.expected())
+                self.assertEqual((self.asked(self.source), self.asked(self.target)), (1, 1))
+
+    def test_a_side_whose_gateway_did_not_take_the_routes_says_so(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.edit_state(self.source, useRoutes=REFUSED)
+                self.edit_state(self.target, useRoutes=REFUSED)
+                self.assertEqual(self.transfer(), self.expected(gateway={"source": GATEWAY, "target": GATEWAY}))
+
+    def test_the_source_ignores_the_channel_before_the_comments_and_keeps_the_owner_until_the_last(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.source.log.unlink()
+                self.edit_state(self.source, fail=[f"comment {OPEN[-1]}"])
+                self.fails(*self.args)
+                calls = [" ".join(json.loads(line)["argv"]) for line in self.source.log.read_text().splitlines()]
+                ignored = next(n for n, call in enumerate(calls)
+                               if call.startswith("config set discord.ignored_channels "))
+                written = next(n for n, call in enumerate(calls) if " comment " in call and "Moved: " in call)
+                self.assertLess(ignored, written)
+                entry = self.entry(self.source)
+                self.assertEqual((entry.get("owner"), entry["discordIgnored"]), ("local", True))
+                config = json.loads((self.source.home / "fake-config.json").read_text())
+                self.assertEqual(config["discord.ignored_channels"], CHANNEL)
+                self.assertEqual([route["chat_id"] for route in config["gateway.profile_routes"]], [CHANNEL])
+                self.edit_state(self.source, fail=[])
+                self.assertEqual(self.transfer()["commented"], OPEN[-1:])
+                entry = self.entry(self.source)
+                self.assertEqual((entry["owner"], entry["discordIgnored"]), (self.name, True))
+                self.assertEqual(json.loads((self.source.home / "fake-config.json").read_text()), IGNORES)
 
     def test_a_target_with_an_entry_takes_the_project_back(self):
         self.begin("to")
@@ -1138,6 +1180,7 @@ class Refusals(TransferBase):
     def test_a_project_that_was_given_to_the_target_by_hand_is_taken(self):
         self.begin("to")
         self.on(self.source, "set", "--slug", "widgets", "--owner", "thebeast")
+        self.edit_state(self.target, useRoutes=REFUSED)
         self.assertEqual(self.transfer(), self.expected(gateway={"source": None, "target": GATEWAY}))
         self.assert_moved()
 
@@ -1621,11 +1664,12 @@ class Replaces(TransferBase):
             with self.subTest(way=way):
                 self.had_before()
                 self.on(self.source, "set", "--slug", "widgets", "--discord-channel", "none")
+                self.edit_state(self.target, useRoutes=REFUSED)
                 self.no_channel = True
-                # The channel leaves the list of the ignored ones on the target.
+                # The channel leaves the list of the ignored ones on the target. That needs no question there, so the
+                # refusing gateway is not asked and `gateway` is null (contract 12.180).
                 self.names(("discordChannel", CHANNEL, None), ("notifyTarget", f"discord:{CHANNEL}", None),
-                           new={"client": "acme", "discordChannel": None, "notifyTarget": None},
-                           gateway={"source": None, "target": GATEWAY})
+                           new={"client": "acme", "discordChannel": None, "notifyTarget": None})
 
     def test_an_entry_that_is_kept(self):
         for way in self.both_ways():
@@ -2315,7 +2359,7 @@ class StepsOfTheOtherMachine(MoveBase):
     def output(self, name, *warnings):
         """The whole output of the first `take` or `release` here."""
         if name == "release":
-            return {"commented": OPEN, "gateway": GATEWAY, "warnings": [*warnings]}
+            return {"commented": OPEN, "gateway": None, "warnings": [*warnings]}
         return {"target": {"path": str(self.repo), "board": "if-widgets", "created": {"clone": False, "board": False}},
                 "commentedBack": [], "gateway": None, "warnings": [NO_TOKEN, *warnings]}
 

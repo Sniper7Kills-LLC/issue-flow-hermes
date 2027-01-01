@@ -815,11 +815,10 @@ Python 3.14
         discord = projects_tests.FakeDiscord()
         self.addCleanup(discord.stop)
         self.env.update(DISCORD_BOT_TOKEN=projects_tests.TOKEN, ISSUE_FLOW_DISCORD_API=discord.url)
+        self.refuse_routes()
         out = self.ok(*self.CHANNELS, "--discord-create")
         self.assertEqual(out["done"], NAMES)
-        self.assertEqual(out["warnings"], [
-            f"{name}: gateway.profile_routes is read once when the gateway starts (gateway/config.py "
-            "GatewayConfig.from_dict); a new or removed route applies after `hermes gateway restart`" for name in NAMES])
+        self.assertEqual(out["warnings"], [f"{name}: {projects_tests.NOT_TAKEN}" for name in NAMES])
         self.assertEqual(len({p["discordChannel"] for p in self.entries()} - {None}), 3)
 
 
@@ -829,7 +828,7 @@ class NewChannels(WriteBase):
     ONE = (*WriteBase.CHANNELS, "--only", "inventory-api")
     CATEGORY, MADE = "500000000000000001", "500000000000000002"      # the ids that the fake gives, in this order
     GUILD = projects_tests.GUILD
-    ROUTE = f"inventory-api: {projects_tests.load_module().GATEWAY_RESTART}"
+    ROUTE = f"inventory-api: {projects_tests.NOT_TAKEN}"
     RESTART = "waits for a restart of the gateway"
     MISSING = ("inventory-api: inventory-api has no Discord channel: {}. Add one later: projects.py set "
                "--slug inventory-api --discord-channel <channel id>")
@@ -843,6 +842,7 @@ class NewChannels(WriteBase):
     def setUp(self):
         super().setUp()
         self.maxDiff = None
+        self.refuse_routes()
         self.discord = projects_tests.FakeDiscord()
         self.addCleanup(self.discord.stop)
         self.env.update(DISCORD_BOT_TOKEN=projects_tests.TOKEN, ISSUE_FLOW_DISCORD_API=self.discord.url)
@@ -964,6 +964,26 @@ class NewChannels(WriteBase):
         self.assertEqual(out["handedOver"], [self.handed(NAMES[0], channel=self.MADE, state=self.RESTART)])
         self.assertEqual((self.first_messages(), self.entries()[0]["discordFirst"]), ([self.MADE], first))
 
+    def test_a_repeated_run_asks_the_gateway_again(self):
+        """Contract 12.180: the entry has no message id, as after a run that stopped before the post."""
+        for answer, state, line in ((projects_tests.REFUSED, self.RESTART, True),
+                                    ({"applied": True, "routes": 1}, "waits for the first message", False)):
+            with self.subTest(state=state):
+                self.setUp()
+                self.ok(*self.ONE)
+                data = json.loads(self.registry.read_text())
+                data["projects"][0]["discordFirst"] = None
+                self.registry.write_text(json.dumps(data))
+                self.discord.messages.clear()
+                self.fake_state(useRoutes=answer)
+                self.log.unlink()
+                out = self.ok(*self.ONE)
+                self.assertEqual(out["handedOver"], [self.handed(NAMES[0], channel=self.MADE, state=state)])
+                self.assertEqual(self.calls().count(projects_tests.USE_ROUTES), 1)
+                last = self.FIRST if line else self.FIRST.rsplit("\n", 1)[0]
+                self.assertEqual([m["content"] for m in self.discord.messages.values()
+                                  if m["content"].startswith("**This project starts here.**")], [last])
+
     def test_a_run_that_stopped_after_the_channel_was_made(self):
         """`hermes` ends the run before the route is written, and after the entry is written."""
         for at, found in (("config set gateway.profile_routes", {"done": NAMES[:1]}),
@@ -1053,6 +1073,7 @@ class RouteOfAStoppedRun(WriteBase):
 
     def test_a_warning_of_the_first_and_a_failure_of_the_second(self):
         self.write_layout(layout_entries()[:2])
+        self.refuse_routes()
         discord = projects_tests.FakeDiscord()
         self.addCleanup(discord.stop)
         env = dict(self.env, DISCORD_BOT_TOKEN=projects_tests.TOKEN, ISSUE_FLOW_DISCORD_API=discord.url,
@@ -1064,9 +1085,7 @@ class RouteOfAStoppedRun(WriteBase):
         self.assertEqual((status, answer), (500, {"detail": (
             f"projects.py: inventory-web: {self.env['ISSUE_FLOW_GH_BIN']} repo create failed: gh: boom on repo create "
             "acme/inventory-web; 1 of 2 repositories are done; run the same command again to continue "
-            "Warnings of the part that is done: inventory-api: gateway.profile_routes is read once when the gateway "
-            "starts (gateway/config.py GatewayConfig.from_dict); a new or removed route applies after "
-            "`hermes gateway restart`")}))
+            f"Warnings of the part that is done: inventory-api: {projects_tests.NOT_TAKEN}")}))
 
 
 class Failures(WriteBase):
@@ -1463,7 +1482,9 @@ class OtherMachine(WriteBase):
 
     def test_the_first_message_goes_out_once_and_after_the_transfer(self):
         discord = self.fake_discord()
-        route = NewChannels.ROUTE.removeprefix("inventory-api: ")
+        route = projects_tests.NOT_TAKEN
+        self.refuse_routes()
+        (self.tmp / "box-state.json").write_text(json.dumps({"useRoutes": projects_tests.REFUSED}))
         self.assertEqual(self.ok(*self.CHANNELS_TO), self.channel_output(
             f"inventory-api: {route}", f"inventory-api: source: {route}", f"inventory-api: target: {route}"))
         guide, first = discord.messages["500000000000000003"], discord.messages["500000000000000004"]

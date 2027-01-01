@@ -143,6 +143,21 @@ if argv[:3] == ["gateway", "tickets", "--serve"]:
                           "ticket": os.environ.get("FAKE_GATEWAY_TICKET", "tkt-fake-secret"), "expires_in": 30}))
     sys.exit(0)
 
+if argv[:3] == ["-p", "default", "issue-flow-use-routes"]:
+    # The command of the plugin issue-flow-projects (contract 12.180). state["useRoutes"]: the object of its line
+    # (default: applied), a number: it ends with this code and without a line, or "hang": it gives no answer.
+    answer = state.get("useRoutes", {"applied": True, "routes": 1})
+    if answer == "hang":
+        import time
+        time.sleep(30)
+        sys.exit(0)
+    if isinstance(answer, int):
+        print("a text of Hermes", file=sys.stderr)
+        sys.exit(answer)
+    print("a line of Hermes")
+    print(json.dumps(answer))
+    sys.exit(1 if "failed" in answer else 0)
+
 if argv == ["plugins", "list", "--json", "--user"]:
     # state["channelsPlugin"]: the status of the plugin issue-flow-channels (default "enabled"), or null: not there.
     status = state.get("channelsPlugin", "enabled")
