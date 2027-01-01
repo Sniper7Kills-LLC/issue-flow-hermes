@@ -1553,6 +1553,17 @@ class Hold(OwnerBase):
         self.ok("set", "--slug", "widgets", "--notify-target", f"discord:{CHANNEL}")
         self.assert_state(hold)
 
+    def test_a_binding_that_fails_leaves_the_project_held_and_releasable(self):
+        broken = (self.home / "config.yaml").read_text()
+        (self.home / "config.yaml").write_text("discord:\n\tchannel_prompts:\n")
+        r = self.cli("set", "--slug", "widgets", "--hold", "the audit runs")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        hold = self.entries()[0]["hold"]
+        self.assertEqual(json.loads((self.repo / self.LOCAL).read_text())["hold"], hold)
+        (self.home / "config.yaml").write_text(broken)
+        self.ok("set", "--slug", "widgets", "--release-hold")
+        self.assert_state(None)
+
     def refused(self, text, *args, env=None):
         before = self.snapshot(self.repo)
         self.log.unlink(missing_ok=True)

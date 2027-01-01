@@ -250,6 +250,7 @@ HOLD_REASON_MAX = 300
 HOLD_BY_MAX = 80
 CARD_RELEASE = "a card cannot release the hold of {}; {} does it in a normal session"
 HOLD_NOT_MOVED = "target: the hold of the project did not move: the projects.py there is older"
+HOLD_CHANGED = "the hold of the project changed during the move"
 
 
 class ProjectsError(Exception):
@@ -4949,6 +4950,10 @@ def change_project(home, args):
             # `cards.py` reads this file. A hold goes in first and comes out last, so a run that fails stays held.
             if not args.release_hold:
                 write_local()
+            if args.hold is not None:
+                # Stored before the channel: when the binding fails, the registry and the local file still agree.
+                entry["hold"] = new["hold"]
+                write_json_atomic(registry_path(home), data)
             ensure_excluded(Path(new["path"]))
             if channel:
                 guild, warning = route_guild(settings)
@@ -5381,7 +5386,7 @@ def inspect_target(home, request):
         raise ProjectsError(f"project {slug!r} on the target is owned by {owner_of(entry)!r}; "
                             "the source gave it away before")
     return {"done": request["given"], "keepsIdea": True, "keepsHold": True, "values": taken_values(entry),
-            "hold": entry.get("hold")}
+            "hold": entry.get("hold"), "runsHere": owner_of(entry) == "local"}
 
 
 def step_inspect(home, request):
@@ -5480,11 +5485,15 @@ def step_take(home, request):
             entry.pop("discordQuestions", None)
             entry.pop("discordIgnored", None)
         ensure_client(data, check_name(project["client"], "client"))
+        held = entry.get("hold")
         entry.update(client=project["client"], discordChannel=check_channel(channel) if channel else None,
                      notifyTarget=check_notify(notify) if notify else None,
                      **{key: project[key] for key in TRANSFER_KEYS if key in project})
-        # Null says that the source released it. Without the key, the source is older and the hold here stays.
-        if entry.get("hold") is None:
+        # A null says that the source released it. It counts only for an entry that was away: one that runs here
+        # already can have a newer hold, from after a run that failed. An older source sends no key at all.
+        if "hold" in project and project["hold"] is None and owner_of(entry) == "local":
+            entry["hold"] = held
+        if not entry.get("hold"):
             entry.pop("hold", None)
         elif is_git_repo(path):
             # `change_owner` binds the channel before it writes the local file, and `cards.py` reads that file.
@@ -5513,6 +5522,9 @@ def step_release(home, request):
     """Ignore the channel, comment on the open cards, and give the project to the target. The owner is written last."""
     slug, target = request["slug"], request["target"]
     board, text, commented = find(load_registry(home), slug)["board"], MOVED.format(target), []
+    # The move lock is on the calling machine only. So this machine can have set or released the hold since `inspect`.
+    if "hold" in request and find(load_registry(home), slug).get("hold") != request["hold"]:
+        raise ProjectsError(HOLD_CHANGED)
     cards = open_cards(home, board)
     refuse_startable(home, board, cards)    # a card can have started while the steps before this one ran
     # First the channel: the target answers there since `take`, and the comments of many cards need minutes.
@@ -5664,8 +5676,9 @@ def run_move(args, slug, source, target, ends, name, last_key, enter):
     if sent and not checked.get("keepsHold"):
         held = sent
         warnings.append(HOLD_NOT_MOVED)
-    # A target that has the project keeps its own entry. An older source says nothing, so the target keeps its hold.
-    elif "hold" in found["project"] and not checked["done"]:
+    # A target that has the project keeps its own entry. So does one that runs it already, unless the source has a
+    # hold. An older source says nothing, so the target keeps what it has.
+    elif not checked["done"] and (sent or ("hold" in found["project"] and not checked.get("runsHere"))):
         held = sent
     else:
         held = checked.get("hold")
@@ -5684,7 +5697,9 @@ def run_move(args, slug, source, target, ends, name, last_key, enter):
     pushed = do("push", source, "source", {})
     taken = do("take", target, "target", {"origin": found["origin"], "project": found["project"], "dest": args.dest,
                                           "keep": checked["done"], "backLater": True})
-    released = do("release", source, "source", {"target": name})
+    # A run of an older source sends no `hold` to `inspect`, so there is nothing to compare then.
+    seen = {"hold": found["project"]["hold"]} if "hold" in found["project"] else {}
+    released = do("release", source, "source", {"target": name, **seen})
     # Only now is the source silent, so the `Back:` comments come here (contract 12.185). A target of an older
     # version wrote them in `take`, and it does not know the step `back`.
     if taken.get("backLater") is True:

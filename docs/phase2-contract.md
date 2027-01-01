@@ -22209,6 +22209,21 @@ target: the hold of the project did not move: the projects.py there is older
 
 A source with an older `projects.py` sends no key. The target then keeps the hold that its entry has.
 
+A hold is lost in no run that fails:
+
+- `take` removes the hold of the target for a null only when the entry there was away. An entry that runs on the target
+  already keeps its hold. It can be newer: a run failed after `take`, and then someone set a hold there.
+- The caller sends the hold that `inspect` saw with `release`. The move lock is on the calling machine only, so the
+  source can set or release its hold during the move. Then `release` changes nothing, and the next run takes the new
+  value:
+
+  ```
+  projects.py: step release failed on the source machine: the hold of the project changed during the move; run the same command again to continue
+  ```
+
+- `set --hold` stores the entry before it writes the channel. So a channel that cannot be written leaves the project
+  held in the registry and in the local file.
+
 The source keeps `hold` in its entry and in its local file after the move, as it keeps the other values.
 
 **5. It is shown.** `list` and `show` have the key `hold` of the entry, only when there is one. `remote-status` has the
@@ -22228,6 +22243,7 @@ written as plain text, as a name of 12.84. `set --hold` and `--release-hold` wri
 - A machine that gave the project away shows in `list` and `show` the hold that the project had when it left. A release
   on the other machine reaches it with the next move back.
 - A caller with an older `projects.py` cannot give the warning.
+- After a run that failed behind `take`, a release on the source does not reach the target. Release it on the target.
 - The two pages are of section 12.192. No version of a plugin changes here.
 - Not run live: a move of a held project between two machines.
 
@@ -22244,7 +22260,9 @@ No test opens a connection, and no test posts to the real Discord.
 - `tests/test_cards.py` `HoldTest`: each writing command but `finish` with its whole refusal and no call; `wait` and
   `finish`.
 - `tests/test_transfer.py` `HeldProject`: `--to` and `--from`, with and without an entry on the target; the way back;
-  a release and the way back; an older target and an older source.
+  a release and the way back; an older target and an older source; a hold that changes during the move; a hold that the
+  target got after a failed release.
+- `tests/test_projects.py` `Hold`: also a channel that cannot be written.
 - `tests/test_skill_texts.py` `ProjectOnHoldTest`: the step of Phase 0, whole and at its place.
 
 Older tests that changed, because the output of `transfer` has the new key `hold`: the expected object of

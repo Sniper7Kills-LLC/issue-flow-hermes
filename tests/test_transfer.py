@@ -3185,6 +3185,40 @@ class HeldProject(TransferBase):
                     self.assertNotIn("slug", self.local(repo))
                 self.assertNotIn("ON HOLD", self.last_line(self.source))
 
+    def test_a_hold_that_changes_during_the_move_stops_the_release(self):
+        self.begin("to")
+        changed = self.box.home / "issue-flow" / "projects.py"
+        # The target sets the hold on the source while it takes the project.
+        text = changed.read_text()
+        old = '    """Make this machine the owner: the steps of `add --clone`, or those of `set --owner local`.\n'
+        self.assertIn('def step_take(home, request):\n' + old, text)
+        source = str(self.here.home / "issue-flow" / "projects.json")
+        add = ('def step_take(home, request):\n'
+               f'    data = json.loads(Path({source!r}).read_text())\n'
+               '    data["projects"][0]["hold"] = {"reason": "late", "by": "Ada", "since": "2027-01-01T00:00:00Z"}\n'
+               f'    Path({source!r}).write_text(json.dumps(data))\n'
+               '    return real_take(home, request)\n\n\ndef real_take(home, request):\n')
+        changed.write_text(text.replace('def step_take(home, request):\n', add))
+        r = self.cli(*self.args)
+        self.assertEqual((r.returncode, r.stderr), (1, (
+            "projects.py: step release failed on the source machine: the hold of the project changed during the "
+            f"move{AGAIN}")))
+        self.assertNotIn("owner", self.local(self.repo))
+        changed.write_text(text)
+        self.assertEqual(self.transfer()["hold"]["reason"], "late")
+        self.assertEqual(self.entry(self.target)["hold"]["reason"], "late")
+
+    def test_a_second_run_keeps_a_hold_that_the_target_got_after_a_failed_release(self):
+        self.begin("to")
+        self.edit_state(self.source, fail=["comment t_a"])
+        self.assertEqual(self.cli(*self.args).returncode, 1)
+        self.edit_state(self.source, fail=[])
+        self.on(self.target, "set", "--slug", "widgets", "--hold", "the audit runs", "--hold-by", "Ada")
+        hold = self.entry(self.target)["hold"]
+        self.assertEqual(self.transfer("--dry-run")["hold"], hold)
+        self.assertEqual(self.transfer()["hold"], hold)
+        self.assert_held(self.target, self.copy, hold)
+
     def older_box(self, *changes):
         """Give the other machine a projects.py without the hold."""
         script = self.box.home / "issue-flow" / "projects.py"
