@@ -1409,6 +1409,15 @@ class ShellFromStdin(GuardCase):
             with self.subTest(command=command):
                 self.assertEqual(self.each_way(command), [None] * 3)
 
+    def test_other_spellings_do_not_hide_stdin(self):
+        # bash reads `+s` as `-s`, takes a long option with one dash, and `3<<<` is not its stdin.
+        self.blocked(SHELL_STDIN, ("bash +s x", "bash -rcfile /dev/stdin -i", "bash -init-file x", "bash -norc", "bash -s 3<<<ls",
+                                   "source /dev/stdin 3<<<ls"))
+        self.assertEqual(self.foreground("bash +c 'rm y'")[:4], "rm: ")
+        for command in ("bash -norc file.sh", "bash -posix -c 'ls'", "bash -s 0<<<ls", "bash file.sh 3<<<x"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.foreground(command))
+
     def test_the_text_of_a_here_document_is_inspected(self):
         for command in ("bash -s x <<'EOF'\nrm y\nEOF", "bash /dev/stdin <<<'rm y'", "source /dev/stdin <<'EOF'\nrm y\nEOF",
                         ". /dev/stdin <<<'rm y'", "bash --rcfile /dev/stdin -ic 'ls' <<<'rm y'"):

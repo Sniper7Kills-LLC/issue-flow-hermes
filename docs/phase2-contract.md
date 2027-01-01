@@ -22378,7 +22378,8 @@ The options of `xargs` were read in part, too. The guard took `sh` for the value
 
 A shell is one of `sh`, `bash`, `zsh`, `dash`, `ksh`, `ash` and `fish`. "Stdin as a file" is one of the names of stdin of 12.193.
 
-1. **The words of a shell.** The options come first. `-` or `--` ends them. Letters can stand together, as in `-es`. `-o` takes the next
+1. **The words of a shell.** The options come first. `-` or `--` ends them. Letters can stand together, as in `-es`. `+c` and `+s` count
+   as `-c` and `-s`. `bash` and `sh` take a long option also with one dash, as in `-rcfile`. `-o` takes the next
    word, and so does `-O` of `bash` and `sh`. In `zsh`, the name of the option can stand in the word of `-o`. `--rcfile` and
    `--init-file` take the next word. The first word after the options is the script, or the code with `-c`.
 2. **A shell reads its commands from stdin** when one of these is true. Then it is blocked:
@@ -22387,7 +22388,8 @@ A shell is one of `sh`, `bash`, `zsh`, `dash`, `ksh`, `ash` and `fish`. "Stdin a
    - Its script is stdin as a file.
    - `--rcfile` or `--init-file` names stdin as a file.
 
-   A here-document or a here-string passes when the guard finds nothing in its text. The guard checks that text as a script.
+   A here-document or a here-string of stdin passes when the guard finds nothing in its text. The guard checks that text as a script.
+   A text for another file descriptor, such as `3<<<`, is not stdin.
 3. **`source` and `.`** with stdin as a file are the same case. The guard checks the text of a here-document or a here-string as the text
    of `eval`.
 4. **`xargs`.** A shell with `-c` under `xargs` is blocked when the word of the code has the replacement text of `-I`, `-i` or
@@ -22441,6 +22443,9 @@ The guards stay best effort, and no sandbox.
 - The guard does not follow code that runs its own words or a file, for example `bash -c 'eval "$1"' _ "$x"`.
 - Under `xargs`, a script or a program name that comes from stdin passes, for example `xargs -I{} bash {}` and `xargs -I{} {}`.
 - A here-document of a shell counts also when a later `<` replaces stdin.
+- A file descriptor counts only for the shells, `source` and `.`. The interpreters, `bun` and `deno` take a here-string of each
+  descriptor for stdin.
+- A `file:` URL of stdin passes, for example `node --import file:///dev/stdin x.js`.
 - `bun` and `deno` can have an option with a value that the guard does not know. The guard then takes the value for the file, and the
   command passes. It knows `--cwd` of `bun`, and `-L` and `--log-level` of `deno`.
 - `bash --version` and `bash --help` are blocked, as before.

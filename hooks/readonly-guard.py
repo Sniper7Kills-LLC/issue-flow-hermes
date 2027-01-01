@@ -95,10 +95,10 @@ class Word:
 
 
 class Redir:
-    __slots__ = ("op", "target", "heredoc")
+    __slots__ = ("op", "target", "heredoc", "fd")
 
-    def __init__(self, op, heredoc=None):
-        self.op, self.target, self.heredoc = op, None, heredoc
+    def __init__(self, op, heredoc=None, fd=None):
+        self.op, self.target, self.heredoc, self.fd = op, None, heredoc, fd   # `fd`: the digits before the operator
 
 
 class Heredoc:
@@ -384,7 +384,9 @@ def tokenize(s):
             i += 1
             continue
         if c in "<>":
+            fd = None
             if state["in"] and not state["q"] and "".join(buf).isdigit():
+                fd = "".join(buf)
                 del buf[:]
                 state["in"] = False
             else:
@@ -406,7 +408,7 @@ def tokenize(s):
                     delim, quoted, j = read_heredoc_delim(i + len(op))
                     hd = Heredoc(delim, not quoted, strip)
                     pending.append(hd)
-                    toks.append(Redir(op, hd))
+                    toks.append(Redir(op, hd, fd))
                     i = j
                     continue
                 elif nx == "&":
@@ -417,7 +419,7 @@ def tokenize(s):
                     op = "<"
             else:
                 op = ">" + (nx if nx in ">|&" else "")
-            toks.append(Redir(op))
+            toks.append(Redir(op, fd=fd))
             i += len(op)
             continue
         buf.append(c)
@@ -652,6 +654,10 @@ def is_stdin(path, cwd):
     return parts in (["dev", "stdin"], ["dev", "fd", "0"]) or (parts[0] == "proc" and parts[-2:] == ["fd", "0"])
 
 
+BASH_LONG = {"debug", "debugger", "dump-po-strings", "dump-strings", "help", "init-file", "login", "noediting", "noprofile",
+             "norc", "posix", "pretty-print", "rcfile", "restricted", "verbose", "version"}
+
+
 def shell_arguments(name, words):
     """The options of the shell `name` as (`-c`, `-s`, the words after the options, the files of `--rcfile`).
 
@@ -665,6 +671,8 @@ def shell_arguments(name, words):
         if t in ("-", "--"):
             i += 1
             break
+        if t.startswith("-") and name in ("bash", "sh") and t[1:] in BASH_LONG:
+            t = "-" + t   # bash takes a long option with one dash, too
         if t.startswith("--"):
             option, eq, value = t.partition("=")
             i += 1
@@ -678,9 +686,9 @@ def shell_arguments(name, words):
             break
         i += 1
         for k, letter in enumerate(t[1:], 2):
-            if letter == "c" and t[0] == "-":
+            if letter == "c":
                 code = True
-            elif letter == "s" and t[0] == "-":
+            elif letter == "s":
                 from_stdin = True
             elif letter == "o" and name == "zsh" and t[k:]:
                 break   # the rest of the word is the name of the option
@@ -1304,11 +1312,19 @@ class Guard:
             st.tmpdir = inner.tmpdir
 
     def fed_texts(self, seg):
-        """The texts of the here-documents and the here-strings of a command."""
+        """(the texts of the here-documents and here-strings of a command, True when one of them is its stdin)."""
         if seg is None:
-            return []
-        texts = [r.heredoc.body for r in seg.redirs if r.heredoc is not None and r.heredoc.body]
-        return texts + [r.target.lit() for r in seg.redirs if r.op == "<<<" and r.target is not None]
+            return [], False
+        texts, stdin = [], False
+        for r in seg.redirs:
+            if r.heredoc is not None and r.heredoc.body:
+                texts.append(r.heredoc.body)
+            elif r.op == "<<<" and r.target is not None:
+                texts.append(r.target.lit())
+            else:
+                continue
+            stdin = stdin or r.fd in (None, "0")
+        return texts, stdin
 
     def run_source(self, argt, st, depth, seg):
         """`source` and `.` with stdin as the file run the text of stdin (contract 12.200)."""
@@ -1319,8 +1335,8 @@ class Guard:
                 break
         if i >= len(argt) or not is_stdin(argt[i], st.cwd):
             return
-        texts = self.fed_texts(seg)
-        if not texts:
+        texts, fed = self.fed_texts(seg)
+        if not fed:
             raise Block(self.SHELL_STDIN)
         for text in texts:
             self.run_in_this_shell(text, st, depth, seg)
@@ -1343,10 +1359,10 @@ class Guard:
             self.analyze_text(pos[0].lit(), st.copy(), depth + 1)
         if (code and operands or cflag and pos) and not stdin:
             return
-        texts = self.fed_texts(seg)
+        texts, fed = self.fed_texts(seg)
         for text in texts:
             self.analyze_text(text, st.copy(), depth + 1)
-        if stdin and not texts:
+        if stdin and not fed:
             raise Block(self.SHELL_STDIN)
         if pos and posixpath.basename(pos[0].lit()) in WRITE_SCRIPTS:
             raise Block("%s writes to the forge or to Kanban; the checker must not run it" % pos[0].lit())
