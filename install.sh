@@ -2141,7 +2141,8 @@ PY
 }
 
 # Does the built plugin declare something that the installed one does not? A plugin.yaml that cannot
-# be read counts as new. Only the values of the top-level keys version and description may differ.
+# be read counts as new. Only the values of the top-level keys version and description may differ, and the
+# order of the names in provides_tools.
 declares_new() { # plugin name, its place
   local built="$BUILD/plugin.$1" there="$2"
   [ -e "$there" ] || [ -L "$there" ] || return 1
@@ -2161,6 +2162,11 @@ def declared(path):
             else:
                 out.append(line)
                 in_value = False
+    # Hermes wants the names of the tools in the order of the alphabet. Another order declares nothing new.
+    start = end = out.index("provides_tools:") + 1 if "provides_tools:" in out else 0
+    while start and end < len(out) and re.match(r" *- ", out[end]):
+        end += 1
+    out[start:end] = sorted(out[start:end])
     return out
 sys.exit(0 if declared(sys.argv[1]) == declared(sys.argv[2]) else 1)
 PY

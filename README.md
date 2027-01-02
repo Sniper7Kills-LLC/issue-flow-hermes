@@ -1121,6 +1121,9 @@ project, on whichever machine owns it:
 | `issue_flow_request` | Hands a planning result to the PM of a project, as an issue with the label `from:oversight` |
 | `issue_flow_parked_answer` | Writes your answer to a parked card |
 
+The plugin uses the plugin SDK of Hermes. The oldest Hermes for it is 1.1.2, as for issue-flow itself. An
+update keeps your setting of the profile, and you do nothing.
+
 `./install.sh --dashboard-plugin` copies the plugin to `~/.hermes/plugins/` and does not enable
 it. Enable it for one profile, here `planner`:
 
@@ -1138,7 +1141,8 @@ The default profile needs no link. Leave out the first two commands, and write `
 Every other profile, every agent that `delegate_task` starts and every Kanban worker is refused.
 Each call of the two writing tools, also a refused one, is one line in
 `logs/issue-flow-oversight.jsonl` of the profile that called, here
-`~/.hermes/profiles/planner/logs/`. The agent must pass your own words to a parked card. A tool
+`~/.hermes/profiles/planner/logs/`. A call with wrong arguments adds no line, because Hermes
+refuses it before the tool runs. The agent must pass your own words to a parked card. A tool
 cannot check that, so look at the log and the card.
 
 To stop it, run `hermes -p planner plugins disable issue-flow-oversight`, remove the link and restart the
