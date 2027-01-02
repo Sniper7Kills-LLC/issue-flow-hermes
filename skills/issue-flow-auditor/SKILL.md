@@ -111,8 +111,8 @@ Use `search_files` for the sweeps and `read_file` to confirm context before repo
 
 Report every finding. Write the full object first to `verdict.json` in the scratch
 directory of your card (see *Scratch directory*). Then
-keep the `kanban_complete` object under 4096 characters, because Hermes truncates a longer
-one. When the full object is shorter, send it whole, with `verdictFile` null. When it is
+keep the `kanban_complete` object under 4096 characters, because Hermes cuts a longer
+one in a large card context (more than 100,000 characters). When the full object is shorter, send it whole, with `verdictFile` null. When it is
 longer, shorten in this order: the `explanation` and `excerpt` of each finding, then drop
 `excerpt`, then keep the first three `locations`. Never drop `type`, `severity`, `title` or
 `relatedIssue`. If it is still too long, keep the `high` findings, then `medium`, then

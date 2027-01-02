@@ -1,3 +1,4 @@
 name: issue-flow
 version: "0.4.0"
 description: "issue-flow on this machine: Hermes updates this checkout, and an idle task brings its files into use."
+requires_hermes: ">=1.1.2"

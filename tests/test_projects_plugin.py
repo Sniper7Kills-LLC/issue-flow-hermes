@@ -1467,6 +1467,27 @@ class PluginCopy(unittest.TestCase):
             out.write(text)
 
 
+class HostMode(PluginCopy):
+    """Contract 12.198: one warning when Hermes runs the plugins in a process of their own."""
+
+    def lines_with(self, config):
+        with fake_modules(hermes_cli__config={"load_config_readonly": lambda: config}), \
+                self.assertLogs(self.module.log, "WARNING") as logged:
+            self.module.log.warning("first")
+            self.assertIsNone(self.module.register(mock.Mock(spec=[])))
+        return [record.getMessage() for record in logged.records[1:]]
+
+    def test_the_warning_names_the_profile_and_what_to_set(self):
+        self.assertEqual(self.lines_with({"plugins": {"isolation": "host"}}), [
+            "issue-flow-projects gives a running gateway no new routes and no new plugin code while plugins.isolation is "
+            "host: run `hermes -p default config set plugins.isolation in_process` and restart the gateway."])
+
+    def test_no_warning_in_the_other_cases(self):
+        for config in ({"plugins": {"isolation": "in_process"}}, {"plugins": {"isolation": None}}, {"plugins": {}}, {}, None):
+            with self.subTest(config=config):
+                self.assertEqual(self.lines_with(config), [])
+
+
 class ReloadedApi(PluginCopy):
     """Contract 12.181: `_api()` loads `dashboard/plugin_api.py` again when a Python file of the plugin changed."""
 

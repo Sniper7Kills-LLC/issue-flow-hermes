@@ -286,13 +286,11 @@ The comment of step 3 starts with `applying: <card id>: `, with the id of its ca
 
 A comment that lands while a worker is building is worth nothing if it waits for the
 sub-merge gate — by then the wrong thing is already written, reviewed and pushed. It does
-not have to wait, but Hermes has no channel into a running card. Two paths reach it: a card
-comment, which the worker reads at the start of every run and again before it opens its PR
-and before Verify (its runbook); and, for a correction that cannot wait for those points,
-`hermes kanban --board <slug> reclaim <card>`, which stops the run so that the next run
-starts from the pushed branch and reads the comment
-([worktrees.md](worktrees.md#messaging-a-worker)). A reclaim loses what the run had not
-pushed, so use it only when continuing is worse.
+not have to wait: a card comment reaches the worker in the run that works now, and each later
+run reads it at its start ([worktrees.md](worktrees.md#messaging-a-worker)). For a run that
+must stop at once, `hermes kanban --board <slug> reclaim <card>` stops it, and the next run
+starts from the pushed branch and reads the comment. A reclaim loses what the run had not
+pushed.
 
 For a parked card, use [An answer to a parked question](#an-answer-to-a-parked-question) instead.
 When a sweep turns up something that changes what an **in-flight** issue should be, the
@@ -305,8 +303,8 @@ PM does three things, in this order:
    fails, and a repair round follows.
 2. Add the correction as a card comment, at most 2048 characters: what changed, what to do
    differently, and whether to keep or discard work already done. A running card:
-   `hermes kanban --board <slug> comment <card> "<text>"` (and `reclaim` when it cannot
-   wait). A card in `review`: `cards.py checkpoint`, with the correction in one line, or the link to
+   `hermes kanban --board <slug> comment <card> "<text>"` (and `reclaim` only when the run
+   must stop at once). A card in `review`: `cards.py checkpoint`, with the correction in one line, or the link to
    it, as `--remaining`. This is no repair round, because no check failed. A
    `blocked` card: `cards.py answer` with the correction as the text file. When a check of the
    card failed, use `cards.py rework` in place of both.

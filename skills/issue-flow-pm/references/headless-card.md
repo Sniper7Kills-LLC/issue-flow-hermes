@@ -177,7 +177,7 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    When the old card is `archived`, a command of `cards.py` can have stopped after
    the archive. So first look whether the newest round has its card (point 2). That look has the step for this case.
    Go on only when it is `review`, `blocked` or `triage`. Two cards must never work in one tree.
-   Hermes puts a card that blocks twice for the same reason into `triage`. Go on from it with a new card, as from
+   Hermes puts a card that blocks twice for the same kind of block into `triage`. Go on from it with a new card, as from
    a `blocked` card.
 2. **Post the reason on the issue first,** with `forge.py comment`. Later sessions count these texts:
 

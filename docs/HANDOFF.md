@@ -5,6 +5,30 @@ machine", "Next: phase 2" and "Phase 3 and the gap closing" are a record of 2026
 later sections have their own dates. The present state is on the tracker. For the next
 working session, read `design.md` first.
 
+## Before each batch goes into `dev`
+
+Run these commands at the commit of the batch, and put the last lines of each into the pull request
+(contract section 12.198). `hermes plugins validate` must end with `Validation passed.` Its warning
+`private core imports` stays: the first command checks these names.
+
+```bash
+python3 -m unittest tests.test_hermes_names
+for plugin in plugins/*/; do hermes plugins validate "$plugin"; done
+folder=$(mktemp -d) && git archive HEAD | tar -x -C "$folder" && hermes plugins validate "$folder"
+```
+
+The last command checks the top plugin in an export, because the scan does not end in a checkout with
+worktrees.
+
+**Before a machine takes a new Hermes**, run the first command against its checkout. It writes
+nothing there and starts no gateway. `HERMES_PYTHON` names a Python with the packages of that Hermes:
+
+```bash
+HERMES_SOURCE=<checkout of Hermes> HERMES_PYTHON=<python> python3 -m unittest tests.test_hermes_names
+```
+
+Each name that it prints is in the table of section 12.198, with what stops when it is gone.
+
 ## Before each promotion into `main`
 
 Check out the commit that goes into `main`, and run this command:
@@ -253,7 +277,7 @@ this version on both machines and before the first transfer (README, section "Tw
 
 ## The unattended run on thebeast (2026-12-25)
 
-One PM session worked the backlog of this repository. The contract sections 12.20 to 12.185 are built.
+One PM session worked the backlog of this repository. The contract sections 12.20 to 12.185 and 12.193 to 12.196 are built.
 
 | Batch | Contract |
 |---|---|
@@ -301,6 +325,7 @@ One PM session worked the backlog of this repository. The contract sections 12.2
 | #453 no restart of the gateway after a channel change, a move or an update of the plugins, a `hermes` call that names the default profile, the findings of its review, and `version` 0.4.0 | 12.180 to 12.183 |
 | #464 six rules from the PM runs: a refused call, a lost assertion, a criterion on several commands, the list of test modules, a false warning of `cards.py check`, and a refused step in a script | 12.184 |
 | #468 the audit before v0.4.0: in a move back, the old machine is silent before the new one comments on its cards, and the page says when a restart is due | 12.185 |
+| #492 Hermes 1.1.2: the guards cover its tools, a comment reaches a running worker, `cards.py wait` says why a card is held, the list of facts is checked again, and the plugin names the oldest Hermes | 12.193 to 12.196 |
 
 On 2026-12-25, the Projects plugin was version 0.7.0, the plugin `issue-flow` at the top was 0.1.0, and the oversight plugin was 0.1.0 and not enabled. The `plugin.yaml` of each plugin has its present version.
 
