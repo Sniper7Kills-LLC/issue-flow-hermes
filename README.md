@@ -1017,6 +1017,9 @@ project, on whichever machine owns it:
 | `issue_flow_request` | Hands a planning result to the PM of a project, as an issue with the label `from:oversight` |
 | `issue_flow_parked_answer` | Writes your answer to a parked card |
 
+The plugin uses the plugin SDK of Hermes. The oldest Hermes for it is 1.1.2, as for issue-flow itself. An
+update keeps your setting of the profile, and you do nothing.
+
 `./install.sh --dashboard-plugin` copies the plugin to `~/.hermes/plugins/` and does not enable
 it. Enable it for one profile, here `planner`:
 
