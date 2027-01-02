@@ -5624,8 +5624,8 @@ def not_arrived(boards, ids):
     """(the folder for `retired.target` or None, the `boards` with the open cards that are not in `ids`)."""
     left = [{**row, "open": [card for card in row["open"] if card not in ids]} for row in boards]
     left = [row for row in left if row["open"]]
-    folders = [row["folder"] for row in left if row["folder"]][:1] or [row["folder"] for row in boards if row["folder"]]
-    return folders[-1] if folders else None, left
+    folders = [row["folder"] for row in (left or boards) if row["folder"]]
+    return (folders[0 if left else -1] if folders else None), left
 
 
 def place_of(row):
@@ -5691,17 +5691,24 @@ def read_board_archive(board, text, sha256):
     raise ProjectsError(f"the archive of board {board!r} cannot be read")
 
 
-def free_board_name(home, slug, board):
-    """Retire a board of this name that is here, so that the import can take the name. Returns the note of this move."""
-    place, note = boards_folder(home) / board, read_board_note(home, slug)
-    meta = list_boards(home).get(board)
-    if note and note[-1].get("folder") is None:         # an earlier run stopped around its `boards rm`
+def finish_retirement(home, slug, board, meta):
+    """Complete the note after a kill, before an import or a clear takes the folder away."""
+    note = read_board_note(home, slug)
+    if note and note[-1].get("folder") is None:
         folders = retired_folders(home, board)
         if (meta is None or meta.get("archived")) and folders:
             note[-1]["folder"] = folders[-1]
             write_json_atomic(board_note_path(home, slug), {"version": 1, "retired": note})
         else:
             note.pop()
+    return note
+
+
+def free_board_name(home, slug, board):
+    """Retire a board of this name that is here, so that the import can take the name. Returns the note of this move."""
+    place = boards_folder(home) / board
+    meta = list_boards(home).get(board)
+    note = finish_retirement(home, slug, board, meta)
     if meta is not None and not place.exists():
         raise ProjectsError(f"the folder of board {board!r} on the target is not {place}")
     if not place.exists():
@@ -6241,6 +6248,9 @@ def write_record(home, kind, request, change, starts=False):
                   "startedAt": matching(request.get("startedAt"), RECORD_TIME), "at": None, "state": "running",
                   "steps": {}, "warnings": [], "todo": [], "key": None}
     change(record)
+    board = record.get("board")
+    if isinstance(board, dict) and board.get("retired"):
+        record["board"] = {**board, "retired": record_text(board["retired"])}
     record.update(at=now(), key=local_key(home, slug) or record["key"])
     write_json_atomic(record_path(home, slug, kind), record)
 
@@ -7412,6 +7422,8 @@ def clear_leftovers(home, slug, accept_loss):
             raise ProjectsError(f"{KEPT}the entry of {slug} changed; run the same command again")
         if file_marks(backup_files(boards)) != marks:       # a changed row can leave each size and each number the same
             raise ProjectsError(changed)
+        if boards and board_note_path(home, slug).exists():
+            finish_retirement(home, slug, entry["board"], list_boards(home).get(entry["board"]))
         steps = [*((place, lambda place: remove_aside(home, slug, place)) for place in read_clear_note(home, slug)),
                  *((place, lambda place: remove_tree(home, slug, clone, place)) for place in trees),
                  *((place, lambda place: remove_folder(home, slug, place)) for place in ([clone] if clone else []) + boards)]

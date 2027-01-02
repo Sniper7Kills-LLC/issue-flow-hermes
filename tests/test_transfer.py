@@ -4884,6 +4884,27 @@ class OldBoardThatWasCleared(GapBase):
         self.assertEqual(received["warnings"][0], warning)
         self.assertNotIn(str(self.target.home), json.dumps(given))
 
+    def test_a_clear_after_a_kill_during_retirement_keeps_the_backup_name(self):
+        self.begin("from")
+        self.old_board(t_old="blocked", t_past="blocked")
+        BoardGoesOn.killed(self, self.target, "boards rm if-widgets", f"'{FIX / 'hermes'}' \"$@\" > /dev/null; ")
+        self.old = self.retired(self.target)[0]
+        backup = self.on(self.target, "leftovers", "--slug", "widgets", "--clear", "--accept-loss")["backup"]
+        self.assert_names(f"is in the backup {backup}", ["look at the backup of the old board: 2 cards are not on the new one"])
+
+    def test_another_folder_without_the_missing_card_is_not_its_place(self):
+        missing = {"folder": None, "backup": "old.tar.gz", "open": ["t_old"]}
+        other = {"folder": "another", "backup": None, "open": ["t_a"]}
+        self.assertEqual(load_module().not_arrived([missing, other], {"t_a"}), (None, [missing]))
+
+    def test_the_record_hides_an_address_in_the_board_folder(self):
+        self.begin("to")
+        module = load_module()
+        board = {"retired": "/home/10.0.0.5/board", "leftOnOldBoard": []}
+        module.step_note(self.target.home, {"slug": "widgets", "side": "target", "warnings": [], "todo": [], "board": board})
+        self.assertEqual(module.read_record(self.target.home, "widgets", "received")["board"],
+                         {"retired": "/home/<address>/board", "leftOnOldBoard": []})
+
     def test_the_texts_name_the_backup(self):
         for way in self.both_ways():
             with self.subTest(way=way):

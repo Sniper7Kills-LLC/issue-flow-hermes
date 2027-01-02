@@ -24917,7 +24917,9 @@ look at the backup of the old board: 1 cards are not on the new one
 ```
 
 Without the folder and without a backup, `todo` has no item, because nobody can look at the board. `leftOnOldBoard` still
-has the ids.
+has the ids. When only a backup has the missing cards, `retired.target` never names another folder. Before a clear,
+the command finishes a note that a kill left without a folder after retirement. Both records hide an address in a
+retired path as they do in a warning.
 
 **6. The page reads whether the board moves.** The state file has the key `carriesBoard`. It is false in the step
 `inspect`. From `push` on, it is true when this run sends the board, or when an earlier run of the move sent it and the
