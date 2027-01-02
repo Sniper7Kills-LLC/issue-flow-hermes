@@ -14222,6 +14222,7 @@ projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--no
 ```
 
 Since section 12.188, `--continue` takes the stored `noCards` under the same conditions as `dest` and `as`.
+A matching record without that key means `--no-cards` (12.207).
 
 `dest` and `as` of the state file are the values of `--dest` and `--as` as they were given, or null. There is one exception. With `--from`, a relative
 `--dest` is a folder of this machine, and `Continue` runs in another folder than the shell. So it is stored with its whole path.
@@ -24579,7 +24580,7 @@ step 8.
   from 5 minutes to 6 hours (12.195), so the fifth hold is the first one that is long enough.
 - The command does not test the quota of the other provider. When it is empty, too, the card waits there.
 - `cards.py` does not know the name of the main provider. When `designWorker` names that one, the move changes only the model.
-- A project on hold (#473) does not stop the move, because the card is open already.
+- A project on hold (#473) stops `quota-switch`, even for an open card.
 
 #### Tests
 
@@ -25002,3 +25003,22 @@ no answer or can take a board, the refusal of the source stays.
   in the message because the test copies the top `plugin.yaml`.
 - `tests/fixtures/projects/hermes`: `show` gives the `runs` of a card. The manifest includes the row counts (point 1).
 - `storybook/samples/answers.js`: two state files have the key `carriesBoard`.
+
+### 12.207 Recover a move after an update (#536)
+
+Before 12.188 a move left both boards in place. The new reader took a missing `noCards` for false.
+Thus Continue could retire a board. For a matching failed or stopped move, the preview and the move now
+use `--no-cards` when the key is absent or true. False keeps the carry rules. An explicit `--no-cards`
+wins. A new move still carries the board by default. The run, project and direction checks stay.
+`CardsStay` and `MoveOverRpc` check both directions with different cards on the two boards.
+
+A move drops the workspace and branch fields. C1 cannot merge that card. Phase 0 keeps an unanswered card
+parked. Before archive, check the verdict, brief, source work, PR and remote heads. Prepare the tree first.
+Use the same issue or fix branch and PR. Only a worker that made no commit and has no PR or remote branch
+can start from the verified original base. If the evidence is missing, say `Check the original base, source
+worktree, commits and PR before you archive this card.` A fresh worker must give its own verdict before C1.
+
+A retained tree bypassed fetch. A local branch could stay at A while launch reported B. With the matching
+remote worker branch as base, check the live ref after fetch. Accept only a clean tree and an equal or older
+local tip. Fast-forward to the fetched commit. Report HEAD in `base_sha` and `baseSha`. Never reset or push.
+`WorktreeTest`, `test_cards` and `test_skill_texts` check these paths and refusals.

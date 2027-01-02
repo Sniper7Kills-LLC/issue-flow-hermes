@@ -6754,7 +6754,8 @@ def take_stored_options(home, args, slug, ends):
         args.dest = stored["dest"]
     if args.as_name is None and isinstance(stored.get("as"), str):
         args.as_name = stored["as"]
-    args.no_cards = args.no_cards or stored.get("noCards") is True
+    # Before 12.188 a move always left both boards in place.
+    args.no_cards = args.no_cards or stored.get("noCards", True) is True
     return stored["key"] if is_key(stored.get("key")) and local_key(home, slug) is None else None
 
 

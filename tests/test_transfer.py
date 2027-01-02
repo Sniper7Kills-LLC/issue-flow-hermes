@@ -3402,6 +3402,26 @@ class BoardBase(TransferBase):
         self.assertEqual([file.name for side in (self.here, self.box)
                           for file in (side.home / "issue-flow").glob("retired-board-*")], [])
 
+    def legacy_move(self, state):
+        self.cards(self.source, t_a="blocked")
+        self.old_board(t_other="blocked")
+        hook = MoveBase.hook(self, "pre-receive", "exit 1\n")
+        self.assertIn("projects.py: step push failed on the ", self.fails(*self.args, "--no-cards"))
+        hook.unlink()
+        path = MoveBase.move_file(self)
+        stored = json.loads(path.read_text())
+        del stored["noCards"], stored["carriesBoard"]
+        stored["state"] = state
+        path.write_text(json.dumps(stored))
+        return stored["run"]
+
+    def assert_separate(self, out):
+        self.assertEqual((out["board"], out["commented"], out["left"]),
+                         (None, ["t_a"], {"dirty": [], "detached": [], "cards": ["t_a"]}))
+        for side, name in ((self.source, "t_a"), (self.target, "t_other")):
+            self.assertEqual(self.retired(side), [])
+            self.assertEqual([card["id"] for card in self.on_board(side)], [name])
+
     def old_board(self, **cards):
         """The target had the project before, with these cards on its board."""
         self.had_before()
@@ -3902,6 +3922,13 @@ class CardsStay(BoardBase):
             look = self.transfer("--no-cards", "--dry-run")
             self.assertEqual((look["board"], look["left"]["cards"], look["warnings"]), (None, OPEN, []))
             self.assert_stayed(self.transfer("--no-cards"))
+
+    def test_continue_keeps_both_legacy_boards(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.legacy_move("failed" if way == "to" else "running")
+                self.assertEqual(self.transfer("--continue", "--dry-run"), self.transfer("--no-cards", "--dry-run"))
+                self.assert_separate(self.transfer("--continue"))
 
     def test_continue_takes_the_stored_option(self):
         for _ in self.both_ways():
