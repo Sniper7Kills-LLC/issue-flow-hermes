@@ -8854,6 +8854,38 @@ class CardHold(unittest.TestCase):
     def test_wait_names_a_quota_without_a_time(self):
         self.check("", {})
 
+    def check_switch(self, old, new):
+        """Contract 12.202. `old` and `new` are (model, provider). The forge is the fake `gh` of the tests."""
+        forge, state = ROOT / "tests" / "fixtures" / "forge", self.tmp / "gh.json"
+        self.env.update(ISSUE_FLOW_GH_BIN=str(forge / "gh"), FAKE_STATE=str(state), FAKE_LOG=str(self.tmp / "gh.log"))
+        (self.tmp / ".issue-flow.json").write_text('{"forge": {"type": "github"}}')
+        (self.tmp / ".issue-flow.hermes.json").write_text(json.dumps({
+            "modelStrong": "m-strong", "designWorker": {"model": "g-design", "provider": "g-vendor"}, "quotaSwitch": True}))
+        state.write_text('{"labels": [], "comments": []}')
+        resets = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 7200))
+        card = self.fixture("quota_card.py", resets, json.dumps({
+            "body": "branch: issue/19-demo", "model_override": old[0], "provider_override": old[1]}))
+        self.assertEqual(json.loads(self.fixture("login_card.py", "look")),
+                         {"held": [[card, "rate_limit_cooldown"]], "would_start": []})
+        self.assertEqual(json.loads(self.run_json(*self.cards("quota-switch", "--card", card))), {
+            "card": card, "issue": 19, "model": new[0], "provider": new[1],
+            "previousModel": old[0], "previousProvider": old[1]})
+        here, there = old[1] or "the main provider", new[1] or "the main provider"
+        self.assertEqual([c["body"] for c in json.loads(state.read_text())["comments"]], [
+            f"quota switch: from {old[0]} on {here} to {new[0]} on {there}; the quota of {here} is empty until "
+            f"{resets}\n\ncard: {card}\nbranch: issue/19-demo\nruns: 1\nprovider: {there}"])
+        self.assertEqual(json.loads(self.fixture("login_card.py", "look")), {"held": [], "would_start": [card]})
+        shown = subprocess.run([str(self.hermes), "kanban", "--board", "quota", "show", card, "--json"],
+                               capture_output=True, text=True, env=self.env, cwd=self.tmp)
+        task = json.loads(shown.stdout)["task"]
+        self.assertEqual((task["status"], task["model_override"], task["provider_override"]), ("ready", *new))
+
+    def test_quota_switch_to_the_design_model_ends_the_hold(self):
+        self.check_switch(("m-std", None), ("g-design", "g-vendor"))
+
+    def test_quota_switch_to_the_main_provider_ends_the_hold(self):
+        self.check_switch(("g-design", "g-vendor"), ("m-strong", None))
+
     def test_requeue_lifts_a_failed_login(self):
         card = self.fixture("login_card.py", "make")
         out = json.loads(self.run_json(*self.cards("wait", "--card", card, "--timeout", "0")))
@@ -8866,6 +8898,69 @@ class CardHold(unittest.TestCase):
         self.assertEqual(json.loads(self.run_json(*self.cards("requeue", "--card", card))),
                          {"card": card, "requeued": True})
         self.assertEqual(json.loads(self.fixture("login_card.py", "look")), {"held": [], "would_start": [card]})
+
+
+@unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
+class VerifyCardWorkspace(unittest.TestCase):
+    """Contract 12.204: the card of `cards.py verify` on a board that is bound to a project. The REAL Hermes creates
+    the card and its workspace in a new home. No worker, no provider and no gateway starts."""
+
+    BOARD, URL, SHA = "bound", "https://example.invalid/app", "0123456789abcdef0123456789abcdef01234567"
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="verify-workspace-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.home, self.repo, user = self.tmp / "home", self.tmp / "repo", self.tmp / "user"
+        (self.home / "profiles" / "if-verifier").mkdir(parents=True)
+        (self.home / "profiles" / "if-verifier" / "config.yaml").write_text("")
+        (self.home / "marker-of-the-test").write_text("")
+        self.repo.mkdir()
+        user.mkdir()
+        self.hermes = Path(hermes_for_a_new_home())
+        # No HERMES_KANBAN_* of the shell.
+        self.env = {"PATH": os.environ["PATH"], "HOME": str(user), "HERMES_HOME": str(self.home),
+                    "HERMES_DISABLE_LAZY_INSTALLS": "1", "PYTHONDONTWRITEBYTECODE": "1",
+                    "ISSUE_FLOW_HERMES_BIN": str(self.hermes)}
+        self.run_ok("git", "init", "-q", "-b", "main", str(self.repo))
+        self.run_ok("git", "-C", str(self.repo), "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q",
+                    "--allow-empty", "-m", "first")
+        self.project = json.loads(self.fixture("bind", str(self.repo)))
+
+    def run_ok(self, *argv):
+        r = subprocess.run(argv, capture_output=True, text=True, env=self.env, cwd=self.tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def fixture(self, *step):
+        return self.run_ok(str(self.hermes.with_name("python")), str(ROOT / "tests" / "fixtures" / "cards" / "bound_board.py"),
+                           hermes_source(), self.BOARD, *step).splitlines()[-1]
+
+    def trees_and_branches(self):
+        trees = [line.removeprefix("worktree ") for line in
+                 self.run_ok("git", "-C", str(self.repo), "worktree", "list", "--porcelain").splitlines()
+                 if line.startswith("worktree ")]
+        return trees, self.run_ok("git", "-C", str(self.repo), "branch", "--format=%(refname:short)").splitlines()
+
+    def test_the_card_of_verify_gets_no_worktree(self):
+        brief = self.tmp / "brief.md"
+        brief.write_text(f"verify the deploy at {self.URL}\n")
+        card = json.loads(self.run_ok(
+            sys.executable, str(ROOT / "skills" / "issue-flow-pm" / "scripts" / "cards.py"), "--project", str(self.repo),
+            "--board", self.BOARD, "verify", "--issue", "19", "--sha", self.SHA, "--url", self.URL,
+            "--brief-file", str(brief), "--model", "m"))["card"]
+        scratch = self.home / "kanban" / "boards" / self.BOARD / "workspaces" / card
+        self.assertEqual(json.loads(self.fixture("dispatch")), [
+            {"card": card, "kind": "scratch", "workspace": str(scratch), "branch": None, "project": None}])
+        self.assertEqual(self.trees_and_branches(), ([str(self.repo)], ["main"]))
+
+    def test_a_card_without_the_flag_gets_a_worktree_on_this_board(self):
+        """The control of the test above: the board is bound, and Hermes gives such a card a worktree."""
+        card = json.loads(self.run_ok(str(self.hermes), "kanban", "--board", self.BOARD, "create", "verify #19",
+                                      "--assignee", "if-verifier", "--json"))["id"]
+        tree, branch = str(self.repo / ".worktrees" / card), f"demo/{card}-verify-19"
+        self.assertEqual(json.loads(self.fixture("dispatch")), [
+            {"card": card, "kind": "worktree", "workspace": tree, "branch": branch, "project": self.project}])
+        self.assertEqual(self.trees_and_branches(), ([str(self.repo), tree], [branch, "main"]))
 
 
 class SpecBase(Base):

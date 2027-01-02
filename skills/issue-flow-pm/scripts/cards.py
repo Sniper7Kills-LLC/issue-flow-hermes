@@ -4,9 +4,10 @@
     python3 cards.py [--project DIR] [--board SLUG] <command> ...
 
 Commands: launch (also --fix), check, check-verdict, rework, checkpoint, escalate, step-up,
-answer, block-reason, merge, finish, verify, verify-verdict, review-card, wait, sweep, requeue.
+answer, block-reason, merge, finish, verify, verify-verdict, review-card, wait, sweep, requeue,
+quota-switch.
 See docs/phase2-contract.md sections 5, 8.1, 9.1, 12.25, 12.26, 12.27, 12.41, 12.43, 12.110,
-12.113, 12.114, 12.115, 12.118, 12.120, 12.121, 12.122, 12.123, 12.127 and 12.129.
+12.113, 12.114, 12.115, 12.118, 12.120, 12.121, 12.122, 12.123, 12.127, 12.129, 12.195 and 12.202.
 Success: exit 0 and one JSON object on one line.
 Failure: one line on stderr that starts with `cards.py: ` and names the failed step.
 Exit codes: 0 done, 1 error, 2 the card is not in a state the command accepts,
@@ -87,6 +88,11 @@ CHECKPOINT_RE = re.compile(r"checkpoint (\d+): ")
 ESCALATED_PREFIXES = ("escalated: ", "escalated to Opus: ")
 STEP_PREFIX = "worker moved to the standard tier: "
 OTHER_ROUND_PREFIXES = (*ESCALATED_PREFIXES, STEP_PREFIX)
+# Contract 12.202. The comment of a move for a quota. It is no round, so no prefix above fits it.
+QUOTA_PREFIX = "quota switch: "
+MAIN_PROVIDER = "the main provider"
+# A wait for a quota is long when it has more than these seconds.
+LONG_WAIT = 3600
 # Contract 12.122. A mark is a line that this script reads again. The text of a person in a brief
 # starts below one of these fields, and it is no place for a mark.
 TEXT_FIELDS = ("findings:", "escalation:", "tier step:", "answer:")
@@ -276,9 +282,9 @@ class Ctx:
 
     def create_card(self, title, assignee, workspace, brief_file, skill, key, model,
                     branch=None, max_runtime=None, provider=None):
-        argv = ["create", title, "--assignee", assignee]
-        if workspace:  # None: Hermes gives the card a scratch directory
-            argv += ["--workspace", workspace]
+        # Always name the workspace (12.204): on a board that is bound to a project, Hermes
+        # gives a card without one a worktree of that project.
+        argv = ["create", title, "--assignee", assignee, "--workspace", workspace]
         if branch:
             argv += ["--branch", branch]
         argv += ["--body-file", brief_file, "--skill", skill, "--idempotency-key", key]
@@ -405,18 +411,30 @@ def held_reason(data):
     return "active_pr" if guard_holds(data) else None
 
 
-def held_until(data):
-    """Return the UTC time at which the provider of the last run opens again, or None."""
+def quota_times(data):
+    """Return (end, reset) of the newest run that ended, when a quota ended it, else (None, None).
+
+    Both are seconds since 1970. `reset` is the time that the provider named, or None.
+    """
     ended = [run for run in data.get("runs") or [] if run.get("ended_at")]
     if not ended:
-        return None
+        return None, None
     # The sort keeps the order of the list for two ends in one second, as Hermes does by the id.
     newest = sorted(ended, key=lambda run: run["ended_at"])[-1]
+    if newest.get("outcome") != "rate_limited":
+        return None, None
     resets = (newest.get("metadata") or {}).get("quota_resets_at")
-    if (newest.get("outcome") != "rate_limited" or not isinstance(resets, (int, float))
-            or resets <= time.time()):
-        return None
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(resets))
+    return newest["ended_at"], resets if isinstance(resets, (int, float)) else None
+
+
+def utc_text(seconds):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seconds))
+
+
+def held_until(data):
+    """Return the UTC time at which the provider of the last run opens again, or None."""
+    resets = quota_times(data)[1]
+    return None if resets is None or resets <= time.time() else utc_text(resets)
 
 
 def card_profile(data):
@@ -831,17 +849,51 @@ def round_comments(ctx, issue, branch):
     return found
 
 
-def other_provider(ctx, provider):
+def other_provider(ctx, provider, step="rework"):
     """Return (model, provider) of the provider that does not run the card, or None without one.
 
-    The provider None is the main one: such a card has no provider of its own.
+    The provider None is the main one: such a card has no provider of its own. `step` names the
+    command in the message on a wrong setting.
     """
     if provider:
         strong = ctx.setting("modelStrong")
         return (strong, None) if strong else None
     if ctx.setting("designWorker") is None:
         return None
-    return ctx.other_vendor("designWorker", "rework")
+    return ctx.other_vendor("designWorker", step)
+
+
+def quota_switches(ctx, issue, branch):
+    """Return the comments of `quota-switch` on the issue (contract 12.202).
+
+    As for the rounds, a fix worker has only the ones of its own branch.
+    """
+    found = forge_call(forge.comments, ctx.project, issue, (QUOTA_PREFIX,), "the quota switches")
+    if branch.startswith("fix/"):
+        return [c for c in found if comment_mark(c, "branch") == branch]
+    return found
+
+
+def refuse_moved_card(ctx, step, issue, data, rounds):
+    """Fail when the card was moved for a quota (contract 12.202). It has no other tier there.
+
+    `rounds` has the comments that count as a round. After the last one, `rework` would refuse the
+    card, too, so the message on the rounds comes first.
+    """
+    task = data["task"]
+    # A card that did not end its run has no findings. The command names its status instead.
+    if task["status"] not in ("review", "blocked", "triage"):
+        return
+    provider, branch = task.get("provider_override"), card_branch(task)
+    # A card from `answer` goes on for the card that the comment names. A switch that stopped
+    # before `set-model` moved nothing, so the card must be on the provider of the comment.
+    cards, now = (task["id"], *previous_cards(task)), provider or MAIN_PROVIDER
+    if not any(comment_mark(c, "card") in cards and comment_mark(c, "provider") == now
+               for c in quota_switches(ctx, issue, branch)):
+        return
+    refuse_round(ctx, step, issue, len(rounds), provider, branch)
+    fail(step, f"card {task['id']} was moved to {now} for a quota, so it has no other tier; "
+               "send the findings with cards.py rework")
 
 
 def refuse_round(ctx, step, issue, used, provider, branch):
@@ -1324,6 +1376,7 @@ def cmd_escalate(ctx, args):
         len(done) == 1 and rounds[-1:] == done
         and is_half_step(data, done[0], "escalate", f"escalated: {args.reason}", target))
     if not resumed:
+        refuse_moved_card(ctx, "escalation", args.issue, data, rounds)
         # First: after the last round the next step is the question to the operator.
         refuse_round(ctx, "escalation", args.issue, len(rounds), provider,
                      card_branch(data["task"]))
@@ -1376,6 +1429,8 @@ def cmd_step_up(ctx, args):
         bool(rounds) and rounds[-1]["body"].startswith(STEP_PREFIX)
         and (is_open_round(data, rounds[-1])
              or is_half_step(data, rounds[-1], "step-up", f"{STEP_PREFIX}{args.reason}", standard)))
+    if not resumed:
+        refuse_moved_card(ctx, "tier step", args.issue, data, rounds)
     if model != light and not (resumed and model == standard):
         raise CardsError(f"show: card {args.card} runs on {model or 'no model override'}, "
                          f"not modelLight", 2)
@@ -1459,6 +1514,78 @@ def cmd_requeue(ctx, args):
     return {"card": args.card, "requeued": True}
 
 
+def quota_wait(data, card):
+    """Return the words on how long the quota is empty. Fail when the wait is not long (12.202)."""
+    reason = held_reason(data)
+    if reason != "rate_limit_cooldown":
+        fail("quota-switch", f"card {card} does not wait for a quota: Hermes "
+                             f"{f'holds it for {reason}' if reason else 'does not hold it'}", 2)
+    now, (ended, resets) = time.time(), quota_times(data)
+    if resets is not None:
+        # The last event of the hold can be younger than the end of the quota.
+        if resets <= now:
+            fail("quota-switch", f"card {card} waited until {utc_text(resets)}, and that time is over", 2)
+        if resets - now <= LONG_WAIT:
+            fail("quota-switch", f"card {card} waits until {utc_text(resets)}, and that is not more than "
+                                 "one hour away", 2)
+        return f"until {utc_text(resets)}"
+    if ended is None:
+        fail("quota-switch", f"card {card} has no run that a quota ended", 2)
+    if now - ended <= LONG_WAIT:
+        fail("quota-switch", f"card {card} waits since {utc_text(ended)}, and that is not more than one "
+                             "hour ago", 2)
+    return f"since {utc_text(ended)}"
+
+
+def cmd_quota_switch(ctx, args):
+    """Move a worker card that waits long for its quota to the other provider (contract 12.202).
+
+    The comment on the issue comes first. It is the mark of the move, and a rerun goes on from it.
+    """
+    step, card = args.command, args.card
+    # `setting` gives None for a missing key and for `null`, and only the first one is allowed.
+    allowed = read_json_file(ctx.project / ".issue-flow.hermes.json").get("quotaSwitch", False)
+    if type(allowed) is not bool:
+        fail(step, f"quotaSwitch in .issue-flow.hermes.json is {json.dumps(allowed)}; it must be true or "
+                   "false")
+    if not allowed:
+        fail(step, f"quotaSwitch is not true in .issue-flow.hermes.json, so card {card} waits for its quota; "
+                   "only the owner of the project turns it on")
+    data = ctx.show(card)
+    task = data["task"]
+    if task.get("assignee") != "if-worker":
+        fail(step, f"card {card} is a card of {task.get('assignee') or 'nobody'}; only a card of if-worker "
+                   "can change its provider, and a check waits for its quota")
+    branch = worker_branch(args, task)
+    number = re.match(r"(?:issue|fix)/(\d+)-", branch)
+    if not number:
+        fail(step, f"card {card} has the branch {branch}, not the branch of a worker")
+    issue = int(number[1])
+    require_status(data, card, ("ready",))
+    old_model, old_provider = task.get("model_override"), task.get("provider_override")
+    other = other_provider(ctx, old_provider, step)
+    if other is None:
+        fail(step, f"no other provider for card {card}: {'modelStrong' if old_provider else 'designWorker'} "
+                   "is missing in .issue-flow.hermes.json")
+    model, provider = other
+    here, there = old_provider or MAIN_PROVIDER, provider or MAIN_PROVIDER
+    first = f"{QUOTA_PREFIX}from {old_model or 'the model of the profile'} on {here} to {model} on {there}; "
+    marks = quota_switches(ctx, issue, branch)
+    # An earlier run posted this comment and stopped, and the card did not run since then. The
+    # comment is true only after the move, so the length of the wait does not count any more.
+    resumed = any(c["body"].startswith(first) and is_open_round(data, c) for c in marks)
+    if marks and not resumed:
+        fail(step, f"the work of card {card} was moved for a quota before, so the card stays on {here} and "
+                   "waits for its quota", 2)
+    if not resumed:
+        text = f"{first}the quota of {here} is empty {quota_wait(data, card)}"
+        forge_call(forge.comment, ctx.project, issue, f"{round_text(data, text)}\nprovider: {there}",
+                   once=True)
+    ctx.kanban("set-model", "set-model", card, model, *(["--provider", provider] if provider else []))
+    return {"card": card, "issue": issue, "model": model, "provider": provider,
+            "previousModel": old_model, "previousProvider": old_provider}
+
+
 def cmd_block_reason(ctx, args):
     data = ctx.show(args.card)
     require_status(data, args.card, ("blocked", "triage"))
@@ -1489,7 +1616,7 @@ def cmd_verify(ctx, args):
     model = ctx.model_for(args.tier, args.model)
     title = f"verify #{args.issue} @{args.sha[:7]}"
     ctx.check_no_browser_card(title, "if-verifier")
-    card = ctx.create_card(title, "if-verifier", None,
+    card = ctx.create_card(title, "if-verifier", "scratch",
                            args.brief_file, "issue-flow-verifier",
                            f"if-verify:{args.issue}:{args.sha}", model)
     return {"card": card, "issue": args.issue, "sha": args.sha, "url": args.url, "model": model}
@@ -1671,6 +1798,9 @@ def require_texts(ctx, pr, remote):
 
 def require_other_provider(ctx, check, worker, issue):
     """Fail unless the one check ran on the provider that did not write the change."""
+    # After a move for a quota, no check alone is enough, whatever provider it ran on (12.202).
+    if quota_switches(ctx, issue, worker["branch_name"]):
+        fail("merge", "both providers wrote this member, so it needs the second check")
     ran = ctx.show(check)["task"].get("provider_override")
     if ran == worker.get("provider_override"):
         fail("merge", f"the check {check} ran on {ran or 'the main provider'}, and so did the "
@@ -2063,6 +2193,7 @@ def build_parser():
         status={"choices": ("status:in-progress", "status:in-review")}, remote=origin)
     add("block-reason", card=req)
     add("requeue", card=req)
+    add("quota-switch", card=req)
     add("verify", issue=req_int, sha=req, url=req, brief_file=req,
         tier={"choices": tiers}, model={})
     add("verify-verdict", card=req)
@@ -2085,7 +2216,7 @@ COMMANDS = {"launch": cmd_launch, "check": cmd_check, "check-verdict": cmd_check
             "step-up": cmd_step_up, "answer": cmd_answer, "block-reason": cmd_block_reason,
             "verify": cmd_verify, "verify-verdict": cmd_verify_verdict, "finish": cmd_finish,
             "review-card": cmd_review_card, "wait": cmd_wait, "merge": cmd_merge,
-            "sweep": cmd_sweep, "requeue": cmd_requeue}
+            "sweep": cmd_sweep, "quota-switch": cmd_quota_switch, "requeue": cmd_requeue}
 
 
 def main(argv=None):
