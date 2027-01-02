@@ -286,7 +286,7 @@ this version on both machines and before the first transfer (README, section "Tw
 
 ## The unattended run on thebeast (2026-12-25)
 
-One PM session worked the backlog of this repository. The contract sections 12.20 to 12.185, 12.193 to 12.198 and 12.200 to 12.204 are built.
+One PM session worked the backlog of this repository. The contract sections 12.20 to 12.204 are built.
 
 | Batch | Contract |
 |---|---|
@@ -337,6 +337,7 @@ One PM session worked the backlog of this repository. The contract sections 12.2
 | #492 Hermes 1.1.2: the guards cover its tools, a comment reaches a running worker, `cards.py wait` says why a card is held, the list of facts is checked again, and the plugin names the oldest Hermes | 12.193 to 12.196 |
 | #503 the read-only guard knows each shell that reads its commands from stdin, a planning room changes no board and no account, a test names each private function of Hermes that our plugins use, and the oversight plugin uses the plugin SDK | 12.197, 12.198, 12.200, 12.201 |
 | #513 the usage report counts the children and the auxiliary calls of a run, a verify card gets no worktree, and a setting of the owner lets a worker card change the provider for a quota | 12.202 to 12.204 |
+| #481 a move between two machines carries the whole board, the hold and the guide message, both machines keep a record, `projects.py leftovers` lists and clears what is left, and the page shows all of it | 12.186 to 12.192, 12.199 |
 
 On 2026-12-25, the Projects plugin was version 0.7.0, the plugin `issue-flow` at the top was 0.1.0, and the oversight plugin was 0.1.0 and not enabled. The `plugin.yaml` of each plugin has its present version.
 
