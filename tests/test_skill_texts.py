@@ -92,6 +92,65 @@ class PmHeldCardTest(TextCase):
             "It names each card that waits for a quota, with its `heldUntil` when `cards.py wait` gave one."])
 
 
+class QuotaSwitchTextTest(TextCase):
+    """Contract 12.202: the setting `quotaSwitch` and the command that it permits."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.pm = read("issue-flow-pm/SKILL.md")
+        cls.command = "python3 ${HERMES_SKILL_DIR}/scripts/cards.py quota-switch --card <id>"
+
+    def test_the_quota_step_has_the_setting_and_the_command(self):
+        stage = between(self.pm, "**How an event reaches you.**", "- With an operator at")
+        self.assert_rules(stage, [
+            "**The one exception for a quota: `cards.py quota-switch`.** It works only when `.issue-flow.hermes.json` "
+            "has `quotaSwitch: true`. Only the owner of the project turns this on. Never set it yourself, and do not "
+            "ask for it in the setup. Without it, the card waits.",
+            self.command,
+            "It is no repair round and no escalation. A card moves only once. A check never moves. When the command "
+            "refuses, the card waits as above. When it fails after the comment, run the same command again.",
+        ])
+
+    def test_the_later_steps_of_a_moved_card_are_in_the_skill(self):
+        self.assert_rules(self.pm, [
+            "**A card that `cards.py quota-switch` moved keeps its model in rounds 1 and 2.** Round 3 goes to the "
+            "provider that the card does not have now.",
+            "After a `quota switch: ` comment on the issue, both providers can have written the change. Then the "
+            "member needs both checks, too, and `cards.py merge` refuses one check.",
+            "**A card that `cards.py quota-switch` moved is the exception.** It has no other tier, also when it runs "
+            "on the main provider now. When the trigger fires on it, and a repair round is left, post the `blocker` "
+            "on the issue. Then send it with `cards.py rework`.",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/issue-worker.md"), [
+            "A card that `cards.py quota-switch` moved goes on with `cards.py rework` instead."])
+        self.assert_rules(read("issue-flow-pm/references/headless-card.md"), [
+            "Such a card gets no tier step and no escalation: use the row of the next repair round.",
+            "A session of a card moves no card for a quota, because the command for it does not run in a card. The card "
+            "waits."])
+
+    def test_the_list_of_the_settings_has_the_key(self):
+        rows = [line.strip() for line in read("issue-flow-pm/references/session-config.md").splitlines()
+                if line.strip().startswith("| `quotaSwitch` |")]
+        self.assertEqual(rows, [
+            "| `quotaSwitch` | Optional, `true` or `false`. Missing or `false`: a worker card waits for its quota. "
+            "`true`: `cards.py quota-switch --card <id>` may move a worker card that waits long to the other provider, "
+            "once. The other provider is `designWorker` with its one model, or for a design worker the main provider "
+            "with `modelStrong`. Each other value stops that command. Only the owner of the project turns it on. The "
+            "PM, a worker and the setup never write this key by themselves, and the setup does not ask for it. |"])
+
+    def test_the_readme_names_the_setting_and_its_cost(self):
+        self.assert_rules((ROOT / "README.md").read_text(encoding="utf-8"), [
+            "Only the owner of a project permits a move to the other provider, with `\"quotaSwitch\": true` in "
+            "`.issue-flow.hermes.json`, and it costs another model than the plan chose and the quota of the other "
+            "provider."])
+
+    def test_the_persona_of_the_pm_names_the_command(self):
+        self.assert_rules((ROOT / "profiles/if-pm/SOUL.md").read_text(encoding="utf-8"), [
+            "- You never change a card's model by hand. `cards.py` does it. The one exception for a quota is "
+            "`cards.py quota-switch`: only for a worker card that waits long, and only when the owner has set "
+            "`quotaSwitch` to `true` for the project."])
+
+
 class PmUnattendedTest(TextCase):
     @classmethod
     def setUpClass(cls):

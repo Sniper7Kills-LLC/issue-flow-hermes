@@ -94,7 +94,8 @@ same commit. Every file under `U/` at the locked commit has exactly one entry.
   `modelStandard`, `modelStrong`. A missing file or key means an error for `strong`. For
   `light` and `standard` it means "no model override" in `verify` and `review-card`, and an
   error in `launch --tier` and `check --tier` (12.27). Two optional keys hold an object
-  `{"model", "provider"}` each: `secondCheck` and `designWorker` (section 12.19).
+  `{"model", "provider"}` each: `secondCheck` and `designWorker` (section 12.19). The optional
+  key `quotaSwitch` is `true` or `false` (section 12.202).
 - `.issue-flow.hermes.local.json` (gitignored): `board`, the Kanban board slug;
   `notifyTarget`, optional, the `hermes send --to` target for milestone notices (read by
   the PM, not by a script); and `owner`, optional, the machine that owns the project
@@ -191,6 +192,7 @@ missing steps. On failure the stderr line names the step that failed.
 | `escalate --issue N --card ID --reason TEXT [--findings-file F] [--model M] [--remote origin]` | It counts as one repair round, after the last round it exits 3, and it refuses a card on another provider (12.110). 1. Count issue comments that start with `escalated: ` or `escalated to Opus: `. One or more: exit 3, no change. Since 12.143, for a card whose branch starts with `fix/`, only the comments with the line `branch: <its branch>` count. Exception, for a rerun after a failure part-way: one such comment names this card, and the card did not run since then (12.110, 12.123), or the only one is a comment of an older version whose step did not reach the card (12.118); then continue. 2. Card status must be `review`, `blocked` or `triage`, else exit 2. For `triage`, a new card takes the place of the steps 5 to 7 (12.122). Refuse a `blocked` card that nothing can be assigned to (12.27). 3. Model: `--model` or `modelStrong`; neither: exit 1. Another open worker card of the issue: exit 2, no change (12.120). 4. Issue comment `escalated: <TEXT>` with the lines of 12.110, once. 5. `set-model ID <model>`. 6. Card comment `escalation: <TEXT>` followed by the findings file content when given (2048 character limit on the whole comment; the message names the room for the file, 12.27). 7. `reopen-review` (from `review`) or `unblock` (from `blocked`; with a PR URL in a comment, `assign` first, 12.27), reason `escalated`. No label change. | `{"card", "issue", "model", "requeued": true}` |
 | `wait --card ID [--card ID ...] [--timeout S] [--interval S] [--seen TEXT] [--held ID:REASON ...]` | Read only. See 12.25, 12.41 and 12.195. | `{"reason", "cards", "parked", "seen", "waited"}` |
 | `requeue --card ID` | Free a `ready` card that the guard `active_pr` or `blocker_auth` holds. Status not `ready`: exit 2. Another reason of a hold: refused (12.195). See 12.41. | `{"card", "requeued": true}` |
+| `quota-switch --card ID` | Move a worker card that waits long for a quota to the other provider, when `quotaSwitch` is `true`. Issue comment `quota switch: ...`, then `set-model`. Section 12.202 has the steps and the refusals. | `{"card", "issue", "model", "provider", "previousModel", "previousProvider"}` |
 | `merge --issue N --card ID --pr P --check ID [--check2 ID] --title T [--remote origin]` | Merge one member with green checks on its head commit, then `finish` it, which removes the scratch directory of the card (12.43). See 12.26. | `{"card", "issue", "pr", "headSha", "mergeSha", "base", "criteria", ...}` and the keys of `finish` |
 | `finish --issue N --card ID [--summary TEXT] [--status status:batched] [--keep-remote-branch] [--remote origin]` | For use after a verified merge. `cards.py merge` (12.26) does these steps for a member. 0. With `--status status:batched`: the pull request of the card's branch must be merged, else exit 1 and no change (12.26). 1. `complete ID --summary`, unless the card is already `done`. 2. When the card's worktree directory is gone and the card's branch starts with `issue/`: delete the local branch (`git branch -D`), and delete the remote branch (`git push <remote> --delete <branch>`) unless `--keep-remote-branch`; a remote branch that is already gone is not an error. When the worktree is still there (Hermes kept it because it is dirty or unpushed): delete nothing and report it. 3. With `--status`: `status-set N <status>`. 4. Remove the scratch directory of the card (12.43). | `{"card", "issue", "worktreeRemoved": bool, "branchDeleted": bool, "remoteBranchDeleted": bool, "status", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
 
@@ -198,7 +200,7 @@ Exit codes of `cards.py`: 0 done, 1 error, 2 the card is not in a state the comm
 accepts, 3 the issue was already escalated or had its last repair round (12.110), 4 another browser card is ready or running, or
 the worker limit is reached (12.49).
 
-`escalate`, `step-up` (8.1) and round 2 of `rework` (12.110) are the `cards.py` paths that change a card's model after creation.
+`escalate`, `step-up` (8.1), round 2 of `rework` (12.110) and `quota-switch` (12.202) are the `cards.py` paths that change a card's model after creation.
 
 ## 6. `skills/issue-flow-pm/scripts/worktree.py`
 
@@ -2114,7 +2116,7 @@ cards.py: design: give --design without --tier and --model
 ```
 
 PM rule (skill `issue-flow-pm`, Stage C1 step 1c). With `secondCheck` set, each member gets
-both checks of the same commit. Since 12.110, a change of texts only needs one check. A criterion is met only when both verdicts say `met`. A
+both checks of the same commit. Since 12.110, a change of texts only needs one check. Since 12.202, it needs both after a move for a quota. A criterion is met only when both verdicts say `met`. A
 criterion that either verdict marks `unmet` or `unclear` goes back in the repair round
 with both findings. Section 12.110 has the number of rounds.
 A second check without a verdict is run once more and is never dropped.
@@ -3344,6 +3346,7 @@ the third return of a member, section 12.97 can have one more step before the ne
 | Failed check, a repair round is left | The next repair round (12.110) |
 | Failed check, no repair round is left | `status:needs-feedback`, and the question to the operator (12.110). A fix worker: no label (12.133) |
 | `blocked` for a technical reason, no repair round is left | `status:needs-feedback`, and the question to the operator (12.110). This row wins over the rows below. A fix worker: no label (12.133) |
+| `blocked` for a technical reason, a card that was moved for a quota (12.202) | `cards.py rework`. This row wins over the three rows below |
 | `blocked` for a technical reason, card on `light` | `cards.py step-up` |
 | `blocked` for a technical reason, card on `standard` | `cards.py escalate` |
 | `blocked` for a technical reason, card on `strong` or on another provider, or after the escalation | `status:blocked`. A fix worker: no label (12.133) |
@@ -14723,6 +14726,7 @@ For a fix worker, the PM sets no label: it posts the findings or the `blocker` o
 
 **`escalate` and `step-up`** stay for a worker that returns `blocked` for a technical reason. Each counts as one round, and each
 exits 3 after the last round. `escalate` refuses a card on another provider, because it sets a model of the main provider.
+Since 12.202, both refuse a card that was moved for a quota, and name `rework`.
 
 Exit 3 of `escalate` has two messages. `issue <n> was already escalated` leads to `status:blocked`. The message on the rounds
 leads to `status:needs-feedback`. When both are true, the command gives the message on the rounds. So after the last round, the
@@ -14747,9 +14751,10 @@ changed files between the base branch and the head. It accepts one green check w
 - **The check ran on another provider than the worker.** Its title is `check #<N> @<sha>` or `check2 #<N> @<sha>`. For a worker of
   the main provider, it is the card of `cards.py check --second`. The PM gives its id as `--check`.
 - **The member had no round 3.** After it, both providers wrote the change.
+- **The card was not moved for a quota** (12.202). After a move, both providers can have written the change.
 
 A further check of such a member is the same one check, also after a repair round. So SKILL.md says "the same check command" and
-"the same checks", and not "both checks". Only after round 3 it is both.
+"the same checks", and not "both checks". Only after round 3, or after a move for a quota (12.202), it is both.
 
 **The form of a sentence** is no acceptance criterion and starts no repair round. A text that gives a wrong or contradictory next
 step still blocks. This is a rule of the skill, and no script checks it.
@@ -14797,7 +14802,7 @@ the skills gives one next step for each of these cases:
 | Case | Command or label |
 |---|---|
 | A criterion failed, and a round is left | `cards.py rework`, for a card in `review` and for a `blocked` card. For a card in `triage`: the comment of the round by hand, then `cards.py answer` (12.123) |
-| `blocked` for a technical reason, and a round is left | `cards.py step-up` from `light`, `cards.py escalate` from `standard`. On `strong`, on another provider or after the escalation: `status:blocked` |
+| `blocked` for a technical reason, and a round is left | `cards.py step-up` from `light`, `cards.py escalate` from `standard`. On `strong`, on another provider or after the escalation: `status:blocked`. A card that was moved for a quota: `cards.py rework` (12.202) |
 | A criterion failed or `blocked` for a technical reason, and no round is left | `status:needs-feedback`, and the question to the operator |
 | `blocked` for another reason | `status:blocked`. When the blocker is gone: `cards.py answer`, and not `status:ready` (12.113) |
 | A return without a fault, and a round that the operator allowed | `cards.py checkpoint` for a card in `review`, `cards.py answer` for a `blocked` card |
@@ -22345,7 +22350,8 @@ cards.py: requeue: card <id> is held by Hermes: <reason>; requeue does not lift 
 **PM texts.** Stage C of `SKILL.md` has one next step for each reason, as a table, and the rules for a wait on a quota.
 A second check that waits for a quota stays a missing check. When `heldUntil` is more than one hour away, or a wait
 without it lasts longer than one hour, the PM names the card and the time in the digest and goes on with other work. The
-model of the card stays. The digest (Stage E) names each card that waits for a quota, with the time.
+model of the card stays, except for a move with `cards.py quota-switch` (12.202). The digest (Stage E) names each card that
+waits for a quota, with the time.
 
 After the review of the batch, two more texts of Stage C follow the table:
 
@@ -22358,14 +22364,14 @@ After the review of the batch, two more texts of Stage C follow the table:
 
 **Named limits.**
 
-- A card waits for its quota, also for hours, because the persona of the PM permits no change of its model for that.
+- A card waits for its quota, also for hours. Since 12.202, a setting of the project permits one move to the other provider.
 - `requeue` reads the reason as `wait` does. When the newest `respawn_guarded` is older than 180 seconds, it does not
   see `blocker_auth`, and it assigns nothing for that reason.
 - A dispatcher that looks less often than each 180 seconds can leave a hold unseen between two looks.
 - Before the first tick, `wait` knows no reason but `active_pr`.
 - A hold that ends and comes back with the same reason does not end a wait that has `--held` for it.
 - A card in the review lane can be held, too. `wait` ends for such a card because it is in `review`, as before.
-- `cards.py` does not change the provider of a card.
+- `wait` and `requeue` do not change the provider of a card. Only `quota-switch` does, for a quota (12.202).
 - A Hermes without `respawn_guarded` events behaves as before.
 
 **Tests.** `WaitReasonTest`, `WaitHeldTest` and `RequeueCommandTest` in `tests/test_cards.py` use the fake `hermes` with
@@ -22997,7 +23003,171 @@ No assertion of an older test was removed.
 
 ### 12.202 A setting lets a worker card change the provider for a quota
 
-Reserved for issue #501.
+Issue #501. It extends 12.195, and it changes sections 3, 5, 8.1, 12.19, 12.110 and 12.195.
+
+#### Cause
+
+- A worker card whose provider has no quota left waits in `ready` (12.195). The wait can be hours or days.
+- The operator was asked on 2027-01-01 whether such a card may change to the other provider. The answer was:
+  `A, with a feature flag to enable that`. A was "the card waits". So the wait is the default, and a setting permits the move.
+
+#### The setting
+
+`quotaSwitch` in `.issue-flow.hermes.json`:
+
+| Value | What it does |
+|---|---|
+| missing, or `false` | The card waits for its quota, as in 12.195 |
+| `true` | The PM may run `cards.py quota-switch` |
+| any other value, also `null`, `0` and `"true"` | `quota-switch` refuses it |
+
+- Only the owner of the project turns it on. The PM, a worker and the setup never write it by themselves, and the setup does
+  not ask for it. No script writes this file (section 3).
+- Only `quota-switch` reads the key. So no value changes another command.
+
+#### The command
+
+`cards.py quota-switch --card ID`. The issue is the number in the branch of the card, `issue/<n>-...` or `fix/<n>-...`.
+
+**The model on the other provider.** It is the provider of repair round 3 (12.110). There is no further setting.
+
+| The card runs on | It goes to | The model comes from |
+|---|---|---|
+| the main provider, on `light`, `standard` or `strong` | the provider of `designWorker` | `designWorker`. Its one model serves each tier, because the configuration names no other model there |
+| a provider of its own (a design worker) | the main provider | `modelStrong`, because a design worker has no tier |
+
+**The steps.** Each refusal comes before the first write.
+
+1. Read the setting.
+2. Read the card. The assignee is `if-worker`, the branch is the one of a worker, and the status is `ready`. So a checker card
+   never changes its provider.
+3. Find the other provider.
+4. Look for an earlier move. Each comment `quota switch: ` on the issue counts. For a fix worker, only the ones with the line
+   `branch: <its branch>` count. Only the comments of people with write access count, and the command stops when an access
+   could not be read (12.113). So the new card of round 3, or a card of a new launch, does not move either.
+5. The card is held with `rate_limit_cooldown`. The function is the one of `cards.py wait` (12.195).
+6. The wait is long:
+   - The provider named a time: it is more than one hour away. A time that is over is no wait, also when the last event of the
+     hold is younger than 180 seconds.
+   - The provider named no time: the newest run that ended is older than one hour.
+7. Post the comment on the issue. It is the mark of the move.
+8. `hermes kanban set-model ID <model> --provider <provider>`. To the main provider, without `--provider`: Hermes then clears
+   the provider of the card. Hermes lifts the hold, because the model of the card changed.
+
+**The comment.** The last line of the first paragraph ends with `until <time>`, or with `since <time>` when the provider named no
+time. Both are UTC. A card without a model shows as `the model of the profile`. It has no text of the provider, because such a
+text can hold a part of a key.
+
+```
+quota switch: from <old model> on <old provider> to <new model> on <new provider>; the quota of <old provider> is empty until <YYYY-MM-DDTHH:MM:SSZ>
+
+card: <card id>
+branch: <branch>
+runs: <number of runs that the card had until then>
+provider: <new provider>
+```
+
+`<provider>` is `the main provider` for a card without a provider of its own.
+
+**Output:** `{"card", "issue", "model", "provider", "previousModel", "previousProvider"}`. A provider is `null` for the main one.
+
+**A run that stopped between step 7 and step 8.** The same command goes on. It knows the case by the comment: it names this card,
+its present model and its present number of runs, and the same new model. Then the steps 5 and 6 do not count, and no second
+comment is posted. When the card ran before the rerun, the command refuses it: the comment counts as the one move.
+
+**No round.** The comment starts like no comment that counts (12.110). So the move is no repair round, no tier step and no
+escalation. The label does not change.
+
+#### Messages
+
+Exit 1:
+
+```
+cards.py: quota-switch: quotaSwitch is not true in .issue-flow.hermes.json, so card <id> waits for its quota; only the owner of the project turns it on
+cards.py: quota-switch: quotaSwitch in .issue-flow.hermes.json is "true"; it must be true or false
+cards.py: quota-switch: card <id> is a card of if-checker; only a card of if-worker can change its provider, and a check waits for its quota
+cards.py: quota-switch: card <id> has the branch review/x, not the branch of a worker
+cards.py: quota-switch: no other provider for card <id>: designWorker is missing in .issue-flow.hermes.json
+cards.py: quota-switch: no other provider for card <id>: modelStrong is missing in .issue-flow.hermes.json
+cards.py: quota-switch: quota-switch needs designWorker with model and provider in .issue-flow.hermes.json
+```
+
+A card without an assignee is `a card of nobody`. Exit 2:
+
+```
+cards.py: show: card <id> is running; expected ready
+cards.py: quota-switch: the work of card <id> was moved for a quota before, so the card stays on <provider> and waits for its quota
+cards.py: quota-switch: card <id> does not wait for a quota: Hermes does not hold it
+cards.py: quota-switch: card <id> does not wait for a quota: Hermes holds it for <reason>
+cards.py: quota-switch: card <id> waits until <time>, and that is not more than one hour away
+cards.py: quota-switch: card <id> waited until <time>, and that time is over
+cards.py: quota-switch: card <id> waits since <time>, and that is not more than one hour ago
+cards.py: quota-switch: card <id> has no run that a quota ended
+```
+
+A card with no branch at all has the message of 12.129.
+
+#### Each later step on a moved card
+
+| Step | What it does |
+|---|---|
+| `rework`, rounds 1 and 2 | The card keeps its model and its provider |
+| `rework`, round 3 | A new card on the provider that the card does not have now. So it goes back to its first provider, with the strong model there. The round does this and not the quota |
+| `rework --conflict`, `checkpoint`, `answer` | The model and the provider stay. The new card of `answer` has them, too |
+| `escalate`, `step-up` | Refused, in both directions of the move |
+| `check`, `check --second` | As before. They do not look at the provider of the worker, so one runs on the main provider and one on `secondCheck` |
+| `merge` with one check, for a change of texts only | Refused. Both providers can have written the change |
+| `merge` with two checks | As before |
+
+`escalate` and `step-up` refuse with exit 1:
+
+```
+cards.py: escalation: card <id> was moved to <provider> for a quota, so it has no other tier; send the findings with cards.py rework
+cards.py: tier step: card <id> was moved to <provider> for a quota, so it has no other tier; send the findings with cards.py rework
+```
+
+- They know a moved card by a comment that names this card, or a card in a line `previousCard: ` of its brief, and the provider
+  that the card has now. So a move that stopped before step 8 stops no escalation.
+- After the last round, the message on the rounds comes first (12.110), because `rework` would refuse the card, too.
+- This message comes before `was already escalated`.
+- For a card in `triage`, `rework` names `answer` (12.122).
+
+`merge` uses the message of 12.110: `both providers wrote this member, so it needs the second check`. A project without
+`secondCheck` has one check, as before.
+
+#### Texts
+
+- Stage C of `SKILL.md` has the setting and the command in the step on a quota. Stage C1 has the later steps.
+- `session-config.md` has the key. `headless-card.md` has the rule for a session of a card, which cannot run the command.
+  `issue-worker.md` and `worktrees.md` name the command.
+- The README has one sentence on how the owner turns it on and what it costs.
+- The line of `profiles/if-pm/SOUL.md` is the one of the branch `issue/501-soul-line`, commit
+  `deb07a6a4712870fe333534e725d77e91de660e9`. It came by a merge.
+
+#### Named limits
+
+- Without a time of the provider, each new try of Hermes starts a new hold, and the hour starts again. Hermes doubles its wait
+  from 5 minutes to 6 hours (12.195), so the fifth hold is the first one that is long enough.
+- The command does not test the quota of the other provider. When it is empty, too, the card waits there.
+- `cards.py` does not know the name of the main provider. When `designWorker` names that one, the move changes only the model.
+- A project on hold (#473) does not stop the move, because the card is open already.
+
+#### Tests
+
+- `QuotaSettingTest` (`tests/test_cards.py`): the setting is missing, `false`, `true`, and six wrong values. `wait` and `requeue`
+  give the same output with each value.
+- `QuotaSwitchTest`: the calls, the whole comment and the output, in both directions and for each tier. Each refusal with its whole
+  text, and that nothing was written. A rerun after a failed `set-model`. A fix worker. A comment of a stranger.
+- `AfterQuotaSwitchTest`: three rounds in both directions, and the count of the rounds before and after the move. `escalate` and
+  `step-up` in each status, `answer`, `checkpoint`, and both checks.
+- `OneCheckTest`: `merge` refuses one check for a moved card and takes two.
+- `CardHold` (`tests/test_projects.py`): the real Hermes in a temporary home holds a card for a quota. After the switch, a dry run
+  of its dispatcher holds no card and would start this one. Both directions. No provider runs.
+- `QuotaSwitchTextTest` (`tests/test_skill_texts.py`): the PM texts, the setting, the README and the line of the persona.
+
+Older tests that changed: two lists of the subcommands in `tests/test_cards.py` have `quota-switch`, too (`writing_commands` of
+`OwnerTest` and `QUEUE_NO_WORKER_AGAIN` of `SessionCardTest`). The fixture `quota_card.py` takes more fields of the card. No
+assertion of an older test was removed or changed. Not run live: a move between two real providers.
 
 ### 12.203 The usage report counts the children and the auxiliary calls of a run
 

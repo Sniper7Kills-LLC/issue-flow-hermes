@@ -149,6 +149,10 @@ A `light` worker that is blocked for a technical reason moves to `standard` firs
 not the escalation. The models behind the tiers are set for each repository in
 `.issue-flow.hermes.json`.
 
+A worker card whose provider has no quota left waits. Only the owner of a project permits a move to the other provider,
+with `"quotaSwitch": true` in `.issue-flow.hermes.json`, and it costs another model than the plan chose and the quota
+of the other provider.
+
 The default model names are in `models.json`, under the keys `modelLight`, `modelStandard`,
 `modelStrong`, `secondCheck`, `designWorker`, `architect2` and `challenger`. `install.sh`
 takes the models of `if-architect-2` and `if-challenger` from the last two. To see which
@@ -1050,7 +1054,7 @@ Each command checks what already exists and is safe to run again after a failure
 
 | Script | Purpose |
 |---|---|
-| `cards.py` | Every card state change with its trace on the forge: `launch`, `check`, `check-verdict`, `rework`, `checkpoint`, `step-up`, `escalate`, `answer`, `block-reason`, `verify`, `verify-verdict`, `review-card`, `merge`, `finish`. `merge` merges a batch member only when its checks are green on the head commit. `rework` counts the repair rounds and gives each one its model. `wait` blocks until a named card or a parked card needs the PM. `sweep` removes the scratch directories of finished cards |
+| `cards.py` | Every card state change with its trace on the forge: `launch`, `check`, `check-verdict`, `rework`, `checkpoint`, `step-up`, `escalate`, `answer`, `block-reason`, `verify`, `verify-verdict`, `review-card`, `merge`, `finish`. `merge` merges a batch member only when its checks are green on the head commit. `rework` counts the repair rounds and gives each one its model. `wait` blocks until a named card or a parked card needs the PM. `sweep` removes the scratch directories of finished cards. `quota-switch` moves a worker card that waits long for a quota to the other provider, when the project permits it |
 | `forge.py` | Status label swaps that leave exactly one `status:` label, comments, sub-issue links |
 | `trusted_text.py` | The text of one issue or pull request that a person with write access wrote or accepted ([whose text the agents read](#whose-text-the-agents-read)) |
 | `worktree.py` | Create and remove the worktree of a card |
