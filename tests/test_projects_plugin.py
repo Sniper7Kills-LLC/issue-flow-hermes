@@ -2026,6 +2026,23 @@ class MoveRoutes(PluginBase):
         over_http = TestClient(app).request(method, path, json=body)
         return [self.api.dispatch(method, path, body), (over_http.status_code, over_http.json())]
 
+    def test_hold_and_leftovers_use_only_the_named_options(self):
+        path = '/projects/widgets/hold'
+        for body in ({}, {'reason': 'wait', 'release': True}, {'release': False}, {'release': 1},
+                     *({'reason': value} for value in (None, 1, '', ' ', 'a\nb', 'a' * 301))):
+            self.assertEqual(self.both('POST', path, body), [(400, {'detail': 'give a reason or release: true'})] * 2)
+        for key in ('clear', 'accept-loss', 'by'):
+            self.assertEqual(self.both('POST', path, {'reason': 'wait', key: True}),
+                             [(400, {'detail': f"unknown field '{key}'"})] * 2)
+        self.assertEqual(self.runs, [])
+        for method, route, body, args, limit in (
+                ('POST', path, {'reason': 'wait'}, ['set', '--slug', 'widgets', '--hold', 'wait'], 600),
+                ('POST', path, {'release': True}, ['set', '--slug', 'widgets', '--release-hold'], 600),
+                ('GET', '/projects/widgets/leftovers', None, ['leftovers', '--slug', 'widgets'], 300)):
+            self.runs.clear()
+            self.assertEqual(self.both(method, route, body), [(200, {'ok': True})] * 2)
+            self.assertEqual(self.runs, [(args, limit)] * 2)
+
     def test_the_argument_list_and_the_time_limit_of_each_route(self):
         move = ["transfer", "--slug", "widgets"]
         for method, path, body, args, limit in (

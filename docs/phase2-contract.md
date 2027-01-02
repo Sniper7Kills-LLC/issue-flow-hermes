@@ -22393,7 +22393,7 @@ findings. The pull request and the branch stay.
 
 **14. The page.** Its own texts for a move with a board are section 12.192. Here only what would be wrong changes:
 
-- The step `board` shows the line `Set up on the new machine`. After a failure it has the text of `take`. When this
+- The step `board` shows the line `Move the cards` (12.192). After a failure it has the text of `take`. When this
   machine already counts as owner of a return trip, it has the text of `push`.
 - The preview says `The board moves with its cards.` when the board moves. Otherwise it says
   `The new machine gets a new board, or it keeps the board that it has.` Before, it always promised a new board.
@@ -22767,7 +22767,7 @@ Each warning then goes through these rules:
   `board` then.
 - The text `look at the old board: <n> cards are not on the new one` says `cards` also for one card.
 - A record that `take` or `back` could not write gives its warning once for each of the two steps.
-- The pages do not show the records yet. Section 12.192 does that.
+- The desktop page shows the record (section 12.192).
 - Not run: a move between two real machines. It waits for the operator.
 
 #### Tests
@@ -23010,7 +23010,7 @@ This section says more than the text of the issue, or something else, in these p
 - When the project comes back after a clear that stopped, the rest of a folder stays until the project moves away again,
   or until a person deletes it. The error named it.
 - Hermes keeps its marker of the archived board. The next move to this machine deletes it (section 12.188).
-- The pages show nothing of this yet. Section 12.192 does that.
+- The desktop page shows the list (section 12.192).
 - Not run: a clear on a real machine. What is there from an earlier move is a decision of the owner.
 
 #### Tests
@@ -23044,7 +23044,38 @@ whole list as before, with this line in it:
 
 ### 12.192 The pages show what a move carries, a hold, and what is left
 
-Reserved for issue #482.
+The operator needs the facts of sections 12.188 to 12.191 without a shell. The desktop page and the Webapp use
+the same controls. Both use the routes of the dashboard. The plugin stays at 0.19.0 (12.187).
+
+1. Below `The board moves with its cards.` the preview says `Open cards that move: <n>` or `No open card moves.`
+   Each card has its title and `<lands> on <machine>`. When `assigneeHere` is false it adds
+   `<machine> has no profile <assignee>. The card waits there.` Only the warning names `leftOnOldBoard`.
+   A null board keeps the old text.
+2. `Move the cards` goes between `Push the branches` and `Set up on the new machine`. The state of `board`
+   goes on that line, also on failure. With `noCards` true or an older file without the step, four lines remain.
+3. The report shows `Still to do` and `<machine>, <who>: <what>` for each item of `todo`.
+   A restart in the list replaces the separate restart instruction. On the other machine `last` gives the same list
+   below `Moved from <from> to <to> at <time>.` For `running` it says `The record of this move was not finished.`
+   `Close` hides this report also after a new start. The record cannot start or continue a move.
+4. The row and the project view show `On hold`. The view says `On hold: <reason>. Released by: <by>. Since <time>.`
+   Only the owner has `Hold the project`. The draft has `Reason` (one line, 1 to 300 characters), `Hold`, `Cancel`
+   and `The pinned message of the channel shows the reason.` Instead, `Release the hold` asks
+   `Release the hold? The PM can start cards again.` with `Confirm` and `Cancel`. Each question takes focus.
+   A success refreshes the list. The web dashboard shows only the badge with the reason as its title.
+5. Only a project of another machine has `What is still here`. Only a click starts the request.
+   `Reading. This can take a minute.` precedes the clone and its size, the worktrees and the old boards with card counts.
+   `Only on this machine` lists `only`, or says `Nothing here would be lost.` Then `To remove it, run this on this machine:`
+   precedes `python3 ~/.hermes/issue-flow/projects.py leftovers --slug <slug> --clear`. With no clone, worktree or board,
+   the page says `Nothing of this project is left on this machine.` Neither page can clear anything.
+6. HTTP and the desktop connection take `POST /projects/{slug}/hold` with `{"reason":"<text>"}` or `{"release":true}`.
+   They run `set --slug <slug> --hold <text>` or `set --slug <slug> --release-hold` (600 seconds).
+   An unknown key gives `unknown field '<key>'`. Other wrong combinations give `give a reason or release: true` (400).
+   `GET /projects/{slug}/leftovers` runs only `leftovers --slug <slug>` (300 seconds). Neither route takes loss options.
+7. Missing fields of an older script keep the old preview, steps and report. The page shows refusals as they are.
+
+`test_projects_plugin` checks both transports, the arguments and refusals. The desktop driver checks the card texts,
+each step, a failure, old answers, both reports, focus, the hold requests and the three lists after a click.
+The dashboard driver checks the badge and its title.
 
 ### 12.193 The guards cover the tools that Hermes has now
 
