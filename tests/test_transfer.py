@@ -4736,6 +4736,21 @@ class HoldDuringAMove(GapBase):
         self.assertEqual(json.loads((self.copy / LOCAL).read_text())["hold"], hold)
         self.assertEqual(json.loads((self.source.home / "fake-config.json").read_text()), IGNORES)
 
+    def test_a_delayed_take_keeps_the_hold_of_the_completed_move(self):
+        def before(step, number):
+            if step == "take":
+                self.run_late_hold()
+                self.assertEqual(self.said(), "held")
+                self.other_move()
+
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.on(self.source, "set", "--slug", "widgets", "--hold", "first", "--hold-by", "Ada")
+                self.assertEqual(self.stepped(before), (
+                    1, "", f"projects.py: step take failed on the target machine: {self.CHANGED}{AGAIN}"))
+                self.assertEqual(self.entry(self.target)["hold"], self.entry(self.source)["hold"])
+                self.assertEqual(self.transfer()["hold"]["reason"], "late")
+
     def test_a_hold_before_each_step(self):
         # `inspect` has two calls. The first one reads the hold, so a hold before it goes with the move.
         for number, step in enumerate(("inspect", "inspect", "push", "board-out", "board-in", "take", "release", "back",

@@ -6000,6 +6000,9 @@ def step_take(home, request):
         if request["keep"]:                 # after a complete transfer the entry of the target is the newer one
             project = dict(entry)
             channel, notify = entry.get("discordChannel"), entry.get("notifyTarget")
+        elif (owner_of(entry) == "local" and "targetHold" in request
+              and entry.get("hold") not in (request["targetHold"], project.get("hold"))):
+            raise ProjectsError(HOLD_CHANGED)
         for other in data["projects"]:
             if channel and other is not entry and other.get("discordChannel") == channel:
                 raise ProjectsError(f"project {other.get('slug')!r} already uses discord channel {channel}")
@@ -6542,7 +6545,7 @@ def run_move(args, slug, source, target, ends, name, last_key, enter, machine, r
     left = (landed or arrived or {"left": []})["left"]
     warnings += left_warnings(left)
     taken = do("take", target, "target", {"origin": found["origin"], "project": found["project"], "dest": args.dest,
-                                          "keep": checked["done"], "backLater": True})
+                                          "targetHold": checked.get("hold"), "keep": checked["done"], "backLater": True})
     # A run of an older source sends no `hold` to `inspect`, so there is nothing to compare then.
     seen = {"hold": found["project"]["hold"]} if "hold" in found["project"] else {}
     released = do("release", source, "source",

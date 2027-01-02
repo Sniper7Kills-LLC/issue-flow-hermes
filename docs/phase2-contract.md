@@ -24860,7 +24860,14 @@ ignores the channel, and with the same lock directly before it writes the owner.
 the owner is written, `set --hold` on the source is refused (section 12.20). So a hold that is set at any time before
 `release` ends is on the target after the move, or the move stops with the text of section 12.189.
 
-At the third look, the channel is ignored and the board is retired already. The next run asks the target for the board
+`take` also compares the hold of a local owner with the one that `inspect` saw on the target. If the hold changed
+and is not the incoming hold, a delayed `take` stops before it writes the entry:
+
+```
+projects.py: step take failed on the target machine: the hold of the project changed during the move; run the same command again to continue
+```
+
+At the third look of `release`, the channel is ignored and the board is retired already. The next run asks the target for the board
 (section 12.188, point 7) and gives it the hold.
 
 **3. The hand-off goes on.** When another machine owns a project and its clone is not here, the run leaves this entry
