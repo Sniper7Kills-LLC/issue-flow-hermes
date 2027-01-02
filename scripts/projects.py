@@ -1375,6 +1375,14 @@ def kanban_env(home):
     return dict(os.environ, HERMES_HOME=str(home))
 
 
+def in_a_card():
+    """True in a process of a Kanban card, and in one of a `delegate_task` child (contract 12.191).
+
+    Hermes takes the first variable out of each process that a worker starts, and sets the second one there.
+    """
+    return any(os.environ.get(name, "").strip() for name in ("HERMES_KANBAN_TASK", "HERMES_DELEGATED_CHILD_CONTEXT"))
+
+
 def list_boards(home):
     out = run(hermes_argv(home, "kanban", "boards", "list", "--all", "--json"), env=kanban_env(home)).stdout
     try:
@@ -4947,7 +4955,7 @@ def change_project(home, args):
             new = dict(entry)
             if args.release_hold:
                 # A card works unattended, and the hold is there to stop such work (contract 12.189).
-                if os.environ.get("HERMES_KANBAN_TASK", "").strip():
+                if in_a_card():
                     by = (entry.get("hold") or {}).get("by") or HOLD_BY
                     raise ProjectsError(CARD_RELEASE.format(args.slug, by))
                 if new.pop("hold", None) is None and all(
@@ -7176,7 +7184,7 @@ def cmd_leftovers(home, args):
     slug = check_name(args.slug, "slug")
     if not args.clear and (args.dry_run or args.accept_loss):
         raise ProjectsError("--dry-run and --accept-loss go with --clear")
-    if args.clear and not args.dry_run and os.environ.get("HERMES_KANBAN_TASK", "").strip():
+    if args.clear and not args.dry_run and in_a_card():
         raise ProjectsError(CARD_CLEARS.format(slug))
     for name in GIT_PLACES:
         os.environ.pop(name, None)

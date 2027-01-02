@@ -42,6 +42,9 @@ SCRIPT = ROOT / "scripts" / "projects.py"
 FIX = ROOT / "tests" / "fixtures" / "projects"
 CHANNEL = "123456789012345678"
 CHANNEL2 = "223456789012345678"
+# Each of these alone means a card (contract 12.191): its worker has the first one, and its terminal has the second one.
+CARD_MARKS = ({"HERMES_KANBAN_TASK": "t_ab12"}, {"HERMES_DELEGATED_CHILD_CONTEXT": "/srv/hermes-home"})
+BLANK_MARKS = {"HERMES_KANBAN_TASK": " ", "HERMES_DELEGATED_CHILD_CONTEXT": ""}
 PLAN_STATE = ROOT / "skills" / "project-planner" / "scripts" / "plan-state.py"
 USE_ROUTES = ["-p", "default", "issue-flow-use-routes"]
 # A gateway that keeps its old routes (contract 12.180), and what the output of a command says then.
@@ -100,6 +103,7 @@ class Base(unittest.TestCase):
         for key in ("HERMES_HOME", "ISSUE_FLOW_GIT_BIN", "FAKE_GH_FAIL", "FAKE_GH_SOURCE", "DISCORD_BOT_TOKEN",
                     # In a card these are set, and the last one names the boards of this machine (contract 12.98).
                     "HERMES_KANBAN_DB", "HERMES_KANBAN_TASK", "HERMES_KANBAN_HOME", "HERMES_MANAGED_DIR", "HERMES_REAL_HOME",
+                    "HERMES_DELEGATED_CHILD_CONTEXT",       # the terminal of a card has this one (contract 12.191)
                     "DISCORD_FREE_RESPONSE_CHANNELS", "DISCORD_FREE_RESPONSE_AUTO_THREAD",
                     "ISSUE_FLOW_DISCORD_API", "FAKE_GH_EXISTS", "FAKE_GH_FAIL_ON", "FAKE_GH_ORGS", "FAKE_GH_LOGIN"):
             self.env.pop(key, None)
@@ -1585,15 +1589,30 @@ class Hold(OwnerBase):
         self.assertEqual(self.snapshot(self.repo), before)
         self.assertEqual(self.calls(), [])
 
-    def test_a_card_cannot_release_a_hold_and_can_set_one(self):
-        card = {"HERMES_KANBAN_TASK": "t_ab12"}
+    def can_hold_and_cannot_release(self, card):
         self.ok("set", "--slug", "widgets", "--hold", "the audit runs", "--hold-by", "Ada", env=card)
         self.refused("a card cannot release the hold of widgets; Ada does it in a normal session",
                      "--release-hold", env=card)
 
+    def test_a_card_cannot_release_a_hold_and_can_set_one(self):
+        for card in CARD_MARKS:
+            with self.subTest(card=card):
+                self.can_hold_and_cannot_release(card)
+
     def test_a_card_cannot_release_without_a_hold_either(self):
-        self.refused("a card cannot release the hold of widgets; the operator does it in a normal session",
-                     "--release-hold", env={"HERMES_KANBAN_TASK": "t_ab12"})
+        for card in CARD_MARKS:
+            with self.subTest(card=card):
+                self.refused("a card cannot release the hold of widgets; the operator does it in a normal session",
+                             "--release-hold", env=card)
+
+    def test_a_blank_mark_is_no_card(self):
+        self.ok("set", "--slug", "widgets", "--hold", "the audit runs")
+        self.ok("set", "--slug", "widgets", "--release-hold", env=BLANK_MARKS)
+        self.assert_state(None)
+
+    @unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
+    def test_the_terminal_of_a_card_in_the_real_hermes_cannot_release_a_hold(self):
+        self.can_hold_and_cannot_release(env_of_a_card_terminal(self.home, self.user))
 
     def test_the_refusals_of_wrong_options_and_values(self):
         reason = "--hold takes a reason of 1 to 300 characters, with no line break"
@@ -2177,7 +2196,18 @@ class LeftoversClear(LeftoversBase):
                                "only": ["commits on branch issue/6-here", "the workspace of card t_2 (5 B)"]})
 
     def test_a_card_can_look_and_cannot_clear(self):
-        env = {"HERMES_KANBAN_TASK": "t_1234"}
+        for card in CARD_MARKS:
+            with self.subTest(card=card):
+                self.can_look_and_cannot_clear(card)
+
+    def test_a_blank_mark_is_no_card(self):
+        self.assertEqual(self.clear(env=BLANK_MARKS)["removed"], [str(self.repo), str(self.retired)])
+
+    @unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
+    def test_the_terminal_of_a_card_in_the_real_hermes_can_look_and_cannot_clear(self):
+        self.can_look_and_cannot_clear(env_of_a_card_terminal(self.home, self.user))
+
+    def can_look_and_cannot_clear(self, env):
         for options in ([], ["--accept-loss"]):
             self.refused("projects.py: a card cannot clear the leftovers of widgets; the operator does it in a normal "
                          "session\n", *options, env=env)
@@ -8094,6 +8124,29 @@ def hermes_for_a_new_home() -> str:
         raise AssertionError(f"No Python environment is recorded for the Hermes source {source}. "
                              "Run `hermes pm repair`.")
     return hermes
+
+
+def env_of_a_card_terminal(home, user) -> dict:
+    """Return the variables that the installed Hermes gives the terminal of a card (contract 12.191).
+
+    `home` and `user` are temporary folders. It raises AssertionError when Hermes has no `scrub_kanban_env` any more, and when
+    the result still has the id of the card: then the tests with these variables show nothing new.
+    """
+    worker = {"HERMES_KANBAN_TASK": "t_ab12", "HERMES_KANBAN_RUN_ID": "1", "HERMES_KANBAN_CLAIM_LOCK": "box:1",
+              "HERMES_KANBAN_BOARD": "if-widgets", "HERMES_KANBAN_WORKSPACE": str(user),
+              "HERMES_KANBAN_DB": str(home / "kanban" / "boards" / "if-widgets" / "kanban.db"),
+              "HERMES_KANBAN_WORKSPACES_ROOT": str(home / "kanban" / "boards" / "if-widgets" / "workspaces"),
+              "HERMES_PROFILE": "if-worker", "HERMES_SESSION_SOURCE": "kanban"}
+    asked = subprocess.run([str(Path(hermes_for_a_new_home()).with_name("python")), str(FIX / "card_terminal.py"), hermes_source()],
+                           input=json.dumps(worker), capture_output=True, text=True, cwd=user,
+                           env={"PATH": os.environ["PATH"], "HOME": str(user), "HERMES_HOME": str(home),
+                                "HERMES_DISABLE_LAZY_INSTALLS": "1", "PYTHONDONTWRITEBYTECODE": "1"})
+    if asked.returncode != 0:
+        raise AssertionError(f"Hermes did not give the environment of a card: {asked.stderr}")
+    env = json.loads(asked.stdout.splitlines()[-1])
+    if "HERMES_KANBAN_TASK" in env:
+        raise AssertionError("Hermes leaves HERMES_KANBAN_TASK in the terminal of a card. Read contract 12.191 again.")
+    return env
 
 
 @unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")

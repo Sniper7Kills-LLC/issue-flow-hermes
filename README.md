@@ -1106,6 +1106,7 @@ the old branch counts as such commits: push it, or delete it with `git branch -D
 The backup is in `~/.hermes/issue-flow/backups/`. When it fails, nothing is removed. The registry entry stays, so you can
 move the project back. A Kanban card can read the list and cannot clear. After `--no-cards`, the old board is still
 active. `--clear` then names the command that archives it. After a stop, run the same command again.
+After a clear, the hand-off of an amended plan stops at this project, because it needs the clone on this machine.
 
 The limits of a transfer are in sections 12.23, 12.188 and 12.191 of [the contract](docs/phase2-contract.md).
 

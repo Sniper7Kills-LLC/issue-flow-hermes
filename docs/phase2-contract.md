@@ -22498,8 +22498,9 @@ projects.py set --slug S --release-hold
 - A second `--hold` writes the new reason and keeps `since`. It writes `by` from its own `--hold-by`, so without the
   option `by` is `the operator` again.
 - `--release-hold` without a hold is no error and changes nothing.
-- In a process of a Kanban card (`HERMES_KANBAN_TASK` is set), `--release-hold` is refused before anything is written,
-  also without a hold. A card may set a hold.
+- In a process of a Kanban card, `--release-hold` is refused before anything is written, also without a hold. A card may
+  set a hold. `HERMES_KANBAN_TASK` or `HERMES_DELEGATED_CHILD_CONTEXT` says that it is a card. Section 12.191 has the
+  rule, "How a card is known". So the release from a child of `delegate_task` in a normal session is refused, too.
 - The refusal for another owner (12.20) and the one during a move (12.95) hold for both options.
 - `--help` of `set` says that the pinned message of the channel shows the reason.
 
@@ -22598,7 +22599,8 @@ No test opens a connection, and no test posts to the real Discord.
 
 - `tests/test_projects.py` `Hold`: the whole entry, the whole local file and the whole prompt after a hold with and
   without `--hold-by`, a second `--hold`, a release and a release without a hold; each refusal with its whole text;
-  `list` and `show`.
+  `list` and `show`. A card is refused with each of the two variables alone, and with the variables of the real Hermes
+  (12.191).
 - `tests/test_projects.py` `RemoteHold`: `remote-status` with a hold there, without one there, and without an entry
   there.
 - `tests/test_projects.py` `WhoAnswers`: the whole pinned message with the line, and after the release.
@@ -22959,11 +22961,33 @@ projects.py: the clear stopped at <path>: <reason>; run the same command again t
 ```
 
 - The first line, and the two on the clone without `nothing was removed`, are also the ones of the list.
-- The card is known by `HERMES_KANBAN_TASK`. It can run the list and `--clear --dry-run`.
+- A card can run the list and `--clear --dry-run`. "How a card is known" below says what counts as a card.
 - Some reasons of a backup that failed are `<folder>: Permission denied`, `<name> has another SHA-256 in the archive`
   and `the archive cannot be read again: <reason>`.
 - `<what>` is `the Hermes home`, `the boards of Hermes`, `the home folder of this user`, `the clone`, or `the folder of
   <slug>` for another project or idea. So a clone that is the home folder of a person is never removed.
+
+**How a card is known.** The function `in_a_card` of `projects.py` decides it for `--clear` and for `set --release-hold`
+(section 12.189). A process is one of a card when one of these variables has a value that is not blank:
+
+- `HERMES_KANBAN_TASK`. The worker of a card has it.
+- `HERMES_DELEGATED_CHILD_CONTEXT`. Each process that the worker starts has it, so the terminal of a card has it. Hermes
+  takes `HERMES_KANBAN_TASK` out there (`agent/delegation_context.py`, `scrub_kanban_env` and
+  `DELEGATED_CHILD_ENV_MARKER`, read at commit `d8778557d3`).
+
+The terminal of a `delegate_task` child has the second variable too, also in a normal session. So both commands are
+refused there. The text of the refusal still says "a card".
+
+These other places of `projects.py` name `HERMES_KANBAN_TASK`. None of them guards a write, so they did not change:
+
+| Place | What it does now |
+|---|---|
+| `board_file_rows` (12.98) | With `HERMES_KANBAN_DB` or `HERMES_KANBAN_TASK`, it leaves the board file and lets `hermes kanban list` answer. The terminal of a card still has `HERMES_KANBAN_DB`, so the command answers there. It only reads |
+| `env_names_boards` (12.98) | It looks for the name in the `.env` files that Hermes loads. It does not look at its own process. It only reads |
+| `watch` (12.165) | It takes both variables out of its own process, so that its looks read the board files. It decides nothing by them |
+
+No file of `skills/`, `hooks/` or `plugins/` reads the variable. `hooks/readonly-guard.py` takes the id of the card from
+the input of the hook. `issue-flow-oversight` asks the SDK for the role, the card and the child (12.197).
 
 **3. `transfer` names it in one line.** When the calling machine is the source, `warnings` has this text as the last one:
 
@@ -23003,8 +23027,13 @@ This section says more than the text of the issue, or something else, in these p
   backup has it.
 - Something that is written between the second look and the removal of its folder is lost. For a worktree, git looks
   once more.
-- The other machine can call a move back during a clear. Its step `take` can then see the old clone and fail later. The
-  same `transfer` command clones again.
+- The other machine can call a move back during a clear. Its step `take` can then see the old clone, and the clear removes
+  it after that. `take` ends well, and so does the move. The new owner has no clone until the same `transfer` command runs
+  again. That run clones.
+- After a clear, the hand-off of an amended plan stops at this project, because it commits the copy of the plan from the
+  clone that is here (section 12.35). Its error says `the project runs on '<owner>' and has no clone here`.
+- A process keeps the variables of the terminal that started it. So a server of the pages that a card or a child started
+  can refuse a release of a hold, too. Start it again from a normal shell.
 - A process that is killed while git deletes a worktree leaves a worktree with deleted files. They count as changed.
   `git -C <worktree> restore .` brings them back.
 - Nothing deletes an old backup. A run that goes on after a stop makes one more archive.
@@ -23030,12 +23059,21 @@ No test uses a path outside of its temporary folder.
     `--accept-loss`; an ignored file and a workspace without and with it;
   - a backup folder that cannot be written, an archive that differs, and one that cannot be read;
   - a change during the backup, and a project that came back during it;
-  - the dry run, and a card;
+  - the dry run;
+  - a card with each of the two variables alone, and two blank variables, which are no card;
   - a clone path that is a link, four paths that are no clone of the project, and worktrees that the clone does not name;
   - a stop after the clone, one inside the clone, and one inside a worktree, each with the same command again.
 - `tests/test_transfer.py` `LeftoversOfAMove`: the line of point 3 in both directions; a clear and the way back in both
   directions.
 - `tests/test_projects.py` `ReadmeTwoMachines`: the two commands.
+- `tests/test_projects.py` `Hold` and `LeftoversClear`, each with one test that has `real_hermes` in its name. The installed
+  Hermes makes the variables of the terminal with `scrub_kanban_env` (`tests/fixtures/projects/card_terminal.py`). Both
+  commands are refused with them, and nothing is written. The two tests follow the rules of section 12.108.
+
+`hermes_names.json` and the table of section 12.198 have no row for `scrub_kanban_env`, because only these tests use it. A
+new name of the function fails both tests with the `ImportError` of Hermes. A new name of the variable fails them too,
+because the commands are then not refused. They fail also when Hermes leaves `HERMES_KANBAN_TASK` in the terminal. Without
+a `hermes` on the `PATH`, they are skipped.
 
 **Older tests that changed**, because the output of a move with `--to` has one more line at its end. Each one compares the
 whole list as before, with this line in it:
