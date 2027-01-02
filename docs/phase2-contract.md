@@ -23066,19 +23066,24 @@ the same controls. Both use the routes of the dashboard. The plugin stays at 0.1
    The answer of the remote board replaces the hold of the local entry. The web dashboard shows only the badge with the reason as its title.
 5. Only a project of another machine has `What is still here`. Only a click starts the request.
    `Reading. This can take a minute.` precedes the clone and its size, the worktrees and the old boards with card counts.
-   The lines are `Clone: <path> (<bytes> bytes)`, `Worktree: <path> (<branch>)` and `Old board: <path> (<n> cards)`.
+   The lines are `Clone: <path> (<size>)`, `Worktree: <path> (<branch>)` and `Old board: <path> (<n> cards)`.
+   Sizes follow 12.191: `5 B`, `1.2 KB`, `72 MB` or `5.1 GB`. One KB is 1000 bytes.
    A detached worktree omits the branch. An unreadable board gives `unknown` for the count. Each warning follows.
    `Only on this machine` lists `only`, or says `Nothing here would be lost.` Then `To remove it, run this on this machine:`
-   precedes `python3 ~/.hermes/issue-flow/projects.py leftovers --slug <slug> --clear`. With no clone, worktree or board,
+   precedes `python3 ~/.hermes/issue-flow/projects.py leftovers --slug <slug> --clear`.
+   After a clear stops, the page keeps each warning and the command even if no clone, worktree or board remains.
+   Only when there is no clone, worktree, board or warning,
    the page says `Nothing of this project is left on this machine.` Neither page can clear anything.
 6. HTTP and the desktop connection take `POST /projects/{slug}/hold` with `{"reason":"<text>"}` or `{"release":true}`.
    They run `set --slug <slug> --hold <text>` or `set --slug <slug> --release-hold` (600 seconds).
+   A reason that starts with `-` takes the form `--hold=<text>`. A reason cannot contain a null character.
    An unknown key gives `unknown field '<key>'`. Other wrong combinations give `give a reason or release: true` (400).
    `GET /projects/{slug}/leftovers` runs only `leftovers --slug <slug>` (300 seconds). Neither route takes loss options.
 7. Missing fields of an older script keep the old preview, steps and report. The page shows refusals as they are.
 
 `test_projects_plugin` checks both transports, the arguments and refusals. The desktop driver checks the card texts,
-each step, a failure, old answers, both reports, focus, the hold requests and the three lists after a click.
+each step, a failure, old answers, both reports, focus, the hold requests and the lists after a click.
+It checks all four size units and the warnings after a clear stops.
 The dashboard driver checks the badge and its title. Two older route lists now include the routes of point 6:
 `test_every_route_is_mounted_under_the_plugin_prefix` and `test_every_rest_path_is_a_route_of_the_backend`.
 In `test_stub_sdk_run`, the move table and the refusal test expect `Move the cards` instead of the line of `take`.

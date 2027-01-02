@@ -399,19 +399,28 @@ async function visitProject(slug, check) {
   await openProject('widgets')
   const requests = () => summary(h).filter(c => c[1].includes('leftovers'))
   assert.deepEqual(requests(), [])
-  const full = { clone: { path: '/src', bytes: 25 }, worktrees: [{ path: '/tree', branch: 'dev' }], boards: [{ path: '/old', cards: 2 }] }
-  for (const only of [['a stash'], [], null]) {
+  const empty = { clone: null, worktrees: [], boards: [], only: [] }
+  const warnings = ['an earlier clear stopped, and the rest of a folder is at /one',
+    'an earlier clear stopped, and the rest of a folder is at /two']
+  const command = ' To remove it, run this on this machine: python3 ~/.hermes/issue-flow/projects.py leftovers --slug widgets --clear'
+  async function checkList(answer, expected) {
     await click(label)
     assert.ok(pageText().includes('Reading. This can take a minute.'))
-    await reply(h, path, only ? { ...full, only } : { clone: null, worktrees: [], boards: [], only: [] })
+    await reply(h, path, answer)
     const view = findAll('div', n => n.props.role === 'status' && textOf(n).includes('this machine'))
-    assert.deepEqual(view.map(n => textOf(n).trim()), [only ? 'Clone: /src (25 bytes) Worktree: /tree (dev) Old board: /old (2 cards) Only on this machine '
-      + (only[0] || 'Nothing here would be lost.') + ' To remove it, run this on this machine: python3 ~/.hermes/issue-flow/projects.py leftovers --slug widgets --clear'
-      : 'Nothing of this project is left on this machine.'])
+    assert.deepEqual(view.map(n => textOf(n).trim()), [expected])
+  }
+  await checkList(empty, 'Nothing of this project is left on this machine.')
+  await checkList({ ...empty, warnings }, warnings.join(' ') + ' Only on this machine Nothing here would be lost.' + command)
+  for (const [bytes, size] of [[5, '5 B'], [1200, '1.2 KB'], [72000000, '72 MB'], [5100000000, '5.1 GB']]) {
+    const only = bytes === 5 ? ['a stash'] : []
+    await checkList({ clone: { path: '/src', bytes }, worktrees: [{ path: '/tree', branch: 'dev' }], boards: [{ path: '/old', cards: 2 }], only },
+      `Clone: /src (${size}) Worktree: /tree (dev) Old board: /old (2 cards) Only on this machine `
+      + (only[0] || 'Nothing here would be lost.') + command)
   }
   await click(label); await fail(h, path, new Error('400: {"detail":"projects.py: unknown command leftovers"}'))
   assert.ok(pageText().includes('projects.py: unknown command leftovers'))
-  assert.deepEqual(requests(), Array(4).fill(['GET', path, null, 320000]))
+  assert.deepEqual(requests(), Array(7).fill(['GET', path, null, 320000]))
   assert.ok(!findButtons(n => /clear|accept-loss/i.test(textOf(n))).length)
 }
 

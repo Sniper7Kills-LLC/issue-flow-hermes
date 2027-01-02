@@ -3533,10 +3533,20 @@ function Leftovers({ api, slug }) {
       setBusy(false)
     }
   }
+  // Match size_text in projects.py (12.191).
+  function cloneSize(bytes) {
+    const units = ['B', 'KB', 'MB', 'GB']
+    let i = 0
+    while (bytes >= 1000 && i < units.length - 1) {
+      bytes /= 1000
+      i++
+    }
+    return bytes.toFixed(i > 0 && bytes < 10 ? 1 : 0) + ' ' + units[i]
+  }
   function details({ clone, worktrees, boards, only, warnings = [] }) {
-    if (!clone && !worktrees.length && !boards.length) return 'Nothing of this project is left on this machine.'
+    if (!clone && !worktrees.length && !boards.length && !warnings.length) return 'Nothing of this project is left on this machine.'
     return div(S.group,
-      clone ? div(null, `Clone: ${clone.path} (${clone.bytes} bytes)`) : null,
+      clone ? div(null, `Clone: ${clone.path} (${cloneSize(clone.bytes)})`) : null,
       ...worktrees.map(t => h('div', { key: t.path }, `Worktree: ${t.path}` + (t.branch ? ` (${t.branch})` : ''))),
       ...boards.map(b => h('div', { key: b.path }, `Old board: ${b.path} (${b.cards ?? 'unknown'} cards)`)),
       ...warnings.map(text => div(null, text)),

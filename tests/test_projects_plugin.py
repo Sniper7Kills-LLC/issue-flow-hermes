@@ -2030,7 +2030,7 @@ class MoveRoutes(PluginBase):
     def test_hold_and_leftovers_use_only_the_named_options(self):
         path = '/projects/widgets/hold'
         for body in ({}, {'reason': 'wait', 'release': True}, {'release': False}, {'release': 1},
-                     *({'reason': value} for value in (None, 1, '', ' ', 'a\nb', 'a' * 301))):
+                     *({'reason': value} for value in (None, 1, '', ' ', 'a\nb', 'a\0b', 'a' * 301))):
             self.assertEqual(self.both('POST', path, body), [(400, {'detail': 'give a reason or release: true'})] * 2)
         for key in ('clear', 'accept-loss', 'by'):
             self.assertEqual(self.both('POST', path, {'reason': 'wait', key: True}),
@@ -2038,6 +2038,7 @@ class MoveRoutes(PluginBase):
         self.assertEqual(self.runs, [])
         for method, route, body, args, limit in (
                 ('POST', path, {'reason': 'wait'}, ['set', '--slug', 'widgets', '--hold', 'wait'], 600),
+                ('POST', path, {'reason': '-wait'}, ['set', '--slug', 'widgets', '--hold=-wait'], 600),
                 ('POST', path, {'release': True}, ['set', '--slug', 'widgets', '--release-hold'], 600),
                 ('GET', '/projects/widgets/leftovers', None, ['leftovers', '--slug', 'widgets'], 300)):
             self.runs.clear()
