@@ -64,7 +64,7 @@ class Discord(discord_standin.DiscordStandin):
 class Rig:
     """One gateway with one configuration, in a home of its own."""
 
-    def __init__(self, name, discord=None, plugin=None, route=True, pm=None, people=None):
+    def __init__(self, name, discord=None, plugin=None, route=True, pm=None, people=None, fast=False):
         self.root = SPIKE / name
         self.home = self.root / "home" / ".hermes"
         self.pm = self.home / "profiles" / "if-pm"
@@ -84,7 +84,9 @@ class Rig:
         env = {"DISCORD_BOT_TOKEN": self.discord.token, **(people or {"DISCORD_ALLOWED_USERS": USER}),
                "DISCORD_COMMAND_SYNC_POLICY": "bulk",
                "HERMES_STANDIN_DISCORD_API": self.discord.api_base,
-               "HERMES_STANDIN_DISCORD_GATEWAY": self.discord.gateway_url, "PYTHONPATH_PREPEND": str(SHIM)}
+               "HERMES_STANDIN_DISCORD_GATEWAY": self.discord.gateway_url,
+               "SPIKE_DISCORD_SHIM": str(SHIM / "sitecustomize.py"),
+               "PYTHONPATH_PREPEND": str(HERE / "fast-housekeeping" if fast else SHIM)}
         self.gateway = GatewayUnderTest(self.root, llm_base_url=self.model.base_url, config=config, env=env,
                                         ready=lambda: bool(self.discord.sessions()
                                                            and self.discord.calls_of("bulk_commands")))
@@ -495,33 +497,34 @@ def part_routes():
         print(f"5 seconds later. processes of `gateway run`: {running_gateways()}")
 
 
-def part_reload():
-    """Contract 12.181: the running gateway loads a changed page of the plugin, over the RPC and over HTTP."""
-    title("reload: a running gateway with the plugin issue-flow-projects in the default home")
-    rig = Rig("reload", {"free_response_channels": [PROJECT, FREE], "channel_prompts": {}})
-    plugin = rig.home / "plugins" / "issue-flow-projects"
-    shutil.copytree(PROJECTS_PLUGIN, plugin, ignore=shutil.ignore_patterns("__pycache__"))
-    rig.configure(rig.home, plugins={"enabled": ["issue-flow-projects"]})
-    # A route that answers with a constant text, and that starts no script.
-    method, path, body = "POST", "/projects/demo/owner", {"owner": "local"}
+class Page:
+    """Requests to the page of the plugin issue-flow-projects in the running gateway."""
 
-    def environment():
+    # A route that answers with a constant text, and that starts no script.
+    request = ("POST", "/projects/demo/owner", {"owner": "local"})
+
+    def __init__(self, rig):
+        self.rig = rig
+
+    def environment(self):
         shim = SPIKE / "tools" / "hermes"
         shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m hermes_cli.main "$@"\n', encoding="utf-8")
         shim.chmod(0o755)
-        return {**hermetic_env(rig.root / "home"), "ISSUE_FLOW_HERMES_BIN": str(shim)}
+        return {**hermetic_env(self.rig.root / "home"), "ISSUE_FLOW_HERMES_BIN": str(shim)}
 
-    def over_rpc():
+    def over_rpc(self):
+        method, path, body = self.request
         spec = importlib.util.spec_from_file_location("room_client", HERE.parent.parent / "scripts/room_client.py")
         client = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(client)
-        with mock.patch.dict(os.environ, environment()), client.Session(str(rig.home)) as session:
+        with mock.patch.dict(os.environ, self.environment()), client.Session(str(self.rig.home)) as session:
             answer = session.call("plugin.issue-flow-projects.call", {"method": method, "path": path, "body": body})
         print(f"an RPC call of the page: {answer['status']} {answer['body']['detail']}")
 
-    def over_http():
+    def over_http(self):
+        method, path, body = self.request
         done = subprocess.run([sys.executable, "-m", "hermes_cli.main", "gateway", "tickets", "--serve"],
-                              input=json.dumps({"id": 1, "purpose": "native-http"}) + "\n", env=environment(),
+                              input=json.dumps({"id": 1, "purpose": "native-http"}) + "\n", env=self.environment(),
                               capture_output=True, text=True, timeout=60)
         lines = [json.loads(line) for line in done.stdout.splitlines()]
         origin = next(line["endpoint"]["api_origin"] for line in lines if line.get("type") == "hello")
@@ -535,6 +538,16 @@ def part_reload():
         except urllib.error.HTTPError as error:
             status, text = error.code, error.read()
         print(f"an HTTP request of the page: {status} {json.loads(text)['detail']}")
+
+
+def part_reload():
+    """Contract 12.181: the running gateway loads a changed page of the plugin, over the RPC and over HTTP."""
+    title("reload: a running gateway with the plugin issue-flow-projects in the default home")
+    rig = Rig("reload", {"free_response_channels": [PROJECT, FREE], "channel_prompts": {}})
+    plugin = rig.home / "plugins" / "issue-flow-projects"
+    shutil.copytree(PROJECTS_PLUGIN, plugin, ignore=shutil.ignore_patterns("__pycache__"))
+    rig.configure(rig.home, plugins={"enabled": ["issue-flow-projects"]})
+    over_rpc, over_http = Page(rig).over_rpc, Page(rig).over_http
 
     def connections():
         log = (rig.home / "logs" / "gateway.log").read_text(encoding="utf-8")
@@ -558,6 +571,80 @@ def part_reload():
         time.sleep(40)                  # a reconcile of the platforms comes within this time
         rig.send("40 seconds later", FREE)
         connections()
+
+
+# ---- plugins.isolation (contract 12.198) ---------------------------------------------------------
+def part_isolation():
+    """Each plugin of the product in a real gateway, with each of the two values of `plugins.isolation`."""
+    for mode in ("in_process", "host"):
+        title(f"isolation: each plugin with plugins.isolation: {mode}")
+        one_isolation(mode)
+
+
+def one_isolation(mode):
+    rig = Rig(f"isolation-{mode}", plugin=["if-pm"], fast=True)
+    root = HERE.parent.parent
+    for home, name in ((rig.home, "issue-flow-projects"), (rig.pm, "issue-flow-oversight")):
+        shutil.copytree(root / "plugins" / name, home / "plugins" / name, ignore=shutil.ignore_patterns("__pycache__"))
+    checkout = rig.home / "plugins" / "issue-flow"
+    (checkout / "scripts").mkdir(parents=True)
+    for name in ("plugin.yaml", "__init__.py", "scripts/projects.py"):
+        shutil.copy2(root / name, checkout / name)
+    shutil.copy2(root / "scripts" / "projects.py", rig.home / "issue-flow" / "projects.py")
+    rig.configure(rig.home, plugins={"isolation": mode, "enabled": ["issue-flow", "issue-flow-projects"]})
+    rig.configure(rig.pm, plugins={
+        "isolation": mode, "enabled": ["issue-flow-channels", "issue-flow-oversight"],
+        "entries": {"issue-flow-oversight": {"settings": {"profile": "if-pm"}}}})
+
+    def command(*argv):
+        done = rig.gateway.run_cli(*argv)
+        said = (done.stdout.strip() or done.stderr.strip()).splitlines()
+        print(f"$ hermes {' '.join(argv[:3])} ...: {said[-1] if said else ''} [exit {done.returncode}]")
+
+    with rig:
+        print("-- issue-flow-channels")
+        rig.register(hermesProject=rig.project())
+        rig.send("no mention", PROJECT, seconds=60)
+        rig.send("a mention", PROJECT, seconds=60, mention=True)
+        time.sleep(3)
+        rig.sessions()
+        command("-p", "if-pm", "issue-flow-file-chat", rig.rows(rig.pm)[0]["id"], "p_unknown")
+
+        print("-- issue-flow-projects")
+        command("-p", "default", "issue-flow-use-routes")
+        command("-p", "default", "issue-flow-reload-plugins", str(rig.home), str(rig.pm))
+        for ask in (Page(rig).over_rpc, Page(rig).over_http):
+            try:
+                ask()
+            except Exception as error:
+                print(f"{ask.__name__}: {type(error).__name__}: {error}")
+
+        print("-- issue-flow-oversight")
+        rig.send("a call of the tool", PROJECT, seconds=60, script=[ToolCall("issue_flow_overview", {})])
+        for message in rig.director.requests[f"m{rig.count}"][-1]["messages"]:
+            if message["role"] == "tool":
+                print("   the tool answered: " + Director._text(message)[:300])
+
+        print("-- issue-flow")
+        def state():
+            found = list((rig.home / "plugin-data").glob("*/idle-tasks/apply.json"))
+            return json.loads(found[0].read_text(encoding="utf-8")) if found else {}
+
+        try:            # the gateway polls the idle tasks at its 60th look
+            wait_until(lambda: state().get("run_count"), "the idle task", timeout=180)
+            told = state()
+            print(f"   the idle task: {told['last_status']}; {told['last_summary'] or told['last_error']}")
+        except Exception as error:
+            print(f"   the idle task did not run: {type(error).__name__}")
+
+        print("-- what the log and `projects.py version` say")
+        for home in (rig.home, rig.pm):
+            text = (home / "logs" / "agent.log").read_text(encoding="utf-8")
+            for line in sorted(set(re.findall(r"\S+: issue-flow-.* while plugins\.isolation .*", text))):
+                print(f"   agent.log of {home.name}: {line}")
+        done = subprocess.run([sys.executable, str(rig.home / "issue-flow" / "projects.py"), "version"],
+                              env=Page(rig).environment(), capture_output=True, text=True, timeout=120)
+        print("   version: " + (json.loads(done.stdout)["message"] if done.returncode == 0 else done.stderr))
 
 
 print("Hermes: " + json.loads((Path(sys.modules["hermes_yaml"].__file__).parent / "install-stamp.json")

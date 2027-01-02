@@ -1176,6 +1176,298 @@ class FailClosed(GuardCase):
         self.assertIsNotNone(self.check("terminal", command=cmd))
 
 
+BROWSER_ROLES = ("if-verifier", "if-explorer")
+OTHER_READ_ONLY_ROLES = ("if-checker", "if-auditor", "if-product", "if-architect", "if-ux", "if-qa", "if-architect-2", "if-challenger")
+NEW_BLOCKED_TOOLS = {   # contract 12.193
+    "cronjob_manage": "cronjob_manage is blocked on a read-only role: cronjob_manage schedules work outside the card",
+    "cronjob": "cronjob is blocked on a read-only role: cronjob schedules work outside the card",
+    "delegate_task": "delegate_task is blocked on a read-only role: delegate_task starts another agent that this guard may not check",
+}
+BROWSER_TOOLS = {
+    "browser_exec": "browser_exec is blocked on a read-only role: browser_exec runs code this guard cannot inspect",
+    "browser_cdp": "browser_cdp is blocked on a read-only role: browser_cdp sends browser commands this guard cannot inspect",
+}
+MESSAGE = ("issue-flow read-only guard: %s. The checker never writes to the worktree, git or the forge; "
+           "write scratch files only under the directory from `mktemp -d`.")
+
+
+class ToolsOfHermes112(GuardCase):
+    """Contract 12.193: each tool of Hermes 1.1.2 that can write or run code has an answer."""
+
+    def of_role(self, role, tool, **tool_input):
+        return guard.evaluate(self.payload(tool, **tool_input), environ=self.env, roots=[str(self.scratch)],
+                              profile_home=str(self.base / "profiles" / role))
+
+    def test_input_for_a_running_program_is_blocked(self):
+        for tool in ("process_manage", "process"):
+            for action in ("write", "submit"):
+                with self.subTest(tool=tool, action=action):
+                    self.assertEqual(self.check(tool, action=action, session_id="p", data="x"),
+                                     "%s %s sends input to a program that this guard cannot inspect" % (tool, action))
+
+    def test_the_other_actions_of_process_manage_pass(self):
+        for tool in ("process_manage", "process"):
+            for action in ("list", "poll", "log", "wait", "kill", "close"):
+                with self.subTest(tool=tool, action=action):
+                    self.assertIsNone(self.check(tool, action=action, session_id="p"))
+
+    def test_process_manage_without_arguments_is_blocked(self):
+        payload = dict(self.payload("process_manage"), tool_input=None)
+        self.assertEqual(guard.evaluate(payload, environ=self.env, roots=[]),
+                         "tool_input missing or not an object for process_manage")
+
+    def test_a_role_reports_with_the_board_tools(self):
+        """Contract 12.201: a card is no room turn, and a read-only role returns its verdict there."""
+        for role in BROWSER_ROLES + OTHER_READ_ONLY_ROLES:
+            for tool in ("kanban_complete", "kanban_block", "kanban_comment"):
+                with self.subTest(role=role, tool=tool):
+                    self.assertIsNone(self.of_role(role, tool, summary="x"))
+
+    def test_every_role_is_blocked_from_a_change_of_the_accounts_and_servers(self):
+        for role in BROWSER_ROLES + OTHER_READ_ONLY_ROLES:
+            for action in ("connect", "reconnect", "display", "rename", "install", "enable", "disable", "remove", "authorize"):
+                with self.subTest(role=role, action=action):
+                    self.assertEqual(self.of_role(role, "manage_connections", action=action),
+                                     "manage_connections %s changes the accounts or servers of this machine" % action)
+            for args in ({}, {"action": "status"}):
+                with self.subTest(role=role, args=args):
+                    self.assertIsNone(self.of_role(role, "manage_connections", **args))
+
+    def test_the_whole_message_of_a_blocked_connection(self):
+        script = self.base / "profiles" / "if-checker" / "hooks" / "readonly-guard.py"
+        script.parent.mkdir(parents=True)
+        shutil.copy2(GUARD, script)
+        r = subprocess.run([sys.executable, str(script)], input=json.dumps(self.payload("manage_connections", action="install")),
+                           capture_output=True, text=True, cwd=str(self.work))
+        message = MESSAGE % "manage_connections install changes the accounts or servers of this machine"
+        self.assertEqual((r.returncode, json.loads(r.stdout)), (2, {"action": "block", "message": message}))
+
+    def test_every_role_is_blocked_from_a_schedule_and_from_another_agent(self):
+        for role in BROWSER_ROLES + OTHER_READ_ONLY_ROLES:
+            for tool, reason in NEW_BLOCKED_TOOLS.items():
+                with self.subTest(role=role, tool=tool):
+                    self.assertEqual(self.of_role(role, tool), reason)
+
+    def test_the_browser_is_open_for_the_two_roles_that_work_with_it(self):
+        for tool, reason in BROWSER_TOOLS.items():
+            for role in BROWSER_ROLES:
+                with self.subTest(role=role, tool=tool):
+                    self.assertIsNone(self.of_role(role, tool, code="print(1)"))
+            for role in OTHER_READ_ONLY_ROLES:
+                with self.subTest(role=role, tool=tool):
+                    self.assertEqual(self.of_role(role, tool, code="print(1)"), reason)
+
+    def test_the_installed_script_knows_its_role_and_gives_the_whole_message(self):
+        calls = [(tool, {}, reason) for tool, reason in {**BROWSER_TOOLS, **NEW_BLOCKED_TOOLS}.items()]
+        calls += [("process_manage", {"action": action},
+                   "process_manage %s sends input to a program that this guard cannot inspect" % action) for action in ("write", "submit")]
+        for role in ("if-verifier", "if-checker"):
+            script = self.base / "profiles" / role / "hooks" / "readonly-guard.py"
+            script.parent.mkdir(parents=True)
+            shutil.copy2(GUARD, script)
+            for tool, args, reason in calls:
+                with self.subTest(role=role, tool=tool, args=args):
+                    r = subprocess.run([sys.executable, str(script)], input=json.dumps(self.payload(tool, **args)),
+                                       capture_output=True, text=True, cwd=str(self.work))
+                    if role == "if-verifier" and tool in BROWSER_TOOLS:
+                        self.assertEqual((r.returncode, r.stdout), (0, ""))
+                    else:
+                        self.assertEqual((r.returncode, json.loads(r.stdout)), (2, {"action": "block", "message": MESSAGE % reason}))
+
+
+class ProgramFromStdin(GuardCase):
+    """Contract 12.193: an interpreter without a program reads it from stdin, and no guard sees that."""
+
+    def both(self, command):
+        """The answers for a command in the foreground and in the background."""
+        return [self.check("terminal", command=command, **more) for more in ({}, {"background": True}, {"background": True, "pty": True})]
+
+    def test_an_interpreter_without_a_program_is_blocked(self):
+        for command, name in (
+                ("python3", "python3"), ("python3 -i", "python3"), ("python3 -", "python3"), ("node", "node"),
+                ("python", "python"), ("python3.14 -u", "python3.14"), ("/usr/bin/python3 -Bi", "python3"),
+                ("python3 -i x.py", "python3"), ("python3 -i -c 'print(1)'", "python3"), ("python3 -W ignore", "python3"),
+                ("python3 -X dev -", "python3"), ("python3 /dev/stdin", "python3"), ("python3 /proc/self/fd/0", "python3"),
+                ("python3 -m code", "python3"), ("python3 -masyncio", "python3"), ("python3 -m pdb x.py", "python3"),
+                ("python3 < x.py", "python3"), ("cat x.py | python3", "python3"), ("cat x.py | python3 - a", "python3"),
+                ("env A=1 python3", "python3"), ("timeout 5 python3 -q", "python3"), ("ls && python3", "python3"),
+                ("python3 <<< \"$(cat x.py)\"", "python3"), ("pypy3", "pypy3"),
+                ("node -i", "node"), ("node --interactive", "node"), ("node -", "node"), ("node -r ./x.js", "node"),
+                ("node -i -e 'x'", "node"), ("nodejs", "nodejs"),
+                ("perl", "perl"), ("perl -w", "perl"), ("ruby", "ruby"), ("ruby -", "ruby"), ("php", "php"), ("php -a", "php"),
+                ("lua", "lua"), ("lua -i", "lua")):
+            with self.subTest(command=command):
+                self.assertEqual(self.both(command), ["%s reading its program from stdin cannot be inspected" % name] * 3)
+
+    def test_each_name_of_the_file_stdin_is_blocked(self):
+        for path in (
+                "-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0", "/proc/thread-self/fd/0", "/proc/$$/fd/0", "/proc/1234/fd/0",
+                "/dev/../dev/stdin", "//dev//stdin", "/dev/./fd/0", "/dev/fd/../../self/fd/0", "/proc/self/task/12/fd/0",
+                "/proc/1234/../self/fd/0", "/proc/$PID/fd/0", "\"/proc/${PID}/fd/0\"", "/proc/$(pgrep -n x)/fd/0",
+                "/proc/`pgrep -n x`/fd/0", "../" * 40 + "dev/stdin"):
+            for program in ("python3", "python3 -u", "python3 --", "node", "perl", "ruby", "php", "lua"):
+                command = "%s %s" % (program, path)
+                with self.subTest(command=command):
+                    self.assertEqual(self.both(command),
+                                     ["%s reading its program from stdin cannot be inspected" % program.split()[0]] * 3)
+        for command in ("cd /dev && python3 stdin", "cd /proc/self/fd && python3 0"):
+            with self.subTest(command=command):
+                self.assertEqual(self.both(command), ["python3 reading its program from stdin cannot be inspected"] * 3)
+
+    def test_a_file_with_a_similar_path_passes(self):
+        for path in ("dev/stdin", "proc/self/fd/0", "stdin", "0", "fd/0", "./dev/fd/0", "/srv/proc/1/fd/0", "/dev/stdin.py",
+                     "/proc/self/fd/10"):
+            with self.subTest(path=path):
+                self.assertEqual(self.both("python3 %s" % path), [None] * 3)
+
+    def test_an_interpreter_with_a_program_passes(self):
+        for command in (
+                "python3 x.py", "python3 -m unittest", "python3 --version", "python3 -V", "python3 -VV", "python3 -h", "python3 --help",
+                "python3 -u x.py -i", "python3 -W ignore x.py", "python3 -Wignore -X dev x.py -", "python3 -Bm unittest -v",
+                "python3 -c 'print(1)'", "python3 -Bc 'print(1)'", "python3 -m json.tool < x.json", "cat x.json | python3 -c 'print(1)'",
+                "python3 -- x.py", "python3 --check-hash-based-pycs always x.py", "python3-config --includes",
+                "python3 - <<'EOF'\nprint(1)\nEOF", "python3 <<< 'print(1)'", "echo x.py | xargs python3",
+                "node x.js", "node --test", "node --version", "node -v", "node -p 1", "node -e 1", "node --eval=1", "node -r ./a.js x.js",
+                "node --check x.js", "node --run build", "node --watch x.js",
+                "perl x.pl", "perl -ne 'print' x", "perl -v", "perl -MJSON -e 1", "ruby x.rb", "ruby -e 1", "ruby --version", "ruby -v",
+                "php x.php", "php -r 'echo 1;'", "php -v", "php -l x.php", "php -f x.php", "lua x.lua", "lua -v", "lua -e 'print(1)'"):
+            with self.subTest(command=command):
+                self.assertEqual(self.both(command), [None] * 3)
+
+    def test_the_code_of_a_here_string_is_inspected(self):
+        self.assertEqual(self.check("terminal", command="python3 <<< 'import shutil; shutil.rmtree(1)'"),
+                         "inline python3 code that writes files or runs commands ('shutil.'); "
+                         "put a read-only check in the test command instead")
+
+
+SHELL_STDIN = "a shell reading commands from stdin cannot be inspected"
+SHELL_XARGS = "a shell that gets its commands from xargs cannot be inspected"
+
+
+class ShellFromStdin(GuardCase):
+    """Contract 12.200: a shell that reads its commands from stdin, in each form."""
+
+    def foreground(self, command):
+        return self.check("terminal", command=command)
+
+    def each_way(self, command):
+        """The answers for a command in the foreground, in the background and with `pty`."""
+        return [self.check("terminal", command=command, **more) for more in ({}, {"background": True}, {"background": True, "pty": True})]
+
+    def blocked(self, reason, commands):
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertEqual(self.each_way(command), [reason] * 3)
+
+    def blocked_with_a_pipe(self, reason, commands):
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertEqual(self.foreground(command), reason)
+
+    def test_a_shell_with_the_option_s_and_an_argument(self):
+        self.blocked(SHELL_STDIN, ("bash -s x", "bash -s -- x", "zsh -s x", "env bash -s x", "bash -es x", "sh -s -- -c ls",
+                                   "bash -o pipefail -s x", "find . -exec bash -s {} \\;"))
+        self.blocked_with_a_pipe(SHELL_STDIN, ("cat x | bash -s x",))
+
+    def test_a_shell_with_stdin_as_its_file(self):
+        self.blocked(SHELL_STDIN, ("bash /dev/stdin", "bash /dev/fd/0", "sh -", "bash -- /dev/stdin", "bash /proc/self/fd/0 x",
+                                   "bash -x /dev/stdin", "cd /dev && bash stdin", "bash +o posix", "bash -O extglob"))
+        self.blocked_with_a_pipe(SHELL_STDIN, ("cat x | bash /dev/stdin", "cat x | sh -"))
+
+    def test_source_of_stdin(self):
+        self.blocked(SHELL_STDIN, tuple("%s %s" % (name, path) for name in ("source", ".", "command source", "builtin .")
+                                        for path in ("/dev/stdin", "/dev/fd/0", "/proc/self/fd/0", "-", "-- /dev/stdin")))
+        self.blocked_with_a_pipe(SHELL_STDIN, ("cat x | source /dev/stdin", "cat x | . /dev/stdin"))
+
+    def test_a_shell_with_an_rcfile(self):
+        self.blocked(SHELL_STDIN, ("bash --rcfile x", "bash --init-file x", "bash --rcfile x -i",
+                                   "bash --rcfile /dev/stdin -ic true", "bash --rcfile /dev/stdin x.sh"))
+
+    def test_a_shell_that_gets_its_code_from_xargs(self):
+        self.blocked_with_a_pipe(SHELL_XARGS, (
+            "cat x | xargs -I{} sh -c '{}'", "cat x | xargs -I {} bash -c 'echo {}'", "cat x | xargs -IX sh -c X",
+            "cat x | xargs -i sh -c '{}'", "cat x | xargs -iX sh -c X", "cat x | xargs --replace sh -c '{}'",
+            "cat x | xargs --replace=X sh -c X", "cat x | xargs -0I{} sh -c '{}'", "cat x | xargs sh -c",
+            "cat x | xargs -n 1 bash -c", "cat x | xargs -0n1 zsh -ec", "cat x | xargs --max-args 1 sh -c",
+            "cat x | xargs env sh -c"))
+        self.blocked(SHELL_XARGS, ("xargs -a x -I{} sh -c '{}'", "xargs -a x sh -c"))
+
+    def test_xargs_options_do_not_hide_the_command(self):
+        for command in ("cat x | xargs -i rm {}", "cat x | xargs -0n 1 rm", "cat x | xargs --max-args 1 rm"):
+            with self.subTest(command=command):
+                self.assertEqual(self.foreground(command), "rm under xargs: its targets come from stdin and cannot be checked")
+
+    def test_the_code_after_an_option_with_a_value_is_inspected(self):
+        for command in ("bash --rcfile x -c 'rm y'", "bash -O extglob -c 'rm y'", "bash +x -c 'rm y'"):
+            with self.subTest(command=command):
+                self.assertTrue(self.foreground(command).startswith("rm: "), command)
+
+    def test_an_option_that_names_stdin_as_the_file(self):
+        for command, name in (("php -f /dev/stdin", "php"), ("php -f/dev/fd/0", "php"), ("php -f=/dev/stdin", "php"),
+                              ("php --file /dev/stdin", "php"), ("php --file=/proc/self/fd/0", "php"), ("php -f -", "php"),
+                              ("php -F /dev/stdin", "php"), ("php --process-file /dev/stdin", "php"),
+                              ("node -r /dev/stdin x.js", "node"), ("node --require=/dev/stdin x.js", "node"),
+                              ("node --import /dev/stdin x.js", "node"), ("ruby -r /dev/stdin x.rb", "ruby")):
+            self.blocked("%s reading its program from stdin cannot be inspected" % name, (command,))
+
+    def test_bun_and_deno_without_a_program(self):
+        for name, commands in (
+                ("bun", ("bun", "bun repl", "bun -", "bun /dev/stdin", "bun run -", "bun run /dev/fd/0", "bun --cwd sub",
+                         "bun -r /dev/stdin x.ts", "bun --smol", "env bun")),
+                ("deno", ("deno", "deno repl", "deno repl -A", "deno -", "deno run -", "deno run -A /dev/stdin", "deno -q",
+                          "deno -L info"))):
+            self.blocked("%s reading its program from stdin cannot be inspected" % name, commands)
+        self.assertEqual(self.foreground("cat x.ts | deno run -"), "deno reading its program from stdin cannot be inspected")
+
+    def test_what_reads_no_command_from_stdin_passes(self):
+        for command in (
+                "bash file.sh", "sh file.sh a b", "bash -x file.sh -s", "bash -- file.sh", "bash - file.sh", "bash -o pipefail file.sh",
+                "bash --norc file.sh", "bash --rcfile x file.sh", "bash --rcfile x -c 'ls'", "bash file.sh /dev/stdin",
+                "bash -c 'ls'", "bash -lc 'ls -s'", "bash -c 'ls' -s", "sh -ec -- 'ls'", "zsh -oerrexit -c 'ls'",
+                # The command of point 5 of the issue: as a shell gets it, and with the backslashes of the issue text.
+                "xargs -I{} sh -c 'echo \"$1\"' _ {}", r"""xargs -I{} sh -c 'echo \"$1\"' _ {}""",
+                "xargs -a x -I{} sh -c 'echo \"$1\"' _ {}", "cat x | xargs -I{} sh -c 'echo \"$1\"' _ {}",
+                "cat x | xargs sh -c 'echo \"$@\"' _", "cat x | xargs -n1 bash file.sh", "cat x | xargs -i echo {}",
+                "bash <<'EOF'\nls\nEOF", "bash -s x <<'EOF'\nls\nEOF", "bash /dev/stdin <<<'ls'", "sh - <<<'ls'",
+                "source /dev/stdin <<'EOF'\nls\nEOF", ". /dev/stdin <<<'ls'", "source env.sh", ". ./env.sh", "source stdin",
+                "bun test", "deno test", "bun run build", "bun x.ts", "bun run x.ts -", "bun -e 1", "bun -p 1", "bun --eval=1",
+                "bun --version", "bun -v", "bun --help", "bun - <<<'1'", "deno --version", "deno -V", "deno run x.ts",
+                "deno run -A x.ts -", "deno eval 1", "deno fmt -", "cat x | xargs bun", "php -f x.php", "php --file x.php",
+                "php -f /dev/stdin <<<'echo 1;'", "node -r ./a.js x.js"):
+            with self.subTest(command=command):
+                self.assertEqual(self.each_way(command), [None] * 3)
+
+    def test_other_spellings_do_not_hide_stdin(self):
+        # bash reads `+s` as `-s`, takes a long option with one dash, and `3<<<` is not its stdin.
+        self.blocked(SHELL_STDIN, ("bash +s x", "bash -rcfile /dev/stdin -i", "bash -init-file x", "bash -norc", "bash -s 3<<<ls",
+                                   "source /dev/stdin 3<<<ls"))
+        self.assertEqual(self.foreground("bash +c 'rm y'")[:4], "rm: ")
+        for command in ("bash -norc file.sh", "bash -posix -c 'ls'", "bash -s 0<<<ls", "bash file.sh 3<<<x"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.foreground(command))
+
+    def test_the_text_of_a_here_document_is_inspected(self):
+        for command in ("bash -s x <<'EOF'\nrm y\nEOF", "bash /dev/stdin <<<'rm y'", "source /dev/stdin <<'EOF'\nrm y\nEOF",
+                        ". /dev/stdin <<<'rm y'", "bash --rcfile /dev/stdin -ic 'ls' <<<'rm y'"):
+            with self.subTest(command=command):
+                self.assertTrue(self.foreground(command).startswith("rm: "), command)
+        self.assertEqual(self.foreground("bun - <<'EOF'\nrequire('fs').writeFileSync('a', '')\nEOF"),
+                         "inline bun code that writes files or runs commands ('writeFile'); "
+                         "put a read-only check in the test command instead")
+
+    def test_the_commands_of_the_runbooks_of_the_read_only_roles_pass(self):
+        # The checker, the verifier, the auditor and the explorer. `<...>` of a runbook has a value here.
+        for command in (
+                "git diff --stat main...HEAD", "git fetch origin && git rev-parse HEAD", "git log -1 --format=%cs -- x.py",
+                "mktemp -d", "curl -sI https://example.com", "curl -s https://example.com",
+                'export TMPDIR="S/card-b-t_1" && mkdir -p "$TMPDIR" && echo "$TMPDIR"',
+                'mkdir -p "$TMPDIR/copy" && git archive HEAD | tar -x -C "$TMPDIR/copy"',
+                'ln -s "$PWD/node_modules" "$TMPDIR/copy/node_modules"',
+                'd=$(mktemp -d) && git archive main | tar -x -C "$d" && ln -s "$PWD/node_modules" "$d/node_modules" && echo "$d"'):
+            with self.subTest(command=command):
+                self.assertIsNone(self.term(command))
+
+
 class Protocol(GuardCase):
     def run_guard(self, stdin, env=None):
         e = dict(os.environ, TMPDIR=str(self.scratch))

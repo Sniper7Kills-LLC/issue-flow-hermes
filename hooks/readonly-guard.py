@@ -10,7 +10,10 @@ Registered as a Hermes *shell hook* on `pre_tool_call` (agent/shell_hooks.py):
 
 Policy. The checker may read the worktree and run tests. It may write only inside a scratch
 directory outside the worktree (`mktemp -d`, `$TMPDIR`, /tmp, /var/tmp). Blocked:
-  * write_file, patch, execute_code, skill_manage, and write_file/patch targets outside scratch;
+  * execute_code, skill_manage, delegate_task, cronjob_manage, and write_file/patch targets outside scratch;
+  * browser_exec and browser_cdp, but not for if-verifier and if-explorer (contract 12.193);
+  * process_manage with the action write or submit, and an interpreter that reads its program from stdin;
+  * manage_connections with another action than status (contract 12.201). The Kanban tools stay open;
   * shell redirections and file-writing commands (rm, mv, cp, tee, sed -i, dd of=, tar x, ...)
     whose target is not provably inside scratch;
   * git: only an allowlist of read-only sub-commands (status, diff, log, show, ...) passes;
@@ -45,11 +48,27 @@ import shutil
 import sys
 
 BLOCK_EXIT = 2
-GUARDED_TOOLS = {"terminal", "write_file", "patch", "execute_code", "skill_manage"}
+PROFILE_HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ALWAYS_BLOCKED_TOOLS = {
     "execute_code": "execute_code runs arbitrary code that this guard cannot inspect",
     "skill_manage": "skill_manage writes skill files",
+    "delegate_task": "delegate_task starts another agent that this guard may not check",
+    "cronjob_manage": "cronjob_manage schedules work outside the card",
+    "cronjob": "cronjob schedules work outside the card",
 }
+# The toolset of these tools is off on the platform `cli` only. A room on another machine gives a role the tools of
+# the platform `api_server` (contract 12.193).
+BROWSER_TOOLS = {
+    "browser_exec": "browser_exec runs code this guard cannot inspect",
+    "browser_cdp": "browser_cdp sends browser commands this guard cannot inspect",
+}
+BROWSER_ROLES = {"if-verifier", "if-explorer"}   # their runbooks work with the browser
+# Hermes changes an old name to the new one before the hook runs. Both stay, because an older Hermes gives the old one.
+PROCESS_TOOLS = {"process_manage", "process"}
+PROCESS_INPUT = {"write", "submit"}
+CONNECTION_TOOL = "manage_connections"   # connects accounts and installs MCP servers (contract 12.201)
+GUARDED_TOOLS = ({"terminal", "write_file", "patch", CONNECTION_TOOL}
+                 | set(ALWAYS_BLOCKED_TOOLS) | set(BROWSER_TOOLS) | PROCESS_TOOLS)
 DOLLAR = "\ue000"   # a `$` that must not be expanded (single quotes, backslash)
 UNKNOWN = "\ue001"  # a value this guard cannot compute (command substitution)
 MAX_DEPTH = 8
@@ -79,10 +98,10 @@ class Word:
 
 
 class Redir:
-    __slots__ = ("op", "target", "heredoc")
+    __slots__ = ("op", "target", "heredoc", "fd")
 
-    def __init__(self, op, heredoc=None):
-        self.op, self.target, self.heredoc = op, None, heredoc
+    def __init__(self, op, heredoc=None, fd=None):
+        self.op, self.target, self.heredoc, self.fd = op, None, heredoc, fd   # `fd`: the digits before the operator
 
 
 class Heredoc:
@@ -368,7 +387,9 @@ def tokenize(s):
             i += 1
             continue
         if c in "<>":
+            fd = None
             if state["in"] and not state["q"] and "".join(buf).isdigit():
+                fd = "".join(buf)
                 del buf[:]
                 state["in"] = False
             else:
@@ -390,7 +411,7 @@ def tokenize(s):
                     delim, quoted, j = read_heredoc_delim(i + len(op))
                     hd = Heredoc(delim, not quoted, strip)
                     pending.append(hd)
-                    toks.append(Redir(op, hd))
+                    toks.append(Redir(op, hd, fd))
                     i = j
                     continue
                 elif nx == "&":
@@ -401,7 +422,7 @@ def tokenize(s):
                     op = "<"
             else:
                 op = ">" + (nx if nx in ">|&" else "")
-            toks.append(Redir(op))
+            toks.append(Redir(op, fd=fd))
             i += len(op)
             continue
         buf.append(c)
@@ -604,6 +625,215 @@ INLINE_CODE = re.compile(
 WRITE_SCRIPTS = {"forge.py", "cards.py", "worktree.py", "state_cas.py"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "ash", "fish"}
 INTERPRETERS = {"node": "e", "nodejs": "e", "perl": "e", "ruby": "e", "php": "r", "lua": "e"}
+PYTHON = re.compile(r"^(python|pypy)(\d+(\.\d+)*)?$")
+# The options that say where an interpreter gets its program (contract 12.193). `value` takes the next word, `attached`
+# only the rest of its own word. `program` gives the program, `info` prints something and ends, `prompt` reads stdin.
+PROGRAM_OPTIONS = {
+    "python": {"value": "WX", "program": "cm", "info": "Vh?", "prompt": "i", "long_value": ("--check-hash-based-pycs",)},
+    "node": {"value": "rC", "program": "ep", "info": "vh", "prompt": "i", "long_prompt": ("--interactive",),
+             "long_value": ("--require", "--import", "--loader", "--experimental-loader", "--conditions"),
+             "long_program": ("--eval", "--print", "--test", "--run"), "file": "r",
+             "long_file": ("--require", "--import", "--loader", "--experimental-loader")},
+    "perl": {"value": "I", "attached": "MmiFDlx0C", "program": "eE", "info": "vVh?"},
+    "ruby": {"value": "rICE", "attached": "KWTxi0F", "program": "e", "info": "vh", "file": "r"},
+    "php": {"value": "cdz", "program": "rflswSBRFE", "info": "vimh?", "prompt": "a", "long_prompt": ("--interactive",),
+            "long_program": ("--run", "--file", "--process-file", "--syntax-check", "--server", "--ini"), "file": "fF",
+            "long_file": ("--file", "--process-file")},
+    "lua": {"value": "l", "program": "e", "info": "v", "prompt": "i"},
+}
+STDIN_MODULES = {"code", "asyncio", "pdb"}   # `python -m` with one of them runs the Python text that it reads
+
+
+def is_stdin(path, cwd):
+    """True when the script `path` of an interpreter is stdin. A relative path starts at `cwd`, or at `/` without one.
+
+    The parts of the path count, because each process has its own name for the file in the folder `proc`.
+    """
+    if path == "-":
+        return True
+    # The last part stays as it is: the real path of stdin is a pipe or a terminal of this guard.
+    folder, name = posixpath.split(posixpath.join(cwd or "/", path))
+    parts = real(folder).strip("/").split("/") + [name]
+    return parts in (["dev", "stdin"], ["dev", "fd", "0"]) or (parts[0] == "proc" and parts[-2:] == ["fd", "0"])
+
+
+BASH_LONG = {"debug", "debugger", "dump-po-strings", "dump-strings", "help", "init-file", "login", "noediting", "noprofile",
+             "norc", "posix", "pretty-print", "rcfile", "restricted", "verbose", "version"}
+
+
+def shell_arguments(name, words):
+    """The options of the shell `name` as (`-c`, `-s`, the words after the options, the files of `--rcfile`).
+
+    An option with a value takes the next word, so that word is no script (contract 12.200).
+    """
+    code = from_stdin = False
+    rcfiles = []
+    i = 0
+    while i < len(words):
+        t = words[i]
+        if t in ("-", "--"):
+            i += 1
+            break
+        if t.startswith("-") and name in ("bash", "sh") and t[1:] in BASH_LONG:
+            t = "-" + t   # bash takes a long option with one dash, too
+        if t.startswith("--"):
+            option, eq, value = t.partition("=")
+            i += 1
+            if option in ("--rcfile", "--init-file"):
+                if not eq:
+                    value = words[i] if i < len(words) else ""
+                    i += 1
+                rcfiles.append(value)
+            continue
+        if len(t) < 2 or t[0] not in "-+":
+            break
+        i += 1
+        for k, letter in enumerate(t[1:], 2):
+            if letter == "c":
+                code = True
+            elif letter == "s":
+                from_stdin = True
+            elif letter == "o" and name == "zsh" and t[k:]:
+                break   # the rest of the word is the name of the option
+            elif letter == "o" or letter == "O" and name in ("bash", "sh"):
+                i += 1
+    return code, from_stdin, words[i:], rcfiles
+
+
+# The options of `xargs` (contract 12.200). A short option of `XARGS_ATTACHED` takes only the rest of its own word.
+XARGS_VALUE = "adEILnPs"
+XARGS_ATTACHED = "iel"
+XARGS_LONG_VALUE = ("arg-file", "delimiter", "max-args", "max-chars", "max-procs", "process-slot-var")
+XARGS_LONG = XARGS_LONG_VALUE + ("replace", "eof", "max-lines", "null", "no-run-if-empty", "verbose", "interactive", "exit",
+                                 "open-tty", "show-limits", "help", "version")
+
+
+def xargs_options(words):
+    """(the index of the command of `xargs`, the texts that `xargs` replaces in it). `words` are `Word` objects."""
+    i, replaced = 1, []
+    while i < len(words):
+        t = words[i].lit()
+        if not t.startswith("-"):
+            break
+        i += 1
+        if t == "--":
+            break
+        if t.startswith("--"):
+            name, eq, value = t[2:].partition("=")
+            # GNU takes each start of a long name that only one option has.
+            names = [name] if name in XARGS_LONG else [n for n in XARGS_LONG if n.startswith(name)]
+            if names == ["replace"]:
+                replaced.append(value or "{}")
+            elif len(names) == 1 and names[0] in XARGS_LONG_VALUE and not eq:
+                i += 1
+            continue
+        for k, letter in enumerate(t[1:], 2):
+            if letter in XARGS_VALUE:
+                value = t[k:]
+                if not value and i < len(words):
+                    value = words[i].lit()
+                    i += 1
+                if letter == "I":
+                    replaced.append(value)
+                break
+            if letter in XARGS_ATTACHED:
+                if letter == "i":
+                    replaced.append(t[k:] or "{}")
+                break
+    return i, replaced
+
+
+# `bun` and `deno` (contract 12.200). `file` options load a file, `value` options take the next word.
+JS_RUNTIMES = {
+    "bun": {"info": ("-v", "--version", "--revision", "-h", "--help"), "program": ("-e", "--eval", "-p", "--print"),
+            "file": ("-r", "--preload", "--require", "--import"), "value": ("--cwd",)},
+    "deno": {"info": ("-V", "--version", "-h", "--help"), "program": (), "file": (), "value": ("-L", "--log-level")},
+}
+
+
+def runtime_from_stdin(name, words, cwd):
+    """True when `bun` or `deno` opens a prompt or reads its program from stdin with these arguments."""
+    options = JS_RUNTIMES[name]
+    operands = []
+    program = False
+    i = 0
+    while i < len(words):
+        t = words[i]
+        i += 1
+        if t.startswith("-") and t not in ("-", "--"):
+            option, eq, value = t.partition("=")
+            if option in options["info"]:
+                program = True
+            elif option in options["program"] or t[:2] in options["program"]:
+                program = True
+                i += 0 if eq or len(option) > 2 and t[:2] in options["program"] else 1
+            elif option in options["file"] or option in options["value"]:
+                if not eq:
+                    value = words[i] if i < len(words) else ""
+                    i += 1
+                if option in options["file"] and value and is_stdin(value, cwd):
+                    return True
+        elif t != "--":
+            operands.append(t)
+            if operands != ["run"]:
+                break   # the words after the file or the subcommand belong to it
+    if not operands:
+        return not program
+    return operands[0] == "repl" or is_stdin(operands[-1], cwd)
+
+
+def program_from_stdin(name, words, cwd):
+    """True when the interpreter `name` reads its program from stdin with these arguments in the directory `cwd`."""
+    options = PROGRAM_OPTIONS[name]
+    program = info = False
+    script = None
+    i = 0
+    while i < len(words):
+        t = words[i]
+        i += 1
+        if t == "--":
+            script = words[i] if i < len(words) else None
+            break
+        if not t.startswith("-") or t == "-":
+            script = t
+            break
+        if t.startswith("--"):
+            option, eq, value = t.partition("=")
+            if option in options.get("long_file", ()):
+                value = value if eq else (words[i] if i < len(words) else "")
+                if value and is_stdin(value, cwd):
+                    return True
+            if option in options.get("long_prompt", ()):
+                return True
+            if option == "--version" or option.startswith("--help"):
+                info = True
+            elif option in options.get("long_program", ()):
+                program = True
+                i += 0 if eq else 1
+            elif option in options.get("long_value", ()):
+                i += 0 if eq else 1
+            continue
+        for k, letter in enumerate(t[1:], 2):
+            if letter in options.get("prompt", ""):
+                return True
+            if letter in options.get("attached", ""):
+                break
+            if letter in options["info"]:
+                info = True
+            elif letter in options["program"] or letter in options["value"]:
+                value = t[k:] or (words[i] if i < len(words) else "")
+                i += 0 if t[k:] else 1
+                # `php -f=<file>` is the file without the `=`.
+                if letter in options.get("file", "") and value and is_stdin(value[value.startswith("="):], cwd):
+                    return True
+                if letter in options["program"]:
+                    program = True
+                    if name == "python":   # the words after it belong to the program
+                        return letter == "m" and value in STDIN_MODULES
+                break
+    return is_stdin(script, cwd) if script else not (program or info)
+
+
 # Commands that run another command or reach the forge/board by a path this guard does not parse.
 BLOCKED_COMMANDS = {
     "sqlite3": "sqlite3 can write the Kanban database directly",
@@ -814,6 +1044,7 @@ class Guard:
     # -- command dispatch
     def run_argv(self, words, st, depth, seg=None, xargs=False):
         # strip wrappers
+        replaced = []   # the texts that `xargs` replaces in the command
         while words:
             head = words[0]
             if UNKNOWN in head.text or (head.text.startswith("$") and not head.quoted):
@@ -867,9 +1098,8 @@ class Guard:
                 words = words[i:]
             elif name == "xargs":
                 xargs = True
-                i = 1
-                while i < len(words) and words[i].lit().startswith("-"):
-                    i += 2 if words[i].lit() in ("-I", "-n", "-P", "-d", "-a", "-E", "-s", "-L", "-i") else 1
+                i, more = xargs_options(words)
+                replaced += more
                 words = words[i:]
             else:
                 break
@@ -886,17 +1116,14 @@ class Guard:
         self.check_write_scripts(cmd, args)
 
         if cmd == "eval":
-            inner = st.copy()
-            self.analyze_text(" ".join(argt), inner, depth + 1)
-            # The guard does not follow the text of `eval` for relative paths, so it cannot name `$PWD` after it.
-            if inner.cwd != st.cwd or "PWD" in inner.vars:
-                st.vars["PWD"] = UNKNOWN
-            if seg is not None and not seg.sub:
-                st.tmpdir = inner.tmpdir
-            return
+            return self.run_in_this_shell(" ".join(argt), st, depth, seg)
+        if cmd in ("source", "."):
+            return self.run_source(argt, st, depth, seg)
         if cmd in SHELLS:
-            self.run_shell(args, st, depth, seg)
+            self.run_shell(cmd, args, st, depth, seg, xargs, replaced)
             return
+        if cmd in JS_RUNTIMES:
+            return self.run_runtime(cmd, argt, st, seg, xargs)
         if cmd == "cd":
             i = 0
             while i < len(argt) and argt[i] in ("-L", "-P", "-e", "-@", "--"):
@@ -984,7 +1211,7 @@ class Guard:
         if cmd == "sed":
             return self.run_sed(args, st)
         if cmd in INTERPRETERS or cmd.startswith("python") or cmd == "pypy" or cmd == "pypy3":
-            return self.run_interp(cmd, args, st, seg)
+            return self.run_interp(cmd, args, st, seg, xargs)
         if cmd == "find":
             return self.run_find(args, st, depth)
         if cmd == "tar":
@@ -1075,28 +1302,101 @@ class Guard:
                     "[--board B] show|list|runs` are allowed" % (t[0] if t else ""))
 
     # -- shells and interpreters
-    def run_shell(self, args, st, depth, seg):
+    SHELL_STDIN = "a shell reading commands from stdin cannot be inspected"
+
+    def run_in_this_shell(self, text, st, depth, seg):
+        """Check a text that the shell of the command runs itself, as with `eval`."""
+        inner = st.copy()
+        self.analyze_text(text, inner, depth + 1)
+        # The guard does not follow the text for relative paths, so it cannot name `$PWD` after it.
+        if inner.cwd != st.cwd or "PWD" in inner.vars:
+            st.vars["PWD"] = UNKNOWN
+        if seg is not None and not seg.sub:
+            st.tmpdir = inner.tmpdir
+
+    def fed_texts(self, seg):
+        """(the texts of the here-documents and here-strings of a command, True when one of them is its stdin)."""
+        if seg is None:
+            return [], False
+        texts, stdin = [], False
+        for r in seg.redirs:
+            if r.heredoc is not None and r.heredoc.body:
+                texts.append(r.heredoc.body)
+            elif r.op == "<<<" and r.target is not None:
+                texts.append(r.target.lit())
+            else:
+                continue
+            stdin = stdin or r.fd in (None, "0")
+        return texts, stdin
+
+    def run_source(self, argt, st, depth, seg):
+        """`source` and `.` with stdin as the file run the text of stdin (contract 12.200)."""
+        i = 0
+        while i < len(argt) and len(argt[i]) > 1 and argt[i].startswith("-"):
+            i += 2 if argt[i] == "-p" else 1
+            if argt[i - 1] == "--":
+                break
+        if i >= len(argt) or not is_stdin(argt[i], st.cwd):
+            return
+        texts, fed = self.fed_texts(seg)
+        if not fed:
+            raise Block(self.SHELL_STDIN)
+        for text in texts:
+            self.run_in_this_shell(text, st, depth, seg)
+
+    def run_shell(self, name, args, st, depth, seg, xargs=False, replaced=()):
         fl, vals, pos = split_opts(args, "o", ())
         cflag = any(isinstance(a, Word) and re.match(r"^-[A-Za-z]*c[A-Za-z]*$", a.lit()) for a in args)
-        if cflag and pos:
+        code, from_stdin, operands, rcfiles = shell_arguments(name, [a.lit() for a in args])
+        # `xargs` appends words after the last one, and it puts them in place of the text of `-I`.
+        if xargs and code and (not operands or any(r and r in operands[0] for r in replaced)):
+            raise Block("a shell that gets its commands from xargs cannot be inspected")
+        if code:
+            stdin = not operands
+        else:
+            stdin = from_stdin or not operands or is_stdin(operands[0], st.cwd)
+        stdin = stdin or any(f and is_stdin(f, st.cwd) for f in rcfiles)
+        if code and operands:
+            self.analyze_text(operands[0], st.copy(), depth + 1)
+        elif cflag and pos:
             self.analyze_text(pos[0].lit(), st.copy(), depth + 1)
+        if (code and operands or cflag and pos) and not stdin:
             return
-        if seg is not None:
-            body = False
-            for r in seg.redirs:
-                if r.heredoc is not None and r.heredoc.body:
-                    body = True
-                    self.analyze_text(r.heredoc.body, st.copy(), depth + 1)
-            for r in seg.redirs:
-                if r.op == "<<<" and r.target is not None:
-                    body = True
-                    self.analyze_text(r.target.lit(), st.copy(), depth + 1)
-            if not pos and not body:
-                raise Block("a shell reading commands from stdin cannot be inspected")
+        texts, fed = self.fed_texts(seg)
+        for text in texts:
+            self.analyze_text(text, st.copy(), depth + 1)
+        if stdin and not fed:
+            raise Block(self.SHELL_STDIN)
         if pos and posixpath.basename(pos[0].lit()) in WRITE_SCRIPTS:
             raise Block("%s writes to the forge or to Kanban; the checker must not run it" % pos[0].lit())
 
-    def run_interp(self, cmd, args, st, seg):
+    def program_texts(self, seg):
+        """(the texts to check, the text of stdin) of the here-documents and here-strings of a program."""
+        texts, stdin = [], ""
+        for r in seg.redirs if seg is not None else []:
+            if r.op.startswith("<"):
+                stdin = ""   # the last one counts
+            if r.heredoc is not None and r.heredoc.body:
+                stdin = r.heredoc.body
+            elif r.op == "<<<" and r.target is not None and UNKNOWN not in r.target.text:
+                stdin = r.target.lit()
+            if stdin:
+                texts.append(stdin)
+        return texts, stdin
+
+    def check_inline_code(self, cmd, texts):
+        for c in texts:
+            m = INLINE_CODE.search(c)
+            if m:
+                raise Block("inline %s code that writes files or runs commands (%r); put a read-only check in the test command instead" % (cmd, m.group(0)))
+
+    def run_runtime(self, cmd, argt, st, seg, xargs=False):
+        texts, stdin = self.program_texts(seg)
+        self.check_inline_code(cmd, texts)
+        if not stdin and not xargs and runtime_from_stdin(cmd, argt, st.cwd):
+            raise Block("%s reading its program from stdin cannot be inspected" % cmd)
+
+    def run_interp(self, cmd, args, st, seg, xargs=False):
         codeflags = {"python": "c", "node": "e", "nodejs": "e", "perl": "e", "ruby": "e", "php": "r", "lua": "e"}
         base = "python" if (cmd.startswith("python") or cmd.startswith("pypy")) else cmd
         flag = codeflags.get(base)
@@ -1119,14 +1419,13 @@ class Guard:
             elif not t.startswith("-"):
                 break
             i += 1
-        if seg is not None:
-            for r in seg.redirs:
-                if r.heredoc is not None and r.heredoc.body:
-                    code.append(r.heredoc.body)
-        for c in code:
-            m = INLINE_CODE.search(c)
-            if m:
-                raise Block("inline %s code that writes files or runs commands (%r); put a read-only check in the test command instead" % (cmd, m.group(0)))
+        texts, stdin = self.program_texts(seg)
+        self.check_inline_code(cmd, code + texts)
+        name = "node" if cmd == "nodejs" else base
+        known = name in PROGRAM_OPTIONS and (base != "python" or PYTHON.match(cmd))
+        # Under xargs, more arguments follow, and the program gets no stdin.
+        if known and not stdin and not xargs and program_from_stdin(name, [a.lit() for a in args], st.cwd):
+            raise Block("%s reading its program from stdin cannot be inspected" % cmd)
         if cmd == "perl":
             fl, vals, pos = split_opts(args, "eEIiMmlxCV", ())
             if "i" in fl:
@@ -1576,7 +1875,24 @@ def patch_paths(args):
     return paths
 
 
-def evaluate(payload, environ=None, roots=None):
+def process_input(tool, args):
+    """The reason to block a `process_manage` call that sends input to a running program, else None."""
+    action = args.get("action")
+    if action in PROCESS_INPUT:
+        return "%s %s sends input to a program that this guard cannot inspect" % (tool, action)
+    return None
+
+
+def connection_change(args):
+    """The reason to block a `manage_connections` call that changes an account or a server, else None."""
+    # Hermes reads the action in this way, so a missing action is `status` (tools/connectors/tool.py).
+    action = str(args.get("action") or "status").strip().lower()
+    if action != "status":
+        return "%s %s changes the accounts or servers of this machine" % (CONNECTION_TOOL, action)
+    return None
+
+
+def evaluate(payload, environ=None, roots=None, profile_home=None):
     """Return a block reason (str) or None to allow. Raises nothing but returns a reason on error."""
     environ = os.environ if environ is None else environ
     try:
@@ -1589,9 +1905,17 @@ def evaluate(payload, environ=None, roots=None):
             return None
         if tool in ALWAYS_BLOCKED_TOOLS:
             return "%s is blocked on a read-only role: %s" % (tool, ALWAYS_BLOCKED_TOOLS[tool])
+        if tool in BROWSER_TOOLS:
+            if os.path.basename(PROFILE_HOME if profile_home is None else profile_home) in BROWSER_ROLES:
+                return None
+            return "%s is blocked on a read-only role: %s" % (tool, BROWSER_TOOLS[tool])
         args = payload.get("tool_input")
         if not isinstance(args, dict):
             return "tool_input missing or not an object for %s" % tool
+        if tool in PROCESS_TOOLS:
+            return process_input(tool, args)
+        if tool == CONNECTION_TOOL:
+            return connection_change(args)
         cwd = payload.get("cwd")
         if not isinstance(cwd, str) or not cwd:
             cwd = os.getcwd()

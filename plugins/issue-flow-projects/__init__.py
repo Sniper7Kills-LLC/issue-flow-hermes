@@ -35,6 +35,8 @@ USE_ROUTES = "issue-flow-use-routes"
 CODE_METHOD = "plugin.issue-flow-projects.code"
 RELOAD_PLUGINS = "issue-flow-reload-plugins"
 CODE = re.compile(r"[a-z][a-z_]{0,79}")
+HOST_MODE = ("issue-flow-projects gives a running gateway no new routes and no new plugin code while plugins.isolation is "
+             "host: run `hermes -p %s config set plugins.isolation in_process` and restart the gateway.")
 
 
 def _load(path, old):
@@ -252,7 +254,23 @@ def reload_plugins_command(args):
     print(answer)
 
 
+def warn_of_host():
+    """One warning when Hermes runs the plugins in a process of their own (contract 12.198).
+
+    The page works there. But Hermes takes no command of the plugin, and the plugin does not reach the running gateway.
+    `projects.py version` has the same sentence.
+    """
+    try:
+        from hermes_cli.config import load_config_readonly
+        mode = load_config_readonly()["plugins"]["isolation"]
+    except Exception:           # a Hermes without the setting loads each plugin into itself
+        return
+    if str(mode).strip().lower() == "host":
+        log.warning(HOST_MODE, profile_of(Path(__file__).absolute().parents[2]))
+
+
 def register(ctx):
+    warn_of_host()
     add = getattr(ctx, "register_rpc", None)
     if callable(add):           # a Hermes without plugin RPC: the desktop half uses the HTTP routes
         add("call", _call)

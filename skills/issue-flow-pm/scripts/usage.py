@@ -13,7 +13,7 @@ the output order is the order of `list`. With `--since`, `show` is skipped for a
 `completed_at` in the `list` output is set and earlier than the cut-off: it has no run that
 started after it.
 
-How a run is joined to its tokens (verified against real files, Hermes 0.23.5):
+How a run is joined to its tokens (the schema was checked with Hermes 1.1.2):
 
 - Each run has an `owner_admitted` event whose payload is {"db": <path of the worker
   profile's state.db>, "session_id": <id>, "request_id", "pid", "birth"}. The `run_id` of the

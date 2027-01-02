@@ -61,6 +61,11 @@ PR_URL_WINDOW = 86400
 # Hermes puts a card that blocks twice for the same kind into `triage` (contract 12.122).
 READY_STATUSES = ("review", "blocked", "triage", "done", "archived")
 PARKED_PREFIXES = ("WILL:", "OPS:", "AIBOX:")
+# Contract 12.195. The dispatcher of Hermes writes `respawn_guarded` at each tick of about 60
+# seconds in which it holds a card. An older event than this window is from a hold that ended.
+HOLD_WINDOW = 180
+# The events that a held card gets without a change of the hold.
+HOLD_SILENT_KINDS = ("commented", "respawn_guarded", "heartbeat")
 # The form of a card id (contracts 12.41 and 12.43).
 CARD_ID = r"t_[a-z0-9]+"
 # Contract 12.53. A checker gives this summary for each result, because Hermes shows it to later cards.
@@ -69,6 +74,8 @@ NEUTRAL_SUMMARY = "Check done. The verdict is in the metadata."
 CARD_STATUSES = ("triage", "todo", "scheduled", "ready", "running", "blocked", "review",
                  "done", "archived")
 SEEN_RE = re.compile(rf"({CARD_ID}):({'|'.join(CARD_STATUSES)}):(0|[1-9][0-9]*)")
+# One `--held` value of `wait` (contract 12.195). Hermes can add a reason, so its words are free.
+HELD_RE = re.compile(rf"({CARD_ID}):([A-Za-z0-9_.-]+)")
 # Scratch directories (contract 12.43 and 12.46). A card id has no hyphen, so a name has one
 # reading.
 SCRATCH_PROFILES = ("if-worker", "if-checker", "if-verifier", "if-auditor")
@@ -380,6 +387,38 @@ def guard_holds(data):
         (e.get("created_at") or 0) > newest and is_handoff(e) for e in data.get("events") or [])
 
 
+def held_reason(data):
+    """Return why Hermes holds this `ready` card, or None (contract 12.195).
+
+    The reason of Hermes comes first. The rule for `active_pr` is for the time before the first tick.
+    """
+    # Hermes lists the events from the oldest to the newest. Many share one second, so only the
+    # place in the list says which one is later.
+    events = data.get("events") or []
+    guard = next((place for place in reversed(range(len(events)))
+                  if events[place].get("kind") == "respawn_guarded"), None)
+    if guard is not None and all(event.get("kind") in HOLD_SILENT_KINDS
+                                 for event in events[guard + 1:]):
+        reason = (events[guard].get("payload") or {}).get("reason")
+        if reason and int(time.time()) - (events[guard].get("created_at") or 0) <= HOLD_WINDOW:
+            return reason
+    return "active_pr" if guard_holds(data) else None
+
+
+def held_until(data):
+    """Return the UTC time at which the provider of the last run opens again, or None."""
+    ended = [run for run in data.get("runs") or [] if run.get("ended_at")]
+    if not ended:
+        return None
+    # The sort keeps the order of the list for two ends in one second, as Hermes does by the id.
+    newest = sorted(ended, key=lambda run: run["ended_at"])[-1]
+    resets = (newest.get("metadata") or {}).get("quota_resets_at")
+    if (newest.get("outcome") != "rate_limited" or not isinstance(resets, (int, float))
+            or resets <= time.time()):
+        return None
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(resets))
+
+
 def card_profile(data):
     """Return the assignee of the card, else the profile of its last run, else None."""
     return data["task"].get("assignee") or next(
@@ -393,13 +432,15 @@ def require_profile(ctx, data, card, step):
                    f"hermes kanban --board {ctx.board} assign {card} if-worker")
 
 
-def requeue(ctx, card, status, reason):
+def requeue(ctx, card, status, reason, reassign=False):
     """Make Hermes start a card that is in `review`, `blocked` or `ready`.
 
     Hermes does not start a `ready` card with a recent pull request URL in a comment, until a
     later event hands the card over. `reopen-review` writes such an event, `unblock` does not.
     So a blocked or ready card with such a URL is unassigned and assigned again (contracts
     12.27 and 12.41). Only a blocked card needs `unblock`, and only it uses `reason` there.
+    `reassign` unassigns and assigns also a card with no such URL, which lifts `blocker_auth`
+    (contract 12.195).
     """
     data = ctx.show(card)
     newest = newest_pr_url(data.get("comments"))
@@ -412,7 +453,7 @@ def requeue(ctx, card, status, reason):
     assigned = data["task"].get("assignee")
     # A run that failed between the two calls left the card without an assignee.
     profile = card_profile(data)
-    if profile and (newest is not None or not assigned):
+    if profile and (reassign or newest is not None or not assigned):
         if assigned:
             ctx.kanban("assign", "assign", card, "none")
         ctx.kanban("assign", "assign", card, profile)
@@ -728,7 +769,7 @@ def require_status(data, card, allowed):
     status = data["task"]["status"]
     if status not in allowed:
         if status == "triage":
-            raise CardsError(f"show: card {card} is triage; a second block for the same reason put "
+            raise CardsError(f"show: card {card} is triage; a second block of the same kind put "
                              "it there, so use cards.py answer", 2)
         raise CardsError(f"show: card {card} is {status}; expected {' or '.join(allowed)}", 2)
     return status
@@ -1405,12 +1446,16 @@ def cmd_answer(ctx, args):
 
 
 def cmd_requeue(ctx, args):
-    """Free a `ready` card that the guard `active_pr` holds (contract 12.41)."""
+    """Free a `ready` card that the guard `active_pr` or `blocker_auth` holds (contracts 12.41 and 12.195)."""
     data = ctx.show(args.card)
     require_status(data, args.card, ("ready",))
+    # A new assignment lifts other holds too, so each other reason is refused before a write.
+    reason = held_reason(data)
+    if reason not in (None, "active_pr", "blocker_auth"):
+        fail("requeue", f"card {args.card} is held by Hermes: {reason}; requeue does not lift it")
     require_profile(ctx, data, args.card, "requeue")
     check_worker_limit(ctx, args.card)
-    requeue(ctx, args.card, "ready", "requeued")
+    requeue(ctx, args.card, "ready", "requeued", reassign=reason == "blocker_auth")
     return {"card": args.card, "requeued": True}
 
 
@@ -1756,13 +1801,19 @@ def finish_card(ctx, data, card, issue, remote, status=None, summary=None,
 def cmd_wait(ctx, args):
     """Block until a named card is ready or held, a parked card changes, or the timeout ends.
 
-    Read only (contracts 12.25 and 12.41). Fails on an unknown card and after three failed
-    looks in a row.
+    Read only (contracts 12.25, 12.41 and 12.195). Fails on an unknown card and after three
+    failed looks in a row. A hold that `--held` names does not end it.
     """
     if args.interval < 1:
         fail("wait", "--interval must be 1 or more")
     if args.timeout < 0:
         fail("wait", "--timeout must be 0 or more")
+    known = set()
+    for text in args.held:
+        match = HELD_RE.fullmatch(text)
+        if not match:
+            fail("wait", f"--held is not <card id>:<reason>: {text!r}")
+        known.add(match.groups())
     baseline = None if args.seen is None else parse_seen(args.seen)
     start = clock()
     named = None
@@ -1794,15 +1845,21 @@ def cmd_wait(ctx, args):
             for entry in named:
                 data = shown.get(entry["id"])
                 # The card can have left `ready` between the two calls.
-                if data and data["task"]["status"] == "ready" and guard_holds(data):
-                    entry["held"] = True
+                if data and data["task"]["status"] == "ready":
+                    reason = held_reason(data)
+                    if reason:
+                        entry.update(held=True, heldReason=reason)
+                        until = held_until(data)
+                        if until:
+                            entry["heldUntil"] = until
             changed = parked_changes(baseline, parked, titles)
             seen = seen_text(parked)
         waited = clock() - start
         # A timeout needs one good look, else there is nothing to report.
         if named is not None:
             reason = ("card" if any(c["ready"] for c in named)
-                      else "held" if any(c.get("held") for c in named)
+                      else "held" if any(c.get("held") and (c["id"], c["heldReason"]) not in known
+                                         for c in named)
                       else "parked" if changed
                       else "timeout" if waited >= args.timeout else None)
             if reason:
@@ -2017,7 +2074,8 @@ def build_parser():
     add("finish", issue=req_int, card=req, summary={}, status={},
         keep_remote_branch={"action": "store_true"}, remote={"default": "origin"})
     add("wait", card={"action": "append", "required": True},
-        timeout={"type": int, "default": 520}, interval={"type": int, "default": 20}, seen={})
+        timeout={"type": int, "default": 520}, interval={"type": int, "default": 20}, seen={},
+        held={"action": "append", "default": []})
     add("sweep", dry_run={"action": "store_true"})
     return parser
 

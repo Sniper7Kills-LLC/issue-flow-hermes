@@ -8483,6 +8483,170 @@ def load_renderer(path):
     return module
 
 
+OLD_TOOL_NAMES = {"cronjob": "cronjob_manage", "process": "process_manage"}   # the guards keep these on purpose
+
+# Runs in the Python environment of the installed Hermes, with the home argv[1]. It prints what Hermes registers.
+TOOLS_OF_HERMES = """
+import json, os, sys
+os.environ["HERMES_HOME"] = sys.argv[1]
+import model_tools
+from tools.registry import registry
+from session_rules.tool_call_entries import LEGACY_TOOL_ALIASES
+print(json.dumps({"names": registry.get_all_tool_names(), "old": LEGACY_TOOL_ALIASES}))
+"""
+
+# Registers the hooks of config.yaml as a gateway does, and then makes each call of argv[2].
+CALLS_OF_HERMES = """
+import json, os, sys
+os.environ.update(HERMES_HOME=sys.argv[1], HERMES_GATEWAY_SESSION="1")   # without a gateway there is no cronjob_manage
+import model_tools
+from agent import shell_hooks
+from hermes_cli.config import load_config
+shell_hooks.register_from_config(load_config())
+print(json.dumps([json.loads(model_tools.handle_function_call(name, args, task_id="t", session_id="test-session"))
+                  for name, args in json.loads(sys.argv[2])]))
+"""
+
+
+@unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
+class RealHermesTools(unittest.TestCase):
+    """Contract 12.193: the guards and their matchers, against the tools that the REAL Hermes registers.
+
+    Each run has a temporary home. A rename of a tool in Hermes fails this class."""
+
+    PLANNING = "issue-flow planning guard: %s. A planning room writes the plan only (idea.md, open-questions.md, docs/specs/). " \
+               "It never builds: no code, no working prototype, no scaffold, no repository, no install, no deploy. Describe the " \
+               "behaviour in the spec; a mockup is static HTML and CSS with no script. Building starts after the hand-off."
+    READ_ONLY = "issue-flow read-only guard: %s. The checker never writes to the worktree, git or the forge; write scratch " \
+                "files only under the directory from `mktemp -d`."
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="guards-real-hermes-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.hermes = Path(hermes_for_a_new_home())
+        # No variable of a card: Hermes gives other tools to a worker, and the hook input names its card.
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith(("HERMES_", "_HERMES_"))}
+        self.env.update(HERMES_DISABLE_LAZY_INSTALLS="1", PYTHONDONTWRITEBYTECODE="1")
+
+    def python(self, code, *args):
+        done = subprocess.run([self.hermes.parent / "python", "-B", "-c", code, *args], capture_output=True,
+                              text=True, env=self.env, cwd=str(self.tmp))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout.splitlines()[-1])
+
+    def matcher(self, key):
+        return re.search(rf"^{key}='([^']+)'", (ROOT / "install.sh").read_text(encoding="utf-8"), re.M)[1]
+
+    def guard(self, name):
+        spec = importlib.util.spec_from_file_location("guard_for_the_real_hermes", ROOT / "hooks" / name)
+        module = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, "dont_write_bytecode", True):
+            spec.loader.exec_module(module)
+        return module
+
+    def profile(self, role, guard, matcher):
+        """A profile with the guard and its entry. The session of `hermes hooks test` is a room turn in it."""
+        home = self.tmp / "profiles" / role
+        (home / "hooks").mkdir(parents=True)
+        for name in ("readonly-guard.py", "planning-guard.py"):
+            shutil.copy2(ROOT / "hooks" / name, home / "hooks" / name)
+        command = f"{sys.executable} {home / 'hooks' / guard}"
+        (home / "config.yaml").write_text(json.dumps({"hooks": {"pre_tool_call": [
+            {"matcher": matcher, "command": command, "timeout": 30, "fail_closed": True}]}}))
+        # An approval as an older install has it: Hermes stores the event and the command, and no matcher.
+        (home / "shell-hooks-allowlist.json").write_text(json.dumps({"approvals": [
+            {"event": "pre_tool_call", "command": command, "approved_at": "2026-12-26T14:00:00Z", "script_mtime_at_approval": None}]}))
+        with contextlib.closing(sqlite3.connect(home / "state.db")) as con, con:
+            con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT)")
+            con.execute("INSERT INTO sessions VALUES ('test-session', 'bot_room')")
+        return home
+
+    def hooks_test(self, home, tool, args=None):
+        """What `hermes hooks test` prints for the answer of the guard, or None when no guard runs."""
+        more = []
+        if args is not None:
+            (self.tmp / "payload.json").write_text(json.dumps({"args": args}))
+            more = ["--payload-file", str(self.tmp / "payload.json")]
+        done = subprocess.run([self.hermes, "hooks", "test", "pre_tool_call", "--for-tool", tool, *more], capture_output=True,
+                              text=True, env=dict(self.env, HERMES_HOME=str(home)), cwd=str(self.tmp))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        if "No shell hooks configured for event: pre_tool_call" in done.stdout:
+            return None
+        return json.loads(re.search(r"parsed \(Hermes wire shape\): (.*)", done.stdout)[1])
+
+    def test_each_name_in_a_matcher_and_in_a_guard_is_a_tool_of_hermes(self):
+        hermes = self.python(TOOLS_OF_HERMES, str(self.tmp / "home"))
+        readonly, planning = self.guard("readonly-guard.py"), self.guard("planning-guard.py")
+        for where, names in (
+                ("GUARD_MATCHER", self.matcher("GUARD_MATCHER").split("|")),
+                ("PLANNING_MATCHER", self.matcher("PLANNING_MATCHER").split("|")),
+                ("readonly-guard.py", readonly.GUARDED_TOOLS),
+                ("planning-guard.py", planning.CHECKED_TOOLS | set(planning.BLOCKED_TOOLS) | planning.BOARD_TOOLS
+                 | planning.BOARD_READ_TOOLS)):
+            with self.subTest(where):
+                self.assertEqual(sorted(set(names) - set(OLD_TOOL_NAMES) - set(hermes["names"])), [])
+        for old, new in OLD_TOOL_NAMES.items():
+            self.assertEqual(hermes["old"].get(old), new)
+            self.assertNotIn(old, hermes["names"])
+
+    def test_each_board_tool_of_hermes_is_in_one_of_the_two_lists_of_the_planning_guard(self):
+        """Contract 12.201: a new `kanban_*` tool of Hermes fails here until somebody decides what it does."""
+        board = {name for name in self.python(TOOLS_OF_HERMES, str(self.tmp / "home"))["names"] if name.startswith("kanban_")}
+        planning = self.guard("planning-guard.py")
+        self.assertEqual(sorted(board - planning.BOARD_TOOLS - planning.BOARD_READ_TOOLS), [])
+        self.assertEqual(sorted(planning.BOARD_TOOLS & planning.BOARD_READ_TOOLS), [])
+
+    def test_the_guards_fire_for_the_board_and_account_tools(self):
+        home = self.profile("if-pm", "planning-guard.py", self.matcher("PLANNING_MATCHER"))
+        connection = "manage_connections install changes the accounts or servers of this machine"
+        for tool, args, reason in (
+                ("kanban_create", None, "kanban_create changes a board, and a planning room starts no work"),
+                ("manage_connections", {"action": "install"}, connection)):
+            with self.subTest(tool):
+                self.assertEqual(self.hooks_test(home, tool, args), {"action": "block", "message": self.PLANNING % reason})
+        self.assertIsNone(self.hooks_test(home, "kanban_show"))
+        home = self.profile("if-qa", "readonly-guard.py", self.matcher("GUARD_MATCHER"))
+        self.assertEqual(self.hooks_test(home, "manage_connections", {"action": "install"}),
+                         {"action": "block", "message": self.READ_ONLY % connection})
+        self.assertIsNone(self.hooks_test(home, "kanban_complete"))
+
+    def test_the_planning_guard_fires_for_the_tools_of_hermes_1_1_2(self):
+        home = self.profile("if-pm", "planning-guard.py", self.matcher("PLANNING_MATCHER"))
+        for tool, args, reason in (
+                ("cronjob_manage", None, "cronjob_manage is blocked in a planning room: cronjob_manage schedules work outside the room"),
+                ("browser_exec", None, "browser_exec is blocked in a planning room: browser_exec runs code this guard cannot inspect"),
+                ("process_manage", {"action": "submit"},
+                 "process_manage submit sends input to a program that this guard cannot inspect")):
+            with self.subTest(tool):
+                self.assertEqual(self.hooks_test(home, tool, args), {"action": "block", "message": self.PLANNING % reason})
+
+    def test_the_read_only_guard_fires_for_the_tools_of_hermes_1_1_2(self):
+        home = self.profile("if-qa", "readonly-guard.py", self.matcher("GUARD_MATCHER"))
+        for tool, args, reason in (
+                ("cronjob_manage", None, "cronjob_manage is blocked on a read-only role: cronjob_manage schedules work outside the card"),
+                ("browser_exec", None, "browser_exec is blocked on a read-only role: browser_exec runs code this guard cannot inspect"),
+                ("process_manage", {"action": "write"},
+                 "process_manage write sends input to a program that this guard cannot inspect")):
+            with self.subTest(tool):
+                self.assertEqual(self.hooks_test(home, tool, args), {"action": "block", "message": self.READ_ONLY % reason})
+
+    def test_the_older_matcher_lets_the_new_name_pass(self):
+        home = self.profile("if-pm", "planning-guard.py", "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob")
+        self.assertIsNone(self.hooks_test(home, "cronjob_manage"))
+
+    def test_a_call_gives_the_guard_the_name_of_the_real_tool(self):
+        """The bridge `tool_call` and an old name do not hide a tool. The approval of the older entry is enough."""
+        home = self.profile("if-pm", "planning-guard.py", self.matcher("PLANNING_MATCHER"))
+        listing = {"action": "list"}
+        answers = self.python(CALLS_OF_HERMES, str(home), json.dumps([
+            ["cronjob_manage", listing], ["cronjob", listing],
+            ["tool_call", {"calls": [{"name": "cronjob_manage", "arguments": listing}]}],
+            ["process", {"action": "submit", "session_id": "p", "data": "x"}]]))
+        schedule = self.PLANNING % "cronjob_manage is blocked in a planning room: cronjob_manage schedules work outside the room"
+        self.assertEqual(answers, [{"error": schedule}] * 3 + [
+            {"error": self.PLANNING % "process_manage submit sends input to a program that this guard cannot inspect"}])
+
+
 @unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
 class CardNotice(unittest.TestCase):
     """Contract 12.168: the notice of a card goes to the chat that created it. The REAL Hermes creates the card, on a
@@ -8530,6 +8694,74 @@ class CardNotice(unittest.TestCase):
     def test_a_card_that_no_chat_created_has_no_notice(self):
         out = self.create()
         self.assertEqual((out["subscribed"], out["chats"]), (False, []))
+
+
+@unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
+class CardHold(unittest.TestCase):
+    """Contract 12.195: `cards.py` reads a hold that the REAL Hermes wrote. The dispatcher of Hermes makes one
+    `rate_limit_cooldown` or `blocker_auth` on a board of a new home. No provider, no worker client and no gateway
+    starts."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="card-hold-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        home, user = self.tmp / "home", self.tmp / "user"
+        (home / "profiles" / "if-worker").mkdir(parents=True)
+        user.mkdir()
+        (home / "marker-of-the-test").write_text("")
+        (home / "profiles" / "if-worker" / "config.yaml").write_text("")
+        self.hermes = Path(hermes_for_a_new_home())
+        # No HERMES_KANBAN_* of the shell. A grace of 0 lets the second tick read the end of the worker.
+        self.env = {"PATH": os.environ["PATH"], "HOME": str(user), "HERMES_HOME": str(home),
+                    "HERMES_DISABLE_LAZY_INSTALLS": "1", "PYTHONDONTWRITEBYTECODE": "1",
+                    "HERMES_KANBAN_CRASH_GRACE_SECONDS": "0", "ISSUE_FLOW_HERMES_BIN": str(self.hermes)}
+
+    def run_json(self, *argv):
+        r = subprocess.run(argv, capture_output=True, text=True, env=self.env, cwd=self.tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.splitlines()[-1]
+
+    def fixture(self, name, *args):
+        """Run a script of `tests/fixtures/cards` with the Python and the source of Hermes."""
+        asked = subprocess.run([shutil.which("hermes"), "--print-runtime-command"], capture_output=True, text=True)
+        source = re.search(r"sys\.path\.insert\(0, '([^']+)'\)", asked.stdout)[1]
+        return self.run_json(str(self.hermes.with_name("python")), str(ROOT / "tests" / "fixtures" / "cards" / name),
+                             source, "quota", *args)
+
+    def cards(self, *args):
+        return [sys.executable, str(ROOT / "skills" / "issue-flow-pm" / "scripts" / "cards.py"), "--project", str(self.tmp), "--board", "quota", *args]
+
+    def check(self, resets, until):
+        card = self.fixture("quota_card.py", resets)
+        out = json.loads(self.run_json(*self.cards("wait", "--card", card, "--timeout", "0")))
+        self.assertIsInstance(out.pop("waited"), int)
+        self.assertEqual(out, {"reason": "held", "parked": [], "seen": "", "cards": [
+            {"id": card, "status": "ready", "title": "#19 demo", "ready": False, "held": True,
+             "heldReason": "rate_limit_cooldown", **until}]})
+        r = subprocess.run(self.cards("requeue", "--card", card), capture_output=True, text=True,
+                           env=self.env, cwd=self.tmp)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", f"cards.py: requeue: card {card} is held by "
+                         "Hermes: rate_limit_cooldown; requeue does not lift it\n"))
+
+    def test_wait_names_a_quota_and_the_time_of_the_provider(self):
+        resets = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 7200))
+        self.check(resets, {"heldUntil": resets})
+
+    def test_wait_names_a_quota_without_a_time(self):
+        self.check("", {})
+
+    def test_requeue_lifts_a_failed_login(self):
+        card = self.fixture("login_card.py", "make")
+        out = json.loads(self.run_json(*self.cards("wait", "--card", card, "--timeout", "0")))
+        self.assertIsInstance(out.pop("waited"), int)
+        self.assertEqual(out, {"reason": "held", "parked": [], "seen": "", "cards": [
+            {"id": card, "status": "ready", "title": "#19 demo", "ready": False, "held": True,
+             "heldReason": "blocker_auth"}]})
+        self.assertEqual(json.loads(self.fixture("login_card.py", "look")),
+                         {"held": [[card, "blocker_auth"]], "would_start": []})
+        self.assertEqual(json.loads(self.run_json(*self.cards("requeue", "--card", card))),
+                         {"card": card, "requeued": True})
+        self.assertEqual(json.loads(self.fixture("login_card.py", "look")), {"held": [], "would_start": [card]})
 
 
 class SpecBase(Base):
@@ -9461,6 +9693,155 @@ class RealHermesBoardMove(unittest.TestCase):
         self.assertEqual((out["board"]["leftOnOldBoard"], out["board"]["retired"]["target"]), ([old], folder))
         self.assertTrue((Path(folder) / "kanban.db").is_file())
         self.assertEqual((list(self.cards(self.box)), self.boards(self.box)[0]), ([card], ["if-widgets"]))
+
+
+class HermesVersionFloor(unittest.TestCase):
+    """Contract 12.196: which `plugin.yaml` names the oldest Hermes, and that the README names the same one."""
+
+    def test_only_the_file_that_hermes_checks_has_the_field(self):
+        field = re.compile(r"(?m)^requires_hermes:.*$")
+        found = {str(path.relative_to(ROOT)): field.findall(path.read_text(encoding="utf-8"))
+                 for path in (ROOT / "plugin.yaml", *sorted(ROOT.glob("plugins/*/plugin.yaml")))}
+        # install.sh copies the three plugins of plugins/ and looks at no field. A gateway on an older Hermes would
+        # then skip the copy.
+        self.assertEqual(found, {"plugin.yaml": ['requires_hermes: ">=1.1.2"'],
+                                 "plugins/issue-flow-channels/plugin.yaml": [],
+                                 "plugins/issue-flow-oversight/plugin.yaml": [],
+                                 "plugins/issue-flow-projects/plugin.yaml": []})
+
+    def test_the_list_of_facts_names_1_1_2_and_each_section_says_what_was_done(self):
+        parts = (ROOT / "docs" / "hermes-capabilities.md").read_text(encoding="utf-8").split("\n## ")
+        self.assertIn("- **Checked with:** Hermes Agent v1.1.2, commit `d8778557d325`, on 2027-01-01", parts[0])
+        self.assertEqual([part.split("\n")[0] for part in parts[1:]
+                          if not part.split("\n")[2].startswith(("Checked with v1.1.2 on 2027-01-01", "Not used here."))],
+                         [])
+        self.assertEqual(len(parts), 22)          # the head, 20 sections and the appendix
+
+    def test_the_readme_names_the_oldest_hermes(self):
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("It needs Hermes 1.1.2 or newer.", text)
+        self.assertIn("Requirements: Hermes Agent 1.1.2 or newer, Python 3.11", text)
+
+
+@unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
+class RealHermesRequires(unittest.TestCase):
+    """Contract 12.196: what the REAL Hermes does with `requires_hermes` of the top `plugin.yaml`.
+
+    Each test has a temporary home and a plugin repository in it. Hermes runs from its source folder, because the
+    copy in its Python environment does not know its version there. An older Hermes is simulated by a floor that no
+    Hermes meets."""
+
+    TOO_NEW = 'requires_hermes: ">=99.0.0"'
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="requires-real-hermes-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.python = Path(hermes_for_a_new_home()).parent / "python"
+        asked = subprocess.run([shutil.which("hermes"), "--print-runtime-command"], capture_output=True, text=True)
+        self.source = re.search(r"sys\.path\.insert\(0, '([^']+)'\)", asked.stdout)[1]
+        self.home, self.origin, user = self.tmp / "home", self.tmp / "origin", self.tmp / "user"
+        for folder in (self.home, self.origin, user):
+            folder.mkdir()
+        (user / ".gitconfig").write_text("[user]\n\tname = T\n\temail = t@example.com\n")
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith(("HERMES_", "_HERMES_", "GIT_", "XDG_"))}
+        self.env.update(HOME=str(user), HERMES_HOME=str(self.home), HERMES_DISABLE_LAZY_INSTALLS="1",
+                        PYTHONDONTWRITEBYTECODE="1")
+        self.git("init", "-q", "-b", "main")
+        shutil.copy2(ROOT / "__init__.py", self.origin / "__init__.py")
+        self.field = (ROOT / "plugin.yaml").read_text(encoding="utf-8")
+
+    def git(self, *args, cwd=None):
+        done = subprocess.run(["git", *args], cwd=cwd or self.origin, env=self.env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def release(self, manifest):
+        (self.origin / "plugin.yaml").write_text(manifest, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "release")
+        return self.git("rev-parse", "HEAD")
+
+    def too_new(self):
+        changed, count = re.subn(r"(?m)^requires_hermes:.*$", self.TOO_NEW, self.field)
+        self.assertEqual(count, 1)
+        return changed
+
+    def run_python(self, script, *args):
+        done = subprocess.run([self.python, "-B", FIX.parent / script, self.source, *args], capture_output=True,
+                              text=True, env=self.env, cwd=self.tmp, stdin=subprocess.DEVNULL)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done.stdout
+
+    def hermes(self, *args):
+        """(exit code, the words of the output). Hermes wraps its lines at the width of a terminal."""
+        done = subprocess.run([self.python, "-B", FIX.parent / "hermes_from_source.py", self.source, *args],
+                              capture_output=True, text=True, env=self.env, cwd=self.tmp, stdin=subprocess.DEVNULL)
+        return done.returncode, " ".join((done.stdout + done.stderr).split())
+
+    def ask(self, action):
+        return json.loads(self.run_python("hermes_requires.py", str(self.home), action).splitlines()[-1])
+
+    def install(self, *more):
+        return self.hermes("plugins", "install", f"file://{self.origin}", "--no-deps", "--no-enable", *more)
+
+    def installed(self):
+        return self.git("rev-parse", "HEAD", cwd=self.home / "plugins" / "issue-flow")
+
+    def refusal(self):
+        return (f"Plugin 'issue-flow' requires hermes >=99.0.0, running {self.ask('versions')['running']} "
+                "Run hermes update to update Hermes.")
+
+    def enable(self):
+        (self.home / "config.yaml").write_text("plugins:\n  enabled:\n    - issue-flow\n")
+
+    def test_the_floor_of_the_repository_is_accepted(self):
+        commit = self.release(self.field)
+        code, out = self.install()
+        self.assertEqual((code, self.installed()), (0, commit), out)
+        self.enable()
+        self.assertEqual(self.ask("load"), {"issue-flow": None})
+
+    def test_a_refused_install_leaves_nothing(self):
+        self.release(self.too_new())
+        code, out = self.install()
+        self.assertEqual((code, out.partition("Error: ")[2]), (1, self.refusal()), out)
+        self.assertFalse((self.home / "plugins" / "issue-flow").exists())
+
+    def test_a_refused_update_keeps_the_version_in_use(self):
+        commit = self.release(self.field)
+        self.assertEqual(self.install()[0], 0)
+        self.release(self.too_new())
+        code, out = self.hermes("plugins", "update", "issue-flow")
+        self.assertEqual((code, out.partition("Error: ")[2]), (1, self.refusal()), out)
+        self.assertEqual(self.installed(), commit)
+        self.assertEqual((self.home / "plugins" / "issue-flow" / "plugin.yaml").read_text(), self.field)
+
+    def test_version_says_that_an_unattended_update_waits(self):
+        commit = self.release(self.field)
+        self.assertEqual(self.install()[0], 0)
+        newer = self.release(self.too_new())
+        self.ask("check")
+        self.assertEqual(self.installed(), commit)
+        done = subprocess.run([sys.executable, SCRIPT, "--hermes-home", self.home, "version"], capture_output=True,
+                              text=True, env=self.env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout)["message"],
+                         f"The commit in use is not known. The checkout has v0.4.0 ({commit[:7]}), which is not in use "
+                         f"yet. main is ahead: {newer[:7]}. The update waits for a newer Hermes: it needs >=99.0.0, "
+                         f"and Hermes was {self.ask('versions')['running']} at the last try.")
+
+    def test_a_start_skips_an_installed_version_that_does_not_fit(self):
+        self.release(self.field)
+        self.assertEqual(self.install()[0], 0)
+        (self.home / "plugins" / "issue-flow" / "plugin.yaml").write_text(self.too_new())
+        self.enable()
+        self.assertEqual(self.ask("load"),
+                         {"issue-flow": f"requires hermes >=99.0.0, running {self.ask('versions')['running']}"})
+
+    def test_an_unknown_version_passes_and_the_fourth_number_does_not_count(self):
+        answer = self.ask("versions")
+        self.assertEqual((answer["unknownPasses"], answer["fourthNumber"], answer["older"]), (True, True, False))
 
 
 if __name__ == "__main__":

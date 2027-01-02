@@ -990,6 +990,18 @@ upstream_sha256 = ""
 notes = "Port-only file."
 
 [[file]]
+path = "tests/fixtures/hermes_from_source.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/hermes_requires.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
 path = "__init__.py"
 mode = "new"
 upstream_sha256 = ""
@@ -1033,6 +1045,30 @@ notes = "Port-only file."
 
 [[file]]
 path = "tests/test_project_channels_spike.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "spikes/project-channels/fast-housekeeping/sitecustomize.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/hermes_names.json"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/hermes_names.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/test_hermes_names.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."
@@ -1243,6 +1279,18 @@ notes = "Port-only file."
 
 [[file]]
 path = "tests/test_storybook.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/cards/quota_card.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/cards/login_card.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."

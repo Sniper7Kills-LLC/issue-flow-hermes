@@ -1,0 +1,82 @@
+[
+  {"name": "gateway.code_skew.detect_code_skew", "used": ["issue-flow-projects"], "public": false, "called": "directly", "args": [], "answer": {"equals": null, "returns": "tuple | None"}},
+  {"name": "gateway.config.GatewayConfig.loaded_from_home", "used": ["issue-flow-projects"], "public": true, "answer": {"field": "bool"}},
+  {"name": "gateway.config.GatewayConfig.profile_routes", "used": ["issue-flow-projects"], "public": true, "answer": {"field": "list", "writable": true}},
+  {"name": "gateway.config.load_gateway_config", "used": ["issue-flow-projects"], "public": true, "called": "directly", "signature": ["strict"], "calls": [
+    {"args": [], "kwargs": {"strict": true}, "answer": {"attributes": {"profile_routes": "list"}, "values": {"loaded_from_home": true}}},
+    {"given": "a broken configuration", "args": [], "kwargs": {"strict": true}, "answer": {"raises": {"type": "Exception"}}}]},
+  {"name": "gateway.control_socket.reload_gateway_plugins", "used": ["issue-flow-projects"], "public": false, "called": "in a thread", "calls": [
+    {"args": ["$HOME"], "kwargs": {"profile_home": "$HOME"}, "answer": {"equals": null}},
+    {"given": "the control socket", "args": ["$HOME"], "kwargs": {"profile_home": "$HOME"}, "answer": {"items": {"reloaded": true}}}]},
+  {"name": "gateway.platforms.base.BasePlatformAdapter.build_source", "used": ["issue-flow-channels"], "public": true, "called": "directly", "args": ["$ADAPTER"], "kwargs": {"chat_id": "1", "chat_name": "a", "chat_type": "thread", "user_id": "2", "user_name": "b", "thread_id": "1", "chat_topic": "c", "is_bot": false, "guild_id": "3", "parent_chat_id": "4", "message_id": "5", "role_authorized": false, "auto_thread_created": true, "auto_thread_initial_name": "d"}, "answer": {"type": "SessionSource", "values": {"chat_id": "1", "chat_name": "a", "chat_type": "thread", "user_id": "2", "user_name": "b", "thread_id": "1", "chat_topic": "c", "is_bot": false, "guild_id": "3", "parent_chat_id": "4", "message_id": "5", "role_authorized": false, "auto_thread_created": true, "auto_thread_initial_name": "d"}}},
+  {"name": "gateway.platforms.base.BasePlatformAdapter.handle_message", "used": ["issue-flow-channels"], "public": true, "called": "awaited", "args": ["$ADAPTER", "$TEXT"], "answer": {}},
+  {"name": "gateway.platforms.event.MessageEvent._gateway_accepted", "used": ["issue-flow-channels"], "public": false, "answer": {"field": "bool"}},
+  {"name": "gateway.platforms.event.MessageEvent.get_command", "used": ["issue-flow-channels"], "public": true, "called": "directly", "calls": [
+    {"args": ["$COMMAND"], "answer": {"equals": "new"}},
+    {"args": ["$TEXT"], "answer": {"equals": null}}]},
+  {"name": "gateway.platforms.event.MessageEvent.raw_message", "used": ["issue-flow-channels"], "public": true, "answer": {"field": "Any"}},
+  {"name": "gateway.platforms.event.MessageEvent.source", "used": ["issue-flow-channels"], "public": true, "answer": {"field": "SessionSource", "replaced in": "$TEXT", "by": "$PERSON"}},
+  {"name": "gateway.run", "used": ["issue-flow-projects"], "public": false, "answer": {"type": "module"}},
+  {"name": "gateway.run.GatewayRunner._authorize_source_prepared", "used": ["issue-flow-channels"], "public": false, "called": "awaited", "calls": [
+    {"args": ["$RUNNER", "$PERSON"], "answer": {"equals": false}},
+    {"given": "an allowed person", "args": ["$RUNNER", "$PERSON"], "answer": {"equals": true}}]},
+  {"name": "gateway.run.GatewayRunner.adapters", "used": ["issue-flow-channels"], "public": false, "calls": [
+    {"answer": {"set in __init__": "dict[Platform, BasePlatformAdapter]"}},
+    {"of": "$RUNNER", "answer": {"type": "dict"}}]},
+  {"name": "gateway.run.GatewayRunner.config", "used": ["issue-flow-projects"], "public": false, "of": "$RUNNER", "answer": {"type": "GatewayConfig", "attributes": {"profile_routes": "list"}, "values": {"loaded_from_home": true}}},
+  {"name": "gateway.run._gateway_runner_ref", "used": ["issue-flow-projects"], "public": false, "called": "directly", "given": "a runner", "args": [], "answer": {"equals": "$RUNNER"}},
+  {"name": "gateway.session.SessionSource.chat_id", "used": ["issue-flow-channels"], "public": false, "answer": {"field": "str"}},
+  {"name": "gateway.session.SessionSource.chat_name", "used": ["issue-flow-channels"], "public": false, "answer": {"field": "str | None"}},
+  {"name": "gateway.session.SessionSource.chat_topic", "used": ["issue-flow-channels"], "public": false, "answer": {"field": "str | None"}},
+  {"name": "gateway.session.SessionSource.chat_type", "used": ["issue-flow-channels"], "public": false, "answer": {"field": "str"}},
+  {"name": "gateway.session.SessionSource.guild_id", "used": ["issue-flow-channels"], "public": false, "answer": {"field": "str | None"}},
+  {"name": "gateway.session.SessionSource.is_bot", "used": ["issue-flow-channels"], "public": false, "answer": {"field": "bool"}},
+  {"name": "gateway.session.SessionSource.message_id", "used": ["issue-flow-channels"], "public": false, "answer": {"field": "str | None"}},
+  {"name": "gateway.session.SessionSource.platform", "used": ["issue-flow-channels"], "public": false, "answer": {"field": "Platform", "enum": "discord"}},
+  {"name": "gateway.session.SessionSource.role_authorized", "used": ["issue-flow-channels"], "public": false, "answer": {"field": "bool"}},
+  {"name": "gateway.session.SessionSource.thread_id", "used": ["issue-flow-channels"], "public": false, "answer": {"field": "str | None"}},
+  {"name": "gateway.session.SessionSource.user_id", "used": ["issue-flow-channels"], "public": false, "answer": {"field": "str | None"}},
+  {"name": "gateway.session.SessionSource.user_name", "used": ["issue-flow-channels"], "public": false, "answer": {"field": "str | None"}},
+  {"name": "gateway.session_context.get_session_env", "used": ["issue-flow-channels"], "public": true, "called": "directly", "calls": [
+    {"args": ["HERMES_SESSION_CHAT_ID"], "answer": {"equals": ""}},
+    {"args": ["HERMES_SESSION_PARENT_CHAT_ID"], "answer": {"equals": ""}},
+    {"given": "a turn", "args": ["HERMES_SESSION_CHAT_ID"], "answer": {"equals": "1"}},
+    {"given": "a turn", "args": ["HERMES_SESSION_PARENT_CHAT_ID"], "answer": {"equals": "2"}}]},
+  {"name": "hermes_cli.config.load_config_readonly", "used": ["issue-flow-channels", "issue-flow-projects"], "public": true, "called": "directly", "calls": [
+    {"args": [], "answer": {"items": {"plugins": {"isolation": "in_process"}}}},
+    {"given": "the setting host", "args": [], "answer": {"items": {"plugins": {"isolation": "host"}}}}]},
+  {"name": "hermes_cli.gateway_client.GatewayClient.rpc", "used": ["issue-flow-channels", "issue-flow-projects"], "public": false, "called": "awaited", "calls": [
+    {"given": "a connection", "args": ["$CLIENT", "session.mutate"], "kwargs": {"session_id": "1", "request_id": "2", "expected_revision": 0, "operation": "sidebar", "payload": {"project_membership": {"state": "assigned", "project_id": "p_1"}}}, "answer": {"equals": {"method": "session.mutate", "params": {"session_id": "1", "request_id": "2", "expected_revision": 0, "operation": "sidebar", "payload": {"project_membership": {"state": "assigned", "project_id": "p_1"}}}}}},
+    {"given": "a connection that answers revision_conflict", "args": ["$CLIENT", "session.mutate"], "kwargs": {"session_id": "1", "request_id": "2", "expected_revision": 0, "operation": "sidebar", "payload": {}}, "answer": {"raises": {"type": "ValueError", "class": "GatewayRPCError", "text": "revision_conflict"}}},
+    {"given": "a connection", "args": ["$CLIENT", "plugin.issue-flow-projects.routes"], "answer": {"equals": {"method": "plugin.issue-flow-projects.routes", "params": {}}}},
+    {"given": "a connection", "args": ["$CLIENT", "plugin.issue-flow-projects.code"], "answer": {"equals": {"method": "plugin.issue-flow-projects.code", "params": {}}}},
+    {"given": "a connection that does not know the method", "args": ["$CLIENT", "plugin.issue-flow-projects.code"], "answer": {"raises": {"class": "GatewayRPCError", "values": {"unknown_method": true}}}}]},
+  {"name": "hermes_cli.gateway_client.GatewayRPCError", "used": ["issue-flow-channels", "issue-flow-projects"], "public": false, "called": "by Hermes", "calls": [
+    {"args": ["unknown_method"], "answer": {"type": "ValueError", "class": "GatewayRPCError", "text": "unknown_method", "values": {"unknown_method": true}}},
+    {"args": ["revision_conflict"], "answer": {"type": "ValueError", "class": "GatewayRPCError", "text": "revision_conflict", "values": {"unknown_method": false}}}]},
+  {"name": "hermes_cli.gateway_client.connect_gateway", "used": ["issue-flow-channels", "issue-flow-projects"], "public": false, "called": "directly", "args": [], "kwargs": {"endpoint": null}, "answer": {"type": "AbstractAsyncContextManager"}},
+  {"name": "hermes_cli.gateway_runtime.attachable", "used": ["issue-flow-channels", "issue-flow-projects"], "public": false, "called": "directly", "calls": [
+    {"args": ["$ABSENT"], "answer": {"equals": false}},
+    {"args": ["$READY"], "answer": {"equals": true}}]},
+  {"name": "hermes_cli.gateway_runtime.discover_gateway_endpoint", "used": ["issue-flow-channels", "issue-flow-projects"], "public": false, "called": "in a thread", "args": ["$HOME"], "answer": {"values": {"state": "absent", "endpoint": null}}},
+  {"name": "hermes_cli.plugins.PluginContext.get_config", "used": ["issue-flow-oversight"], "public": true, "called": "directly", "args": ["$CONTEXT", "profile"], "answer": {"equals": "somebody"}},
+  {"name": "hermes_cli.plugins.PluginContext.in_delegated_child", "used": ["issue-flow-oversight"], "public": true, "called": "directly", "calls": [
+    {"args": ["$CONTEXT"], "kwargs": {"include_subprocesses": true}, "answer": {"equals": false}},
+    {"given": "a delegated agent", "args": ["$CONTEXT"], "kwargs": {"include_subprocesses": true}, "answer": {"equals": true}}]},
+  {"name": "hermes_cli.plugins.PluginContext.register_cli_command", "used": ["issue-flow-channels", "issue-flow-projects"], "public": true, "called": "directly", "args": ["$CONTEXT", "issue-flow-file-chat", "a", "$FUNCTION", "$FUNCTION"], "answer": {"type": "PluginRegistration"}},
+  {"name": "hermes_cli.plugins.PluginContext.register_hook", "used": ["issue-flow-channels"], "public": true, "called": "directly", "calls": [
+    {"args": ["$CONTEXT", "pre_gateway_dispatch", "$FUNCTION"], "answer": {"type": "PluginRegistration"}},
+    {"args": ["$CONTEXT", "on_session_start", "$FUNCTION"], "answer": {"type": "PluginRegistration"}}]},
+  {"name": "hermes_cli.plugins.PluginContext.register_idle_task", "used": ["issue-flow"], "public": true, "called": "directly", "args": ["$CONTEXT", "apply", "$FUNCTION"], "kwargs": {"interval_hours": 1, "min_idle_hours": 0, "first_run": "immediate"}, "answer": {"type": "PluginRegistration"}},
+  {"name": "hermes_cli.plugins.PluginContext.register_rpc", "used": ["issue-flow-projects"], "public": true, "called": "directly", "args": ["$CONTEXT", "call", "$FUNCTION"], "answer": {"type": "PluginRegistration"}},
+  {"name": "hermes_cli.plugins.PluginContext.register_tool", "used": ["issue-flow-oversight"], "public": true, "called": "directly", "args": ["$CONTEXT"], "kwargs": {"name": "issue_flow_overview", "toolset": "issue-flow-oversight", "description": "a", "schema": {"name": "issue_flow_overview", "description": "a", "parameters": {"type": "object", "properties": {}, "required": []}}, "handler": "$FUNCTION"}, "answer": {"type": "PluginRegistration"}},
+  {"name": "hermes_cli.plugins.PluginContext.state", "used": ["issue-flow"], "public": true, "of": "$CONTEXT", "answer": {"type": "PluginState"}},
+  {"name": "hermes_cli.plugins_state.PluginState.profile_home", "used": ["issue-flow"], "public": true, "of": "$STATE", "answer": {"equals": "$HOME"}},
+  {"name": "hermes_cli.profiles.get_active_profile_name", "used": ["issue-flow-oversight"], "public": false, "called": "directly", "calls": [
+    {"args": [], "answer": {"equals": "default"}},
+    {"given": "the home of a profile", "args": [], "answer": {"equals": "somebody"}},
+    {"given": "a home that is no profile", "args": [], "answer": {"equals": "custom"}}]},
+  {"name": "hermes_cli.web_server_plugin_remount.remount_updated_plugin_apis", "used": ["issue-flow-projects"], "public": false, "called": "directly", "args": [], "answer": {"items": {"failed": []}}},
+  {"name": "hermes_constants.get_hermes_home", "used": ["issue-flow-oversight", "issue-flow-projects"], "public": true, "called": "directly", "args": [], "answer": {"equals": "$HOME"}},
+  {"name": "hermes_constants.get_process_hermes_home", "used": ["issue-flow-projects"], "public": true, "called": "directly", "args": [], "answer": {"equals": "$HOME"}}
+]

@@ -85,9 +85,9 @@ steRule:      <path to the writing standard: .claude/rules/ste.md when the proje
 ```
 
 The brief is the card body. Write it with `write_file` to a scratch directory outside the
-repository and pass the file as `--brief-file`. Keep it under 8192 characters: Hermes
-shows a worker only the first 8 KiB of a card body, and `cards.py` refuses a longer brief
-and writes nothing. Link the plan comment instead of pasting a long plan.
+repository and pass the file as `--brief-file`. Keep it under 8192 characters: when the card
+context has more than 100,000 characters, Hermes shows a worker only the first 8 KiB of the
+body. `cards.py` refuses a longer brief and writes nothing. Link the plan comment instead of pasting a long plan.
 
 The brief has no `escalation:` field when you launch. `cards.py escalate` adds the
 escalation as a card comment that starts `escalation:` (the reason, then the
@@ -130,8 +130,9 @@ it needs must be allowed by the approval settings of the `if-worker` profile.
 ## Rework: the same card runs again
 
 Several gates send an issue **back to the worker** — an unevidenced criterion, a missed
-practice, a review comment, a conflict to resolve. Hermes has no channel into a running
-card and no way to resume a finished run. So every one of them goes back the same way:
+practice, a review comment, a conflict to resolve. A comment reaches a run that still works
+([worktrees.md](worktrees.md#messaging-a-worker)), but Hermes has no way to resume a finished
+run. So every one of them goes back the same way:
 
 1. Post the findings on the forge first (an issue comment, or a PR comment for review
    feedback). The tracker stays the source of truth.
@@ -175,8 +176,8 @@ sends.
 
 The worker returns exactly this object as its verdict: the `metadata` of its
 `kanban_request_review` call (`ready-to-merge`, `checkpoint`), or the reason string of its
-`kanban_block` call (`needs-feedback`, `blocked`). Hermes truncates a verdict over 4096
-characters, so the worker keeps long evidence in the PR or an issue comment.
+`kanban_block` call (`needs-feedback`, `blocked`). In a card context of more than 100,000
+characters, Hermes cuts a verdict over 4096 characters, so the worker keeps long evidence in the PR or an issue comment.
 
 ```json
 {
