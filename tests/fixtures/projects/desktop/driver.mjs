@@ -350,6 +350,45 @@ async function visitProject(slug, check) {
   await click('Back to projects')
 }
 
+// A hold belongs to the owner. Both machines show it (12.192).
+{
+  const h = await loaded([REGISTRY[0]])
+  const path = '/projects/widgets/hold', id = 'ifp-hold-widgets'
+  const hold = { reason: 'Wait for Jo', by: 'Jo', since: 'noon' }
+  await openProject('widgets')
+  await click('Hold the project')
+  assert.equal(focused(), byId(id))
+  assert.equal(textOf(findAll('label', n => n.props.htmlFor === id)[0]), 'Reason')
+  assert.ok(pageText().includes('The pinned message of the channel shows the reason.'))
+  for (const bad of ['', ' ', 'a\nb', 'x'.repeat(301)]) {
+    await type(id, bad); assert.ok(buttonDisabled('Hold'))
+  }
+  await type(id, hold.reason)
+  await click('Back to projects'); await openProject('widgets')
+  assert.equal(byId(id).props.value, hold.reason)
+  await click('Hold')
+  const writes = () => summary(h).filter(c => c[1] === path)
+  assert.deepEqual(writes(), [['POST', path, { reason: hold.reason }, 620000]])
+  await reply(h, path, { project: { ...REGISTRY[0], hold } })
+  await reply(h, '/projects?cards=true&open=true', { projects: [{ ...REGISTRY[0], hold }] })
+  const held = 'On hold: Wait for Jo. Released by: Jo. Since noon.'
+  assert.ok(pageText().includes(held))
+  assert.ok(findAll('span', n => textOf(n) === 'On hold').length)
+  await click('Release the hold')
+  assert.equal(textOf(focused()), 'Confirm')
+  assert.ok(pageText().includes('Release the hold? The PM can start cards again. Confirm Cancel'))
+  await click('Cancel'); assert.equal(writes().length, 1)
+  await click('Release the hold'); await click('Confirm')
+  assert.deepEqual(writes()[1], ['POST', path, { release: true }, 620000])
+  await fail(h, path, new Error('409: {"detail":"projects.py: not the owner"}'))
+  assert.ok(pageText().includes('projects.py: not the owner'))
+  await loaded([{ ...REGISTRY[0], owner: 'lab', hold }])
+  assert.ok(rowDescription(projectButton('widgets')).includes('On hold'))
+  await openProject('widgets')
+  assert.ok(pageText().includes(held))
+  assert.ok(!findButtons(n => ['Release the hold', 'Hold the project'].includes(textOf(n))).length)
+}
+
 // Only a blocked WILL card adds a question to the row (12.112).
 {
   const cards = ['OPS', 'WILL', 'AIBOX', 'WILL'].map((parked, i) => ({

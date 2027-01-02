@@ -1080,6 +1080,7 @@ class RouterLayer(PluginBase):
                    ("POST", "/projects/{slug}/parked/{card}/answer")}
         version = {("GET", "/version")}                             # contract 12.68
         move = {("POST", "/projects/{slug}/transfer"), ("GET", "/projects/{slug}/transfer"),        # contract 12.91
+                ("POST", "/projects/{slug}/hold"), ("GET", "/projects/{slug}/leftovers"),
                 ("GET", "/machines/{machine}/projects"), ("POST", "/projects/{slug}/owner")}
         self.assertEqual(found, first_version | added | spec | pm | ideas | remote | version | move)
 
@@ -2753,6 +2754,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(seen, {("GET", "/projects"), ("POST", "/projects"), ("PATCH", "/projects/{}"),
                                 ("DELETE", "/projects/{}"), ("GET", "/projects/{}/usage"),
                                 ("POST", "/projects/{}/transfer"), ("GET", "/projects/{}/transfer"),
+                                ("POST", "/projects/{}/hold"),
                                 ("POST", "/projects/{}/owner"), ("GET", "/machines/{}/projects"),
                                 ("GET", "/projects/{}/remote"), ("GET", "/projects/{}/digest"),
                                 ("GET", "/projects/{}/parked/{}"),

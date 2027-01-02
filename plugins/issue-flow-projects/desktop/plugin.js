@@ -3105,8 +3105,8 @@ function LocalProject(props) {
   const p = project
   const entryNumber = useEntryNumber(p)
   const spec = formOf(p, 'spec'), place = placeOf(p)
-  // '', 'channel' or 'remove'. An open form is one of `drafts`, so it is still there when the row comes back.
-  const mode = ['channel', 'remove'].find(kind => drafts.get(formOf(p, kind))) || ''
+  const modes = ['channel', 'remove', 'hold', 'release']
+  const mode = modes.find(kind => drafts.get(formOf(p, kind))) || ''
   const [manageOpen, setManageOpen] = useState(mode === 'remove')
   const draft = mode ? drafts.get(formOf(p, mode)) : {}
   const keep = change => drafts.keep(formOf(p, mode), change)
@@ -3115,7 +3115,7 @@ function LocalProject(props) {
   function setMode(next) {
     clicked.current = !!next
     setError('')
-    for (const kind of ['channel', 'remove']) drafts.close(formOf(p, kind))
+    for (const kind of modes) drafts.close(formOf(p, kind))
     if (next) drafts.keep(formOf(p, next), {})
   }
   const [busy, setBusy] = useState('')
@@ -3192,7 +3192,23 @@ function LocalProject(props) {
 
   const working = busy !== '' || !!draft.sending
   let actions
-  if (mode === 'channel') {
+  if (mode === 'hold' || mode === 'release') {
+    const release = mode === 'release', reason = draft.text || ''
+    const invalid = !reason.trim() || [...reason].length > 300 || /[\0\n-\r\x1c-\x1e\x85\u2028\u2029]/.test(reason)
+    async function submit() {
+      const body = release ? { release: true } : { reason }
+      const done = await drafts.send(formOf(p, mode), SLOW_MS, () =>
+        api.call('POST', '/projects/' + encodeURIComponent(p.slug) + '/hold', body, SLOW_MS))
+      if (done && drafts.isHere()) api.sources.changed('list')
+    }
+    actions = h('div', { ref: focus.question, tabIndex: -1, style: S.box },
+      release ? div(null, 'Release the hold? The PM can start cards again.')
+        : h(Field, { id: 'ifp-hold-' + p.slug, label: 'Reason', value: reason, disabled: working,
+          onChange: text => keep({ text }), hint: 'The pinned message of the channel shows the reason.',
+          problem: reason && invalid ? 'Give one line of 1 to 300 characters.' : '' }),
+      div(S.row, btn(release ? 'Confirm' : 'Hold', submit, working || !release && invalid),
+        sbtn('Cancel', () => setMode(''), working)), h(ErrorBox, { text: draft.error }))
+  } else if (mode === 'channel') {
     actions = h(ChannelEditor, { project: p, api, draft, focus: clicked.current, onKeep: keep, refusal: () => drafts.refusal(draft),
       onSend: request => send('channel', 'Channel changed.', request), onCancel: () => setMode('') })
   } else if (mode === 'remove') {
@@ -3211,6 +3227,8 @@ function LocalProject(props) {
       S.row,
       p.state && p.state.spec ? sbtn('Spec', () => setSpecOpen(true), specOpen) : null,
       sbtn('Usage', showUsage, working),
+      p.hold ? sbtn('Release the hold', () => setMode('release'), working, 'release')
+        : sbtn('Hold the project', () => setMode('hold'), working, 'hold'),
       sbtn('Edit channel', () => setMode('channel'), working, 'channel')
     )
   }
@@ -3222,7 +3240,7 @@ function LocalProject(props) {
       h(ErrorBox, { text: error })) : null,
     // Its choice belongs to one entry. The row can stay when another entry gets the slug (contract 12.132).
     next: nextStepKind(p) === 'configured' ? null : h(NextStep, { key: entryNumber, project: p, pmProfile, channelNames, api, fresh, session }),
-    manage: mode === 'channel' ? null : h('details', { style: { borderTop: S.line.borderBottom, paddingTop: '8px' },
+    manage: mode && mode !== 'remove' ? null : h('details', { style: { borderTop: S.line.borderBottom, paddingTop: '8px' },
       open: manageOpen, onToggle: e => setManageOpen(e.currentTarget.open) },
       h('summary', { style: { cursor: 'pointer' } }, 'Manage'),
       mode === 'remove' ? h('div', { ref: focus.question, tabIndex: -1 }, actions)
@@ -3254,6 +3272,8 @@ function cardAge(card) {
 // machine has its name as the id of its card. The page keeps what is open above the rows, because a new answer of a source can
 // take away the card or the whole row, and bring it back.
 const FORMS = new Map([
+  ['hold', { title: 'Hold ', label: 'Reason', there: 'Hold the project there.' }],
+  ['release', { title: 'Release the hold of ', there: 'Release the hold there.' }],
   ['spec', { title: 'Comment on the spec of ', label: 'Comment', there: 'Add comments there.' }],
   ['channel', { title: 'Channel of ', label: 'Channel id', there: 'Change its channel there.' }],
   ['remove', { title: 'Remove ', there: 'Remove it there.' }]
@@ -3564,18 +3584,21 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
       style: { ...S.plain, padding: '15px 10px', minHeight: 44, display: 'grid', alignItems: 'center', gap: '4px 12px',
         textAlign: 'left', overflowWrap: 'anywhere', cursor: 'pointer', border: 0, width: '100%' },
       'aria-label': slug + ', open project', ref: navigation.isReturn(project) ? navigation.row : null,
-      'aria-describedby': [part + 'machine', part + 'counts', questions && part + 'questions', line && part + 'notice'].filter(Boolean).join(' '),
+      'aria-describedby': [part + 'machine', part + 'counts', project.hold && part + 'hold', questions && part + 'questions', line && part + 'notice'].filter(Boolean).join(' '),
       onClick: () => navigation.open(project) },
       span({ ...S.title, textDecoration: 'underline' }, slug),
       h('span', { id: part + 'machine', style: S.quiet }, 'Runs on ' + machine),
       h('span', { id: part + 'counts' }, rowCounts(remote ? report?.counts : project.cards, remote ? board : navigation.list)),
+      project.hold ? h('span', { id: part + 'hold', style: S.chip }, 'On hold') : null,
       questions ? h('span', { id: part + 'questions', style: { ...S.title, textAlign: 'right', gridArea: 'questions' } }, questions === 1 ? '1 question' : questions + ' questions') : null,
       line ? h('strong', { id: part + 'notice', style: { gridColumn: '1 / -1' } }, line) : null),
     // Keep the forms mounted while the operator visits the list.
     div(navigation.current ? { ...S.panel, gap: '8px' } : { display: 'none' },
       div(S.row, span(S.chip, 'Runs on ' + machine),
+        project.hold ? span(S.chip, 'On hold') : null,
         remote && !report ? null : h(CardCounts, { cards: remote ? report.counts : project.cards, loading }),
         h(ProjectRead, { source: remote ? board : navigation.list, name: 'Board' })),
+      project.hold ? div(null, `On hold: ${project.hold.reason}. Released by: ${project.hold.by}. Since ${project.hold.since}.`) : null,
       h(ProjectBody, { project, api, moves, view, content, isCurrent: navigation.current === project }),
       moving ? metadata : manage,
       moving ? says : null))
