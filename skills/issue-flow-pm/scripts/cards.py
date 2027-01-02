@@ -241,7 +241,8 @@ class Ctx:
         """Create `.worktrees/<task>` on `branch` from `base`; reuse it when it already is a
         worktree on that branch. Returns (path, base sha)."""
         tree = self.project / ".worktrees" / task
-        if tree.exists():
+        recovery = branch.startswith(("issue/", "fix/")) and base == f"{remote}/{branch}"
+        if tree.exists() and not recovery:
             current = subprocess.run(["git", "-C", str(tree), "branch", "--show-current"],
                                      capture_output=True, text=True,
                                      stdin=subprocess.DEVNULL)
