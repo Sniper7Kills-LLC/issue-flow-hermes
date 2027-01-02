@@ -75,6 +75,8 @@ class PluginBase(Base):
         self.addCleanup(patcher.stop)
         for name in ("DISCORD_BOT_TOKEN", "ISSUE_FLOW_DISCORD_API", "GITHUB_TOKEN", "GH_TOKEN"):
             os.environ.pop(name, None)      # a test never uses a real credential or reaches the real services
+        for name in ("HERMES_KANBAN_TASK", "HERMES_DELEGATED_CHILD_CONTEXT"):
+            os.environ.pop(name, None)      # the tests can run in a card, which cannot release a hold (contract 12.191)
         self.api = load_api()
         # No test starts a ticket server by accident: the scripts run without a ticket (the ticket server has its own tests).
         patcher = mock.patch.object(self.api.TICKETS, "take", return_value=None)
@@ -2121,7 +2123,8 @@ class MoveRoutes(PluginBase):
 
     def test_a_body_that_is_no_json_object(self):
         for path, function in (("/projects/widgets/transfer", self.api.transfer_project),
-                               ("/projects/widgets/owner", self.api.set_project_owner)):
+                               ("/projects/widgets/owner", self.api.set_project_owner),
+                               ("/projects/widgets/hold", self.api.change_hold)):
             for body in (None, [], "to", 7):
                 with self.subTest(path=path, body=body):
                     err = self.error(function, "widgets", body)
