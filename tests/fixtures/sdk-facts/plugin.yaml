@@ -1,0 +1,5 @@
+name: sdk-facts
+version: "0.0.1"
+description: "A plugin of the tests. It gives what the SDK of Hermes says on the caller of a tool."
+provides_tools:
+  - sdk_facts
