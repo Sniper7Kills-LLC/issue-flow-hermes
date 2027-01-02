@@ -1272,12 +1272,44 @@ class NewCommitOfThePlan(WriteBase):
         self.assertEqual(self.ok(*self.RUN), self.output(updated=NAMES))
         self.assertIn("Another start.", self.show(REPOSITORIES[1], f"docs/specs/program/{FEATURES[0]}"))
 
-    def test_a_project_of_another_machine_without_a_clone_fails(self):
-        self.edit_registry(lambda data: data["projects"][1].update(owner="aibox"))
-        self.clone(1).rename(self.tmp / "away")
-        self.fails_after("inventory-web", "the project runs on 'aibox' and has no clone here", 1, status="approved",
-                         updated=NAMES[:1])
-        self.assertEqual(len(self.messages(REPOSITORIES[1])), 2)
+    def without_clone(self, number):
+        """Another machine owns the project, and `leftovers --clear` removed the clone here. Gives the item of `leftOut`."""
+        self.edit_registry(lambda data: data["projects"][number].update(owner="aibox"))
+        self.clone(number).rename(self.tmp / f"away-{number}")
+        command = f"git clone https://github.com/{REPOSITORIES[number]}.git {self.clone(number)}"
+        return {"name": NAMES[number], "reason": "the project runs on 'aibox' and has no clone here; make one with: " + command}
+
+    def leaves_out(self, line, **more):
+        r = self.cli(*self.RUN)
+        self.assertEqual((r.returncode, r.stderr), (1, f"projects.py: {line}; run the same command again to continue\n"))
+        self.assertEqual(json.loads(r.stdout), self.output(status="approved", **more))
+
+    def test_a_project_of_another_machine_without_a_clone_is_left_out_and_the_others_get_the_copy(self):
+        web = self.without_clone(1)
+        self.leaves_out(f"{web['name']}: {web['reason']}; 2 of 3 repositories are done", leftOut=[web],
+                        updated=[NAMES[0], NAMES[2]])
+        self.assertEqual([len(self.messages(repository)) for repository in REPOSITORIES], [3, 2, 3])
+        # The step in the text helps.
+        command = web["reason"].split("make one with: git ")[1].split()
+        subprocess.run([self.env["ISSUE_FLOW_GIT_BIN"], *command], check=True, capture_output=True, env=self.env)
+        self.assertEqual(self.ok(*self.RUN), self.output(updated=NAMES[1:2], skipped=[NAMES[0], NAMES[2]]))
+
+    def test_the_clone_command_keeps_two_spaces_in_the_path(self):
+        web = self.without_clone(1)
+        path = self.tmp / "two  spaces"
+        self.edit_registry(lambda data: data["projects"][1].update(path=str(path)))
+        web["reason"] = web["reason"].replace(str(self.clone(1)), f"'{path}'")
+        self.leaves_out(f"{web['name']}: {web['reason']}; 2 of 3 repositories are done", leftOut=[web],
+                        updated=[NAMES[0], NAMES[2]])
+
+    def test_each_project_without_a_clone_is_named_also_before_a_failure(self):
+        api, web = self.without_clone(0), self.without_clone(1)
+        self.leaves_out("; ".join(f"{one['name']}: {one['reason']}" for one in (api, web))
+                        + "; 1 of 3 repositories are done", leftOut=[api, web], updated=NAMES[2:])
+        self.clone(2).rename(self.tmp / "away")
+        failed = {"name": NAMES[2], "reason": f"there is no clone at {self.clone(2)}"}
+        self.leaves_out("; ".join(f"{one['name']}: {one['reason']}" for one in (api, web, failed))
+                        + "; 0 of 3 repositories are done", leftOut=[api, web], failed=failed)
 
     def test_a_missing_clone_is_a_failure(self):
         self.clone(1).rename(self.tmp / "away")
@@ -1654,7 +1686,10 @@ class OtherMachine(WriteBase):
         """Contract 12.91."""
         self.fail_the_second_transfer()
         folder = self.home / "issue-flow" / "transfers"
-        states = {path.name: json.loads(path.read_text()) for path in folder.iterdir()}
+        # A record of a move stands beside the state of the one that is done (contract 12.190).
+        self.assertEqual(sorted(path.name for path in folder.iterdir()),
+                         sorted([f"{SLUGS[0]}.given.json", f"{SLUGS[0]}.json", f"{SLUGS[1]}.json"]))
+        states = {name: json.loads((folder / name).read_text()) for name in (f"{SLUGS[0]}.json", f"{SLUGS[1]}.json")}
         self.assertEqual(
             {name: (s["from"], s["to"], s["state"], s["step"], s["side"], s["message"]) for name, s in states.items()},
             {f"{SLUGS[0]}.json": ("local", "thebeast", "done", "release", "source", None),

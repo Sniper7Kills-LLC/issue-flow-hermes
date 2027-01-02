@@ -435,6 +435,41 @@ class LaunchTest(CardsTest):
                       "--brief-file", str(self.brief), "--model", "custom")
         self.assertEqual(out["model"], "custom")
 
+    def test_recovery_launches_from_the_verified_start_without_a_worker_ref(self):
+        for branch, task, flags in ((BRANCH, "worker_19", []), ("fix/19-demo", "fix_19_demo", ["--fix"])):
+            with self.subTest(branch=branch):
+                self.setUp()
+                tree = self.project / ".worktrees" / task
+                head = git(self.project, "rev-parse", "origin/main")
+                prep = subprocess.run([sys.executable, str(SCRIPT.parent / "worktree.py"), "create", "--project",
+                                       str(self.project), "--task", task, "--branch", branch, "--base", "origin/" + branch,
+                                       "--before-first-commit", "origin/main"], capture_output=True, text=True)
+                self.assertEqual(prep.returncode, 0, prep.stderr)
+                self.assertEqual(json.loads(prep.stdout), {"path": str(tree), "branch": branch, "base_sha": head})
+                out = self.ok("launch", *flags, "--issue", "19", "--slug", "demo", "--base", head,
+                              "--brief-file", str(self.brief), "--tier", "standard")
+                self.assertEqual(out, {"card": "t_00000001", "issue": 19, "branch": branch, "worktree": str(tree),
+                                       "baseSha": head, "model": "m-std"})
+                self.assertEqual(git(tree, "rev-parse", "HEAD"), head)
+
+    def test_recovery_keeps_a_dirty_fix_tree_then_advances_the_clean_tree(self):
+        branch = "fix/19-demo"
+        tree = self.project / ".worktrees" / "fix_19_demo"
+        git(self.project, "worktree", "add", "-b", branch, str(tree))
+        git(self.project, "commit", "--allow-empty", "-m", "published")
+        git(self.project, "push", "origin", "HEAD:refs/heads/" + branch)
+        args = ("--fix", "--base", "origin/" + branch, "--tier", "standard")
+        (tree / "note").write_text("keep")
+        result = self.launch(*args)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "",
+            f"cards.py: worktree: worktree.py: {tree} has changes; save them before recovery\n"))
+        self.assertEqual((self.hermes_writes(), (tree / "note").read_text()), ([], "keep"))
+        (tree / "note").rename(self.work / "saved")
+        head = git(self.project, "rev-parse", "HEAD")
+        self.assertEqual(json.loads(self.launch(*args).stdout), {"card": "t_00000001", "issue": 19,
+                         "branch": branch, "worktree": str(tree), "baseSha": head, "model": "m-std"})
+        self.assertEqual(git(tree, "rev-parse", "HEAD"), head)
+
     def test_reuses_a_worktree_already_on_the_branch(self):
         subprocess.run([sys.executable, str(SCRIPT.parent / "worktree.py"), "create", "--project",
                         str(self.project), "--task", "worker_19", "--branch", BRANCH,
@@ -1470,15 +1505,14 @@ class VerifyTest(CardExtras, CardsTest):
         return self.cli("verify", "--issue", "19", "--sha", self.SHA, "--url", url or self.URL,
                         "--brief-file", str(self.brief), *extra)
 
-    def test_happy_path_has_no_workspace_flag_and_no_forge_write(self):
+    def test_happy_path_names_a_scratch_workspace_and_writes_nothing_on_the_forge(self):
         out = json.loads(self.verify("--tier", "standard").stdout)
         self.assertEqual(out, {"card": "t_00000001", "issue": 19, "sha": self.SHA,
                                "url": self.URL, "model": "m-std"})
         self.assertEqual(self.hermes_writes(), [[
-            "create", "verify #19 @0123456", "--assignee", "if-verifier", "--body-file",
-            str(self.brief), "--skill", "issue-flow-verifier", "--idempotency-key",
+            "create", "verify #19 @0123456", "--assignee", "if-verifier", "--workspace", "scratch",
+            "--body-file", str(self.brief), "--skill", "issue-flow-verifier", "--idempotency-key",
             f"if-verify:19:{self.SHA}", "--model", "m-std", "--json"]])
-        self.assertNotIn("--workspace", self.hermes_calls()[0])
         self.assertEqual(self.gh_calls(), [])
         self.assertFalse((self.project / ".worktrees").exists())
 
@@ -1863,7 +1897,7 @@ class OwnerTest(CardExtras, CardsTest):
             ("merge", *card, "--pr", "34", "--check", "t_check01", "--title", "Add the demo"),
             ("verify", "--issue", "19", "--sha", sha, "--url", "do the work", "--brief-file", brief),
             ("review-card", "--role", "auditor", "--run", "2026-12-25-demo", "--brief-file", brief),
-            ("requeue", "--card", "t_review01"),
+            ("requeue", "--card", "t_review01"), ("quota-switch", "--card", "t_review01"),
         ]
 
     def test_every_writing_command_is_refused_before_any_call(self):
@@ -1934,6 +1968,53 @@ class OwnerTest(CardExtras, CardsTest):
 
     def test_the_owner_local_is_not_refused(self):
         self.own("local")
+        self.assertEqual(self.launch().returncode, 0)
+
+
+class HoldTest(CardExtras, CardsTest):
+    """A project on hold (contract 12.189)."""
+
+    REFUSAL = ("cards.py: hold: this project is on hold: the audit runs. the owner releases it with: "
+               "projects.py set --slug widgets --release-hold\n")
+
+    def hold(self):
+        (self.project / ".issue-flow.hermes.local.json").write_text(json.dumps(
+            {"board": BOARD, "slug": "widgets",
+             "hold": {"reason": "the audit runs", "by": "the owner", "since": "2027-01-01T00:00:00Z"}}))
+
+    def test_each_command_that_works_is_refused_before_any_call(self):
+        self.hold()
+        self.add_card()
+        state, refs = self.hermes(), git(self.project, "for-each-ref")
+        commands = [c for c in OwnerTest.writing_commands(self) if c[0] != "finish"]
+        self.assertLessEqual({"launch", "check", "rework", "answer", "merge"}, {c[0] for c in commands})
+        for command in commands:
+            with self.subTest(command=command):
+                result = self.cli(*command)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", self.REFUSAL))
+        self.assertEqual((self.hermes_calls(), self.gh_calls()), ([], []))
+        self.assertEqual((self.hermes(), git(self.project, "for-each-ref")), (state, refs))
+
+    def test_wait_still_runs(self):
+        self.hold()
+        done = self.add_card("t_done", status="done", title="#19 demo")
+        result = self.cli("wait", "--card", done)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(json.loads(result.stdout)["reason"], "card")
+
+    def test_finish_still_runs(self):
+        launched = self.ok("launch", "--issue", "19", "--slug", "demo", "--base", "origin/main",
+                           "--brief-file", str(self.brief))
+        git(Path(launched["worktree"]), "push", "-q", "origin", BRANCH)
+        self.hold()
+        self.assertEqual(self.ok("finish", "--issue", "19", "--card", launched["card"]),
+                         {"card": launched["card"], "issue": 19, "worktreeRemoved": False,
+                          "branchDeleted": False, "remoteBranchDeleted": False,
+                          "status": None, "scratchRemoved": False})
+        self.assertEqual(self.hermes()["cards"][launched["card"]]["task"]["status"], "done")
+
+    def test_without_the_key_a_launch_runs(self):
+        (self.project / ".issue-flow.hermes.local.json").write_text(json.dumps({"board": BOARD}))
         self.assertEqual(self.launch().returncode, 0)
 
 
@@ -2452,6 +2533,36 @@ class MemberCase(CardExtras, CardsTest):
 
 class MergeTest(MemberCase):
     ready = ["pr", "ready"]
+
+    def test_recovery_relaunches_a_moved_review_before_c1(self):
+        self.set_task("t_w", branch_name=None, workspace_path=None, body=f"branch: {BRANCH}\n")
+        verdict = {"outcome": "ready-to-merge", "prNumber": 34, "branch": BRANCH}
+        self.patch_card("t_w", runs=[{"metadata": verdict}])
+        self.assert_refused("card t_w has the branch none, not a branch of issue #19")
+        tree = self.project / ".worktrees" / "worker_19"
+        git(self.project, "worktree", "add", str(tree), BRANCH)
+        self.assertEqual(self.gh()["prs"]["34"]["headSha"], self.head)
+        prep = subprocess.run([sys.executable, str(SCRIPT.parent / "worktree.py"), "create", "--project",
+                               str(self.project), "--task", "worker_19", "--branch", BRANCH, "--base", "origin/" + BRANCH],
+                              capture_output=True, text=True)
+        self.assertEqual(prep.returncode, 0, prep.stderr)
+        self.assertEqual(json.loads(prep.stdout), {"path": str(tree), "branch": BRANCH, "base_sha": self.head})
+        self.set_task("t_w", status="archived")
+        self.brief.write_text(f"branch: {BRANCH}\nbase: origin/{self.BASE}\nAdopt PR #34. Verify the work again.\n")
+        out = self.ok("launch", "--issue", "19", "--slug", "demo", "--base", "origin/" + BRANCH,
+                      "--brief-file", str(self.brief), "--model", "m-std", "--title", "#19 demo")
+        self.assertEqual(out, {"card": "t_00000004", "issue": 19, "branch": BRANCH, "worktree": str(tree),
+                               "baseSha": self.head, "model": "m-std"})
+        self.assertEqual(git(tree, "rev-parse", "HEAD"), self.head)
+        self.set_task(out["card"], status="review")
+        self.patch_card(out["card"], runs=[{"metadata": verdict}])
+        for check in ("t_a", "t_b"):
+            self.verdict(check, *["met"] * 5)
+        self.assertEqual(self.ok(
+            "merge", "--issue", "19", "--card", out["card"], "--pr", "34", "--check", "t_a", "--check2", "t_b",
+            "--title", "Add the demo"), self.output(card=out["card"], worktreeRemoved=False,
+                                                   branchDeleted=False, remoteBranchDeleted=False))
+        self.assertEqual(self.hermes()["cards"][out["card"]]["task"]["status"], "done")
 
     def test_merges_a_member_with_two_green_checks(self):
         self.assertEqual(self.merged(), self.output())
@@ -3611,7 +3722,8 @@ class WaitHeldTest(WaitCase):
         return self.result("--card", "t_one", "--timeout", "0", *args)["reason"]
 
     def held_entry(self):
-        return {**self.named("t_one", "ready", "#19 demo", False), "held": True}
+        return {**self.named("t_one", "ready", "#19 demo", False), "held": True,
+                "heldReason": "active_pr"}
 
     def test_a_held_card_ends_it(self):
         self.url_comment()
@@ -3684,6 +3796,147 @@ class WaitHeldTest(WaitCase):
         self.assertEqual((out["reason"], out["cards"][0]["held"]), ("card", True))
 
 
+# contract 12.195: the events and the metadata of a run, as Hermes 1.1.2 writes them
+def hermes_event(kind, age, payload=None, run=None):
+    return {"kind": kind, "payload": payload, "created_at": int(time.time()) - age, "run_id": run}
+
+
+def guarded(reason, age=30):
+    return hermes_event("respawn_guarded", age, {"reason": reason})
+
+
+def ended_run(outcome, age=90, run=1, **metadata):
+    ended = int(time.time()) - age
+    return {"id": run, "profile": "if-worker", "step_key": None, "status": outcome,
+            "outcome": outcome, "summary": None, "error": "HTTP 429 for key sk-secret",
+            "metadata": metadata, "worker_pid": 4242, "started_at": ended - 60, "ended_at": ended}
+
+
+def quota_run(resets_at=None, age=90, run=1):
+    reset = {} if resets_at is None else {"quota_resets_at": resets_at}
+    return ended_run("rate_limited", age, run, pid=4242, claimer="host:1", exit_code=75,
+                     rate_limit_agent="if-worker", retry_status="ready", **reset)
+
+
+def held_events(reason, before="rate_limited"):
+    return [hermes_event("created", 600), hermes_event(before, 90, {}, 1), guarded(reason, 90),
+            hermes_event("commented", 20, {}), hermes_event("heartbeat", 10), guarded(reason)]
+
+
+def utc(epoch):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+
+
+class WaitReasonTest(WaitCase):
+    def setUp(self):
+        super().setUp()
+        self.card("t_one", "ready", "#19 demo")
+
+    def board(self, events, *runs):
+        self.patch_card("t_one", events=events, runs=list(runs))
+
+    def look(self, *args):
+        self.pauses = []
+        return self.result("--card", "t_one", "--timeout", "0", *args)
+
+    def output(self, reason, **keys):
+        return {"reason": reason, "cards": [{**self.named("t_one", "ready", "#19 demo", False), **keys}],
+                "parked": [], "seen": "", "waited": 0}
+
+    def held(self, reason, **keys):
+        return self.output("held", held=True, heldReason=reason, **keys)
+
+    def test_each_reason_of_hermes_and_an_unknown_one(self):
+        for reason, before, run in (
+                ("infrastructure_cooldown", "spawn_failed",
+                 ended_run("spawn_failed", infrastructure=True)),
+                ("blocker_auth", "crashed", ended_run("spawn_failed", failures=1)),
+                ("recent_success", "completed", ended_run("completed")),
+                ("active_pr", "review_requested", ended_run("review_requested")),
+                ("a_new_reason", "reclaimed", ended_run("reclaimed"))):
+            with self.subTest(reason):
+                self.board(held_events(reason, before), run)
+                self.assertEqual(self.look(), self.held(reason))
+                self.assertEqual(self.hermes_writes(), [])
+
+    def test_a_quota_with_a_time_in_the_future_names_it(self):
+        resets = int(time.time()) + 7200
+        self.board(held_events("rate_limit_cooldown"), quota_run(resets))
+        self.assertEqual(self.look(), self.held("rate_limit_cooldown", heldUntil=utc(resets)))
+
+    def test_a_quota_with_a_time_in_the_past_or_with_none_names_no_time(self):
+        for name, resets in (("past", int(time.time()) - 5), ("none", None)):
+            with self.subTest(name):
+                self.board(held_events("rate_limit_cooldown"), quota_run(resets))
+                self.assertEqual(self.look(), self.held("rate_limit_cooldown"))
+
+    def test_the_time_comes_from_the_newest_run_that_ended(self):
+        resets = int(time.time()) + 7200
+        running = {**quota_run(resets, run=3), "outcome": None, "ended_at": None}
+        # The newest run that ended is no quota wall, so the time of the older one does not count.
+        self.board(held_events("blocker_auth"), quota_run(resets, age=300),
+                   ended_run("crashed", run=2), running)
+        self.assertEqual(self.look(), self.held("blocker_auth"))
+        self.board(held_events("rate_limit_cooldown"), ended_run("crashed", age=300),
+                   quota_run(resets, run=2), running)
+        self.assertEqual(self.look(), self.held("rate_limit_cooldown", heldUntil=utc(resets)))
+
+    def test_an_old_guard_event_is_no_hold(self):
+        self.board([hermes_event("created", 600), guarded("rate_limit_cooldown", 181)], quota_run())
+        self.assertEqual(self.look(), self.output("timeout"))
+        self.board([hermes_event("created", 600), guarded("rate_limit_cooldown", 170)], quota_run())
+        self.assertEqual(self.look(), self.held("rate_limit_cooldown"))
+
+    def test_a_later_event_ends_the_hold(self):
+        for kind, payload in (("unblocked", {}),
+                              ("assigned", {"assignee": "if-worker", "from": None}),
+                              ("claimed", {"lock": "host:1", "run_id": 2})):
+            with self.subTest(kind):
+                # The same second as the guard event: the order of the list decides.
+                self.board(held_events("rate_limit_cooldown") + [hermes_event(kind, 30, payload)],
+                           quota_run())
+                self.assertEqual(self.look(), self.output("timeout"))
+
+    def test_an_older_hermes_without_these_events_is_as_before(self):
+        self.board([hermes_event("created", 600), hermes_event("claimed", 100, {}, 1)],
+                   ended_run("crashed"))
+        self.assertEqual(self.look(), self.output("timeout"))
+
+    def test_a_url_comment_holds_before_the_first_tick(self):
+        self.patch_card("t_one", comments=[{"author": "w", "body": f"opened {PR_URL}",
+                                            "created_at": int(time.time()) - 60}])
+        self.assertEqual(self.look(), self.held("active_pr"))
+
+    def test_the_reason_that_hermes_writes_comes_before_the_url_rule(self):
+        self.patch_card("t_one", comments=[{"author": "w", "body": f"opened {PR_URL}",
+                                            "created_at": int(time.time()) - 60}])
+        self.board(held_events("rate_limit_cooldown"), quota_run())
+        self.assertEqual(self.look(), self.held("rate_limit_cooldown"))
+
+    def test_a_hold_that_the_caller_knows_does_not_end_the_wait(self):
+        self.board(held_events("rate_limit_cooldown"), quota_run())
+        keys = {"held": True, "heldReason": "rate_limit_cooldown"}
+        self.assertEqual(self.look("--held", "t_one:rate_limit_cooldown"),
+                         self.output("timeout", **keys))
+        self.assertEqual(self.look("--held", "t_two:x", "--held", "t_one:rate_limit_cooldown"),
+                         self.output("timeout", **keys))
+
+    def test_a_known_hold_with_another_reason_or_card_ends_the_wait(self):
+        self.board(held_events("blocker_auth", "crashed"), ended_run("crashed"))
+        for known in ("t_one:rate_limit_cooldown", "t_two:blocker_auth"):
+            with self.subTest(known):
+                self.assertEqual(self.look("--held", known), self.held("blocker_auth"))
+
+    def test_a_held_text_of_another_form_is_refused(self):
+        for text in ("t_one", "t_one:", ":rate_limit_cooldown", "one:rate_limit_cooldown",
+                     "t_one:rate_limit_cooldown,t_two:blocker_auth", "t_one:a b", ""):
+            with self.subTest(text):
+                self.assertEqual(
+                    self.wait("--card", "t_one", "--held", "t_one:x", "--held", text),
+                    (1, "", f"cards.py: wait: --held is not <card id>:<reason>: {text!r}\n"))
+                self.assertEqual(self.hermes_calls(), [])
+
+
 class RequeueCommandTest(GuardCase):
     def make(self, age=0, url=True, **task):
         self.set_hermes(cards={}, keys={})
@@ -3705,6 +3958,38 @@ class RequeueCommandTest(GuardCase):
         self.assertEqual(self.gh_calls(), [])
         out = self.ok("wait", "--card", card, "--timeout", "0")
         self.assertEqual(out["reason"], "timeout")
+
+    def test_refuses_a_card_that_hermes_holds_for_another_reason(self):
+        # contract 12.195
+        for reason in ("rate_limit_cooldown", "infrastructure_cooldown", "recent_success",
+                       "a_new_reason"):
+            with self.subTest(reason):
+                card = self.make()
+                self.patch_card(card, events=held_events(reason))
+                before = self.hermes()
+                self.assert_fails(
+                    self.cli("requeue", "--card", card),
+                    f"requeue: card {card} is held by Hermes: {reason}; requeue does not lift it")
+                self.assertEqual(self.hermes_writes(), [])
+                self.assertEqual(self.hermes(), before)
+                self.assertEqual(self.gh_calls(), [])
+
+    def test_assigns_again_a_card_that_hermes_holds_for_a_login(self):
+        # contract 12.195: with and without a PR URL, and with no other reason to assign
+        for url in (False, True):
+            with self.subTest(url=url):
+                card = self.make(url=url)
+                self.patch_card(card, events=held_events("blocker_auth", "spawn_failed"))
+                self.assertEqual(self.ok("requeue", "--card", card), {"card": card, "requeued": True})
+                self.assertEqual(self.hermes_writes(), [["assign", card, "none"],
+                                                        ["assign", card, "if-worker"]])
+
+    def test_frees_a_card_that_hermes_holds_for_the_url(self):
+        card = self.make()
+        self.patch_card(card, events=held_events("active_pr", "review_requested"))
+        self.assertEqual(self.ok("requeue", "--card", card), {"card": card, "requeued": True})
+        self.assertEqual(self.hermes_writes(), [["assign", card, "none"],
+                                                ["assign", card, "if-worker"]])
 
     def test_uses_the_profile_of_the_last_run_for_a_card_without_an_assignee(self):
         card = self.make(assignee=None)
@@ -5239,6 +5524,7 @@ class SessionCardTest(RoundCase):
     QUEUE_NO_WORKER_AGAIN = {
         "launch",  # It makes a first card, and it has its own look (12.113).
         "requeue",  # It changes no work, and frees a card that Hermes holds back (12.41).
+        "quota-switch",  # Its card is in `ready` already (12.202).
         "check", "verify", "review-card",  # They make a card of another profile.
         "check-verdict", "verify-verdict", "block-reason", "wait",  # They only read cards.
         "merge", "finish", "sweep"}  # They end a card, or remove what it left.
@@ -5755,7 +6041,7 @@ class TriageTest(TriageCase):
                      ["checkpoint", "--issue", "19", "--card", card, "--remaining", "the tests"]):
             with self.subTest(argv=argv):
                 self.assert_refused(argv, (
-                    f"show: card {card} is triage; a second block for the same reason put it there, "
+                    f"show: card {card} is triage; a second block of the same kind put it there, "
                     "so use cards.py answer"), 2)
 
 
@@ -6515,6 +6801,412 @@ class OneCheckTest(MemberCase):
         self.two_commits("install.sh", "a.md")
         sha = self.land("fast-forward")
         self.assertEqual(self.merged(), self.output(mergeSha=sha))
+
+    def test_refuses_one_check_after_a_quota_switch(self):
+        # contract 12.202: both providers can have written the member.
+        self.change("a.md")
+        self.set_task("t_w", model_override="g-design", provider_override="g-vendor")
+        self.set_forge(comments=[{
+            "author": "pm", "createdAt": "2026-01-01T00:00:00Z",
+            "body": "quota switch: from m-std on the main provider to g-design on g-vendor; the quota of the "
+                    "main provider is empty until 2026-01-01T02:00:00Z\n\n"
+                    f"card: t_w\nbranch: {BRANCH}\nruns: 1\nprovider: g-vendor"}])
+        for check in ("t_a", "t_b"):
+            with self.subTest(check=check):
+                self.assert_refused("both providers wrote this member, so it needs the second check",
+                                    checks=("--check", check))
+        self.assertEqual(self.merged(), self.output())
+
+
+class QuotaSwitchCase(RoundCase):
+    """A worker card that Hermes holds for a quota (12.202)."""
+
+    LONG = 7200
+    MAIN = "the main provider"
+
+    def setUp(self):
+        super().setUp()
+        self.settings(quotaSwitch=True)
+
+    def waiting(self, model="m-std", provider=None, left=LONG, age=90, reason="rate_limit_cooldown",
+                runs=1, **task):
+        """Make a card in `ready` that is held. Its provider opens in `left` seconds, or names no time."""
+        card = self.card(model, provider, **{"status": "ready", **task})
+        self.hold(card, left, age, reason, runs)
+        return card
+
+    def hold(self, card, left=LONG, age=90, reason="rate_limit_cooldown", runs=1):
+        self.resets = None if left is None else int(time.time()) + left
+        self.patch_card(card, events=held_events(reason), runs=[
+            *[ended_run("review_requested", age=age + 9000, run=k) for k in range(1, runs)],
+            quota_run(self.resets, age, run=runs)])
+
+    def switch(self, card):
+        return ["quota-switch", "--card", card]
+
+    def comment(self, card, old, new, since=None, runs=1, branch=BRANCH):
+        """Return the comment on the issue. `old` and `new` are (model, provider)."""
+        when = f"since {since}" if since else f"until {utc(self.resets)}"
+        return (f"quota switch: from {old[0]} on {old[1]} to {new[0]} on {new[1]}; the quota of {old[1]} "
+                f"is empty {when}\n\ncard: {card}\nbranch: {branch}\nruns: {runs}\nprovider: {new[1]}")
+
+
+class QuotaSettingTest(QuotaSwitchCase):
+    """The setting `quotaSwitch` (12.202)."""
+
+    def set_switch(self, *value):
+        self.settings()
+        path = self.project / ".issue-flow.hermes.json"
+        data = json.loads(path.read_text())
+        path.write_text(json.dumps({**data, **({"quotaSwitch": value[0]} if value else {})}))
+
+    def test_a_missing_or_false_setting_refuses_the_switch(self):
+        card = self.waiting()
+        for value in ((), (False,)):
+            with self.subTest(value=value):
+                self.set_switch(*value)
+                self.assert_refused(
+                    self.switch(card), f"quota-switch: quotaSwitch is not true in .issue-flow.hermes.json, so card "
+                    f"{card} waits for its quota; only the owner of the project turns it on")
+                self.assertEqual(self.gh_calls(), [])
+
+    def test_true_permits_the_switch(self):
+        card = self.waiting()
+        self.set_switch(True)
+        self.ok(*self.switch(card))
+        self.assertEqual(self.task(card)["provider_override"], "g-vendor")
+
+    def test_any_other_value_is_refused(self):
+        card = self.waiting()
+        for value, shown in (("true", '"true"'), (1, "1"), (0, "0"), (None, "null"), ({}, "{}"), ([True], "[true]")):
+            with self.subTest(value=value):
+                self.set_switch(value)
+                self.assert_refused(self.switch(card), "quota-switch: quotaSwitch in .issue-flow.hermes.json is "
+                                    f"{shown}; it must be true or false")
+                self.assertEqual(self.gh_calls(), [])
+
+    def test_the_setting_changes_no_other_command(self):
+        # The same output of `wait` and `requeue` with each value, as after 12.195.
+        card = self.waiting()
+        for value in ((), (False,), (True,), ("yes",)):
+            with self.subTest(value=value):
+                self.set_switch(*value)
+                self.assertEqual(self.ok("wait", "--card", card, "--timeout", "0"), {
+                    "reason": "held", "parked": [], "seen": "", "waited": 0, "cards": [{
+                        "id": card, "status": "ready", "title": "#19 demo", "ready": False, "held": True,
+                        "heldReason": "rate_limit_cooldown", "heldUntil": utc(self.resets)}]})
+                self.assert_refused(["requeue", "--card", card], f"requeue: card {card} is held by Hermes: "
+                                    "rate_limit_cooldown; requeue does not lift it")
+
+
+class QuotaSwitchTest(QuotaSwitchCase):
+    """`quota-switch` and each of its refusals (12.202)."""
+
+    def test_a_worker_of_the_main_provider_goes_to_the_design_model(self):
+        for model in ("m-light", "m-std", "m-strong", None):
+            with self.subTest(model=model):
+                self.set_hermes(cards={}, keys={})
+                self.comments()
+                self.hermes_log.unlink(missing_ok=True)
+                self.gh_log.unlink(missing_ok=True)
+                card = self.waiting(model)
+                self.assertEqual(self.ok(*self.switch(card)), {
+                    "card": card, "issue": 19, "model": "g-design", "provider": "g-vendor",
+                    "previousModel": model, "previousProvider": None})
+                self.assertEqual(self.hermes_writes(), [["set-model", card, "g-design", "--provider", "g-vendor"]])
+                self.assertEqual(self.traces(), [self.comment(
+                    card, (model or "the model of the profile", self.MAIN), ("g-design", "g-vendor"))])
+                self.assertEqual(len(self.gh_writes()), 1)
+                self.assertEqual(self.gh()["labels"], ["status:in-review"])
+                task = self.task(card)
+                self.assertEqual((task["status"], task["assignee"]), ("ready", "if-worker"))
+
+    def test_a_design_worker_goes_to_the_strong_model_of_the_main_provider(self):
+        card = self.waiting("g-design", "g-vendor")
+        self.assertEqual(self.ok(*self.switch(card)), {
+            "card": card, "issue": 19, "model": "m-strong", "provider": None,
+            "previousModel": "g-design", "previousProvider": "g-vendor"})
+        self.assertEqual(self.hermes_writes(), [["set-model", card, "m-strong"]])
+        self.assertIsNone(self.task(card)["provider_override"])
+        self.assertEqual(self.traces(), [self.comment(card, ("g-design", "g-vendor"), ("m-strong", self.MAIN))])
+
+    def test_a_hold_without_a_time_counts_from_the_end_of_the_run(self):
+        card = self.waiting(left=None, age=3700)
+        since = utc(self.hermes()["cards"][card]["runs"][-1]["ended_at"])
+        self.ok(*self.switch(card))
+        self.assertEqual(self.traces(), [self.comment(
+            card, ("m-std", self.MAIN), ("g-design", "g-vendor"), since=since)])
+
+    def test_the_comment_has_no_text_of_the_provider(self):
+        card = self.waiting()
+        result = self.cli(*self.switch(card))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for text in (*self.traces(), result.stdout, result.stderr):
+            self.assertNotIn("sk-secret", text)
+
+    def test_a_fix_worker_has_its_comment_on_the_tracking_issue(self):
+        branch = "fix/19-gap"
+        card = self.waiting(branch_name=branch)
+        # Another fix worker of the same tracking issue was moved before.
+        other = self.comment("t_other", ("m-std", self.MAIN), ("g-design", "g-vendor"), branch="fix/19-else")
+        self.comments(other)
+        self.ok(*self.switch(card))
+        self.assertEqual(self.traces(), [other, self.comment(
+            card, ("m-std", self.MAIN), ("g-design", "g-vendor"), branch=branch)])
+
+    def test_refuses_a_card_that_is_no_worker_card(self):
+        for assignee in ("if-checker", "if-verifier", "if-auditor", None):
+            with self.subTest(assignee=assignee):
+                card = self.waiting(assignee=assignee)
+                self.assert_refused(
+                    self.switch(card), f"quota-switch: card {card} is a card of {assignee or 'nobody'}; only a card "
+                    "of if-worker can change its provider, and a check waits for its quota")
+
+    def test_refuses_a_card_without_the_branch_of_a_worker(self):
+        for branch in ("review/x", "issue/x"):
+            card = self.waiting(branch_name=branch)
+            self.assert_refused(self.switch(card), f"quota-switch: card {card} has the branch {branch}, not the "
+                                "branch of a worker")
+
+    def test_refuses_a_card_in_another_status(self):
+        for status in ("running", "review", "blocked", "done"):
+            with self.subTest(status=status):
+                card = self.waiting(status=status)
+                self.assert_refused(self.switch(card), f"show: card {card} is {status}; expected ready", 2)
+
+    def test_refuses_a_card_that_is_not_held_for_a_quota(self):
+        for reason in ("infrastructure_cooldown", "blocker_auth", "recent_success", "active_pr"):
+            with self.subTest(reason=reason):
+                card = self.waiting(reason=reason)
+                self.assert_refused(self.switch(card), f"quota-switch: card {card} does not wait for a quota: Hermes "
+                                    f"holds it for {reason}", 2)
+        self.patch_card(card, events=[])
+        self.assert_refused(self.switch(card), f"quota-switch: card {card} does not wait for a quota: Hermes does "
+                            "not hold it", 2)
+
+    def test_refuses_a_wait_that_ends_within_one_hour(self):
+        for left in (60, 3600):
+            with self.subTest(left=left):
+                card = self.waiting(left=left, age=9000)
+                self.assert_refused(self.switch(card), f"quota-switch: card {card} waits until {utc(self.resets)}, "
+                                    "and that is not more than one hour away", 2)
+
+    def test_refuses_a_wait_whose_time_is_over(self):
+        # The guard event can be up to 180 seconds old, so the card can look held for that time.
+        card = self.waiting(left=-5, age=9000)
+        self.assert_refused(self.switch(card), f"quota-switch: card {card} waited until {utc(self.resets)}, and that "
+                            "time is over", 2)
+
+    def test_refuses_a_hold_without_a_time_that_is_not_older_than_one_hour(self):
+        card = self.waiting(left=None, age=3500)
+        since = utc(self.hermes()["cards"][card]["runs"][-1]["ended_at"])
+        self.assert_refused(self.switch(card), f"quota-switch: card {card} waits since {since}, and that is not more "
+                            "than one hour ago", 2)
+
+    def test_refuses_a_hold_without_a_run_that_a_quota_ended(self):
+        ended = int(time.time()) - 9000
+        for runs in ([], [{"profile": "if-worker", "outcome": "crashed", "ended_at": ended}]):
+            with self.subTest(runs=runs):
+                card = self.waiting()
+                self.patch_card(card, runs=runs)
+                self.assert_refused(self.switch(card), f"quota-switch: card {card} has no run that a quota ended", 2)
+
+    def test_refuses_without_another_provider(self):
+        card = self.waiting()
+        self.settings(quotaSwitch=True, designWorker=None)
+        self.assert_refused(self.switch(card), f"quota-switch: no other provider for card {card}: designWorker is "
+                            "missing in .issue-flow.hermes.json")
+        card = self.waiting("g-design", "g-vendor")
+        self.settings(quotaSwitch=True, modelStrong=None)
+        self.assert_refused(self.switch(card), f"quota-switch: no other provider for card {card}: modelStrong is "
+                            "missing in .issue-flow.hermes.json")
+        card = self.waiting()
+        self.settings(quotaSwitch=True, designWorker={"model": "g-design"})
+        self.assert_refused(self.switch(card), "quota-switch: quota-switch needs designWorker with model and provider "
+                            "in .issue-flow.hermes.json")
+
+    def test_refuses_a_card_that_was_moved_before(self):
+        for model, provider, now in (("m-std", None, "g-vendor"), ("g-design", "g-vendor", self.MAIN)):
+            with self.subTest(provider=provider):
+                self.set_hermes(cards={}, keys={})
+                self.comments()
+                card = self.waiting(model, provider)
+                self.ok(*self.switch(card))
+                text = (f"quota-switch: the work of card {card} was moved for a quota before, so the card stays on {now} "
+                        "and waits for its quota")
+                # Directly after the switch, and again when the new provider has no quota either.
+                self.assert_refused(self.switch(card), text, 2)
+                self.hold(card, runs=2)
+                self.assert_refused(self.switch(card), text, 2)
+
+    def test_a_person_without_write_access_moves_no_card(self):
+        card = self.waiting()
+        self.comments(self.comment(card, ("m-std", self.MAIN), ("g-design", "g-vendor")), author="stranger",
+                      permissions={"stranger": "read"})
+        self.ok(*self.switch(card))
+        self.assertEqual(self.task(card)["provider_override"], "g-vendor")
+
+    def test_a_rerun_goes_on_after_a_failed_step(self):
+        card = self.waiting()
+        self.set_hermes(**{**self.hermes(), "failOn": f"set-model {card} g-design --provider g-vendor"})
+        self.assert_fails(self.cli(*self.switch(card)), "set-model: fake hermes: the board is locked")
+        posted = [self.comment(card, ("m-std", self.MAIN), ("g-design", "g-vendor"))]
+        self.assertEqual((self.traces(), self.task(card)["model_override"]), (posted, "m-std"))
+        # The hold can be over by then. The card did not run, so its comment must still come true.
+        self.hold(card, left=30)
+        self.assertEqual(self.ok(*self.switch(card)), {
+            "card": card, "issue": 19, "model": "g-design", "provider": "g-vendor",
+            "previousModel": "m-std", "previousProvider": None})
+        self.assertEqual(self.traces(), posted)
+        self.assertEqual(self.task(card)["provider_override"], "g-vendor")
+
+    def test_the_machine_that_does_not_own_the_project_moves_no_card(self):
+        card = self.waiting()
+        (self.project / ".issue-flow.hermes.local.json").write_text('{"owner": "laptop"}')
+        self.assert_refused(self.switch(card), "owner: this project is owned by machine 'laptop'; run its cards there")
+
+
+class AfterQuotaSwitchTest(QuotaSwitchCase):
+    """Each later step on a card that was moved for a quota (12.202)."""
+
+    def moved(self, model="m-std", provider=None, **task):
+        card = self.waiting(model, provider, **task)
+        self.ok(*self.switch(card))
+        return card
+
+    def rounds(self, card, count=3):
+        seen = []
+        for _ in range(count):
+            out = self.next_round(card)
+            card = out["card"]
+            self.assertEqual((self.task(card)["model_override"], self.task(card)["provider_override"]),
+                             (out["model"], out["provider"]))
+            seen.append((out["round"], out["of"], out["model"], out["provider"]))
+        return card, seen
+
+    def test_the_rounds_keep_the_model_and_round_3_goes_back(self):
+        for model, provider, here, back in (
+                ("m-std", None, ("g-design", "g-vendor"), ("m-strong", None)),
+                ("g-design", "g-vendor", ("m-strong", None), ("g-design", "g-vendor"))):
+            with self.subTest(provider=provider):
+                self.set_hermes(cards={}, keys={})
+                self.comments()
+                card, seen = self.rounds(self.moved(model, provider))
+                self.assertEqual(seen, [(1, 3, *here), (2, 3, *here), (3, 3, *back)])
+                # The new card of round 3 stays there, also at a quota.
+                self.hold(card)
+                self.assert_refused(self.switch(card), f"quota-switch: the work of card {card} was moved for a "
+                                    f"quota before, so the card stays on {back[1] or self.MAIN} and waits for its "
+                                    "quota", 2)
+                self.came_back(card)
+                self.assert_refused(self.argv(card), "rework: #19 has had 3 of 3 repair rounds; set "
+                                    "status:needs-feedback and ask the operator", 3)
+
+    def test_the_switch_is_no_round(self):
+        for count in (0, 1):
+            with self.subTest(count=count):
+                self.set_hermes(cards={}, keys={})
+                self.used(count)
+                before = self.cards_module_count()
+                card = self.moved()
+                self.assertEqual(self.cards_module_count(), before)
+                self.assertEqual(self.rounds(card, 1)[1], [(count + 1, 3, "g-design", "g-vendor")])
+
+    def cards_module_count(self):
+        """Return the number of rounds that `cards.py` counts on the issue."""
+        module = load_cards()
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            return len(module.round_comments(module.Ctx(self.project, BOARD), 19, BRANCH))
+
+    def test_a_switch_in_a_round_keeps_the_round(self):
+        card = self.card()
+        self.next_round(card)
+        self.hold(card, runs=2)
+        self.ok(*self.switch(card))
+        self.assertEqual(self.rounds(card, 1)[1], [(2, 3, "g-design", "g-vendor")])
+
+    def test_escalate_and_step_up_name_rework(self):
+        for model, provider, now in (("m-light", None, "g-vendor"), ("g-design", "g-vendor", self.MAIN)):
+            for command, step in (("escalate", "escalation"), ("step-up", "tier step")):
+                for status in ("review", "blocked", "triage"):
+                    with self.subTest(command=command, now=now, status=status):
+                        self.set_hermes(cards={}, keys={})
+                        self.comments()
+                        card = self.moved(model, provider)
+                        self.came_back(card, status)
+                        argv = [command, "--issue", "19", "--card", card, "--reason", "too hard"]
+                        self.assert_refused(
+                            argv, f"{step}: card {card} was moved to {now} for a quota, so it has no other tier; "
+                            "send the findings with cards.py rework")
+        # The named step works.
+        self.came_back(card, "blocked")
+        self.assertEqual(self.ok(*self.argv(card))["round"], 1)
+
+    def test_escalate_names_the_status_of_a_moved_card_that_did_not_end(self):
+        for status in ("ready", "running"):
+            with self.subTest(status=status):
+                self.set_hermes(cards={}, keys={})
+                self.comments()
+                card = self.moved()
+                self.set_task(card, status=status)
+                self.assert_refused(["escalate", "--issue", "19", "--card", card, "--reason", "x"],
+                                    f"show: card {card} is {status}; expected review or blocked or triage", 2)
+
+    def test_escalate_and_step_up_after_the_last_round_ask_the_operator(self):
+        for command, step in (("escalate", "escalation"), ("step-up", "tier step")):
+            with self.subTest(command=command):
+                self.set_hermes(cards={}, keys={})
+                self.used(3)
+                card = self.moved("m-light")
+                self.came_back(card, "blocked")
+                self.assert_refused([command, "--issue", "19", "--card", card, "--reason", "x"],
+                                    f"{step}: #19 has had 3 of 3 repair rounds; set status:needs-feedback and ask "
+                                    "the operator", 3)
+
+    def test_an_answer_in_triage_keeps_the_provider_and_the_mark(self):
+        card = self.moved()
+        self.came_back(card, "triage")
+        new = self.ok("answer", "--issue", "19", "--card", card, "--text-file", str(self.findings))["card"]
+        self.assertEqual((self.task(new)["model_override"], self.task(new)["provider_override"]),
+                         ("g-design", "g-vendor"))
+        self.came_back(new, "blocked")
+        self.assert_refused(["escalate", "--issue", "19", "--card", new, "--reason", "x"],
+                            f"escalation: card {new} was moved to g-vendor for a quota, so it has no other tier; "
+                            "send the findings with cards.py rework")
+        self.set_task(new, status="ready")
+        self.hold(new)
+        self.assert_refused(self.switch(new), f"quota-switch: the work of card {new} was moved for a quota before, so the card "
+                            "stays on g-vendor and waits for its quota", 2)
+
+    def test_a_switch_that_stopped_does_not_stop_the_escalation(self):
+        # The quota came back before the rerun, and the card ran with its old model.
+        card = self.waiting()
+        self.set_hermes(**{**self.hermes(), "failOn": f"set-model {card} g-design --provider g-vendor"})
+        self.assertEqual(self.cli(*self.switch(card)).returncode, 1)
+        self.came_back(card, "blocked")
+        out = self.ok("escalate", "--issue", "19", "--card", card, "--reason", "too hard")
+        self.assertEqual(out, {"card": card, "issue": 19, "model": "m-strong", "requeued": True})
+
+    def test_a_checkpoint_keeps_the_provider(self):
+        card = self.moved()
+        self.came_back(card)
+        self.ok("checkpoint", "--issue", "19", "--card", card, "--remaining", "the page")
+        self.assertEqual((self.task(card)["model_override"], self.task(card)["provider_override"]),
+                         ("g-design", "g-vendor"))
+
+    def test_both_checks_stay_on_two_providers(self):
+        self.settings(quotaSwitch=True, secondCheck={"model": "m-2", "provider": "p-2"})
+        for model, provider in (("m-std", None), ("g-design", "g-vendor")):
+            with self.subTest(provider=provider):
+                self.set_hermes(cards={}, keys={})
+                self.comments()
+                self.came_back(self.moved(model, provider))
+                self.write_check_brief(self.head)
+                check = ["check", "--issue", "19", "--head-sha", self.head, "--brief-file", str(self.brief)]
+                first = self.ok(*check, "--tier", "standard")["card"]
+                second = self.ok(*check, "--second")["card"]
+                self.assertEqual([(self.task(c)["model_override"], self.task(c)["provider_override"])
+                                  for c in (first, second)], [("m-std", None), ("m-2", "p-2")])
 
 
 if __name__ == "__main__":

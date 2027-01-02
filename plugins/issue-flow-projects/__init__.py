@@ -28,12 +28,15 @@ from pathlib import Path
 log = logging.getLogger(__name__)       # Hermes loads a plugin below `hermes_plugins`, which gateway.log takes
 _MODULE = "issue_flow_projects_plugin_api"
 _LOCK = threading.Lock()
+_ROUTES_LOCK = threading.Lock()     # one read and one store of the routes at a time (contract 12.199)
 _CHECKSUM = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()     # of the code that runs here (contract 12.68)
 ROUTES = "plugin.issue-flow-projects.routes"
 USE_ROUTES = "issue-flow-use-routes"
 CODE_METHOD = "plugin.issue-flow-projects.code"
 RELOAD_PLUGINS = "issue-flow-reload-plugins"
 CODE = re.compile(r"[a-z][a-z_]{0,79}")
+HOST_MODE = ("issue-flow-projects gives a running gateway no new routes and no new plugin code while plugins.isolation is "
+             "host: run `hermes -p %s config set plugins.isolation in_process` and restart the gateway.")
 
 
 def _load(path, old):
@@ -114,21 +117,28 @@ def _routes(params=None, **context):
         # The name `_gateway_runner_ref` gets a new value when the gateway starts. So each call reads it.
         from gateway import run
         from gateway.config import load_gateway_config
+        from hermes_constants import get_hermes_home, get_process_hermes_home
         config = run._gateway_runner_ref().config
         from_home, _ = config.loaded_from_home, config.profile_routes
         if "strict" not in inspect.signature(load_gateway_config).parameters:
             return not_applied("other_hermes")
     except (ImportError, AttributeError, TypeError, ValueError):
         return not_applied("other_hermes")
+    # Hermes runs a call in the home of its profile, and `load_gateway_config` reads that home. The routes of another
+    # profile must not replace the ones of the gateway (contract 12.199).
+    if get_hermes_home().resolve() != get_process_hermes_home().resolve():
+        return not_applied("other_home")
     if not from_home:       # `gateway run --config <file>`: the routes of the home are not its routes
         return not_applied("other_config")
-    try:
-        # Without `strict`, a broken config.yaml gives a configuration without its routes.
-        routes = load_gateway_config(strict=True).profile_routes
-    except Exception as error:
-        warn("the read of the configuration", error)
-        return not_applied("config_unreadable")
-    config.profile_routes = routes
+    # Without the lock, a slow older read can be stored after a newer one (contract 12.199).
+    with _ROUTES_LOCK:
+        try:
+            # Without `strict`, a broken config.yaml gives a configuration without its routes.
+            routes = load_gateway_config(strict=True).profile_routes
+        except Exception as error:
+            warn("the read of the configuration", error)
+            return not_applied("config_unreadable")
+        config.profile_routes = routes
     return {"applied": True, "routes": len(routes)}
 
 
@@ -244,7 +254,23 @@ def reload_plugins_command(args):
     print(answer)
 
 
+def warn_of_host():
+    """One warning when Hermes runs the plugins in a process of their own (contract 12.198).
+
+    The page works there. But Hermes takes no command of the plugin, and the plugin does not reach the running gateway.
+    `projects.py version` has the same sentence.
+    """
+    try:
+        from hermes_cli.config import load_config_readonly
+        mode = load_config_readonly()["plugins"]["isolation"]
+    except Exception:           # a Hermes without the setting loads each plugin into itself
+        return
+    if str(mode).strip().lower() == "host":
+        log.warning(HOST_MODE, profile_of(Path(__file__).absolute().parents[2]))
+
+
 def register(ctx):
+    warn_of_host()
     add = getattr(ctx, "register_rpc", None)
     if callable(add):           # a Hermes without plugin RPC: the desktop half uses the HTTP routes
         add("call", _call)

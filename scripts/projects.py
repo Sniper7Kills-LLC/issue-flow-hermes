@@ -11,9 +11,11 @@
     projects.py [--hermes-home DIR] set --slug S [--client C] [--discord-channel ID|none]
                                         [--notify-target T|none]
     projects.py [--hermes-home DIR] set --slug S --owner local|MACHINE
+    projects.py [--hermes-home DIR] set --slug S --hold REASON [--hold-by NAME] | --release-hold
     projects.py [--hermes-home DIR] transfer --slug S (--to MACHINE | --from MACHINE) [--dest DIR]
-                                        [--as NAME] [--continue [--run RUN]] [--dry-run]
+                                        [--as NAME] [--no-cards] [--continue [--run RUN]] [--dry-run]
     projects.py [--hermes-home DIR] transfer-status --slug S
+    projects.py [--hermes-home DIR] leftovers --slug S [--clear [--dry-run] [--accept-loss]]
     projects.py [--hermes-home DIR] machine-projects --machine MACHINE
     projects.py [--hermes-home DIR] remove --slug S [--archive-board]
     projects.py [--hermes-home DIR] channel-prompt --slug S
@@ -54,7 +56,7 @@ bot): a `gateway.profile_routes` entry and `discord.free_response_channels` thro
 `hermes config set` CLI, `discord.channel_prompts.<id>` by a text edit of that one mapping (the CLI
 cannot store the text; see `edit_channel_prompt`). Every write is read back through `hermes config
 get` and the file is put back as it was when the read-back differs. `remove` never deletes the clone
-or the Discord channel. Only `request` creates a label. This script never writes `.issue-flow.json` and
+or the Discord channel. Only `leftovers --clear` deletes a clone. Only `request` creates a label. This script never writes `.issue-flow.json` and
 never starts a PM.
 
 Hermes reads `gateway.profile_routes` only at its start. So a command that changed a route asks the running gateway
@@ -66,16 +68,29 @@ Each project has an owner (contract 12.20): `local` or the id of another machine
 another owner refuses each write to its entry, its clone and its channel. These commands work for every owner:
 `set --owner`, `request`, `parked answer`, `transfer`, and the internal `transfer-step`.
 
+A project can be on hold (contract 12.189). Its entry and the local file of its clone then have `hold`. `cards.py`
+refuses its work, the channel prompt and the pinned message say it, and a transfer takes the hold with it. A Kanban card
+can set a hold and cannot release one.
+
 `transfer` (contract 12.23) moves a project to or from a saved SSH machine. It runs the other half there as
-the internal command `transfer-step` of the installed projects.py. A second run continues after a failure. With
-`--continue` it also takes the `--dest` and `--as` of the run that failed or stopped (contract 12.106). `--run` names that
+the internal command `transfer-step` of the installed projects.py. The board of the project moves with all of its
+cards, and the old board goes into the folder `boards/_archived` of its machine. With `--no-cards`, the cards stay on
+the source (contract 12.188). A second run continues after a failure. With `--continue` it also takes the `--dest`,
+`--as` and `--no-cards` of the run that failed or stopped (contract 12.106). `--run` names that
 run by the `run` of `transfer-status`. When another move ran after it, the command moves nothing.
 Before each step and at its end, a move writes its state to `<hermes home>/issue-flow/transfers/<slug>.json` (contract
 12.91). `transfer-status` prints that state. `machine-projects` prints the slugs in the registry of a saved SSH
-machine, and which of them that machine owns. Both only read. While a move runs on this machine, `set` and `remove` of
+machine, and which of them that machine owns. Both only read. Each side of a move also keeps its own record in
+`transfers/<slug>.given.json` or `<slug>.received.json`. `transfer-status` prints the newer one as `last`, and `show`
+names the earlier machine as `movedFrom` (contract 12.190). While a move runs on this machine, `set` and `remove` of
 the project are refused (contract 12.95). `list` and `machine-projects` give the `key` of each project, because two
 machines can use one slug for two projects. `remove` deletes the state of the last move (contract 12.106).
 So do the steps `take` and `release` of a later move that the other machine calls (contract 12.109).
+
+`leftovers` (contract 12.191) lists what a project that moved away left on this machine: the clone, its worktrees and
+the retired boards. `only` names what exists nowhere else. With `--clear`, it makes a backup of the boards and then
+removes all three. The entry stays. It refuses commits, stashes and changed files that are only here. With
+`--accept-loss`, it also removes ignored files and the workspaces of cards. A Kanban card cannot clear.
 
 `machines` and `remote-status` (contract 12.21) only read. `remote-status` asks the owner of a project for its board
 over SSH ($ISSUE_FLOW_SSH_BIN, default `ssh`) and reads the newest PM digest from the forge with `gh`. With `--no-digest`
@@ -122,8 +137,9 @@ name the chats that are there, because they can belong to another project (contr
 
 `discord describe` (contract 12.84) sets the topic of a project's channel, and posts and pins one message that says how
 the channel works. `add` and `set --discord-channel` do the same. `set` to another channel or to none, and `remove`,
-unpin the message and empty the topic that this script wrote. The entry keeps both in `discordGuide`. What Discord
-refused then is in the list `discordLeft` of the registry, and the next `describe` tries it again (contract 12.88).
+unpin the message and empty the topic that this script wrote. The entry keeps both in `discordGuide`. It keeps the
+last message that this machine posted itself in `discordGuideOwn`, which no transfer sends (contract 12.186). What
+Discord refused then is in the list `discordLeft` of the registry, and the next `describe` tries it again (12.88).
 A channel whose topic names another project is left alone, unless `describe` has `--force` (contract 12.93).
 
 `discord status` (contract 12.167) keeps one message with the state of a project in its channel, and edits it. `discord
@@ -156,6 +172,8 @@ import hashlib
 import html as htmllib
 import http.client
 import inspect
+import io
+import ipaddress
 import json
 import os
 import posixpath
@@ -169,13 +187,15 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import urllib.error
 import uuid
 import urllib.parse
 import urllib.request
-from contextlib import contextmanager
+import zlib
+from contextlib import contextmanager, suppress
 from functools import cache
 from html.parser import HTMLParser
 from pathlib import Path
@@ -202,7 +222,7 @@ PARKED = ("WILL", "AIBOX", "OPS")                      # `<prefix>:` starts the 
 CARD_ID = re.compile(r"t_[0-9a-f]{4,32}")
 ANSWER_HEADER = "Answer from the operator:\n\n"
 ANSWER_RESULT = "answered by the operator; see the last comment"
-ANSWER_MAX = 2000            # with the header it stays below the 2048 characters that Hermes keeps of a comment
+ANSWER_MAX = 2000            # with the header it stays below the 2048 characters that Hermes keeps in a large context
 ANSWER_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\ufeff]")   # all but tab and newline
 SSH_SECONDS = 25             # one SSH call, the connection included
 GH_SECONDS = 25
@@ -236,6 +256,15 @@ PROMPT = (
     "When a spec under `docs/specs/` is ready for review, say that it can be read and\n"
     'commented on in the Projects page, under the project\'s "Spec" control.'
 )
+# The last line of the prompt of a held project (contract 12.189).
+PROMPT_ON_HOLD = ("\nThis project is ON HOLD: {reason}. Answer questions. Start no card and no run, merge nothing and "
+                  "deploy nothing. {by} releases the hold.")
+HOLD_BY = "the operator"
+HOLD_REASON_MAX = 300
+HOLD_BY_MAX = 80
+CARD_RELEASE = "a card cannot release the hold of {}; {} does it in a normal session"
+HOLD_NOT_MOVED = "target: the hold of the project did not move: the projects.py there is older"
+HOLD_CHANGED = "the hold of the project changed during the move"
 
 
 class ProjectsError(Exception):
@@ -690,14 +719,26 @@ try:
             raise RuntimeError(lines[-1] if lines else "hermes exit %d" % done.returncode)
         keep = ("id", "title", "assignee", "status", "created_at", "started_at")
         cards = [{key: row.get(key) for key in keep} for row in json.loads(done.stdout)]
-    print(json.dumps({"ok": True, "cards": cards}))
+    answer = {"ok": True, "cards": cards}
+    # The hold is a field of the registry there (contract 12.189). Without a readable entry, the key is left out.
+    try:
+        home = Path(os.environ.get("HERMES_HOME") or "~/.hermes").expanduser()
+        entries = json.loads((home / "issue-flow" / "projects.json").read_text(encoding="utf-8"))["projects"]
+        answer["hold"] = next(e for e in entries if e.get("board") == request["board"]).get("hold")
+    except Exception:
+        pass
+    print(json.dumps(answer))
 except Exception as error:
     print(json.dumps({"ok": False, "error": str(error)}))
 '''])
 
 
 def remote_cards(machine, board):
-    """(counts by status, the shown cards) of a board on another machine. Raises RemoteError."""
+    """(counts by status, the shown cards, what the owner says on the hold) of a board on another machine.
+
+    The last one is `{"hold": <object or None>}`, or `{}` when the registry there could not be read. Raises
+    RemoteError.
+    """
     if not board:
         raise RemoteError("the project has no board")
     answer = remote_json(machine, REMOTE_BOARD, {"board": board})
@@ -706,7 +747,7 @@ def remote_cards(machine, board):
     rows = answer.get("cards")
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise RemoteError(NO_ANSWER)
-    return board_view(rows)
+    return (*board_view(rows), {"hold": answer["hold"]} if "hold" in answer else {})
 
 
 def board_view(rows):
@@ -799,10 +840,15 @@ def cmd_remote_status(home, args):
     owner = owner_of(entry)
     out = {"slug": entry.get("slug"), "owner": owner, "ok": True, "error": None, "fetchedAt": now(),
            "counts": None, "cards": []}
+    # The owner says whether the project is on hold. Without its answer, the entry here is what is known.
+    there = {"hold": entry.get("hold")}
     try:
-        out["counts"], out["cards"] = remote_cards(machine, entry.get("board"))
+        out["counts"], out["cards"], said = remote_cards(machine, entry.get("board"))
+        there.update(said)
     except RemoteError as error:
         out.update(ok=False, error=str(error))
+    if there["hold"]:
+        out["hold"] = there["hold"]
     out["digest"], out["digestError"] = (None, None) if args.no_digest else forge_digest(entry.get("forge"))
     return out
 
@@ -1329,6 +1375,14 @@ def kanban_env(home):
     return dict(os.environ, HERMES_HOME=str(home))
 
 
+def in_a_card():
+    """True in a process of a Kanban card, and in one of a `delegate_task` child (contract 12.191).
+
+    Hermes takes the first variable out of each process that a worker starts, and sets the second one there.
+    """
+    return any(os.environ.get(name, "").strip() for name in ("HERMES_KANBAN_TASK", "HERMES_DELEGATED_CHILD_CONTEXT"))
+
+
 def list_boards(home):
     out = run(hermes_argv(home, "kanban", "boards", "list", "--all", "--json"), env=kanban_env(home)).stdout
     try:
@@ -1656,10 +1710,11 @@ def with_cards(home, entries, parked=False, include_open=False):
 
 # ---- the local file in the clone ------------------------------------------------------------
 
-def write_local_file(path, board, notify, owner="local"):
-    """Set `board`, `notifyTarget` and `owner` in <path>/.issue-flow.hermes.local.json.
+def write_local_file(path, board, notify, owner="local", slug=None, hold=None):
+    """Set `board`, `notifyTarget`, `owner`, `hold` and `slug` in <path>/.issue-flow.hermes.local.json.
 
-    A `notifyTarget` of None and the owner `local` remove their key.
+    A `notifyTarget` of None and the owner `local` remove their key. Without a hold, `hold` and `slug` leave the file:
+    `cards.py` needs the slug only for the text of its refusal (contract 12.189).
     """
     target = path / LOCAL_FILE
     data = read_json_object(target, "local settings file") if target.exists() else {}
@@ -1673,6 +1728,11 @@ def write_local_file(path, board, notify, owner="local"):
         wanted["owner"] = owner
     else:
         wanted.pop("owner", None)
+    if hold:
+        wanted["hold"], wanted["slug"] = hold, slug
+    else:
+        wanted.pop("hold", None)
+        wanted.pop("slug", None)
     if wanted != data or not target.exists():
         write_json_atomic(target, wanted)
 
@@ -1718,9 +1778,11 @@ def config_env(home):
 
 def prompt_text(entry):
     forge = entry.get("forge") or {}
-    return PROMPT.format(slug=entry["slug"], client=entry["client"], path=entry["path"],
+    text = PROMPT.format(slug=entry["slug"], client=entry["client"], path=entry["path"],
                          board=entry["board"], type=forge.get("type"), owner=forge.get("owner"),
                          repo=forge.get("repo"))
+    hold = entry.get("hold")
+    return text + PROMPT_ON_HOLD.format(reason=hold["reason"], by=hold["by"]) if hold else text
 
 
 def config_get_text(home, key):
@@ -2214,22 +2276,23 @@ def routes_refused(home):
     return NO_PLUGIN_ANSWER.format(code)
 
 
-def gateway_note(home, *changes):
-    """The `gateway` object of an output when the gateway did not take a changed route, else None.
+def gateway_note(home, *changes, ask=False):
+    """The `gateway` object of an output when the gateway did not take the routes, else None.
 
-    Without a changed route it does not ask. The list of the ignored channels, the prompt and the free channels need no
+    Without a changed route it does not ask, unless `ask` is true: the gateway can still have the old routes from an
+    earlier run (contract 12.199). The list of the ignored channels, the prompt and the free channels need no
     question: Hermes reads them again.
     """
-    if not any(change.get("route") for change in changes):
+    if not ask and not any(change.get("route") for change in changes):
         return None
     reason = routes_refused(home)
     return reason and {"restartNeeded": True, "reason": GATEWAY_RESTART.format(reason),
                        "command": "hermes -p default gateway restart"}
 
 
-def add_gateway(home, out, *changes):
+def add_gateway(home, out, *changes, ask=False):
     """Put `gateway` into `out` when it is needed. Call it after the last write to config.yaml, without a lock."""
-    note = gateway_note(home, *changes)
+    note = gateway_note(home, *changes, ask=ask)
     if note:
         out["gateway"] = note
     return out
@@ -2603,6 +2666,8 @@ def guide_who_lines(name, client, facts):
     if facts["folder"]:
         lines.append("- **Folder:** `{}`".format(facts["folder"].replace("`", "'")))
     lines.append(f"- **Version:** issue-flow {facts['version']}" if facts["version"] else "- **Version:** not known")
+    if facts.get("hold"):
+        lines.append(f"- **On hold:** {guide_name(facts['hold'])}")
     if facts["waits"]:
         lines.append(f"- **Waits:** issue-flow {facts['waits']} is on this machine and not in use yet")
     if facts["restart"]:
@@ -2705,6 +2770,7 @@ def guide_facts(home, settings, entry):
             "version": commit_name(home, applied) if applied else None,
             "waits": commit_name(home, checkout) if applied and checkout and checkout != applied else None,
             "restart": restart_due(home),
+            "hold": (entry.get("hold") or {}).get("reason"),
             "written": int(time.time())}
 
 
@@ -2780,15 +2846,19 @@ def guide_lock(home):
         os.close(fd)
 
 
-def write_guide(channel, slug, topic, message, stored, force, keep, left=()):
+def write_guide(channel, slug, topic, message, stored, own, force, keep, left=()):
     """Bring the topic, the message and the pin of one channel up to date, each step on its own.
+
+    `own` is `discordGuideOwn`: the last message that this machine posted itself. Discord lets only the author edit
+    a message. So after a move, this machine uses its own message when the stored one is of another bot (12.186).
 
     `left` holds the topics of earlier bindings. They are of this script, too, so the new one replaces them.
 
     Another topic of this script that names another project stops all three steps without `force` (contract 12.93).
     The other machine can have given the channel to that project, maybe one of another client.
 
-    `keep` stores a `discordGuide`. It is called right after a post, so a run that ends in the next step loses no id.
+    `keep` stores a `discordGuide`, and a `discordGuideOwn` when it gets one. It is called right after a post, so a
+    run that ends in the next step loses no id.
 
     Returns (output, the failures that give exit code 1, the new value of `discordGuide` or None).
     """
@@ -2834,34 +2904,93 @@ def write_guide(channel, slug, topic, message, stored, force, keep, left=()):
             return out, failed, stored or None
 
     body = {"content": message, "allowed_mentions": {"parse": []}}
-    found, unknown = None, False
+    found, unknown, gone = None, False, False
+    others = []             # the messages of another bot, whose pin goes
+
+    def read(wanted):
+        """The message, or None when the channel does not have it."""
+        try:
+            return discord_request("GET", f"{where}/messages/{wanted}", step=True)
+        except DiscordRefused as error:
+            if error.status != 404:
+                raise
+        return None
+
+    def post():
+        made = str(discord_request("POST", f"{where}/messages", body, step=True)["id"])
+        out["message"] = "posted"
+        keep({"message": made, "topic": new_topic}, {"channel": channel, "message": made})
+        return made
+
+    def edit(wanted, current):
+        if guide_without_time(current.get("content") or "") != guide_without_time(message):
+            discord_request("PATCH", f"{where}/messages/{wanted}", body, step=True)
+            out["message"] = "edited"
+
+    def take_own():
+        """Edit the own message of this channel and return (id, message). None when there is none for this bot.
+
+        It is tried before a post, so that a bot never gets a second message (contract 12.199)."""
+        mine = own.get("message") if own.get("channel") == channel else None
+        again = read(mine) if mine and mine != message_id else None
+        if again is None:
+            return None
+        try:
+            edit(mine, again)
+        except DiscordRefused as error:
+            if error.status != 403:
+                raise
+            if again.get("pinned"):         # this machine has a new bot, so the message is of another one
+                others.append(mine)
+            return None
+        return mine, again
+
     try:
         if message_id:
             try:
-                found = discord_request("GET", f"{where}/messages/{message_id}", step=True)
-            except DiscordRefused as error:
-                if error.status != 404:
-                    unknown = True      # it can be there, so no second one is posted
-                    raise
-                message_id = None
-        if found is None:
-            message_id = str(discord_request("POST", f"{where}/messages", body, step=True)["id"])
-            out["message"] = "posted"
-            keep({"message": message_id, "topic": new_topic})
-        elif guide_without_time(found.get("content") or "") != guide_without_time(message):
-            discord_request("PATCH", f"{where}/messages/{message_id}", body, step=True)
-            out["message"] = "edited"
+                found = read(message_id)
+            except DiscordRefused:
+                unknown = True      # it can be there, so no second one is posted
+                raise
+            if found is not None:
+                try:
+                    edit(message_id, found)
+                except DiscordRefused as error:
+                    if error.status != 403:
+                        raise
+                    # Only after the new message: after a failure, the stored id and its pin stay as they are.
+                    taken = take_own() or (post(), None)
+                    others.append(message_id)
+                    message_id, found = taken
+            else:
+                gone = True         # until the own message is read and edited, the stored id stays
+                taken = take_own()
+                gone = False
+                message_id, found = taken or (None, None)
+        if message_id is None:
+            message_id = post()
     except DiscordRefused as error:
+        others.clear()
         out["message"] = "failed"
         refused(f"the message of {slug} was not posted", error)
 
-    if message_id:
+    if message_id and not gone:
         try:
             if unknown or not (found or {}).get("pinned"):
                 discord_request("PUT", f"{where}/messages/pins/{message_id}", step=True)
             out["pinned"] = True
         except DiscordRefused as error:
             refused(f"the message of {slug} was not pinned", error, "Pin Messages")
+
+    # A text of another bot is about another machine, so its pin goes, and the message stays. Without the own pin,
+    # the old one stays: else the channel has no pinned message (contract 12.199).
+    for other in others if out["pinned"] else ():
+        try:
+            discord_request("DELETE", f"{where}/messages/pins/{other}", step=True)
+        except DiscordRefused as error:
+            if error.status != 404:         # what is gone needs nothing
+                refused(f"the old pinned message {other} of {slug} is of another bot and stays pinned", error,
+                        "Pin Messages", fails=False)
 
     guide = {"message": message_id, "topic": new_topic} if message_id or new_topic else None
     return out, failed, guide
@@ -2892,15 +3021,20 @@ def describe_project(home, slug, force=False, only_changed=False):
                 return None
             discord_token()
 
-        def keep(guide):
+        def keep(guide, own=None):
             with registry_lock(home):
                 data = load_registry(home)
                 entry = find(data, slug)
-                if entry.get("discordChannel") == channel and entry.get("discordGuide") != guide:
-                    if guide:
-                        entry["discordGuide"] = guide
-                    else:
-                        del entry["discordGuide"]
+                if entry.get("discordChannel") != channel:
+                    return entry
+                before = dict(entry)
+                if guide:
+                    entry["discordGuide"] = guide
+                else:
+                    entry.pop("discordGuide", None)
+                if own:
+                    entry["discordGuideOwn"] = own
+                if entry != before:
                     write_json_atomic(registry_path(home), data)
                 return entry
 
@@ -2913,7 +3047,8 @@ def describe_project(home, slug, force=False, only_changed=False):
                 left.append(record)
                 warnings += more
                 errors += failures
-        out, failed, guide = write_guide(channel, slug, topic, message, entry.get("discordGuide") or {}, force, keep,
+        out, failed, guide = write_guide(channel, slug, topic, message, entry.get("discordGuide") or {},
+                                         entry.get("discordGuideOwn") or {}, force, keep,
                                          [record["topic"] for record in left if record.get("topic")])
         # A message that failed keeps no mark, so the next `update --tell` tries it again. The channel of another
         # project keeps one: without a new text, no run asks Discord again. After a failed read of the topic, the
@@ -4514,6 +4649,9 @@ def cmd_show(home, args):
     entry["owner"] = owner_of(entry)
     entry["cards"] = shown_cards(home, entry["board"])[0] if has_local_board(entry) else None
     entry["exists"] = is_git_repo(Path(entry.get("path", "")))
+    received = read_record(home, entry["slug"], "received") if entry["owner"] == "local" else None
+    if received and received.get("from"):
+        entry["movedFrom"] = {"machine": received["from"], "at": received.get("at")}
     return {"project": with_state([entry])[0]}
 
 
@@ -4593,9 +4731,11 @@ def cmd_add(home, args):
             if args.clone or url:
                 created["clone"] = clone_repository(args.clone or url, path)
             guide = getattr(args, "guide", None)    # only a transfer: the message that the channel has already
+            held = getattr(args, "held", None)      # only a transfer: the hold of the project
             result = finish_add(home, data, settings, slug, client, path, board, channel, notify, created,
                                 None if channel or args.no_discord else args.discord_name or slug,
-                                {"discordGuide": guide} if guide else None, not args.discord_create)
+                                {**({"discordGuide": guide} if guide else {}), **({"hold": held} if held else {})},
+                                not args.discord_create)
         except ProjectsError as error:
             if url:
                 raise ProjectsError(f"{error}; the GitHub repository {owner}/{name} was created and is left as it is"
@@ -4606,7 +4746,9 @@ def cmd_add(home, args):
                                     "run the same command again to continue")
             raise
     # Without the lock: the gateway has 30 seconds to answer, and the channel is some calls of Discord.
-    add_gateway(home, result, result["created"])
+    # A transfer asks only after a changed route (12.180). Its step `take` gives `guide` to this command.
+    add_gateway(home, result, result["created"],
+                ask=not hasattr(args, "guide") and bool(result["project"]["discordChannel"]))
     if result["project"]["discordChannel"]:
         name_earlier_chats(home, settings, result)
     return start_project(home, result, "gateway" in result)
@@ -4655,7 +4797,7 @@ def finish_add(home, data, settings, slug, client, path, board, channel, notify,
             notify = notify or f"discord:{channel}"
     entry = {"slug": slug, "client": client["slug"], "path": str(path), "board": board, "forge": forge,
              "discordChannel": channel, "notifyTarget": notify, "addedAt": now(), "owner": "local", **(more or {})}
-    write_local_file(path, board, notify)
+    write_local_file(path, board, notify, slug=slug, hold=entry.get("hold"))
     ensure_excluded(path)
     if channel:
         if guild is None:
@@ -4668,7 +4810,7 @@ def finish_add(home, data, settings, slug, client, path, board, channel, notify,
                 raise
             refused, channel = str(error), None
             entry.update(discordChannel=None, notifyTarget=given)
-            write_local_file(path, board, given)
+            write_local_file(path, board, given, slug=slug, hold=entry.get("hold"))
     if refused:
         # A project with `sendTo` leaves this machine, and then `set` is refused here (contract 12.167).
         machine = (more or {}).get("sendTo")
@@ -4755,11 +4897,13 @@ def change_owner(home, settings, data, entry, owner):
                 forget_ignored(home, data, entry)
             raise
     if clone:
-        write_local_file(path, entry["board"], entry.get("notifyTarget"), owner)
+        write_local_file(path, entry["board"], entry.get("notifyTarget"), owner, entry["slug"], entry.get("hold"))
         ensure_excluded(path)
     entry["owner"] = owner
     entry.pop("sendTo", None)       # contract 12.35: a new owner ends the wait of a hand-off for its transfer
     write_json_atomic(registry_path(home), data)
+    if owner != "local":
+        forget_board_rows(home, entry["slug"])      # the next move to this machine notes its own rows
     if owner != "local" and owner not in {m["id"] for m in load_machines(home)}:
         warnings.append(f"no saved SSH machine {owner!r} on this host; its status cannot be read here")
     out = {"project": entry}
@@ -4768,12 +4912,27 @@ def change_owner(home, settings, data, entry, owner):
     return out, change
 
 
+def check_hold_text(option, what, value, limit):
+    """Refuse a text of a hold that is blank, too long or more than one line (contract 12.189)."""
+    if not value.strip() or len(value) > limit or value.splitlines() != [value]:
+        raise ProjectsError(f"{option} takes {what} of 1 to {limit} characters, with no line break")
+
+
 def cmd_set(home, args):
+    holds = args.hold is not None or args.release_hold
     others = (args.client, args.discord_channel, args.notify_target)
-    if args.owner is not None and any(o is not None for o in others):
+    if args.hold is not None and args.release_hold:
+        raise ProjectsError("--hold and --release-hold exclude each other")
+    if args.hold_by is not None and args.hold is None:
+        raise ProjectsError("--hold-by goes with --hold")
+    if args.owner is not None and (holds or any(o is not None for o in others)):
         raise ProjectsError("give --owner without other options")
-    if args.owner is None and all(o is None for o in others):
+    if args.owner is None and not holds and all(o is None for o in others):
         raise ProjectsError("nothing to change: give --client, --discord-channel or --notify-target")
+    if args.hold is not None:
+        check_hold_text("--hold", "a reason", args.hold, HOLD_REASON_MAX)
+    if args.hold_by is not None:
+        check_hold_text("--hold-by", "a name", args.hold_by, HOLD_BY_MAX)
     refuse_during_move(home, args.slug)
     return change_project(home, args)
 
@@ -4796,6 +4955,18 @@ def change_project(home, args):
             entry = find(data, args.slug)
             need_owner(entry)
             new = dict(entry)
+            if args.release_hold:
+                # A card works unattended, and the hold is there to stop such work (contract 12.189).
+                if in_a_card():
+                    by = (entry.get("hold") or {}).get("by") or HOLD_BY
+                    raise ProjectsError(CARD_RELEASE.format(args.slug, by))
+                if new.pop("hold", None) is None and all(
+                        o is None for o in (args.client, args.discord_channel, args.notify_target)):
+                    return {"project": entry}
+            if args.hold is not None:
+                new["hold"] = {"reason": args.hold, "by": args.hold_by or HOLD_BY,
+                               "since": (entry.get("hold") or {}).get("since") or now()}
+            held_changed = new.get("hold") != entry.get("hold")
             if args.client is not None:
                 new["client"] = check_name(args.client, "client")
                 ensure_client(data, new["client"])
@@ -4812,6 +4983,7 @@ def change_project(home, args):
                 new.pop("discordFirst", None)
                 new.pop("discordStatus", None)
                 new.pop("discordQuestions", None)
+                new.pop("discordGuideOwn", None)
                 old_guide, was_ignored = new.pop("discordGuide", None), new.pop("discordIgnored", None)
             if args.notify_target is not None:
                 new["notifyTarget"] = None if args.notify_target == "none" else check_notify(args.notify_target)
@@ -4821,7 +4993,18 @@ def change_project(home, args):
                 need_pm_profile(home, settings)
             if not is_git_repo(Path(new["path"])):
                 raise ProjectsError(f"{new['path']} is not a git repository; the local settings file cannot be updated")
-            write_local_file(Path(new["path"]), new["board"], new.get("notifyTarget"))
+
+            def write_local():
+                write_local_file(Path(new["path"]), new["board"], new.get("notifyTarget"), slug=new["slug"],
+                                 hold=new.get("hold"))
+
+            # `cards.py` reads this file. A hold goes in first and comes out last, so a run that fails stays held.
+            if not args.release_hold:
+                write_local()
+            if args.hold is not None:
+                # Stored before the channel: when the binding fails, the registry and the local file still agree.
+                entry["hold"] = new["hold"]
+                write_json_atomic(registry_path(home), data)
             ensure_excluded(Path(new["path"]))
             if channel:
                 guild, warning = route_guild(settings)
@@ -4834,15 +5017,18 @@ def change_project(home, args):
             if args.discord_channel is not None and channel and not new.get("hermesProject"):
                 project = hermes_project_id(home, settings, new["slug"], new["path"])
                 new.update({"hermesProject": project} if project else {})
+            if args.release_hold:
+                write_local()
             entry.clear()
             entry.update(new)
             left = note_left(data, old_channel, old_guide)
             write_json_atomic(registry_path(home), data)
         warnings += retire_guide(home, new["slug"], left)
-    out = add_gateway(home, {"project": new}, *changes)
+    # The same command again asks, too: an earlier run can have left the gateway with the old routes (contract 12.199).
+    out = add_gateway(home, {"project": new}, *changes, ask=args.discord_channel is not None and bool(channel))
     if warnings:
         out["warnings"] = warnings
-    if not channel or (args.discord_channel is None and args.client is None):
+    if not channel or (args.discord_channel is None and args.client is None and not held_changed):
         return out
     if args.discord_channel is not None:
         (file_bound_chats if channel == old_channel else name_earlier_chats)(home, settings, out)
@@ -4855,7 +5041,18 @@ def change_project(home, args):
 
 TRANSFER_SECONDS = 900       # one step on the other machine: it can clone or push a large repository
 TRANSFER_REASON_MAX = 20000  # a refusal names every card it is about; this holds 1000 ids and the text around them
-STARTABLE = ("running", "ready", "scheduled", "triage")   # `kanban.auto_decompose` starts work on a card in `triage`
+# The parts of the refusal for cards that Hermes can start, in their order (contract 12.187): the name of the part,
+# a step that Hermes accepts, and the setting of the source that holds such a card when it is `false`.
+STARTABLE = (
+    ("running", "wait for them", None),
+    ("ready", "block them", None),                  # `block` takes only a card in `running` or `ready`
+    ("scheduled with a deadline",
+     'take the deadline away as the README says under "Two machines", or archive them', None),
+    ("triage", "set kanban.auto_decompose to false there", "kanban.auto_decompose"),
+    ("review", "set kanban.review_dispatch to false there", "kanban.review_dispatch"),
+    # Hermes moves a card in `todo` to `ready` when all of its parents are `done` or `archived`.
+    ("todo", "archive them", None),
+)
 # Pull requests merge into these, and a push to them can start a deploy (contract 12.47 and 12.55).
 SHARED_BRANCHES = ("main", "master", "dev", "develop", "development", "production", "prod", "live", "staging",
                    "stable", "release")
@@ -4884,11 +5081,15 @@ def git_text(path, *args):
 
 
 def open_cards(home, board):
-    """The cards of a local board that are not `done` or `archived`. Raises when the board cannot be read."""
+    """The cards of a local board that are not `done` or `archived`. Raises when the board cannot be read.
+
+    A card has the key `scheduled_until` only when Hermes gives it. An older Hermes does not.
+    """
     text = run(hermes_argv(home, "kanban", "--board", board, "list", "--json"), env=kanban_env(home)).stdout
     try:
-        return [{"id": str(c["id"]), "status": str(c["status"])} for c in json.loads(text)
-                if c["status"] not in CLOSED_STATUSES]
+        return [{"id": str(c["id"]), "status": str(c["status"]),
+                 **({"scheduled_until": c["scheduled_until"]} if "scheduled_until" in c else {})}
+                for c in json.loads(text) if c["status"] not in CLOSED_STATUSES]
     except (ValueError, KeyError, TypeError):
         raise ProjectsError(f"unexpected output from 'hermes kanban --board {board} list'")
 
@@ -4970,6 +5171,15 @@ def origin_heads(path):
         elif ref.startswith("refs/heads/"):
             heads[ref[len("refs/heads/"):]] = value
     return default, heads
+
+
+def fetch_heads(path):
+    """Download the commits of the branches of `origin`, for a comparison. It changes no ref.
+
+    With --dry-run, git downloads them and writes no ref and no FETCH_HEAD.
+    """
+    git_text(path, "fetch", "--dry-run", "--quiet", "--no-tags", "--no-auto-gc", "--no-recurse-submodules", "origin",
+             "+refs/heads/*:refs/remotes/origin/*")
 
 
 def names_one_repository(one, other):
@@ -5060,9 +5270,7 @@ def branches_to_push(path):
     default, origin = origin_heads(path)
     if default is None:
         raise ProjectsError(f"origin of {path} names no default branch")
-    # With --dry-run, git downloads the commits that the comparison needs and writes no ref and no FETCH_HEAD.
-    git_text(path, "fetch", "--dry-run", "--quiet", "--no-tags", "--no-auto-gc", "--no-recurse-submodules", "origin",
-             "+refs/heads/*:refs/remotes/origin/*")
+    fetch_heads(path)
     known = sorted(set(origin.values()))
     local = {}
     for line in git_text(path, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads").splitlines():
@@ -5124,28 +5332,458 @@ def left_in_worktrees(path, on_origin):
     return dirty, detached, warnings
 
 
-def refuse_startable(home, cards):
-    """Raise when Hermes can still start one of the cards on this machine."""
-    startable = [c["id"] for c in cards if c["status"] in STARTABLE]
-    if startable:
-        raise ProjectsError(f"these cards are running or can start: {', '.join(startable)}; "
-                            "wait for them or block them first")
-    # Hermes starts a reviewer on such a card unless this setting is false. A missing setting means true.
-    review = [c["id"] for c in cards if c["status"] == "review"]
-    if review and config_get_json(home, "kanban.review_dispatch")[1] is not False:
-        raise ProjectsError(f"these cards are in review and Hermes can start them: {', '.join(review)}; "
-                            "set kanban.review_dispatch to false on the source machine first")
-    # Hermes moves such a card to `ready` when all of its parents are `done` or `archived`. A card in `blocked`
-    # stays until somebody acts on it (contract 12.47).
-    todo = [c["id"] for c in cards if c["status"] == "todo"]
-    if todo:
-        raise ProjectsError(f"these cards are in todo and Hermes starts them when their parents are done: "
-                            f"{', '.join(todo)}; archive them on the source machine first")
+def startable_part(card):
+    """The name in `STARTABLE` for one card. A card that Hermes does not start gets None or a name that is not there."""
+    if card["status"] != "scheduled":
+        return card["status"]
+    # A `scheduled` card without a deadline stays until `unblock`. Without the key, the deadline is not known.
+    return None if card.get("scheduled_until", True) is None else "scheduled with a deadline"
+
+
+def refuse_startable(home, board, cards, travels=False):
+    """Raise when Hermes can still start one of the cards on this machine. The text names each of them.
+
+    `cards` are the open cards of the board. When the board `travels`, a card in `todo` with an open parent is no
+    reason: that parent holds the card on the target, too. A card that only the count of its failed runs holds is a
+    reason then, because the export sets that count to 0 (contract 12.188).
+    """
+    parts = []
+    held, counted = look_at_holds(home, board, cards) if travels else (set(), [])
+    for name, step, setting in STARTABLE:
+        ids = [card["id"] for card in cards if startable_part(card) == name and card["id"] not in held]
+        # Hermes takes a missing setting as true. The setting is read only when a card needs it.
+        if ids and (setting is None or config_get_json(home, setting)[1] is not False):
+            parts.append(f"{name}: {', '.join(ids)} ({step})")
+    if counted:
+        parts.append(f"blocked after failed runs: {', '.join(counted)} (hold each one with 'hermes kanban --board {board} "
+                     "schedule <card>', because the move resets the count of its failed runs)")
+    if parts:
+        raise ProjectsError(f"Hermes can start cards of board {board} on the source machine. " + ". ".join(parts))
+
+
+# ---- the board of a project moves with it (contract 12.188) ----------------------------------
+# `hermes kanban boards export` and `import` carry a board. Nothing here writes to the database of a board.
+
+# Hermes puts a card in one of these states into `triage` when its workspace is a folder or a worktree.
+LANDS_IN_TRIAGE = ("ready", "running", "todo", "scheduled")
+# The two numbers of an export that depend on its options. The rest depends on the board only.
+FILE_COUNTS = ("attachment_files", "log_files")
+# A process that looked at the board before its folder moved can leave these empty files beside the marker.
+BOARD_LOCKS = {"kanban.db.init.lock", "kanban.db.dispatch.lock"}
+# The profiles whose verdict can name a `verdictFile`.
+REPORTERS = ("if-auditor", "if-explorer")
+REPORTS_STAY = ("the full reports of these cards stay on the source machine: {}. Hermes deletes such a file when nobody "
+                "used it for 24 hours. Copy each one that you still need")
+BOARD_CHANGED = "the board changed while it moved; run the same command again"
+NEWER_BOARD = ("the board {!r} on the target got new rows after a move gave the project to that machine, so it was not "
+               "replaced. If the source machine still owns the project, add --no-cards to keep that board")
+ROWS_NOT_NOTED = "the rows of board {} were not noted, so a second move does not see new work on it: {}"
+TOO_OLD_FOR_CARDS = "the cards stay on the source machine: the projects.py there is too old to carry them"
+
+
+def board_cards(home, board):
+    """All cards of a local board, also the ones that are `done` or `archived`. Raises when it cannot be read."""
+    text = run(hermes_argv(home, "kanban", "--board", board, "list", "--archived", "--json"), env=kanban_env(home)).stdout
+    try:
+        return [{"id": str(c["id"]), "title": str(c.get("title") or ""), "status": str(c["status"]),
+                 "assignee": c.get("assignee") or None, "workspace": c.get("workspace_kind"),
+                 **({"scheduled_until": c["scheduled_until"]} if "scheduled_until" in c else {})}
+                for c in json.loads(text)]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise ProjectsError(f"unexpected output from 'hermes kanban --board {board} list'")
+
+
+def only_open(cards):
+    return [card for card in cards if card["status"] not in CLOSED_STATUSES]
+
+
+def blocked_for_good(events):
+    """True when Hermes keeps a blocked card without a look at the count of its failed runs.
+
+    This is the rule of `_has_sticky_block` in `hermes_cli/kanban_db.py`. `events` has the oldest one first.
+    """
+    last = next((e["kind"] for e in reversed(events) if e["kind"] in ("blocked", "unblocked")), None)
+    if last == "blocked":
+        return True
+    trip = next((e for e in reversed(events) if e["kind"] in ("gave_up", "unblocked")), None)
+    return trip is not None and trip["kind"] == "gave_up" and (trip.get("payload") or {}).get("sticky") is True
+
+
+def look_at_holds(home, board, cards):
+    """(the cards in `todo` with a parent among the open `cards`, the blocked ones that an export sets free)."""
+    def holds(card):
+        text = run(hermes_argv(home, "kanban", "--board", board, "show", card["id"], "--json"),
+                   env=kanban_env(home)).stdout
+        try:
+            shown = json.loads(text)
+            return bool({str(parent) for parent in shown["parents"]} & known) if card["status"] == "todo" \
+                else blocked_for_good(shown["events"])
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise ProjectsError(f"unexpected output from 'hermes kanban --board {board} show {card['id']}'")
+
+    known, asked = {card["id"] for card in cards}, [card for card in cards if card["status"] in ("todo", "blocked")]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=KANBAN_JOBS) as pool:
+        found = list(zip(asked, pool.map(holds, asked)))
+    return ({card["id"] for card, held in found if held and card["status"] == "todo"},
+            [card["id"] for card, held in found if not held and card["status"] == "blocked"])
+
+
+def verdict_files(home, board, cards):
+    """[(card, path)] of each full report of an auditor or explorer card that is a file of this machine (12.205).
+
+    The path is the `verdictFile` of the last run, as `cards.py` reads it. It is in the scratch folder of a profile.
+    """
+    def report(card):
+        text = run(hermes_argv(home, "kanban", "--board", board, "show", card["id"], "--json"),
+                   env=kanban_env(home)).stdout
+        try:
+            runs = json.loads(text).get("runs") or []
+            name = ((runs[-1].get("metadata") or {}) if runs else {}).get("verdictFile")
+            return name if isinstance(name, str) and os.path.isabs(name) and os.path.isfile(name) else None
+        except (ValueError, KeyError, TypeError, AttributeError):       # a verdict of another form names no file
+            return None
+
+    asked = [card for card in cards if card["assignee"] in REPORTERS]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=KANBAN_JOBS) as pool:
+        return [(card["id"], name) for card, name in zip(asked, pool.map(report, asked)) if name]
+
+
+def card_rows(cards):
+    """The open cards for the output of a move. `lands` is the state that the import gives the card."""
+    return [{"id": card["id"], "title": card["title"], "status": card["status"],
+             "lands": "triage" if card["workspace"] in ("dir", "worktree") and card["status"] in LANDS_IN_TRIAGE
+             else card["status"], "assignee": card["assignee"]} for card in only_open(cards)]
+
+
+def target_checks(rows):
+    """What the target must know of these cards: the ones that its settings could start, and the assignees."""
+    return {"review": [row["id"] for row in rows if row["lands"] == "review"],
+            "triage": [row["id"] for row in rows if row["lands"] == "triage"],
+            "assignees": sorted({row["assignee"] for row in rows if row["assignee"]})}
+
+
+def refuse_start_on_target(home, board, cards):
+    """Raise when Hermes would start one of the cards here after the import. `cards` is from `target_checks`."""
+    parts = []
+    for name, setting in (("review", "kanban.review_dispatch"), ("triage", "kanban.auto_decompose")):
+        if cards[name] and config_get_json(home, setting)[1] is not False:
+            parts.append(f"{name}: {', '.join(cards[name])} (set {setting} to false there)")
+    if parts:
+        raise ProjectsError(f"Hermes would start cards of board {board} on the target machine. " + ". ".join(parts))
+
+
+def missing_profiles(home, names):
+    """The names that are no profile of this machine. Hermes keeps such a name on the card and starts nothing for it."""
+    folder = hermes_root(home) / "profiles"
+    return [name for name in names
+            if name != "default" and not (PROFILE_NAME.match(name) and (folder / name).is_dir())]
+
+
+def target_folder(home, entry, slug, client, dest):
+    """The clone folder of the project on this machine, also before the step `take` makes it."""
+    if entry is not None:
+        return Path(entry["path"])
+    if dest:
+        return absolute(dest)
+    found = ensure_client(load_registry(home), check_name(client, "client"))        # only in memory
+    return default_dest(found, slug, load_settings(home)[1])
+
+
+def boards_folder(home):
+    return kanban_root(home) / "kanban" / "boards"
+
+
+def retired_folders(home, board):
+    """The folders of the retired boards of this name, the oldest one first. Hermes ends each name with the time."""
+    found = []
+    for path in (boards_folder(home) / "_archived").glob(f"{board}-*"):
+        match = re.fullmatch(re.escape(board) + r"-(\d{9,})(?:-(\d{1,3}))?", path.name)
+        if match:
+            found.append((int(match[1]), int(match[2] or 0), str(path)))
+    return [path for _, _, path in sorted(found)]
+
+
+def retire_board(home, board):
+    """Archive a local board with `boards rm`, which moves its whole folder. Returns the new folder, or None."""
+    before = retired_folders(home, board)
+    run(hermes_argv(home, "kanban", "boards", "rm", board), env=kanban_env(home))
+    new = [path for path in retired_folders(home, board) if path not in before]
+    return new[-1] if new else None
+
+
+def board_is_retired(home, board):
+    """True when a local board was archived. A `boards rm` that was killed can have left no marker of it."""
+    meta = list_boards(home).get(board)
+    if meta is None:
+        return not (boards_folder(home) / board).exists() and bool(retired_folders(home, board))
+    return bool(meta.get("archived"))
+
+
+def is_marker(place):
+    """True when the folder holds only what `boards rm` leaves at the old place of a board."""
+    try:
+        names = {path.name for path in place.iterdir()} - BOARD_LOCKS
+        return names == {"board.json"} and json.loads(
+            (place / "board.json").read_text(encoding="utf-8-sig")).get("archived") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def board_note_path(home, slug):
+    return home / "issue-flow" / f"retired-board-{slug}.json"
+
+
+def read_board_note(home, slug):
+    """[{"folder", "open"}]: the boards that a move to this machine retired, and their open cards.
+
+    A move that stops after `boards rm` has only this file to say which cards the old board had.
+    """
+    try:
+        rows = read_json_object(board_note_path(home, slug), "the note on the retired boards").get("retired")
+    except ProjectsError:
+        return []
+    return [row for row in rows if isinstance(row, dict) and isinstance(row.get("open"), list)] \
+        if isinstance(rows, list) else []
+
+
+def forget_board_note(home, slug):
+    # A note that stays only names an old board once more in a later move, so a failure stops nothing.
+    with suppress(OSError):
+        board_note_path(home, slug).unlink()
+
+
+def board_rows_path(home, slug):
+    return home / "issue-flow" / f"board-rows-{slug}.json"
+
+
+def read_board_rows(home, slug):
+    """The numbers of rows that the board had when a move brought the project here, or None without a note of them."""
+    try:
+        rows = read_json_object(board_rows_path(home, slug), "the note on the rows of the board").get("rows")
+    except ProjectsError:
+        return None
+    return rows if isinstance(rows, dict) else None
+
+
+def note_board_rows(home, slug, counts):
+    rows = {key: value for key, value in counts.items() if key not in FILE_COUNTS}
+    write_json_atomic(board_rows_path(home, slug), {"version": 1, "rows": rows})
+
+
+def forget_board_rows(home, slug):
+    # A note that stays can only refuse a board that `board-in` would replace.
+    with suppress(OSError):
+        board_rows_path(home, slug).unlink()
+
+
+def refuse_newer_board(home, entry, incoming):
+    """Raise when the board here got a row after a move gave the project to this machine (contract 12.205).
+
+    Two machines can each call a move of one project. The later `board-in` then finds the board on which the new owner
+    works. A move that stopped and runs again finds the rows that its first run left.
+    """
+    board = entry["board"]
+    meta, known = list_boards(home).get(board), read_board_rows(home, entry["slug"])
+    if owner_of(entry) != "local" or known is None or meta is None or meta.get("archived"):
+        return
+    found = export_board(home, board, "--no-attachments")[1]
+    # A later Hermes can count one more table. That alone is no new row.
+    if any(value != found.get(key, value) or incoming.get(key, value) < value for key, value in known.items()):
+        raise ProjectsError(NEWER_BOARD.format(board))
+
+
+def backup_of(home, slug, folder):
+    """The newest backup of a clear (contract 12.191) that has the board of this folder, or None."""
+    wanted = f"{os.path.basename(folder)}/kanban.db"
+    for path in sorted((home / "issue-flow" / "backups").glob(f"{slug}-*.tar.gz"), reverse=True):
+        # The slug `a` is also the start of the slug `a-b`.
+        if not re.fullmatch(re.escape(slug) + r"-\d{8}T\d{6}Z\.tar\.gz", path.name):
+            continue
+        with suppress(tarfile.TarError, OSError, EOFError, zlib.error), tarfile.open(path, mode="r:gz") as archive:
+            if any(member.name == wanted for member in archive):
+                return str(path)
+    return None
+
+
+def old_boards(home, slug, note):
+    """[{"folder", "backup", "open"}]: where each board of `note` is now.
+
+    A clear can have deleted the folder since the note was written. Then `folder` is None, and `backup` is the archive
+    that has the board, or None (contract 12.205).
+    """
+    boards = []
+    for row in note:
+        folder = row.get("folder")
+        there = bool(folder) and os.path.isdir(folder)
+        boards.append({"folder": folder if there else None,
+                       "backup": backup_of(home, slug, folder) if folder and not there else None, "open": row["open"]})
+    return boards
+
+
+def not_arrived(boards, ids):
+    """(the folder for `retired.target` or None, the `boards` with the open cards that are not in `ids`)."""
+    left = [{**row, "open": [card for card in row["open"] if card not in ids]} for row in boards]
+    left = [row for row in left if row["open"]]
+    folders = [row["folder"] for row in (left or boards) if row["folder"]]
+    return (folders[0 if left else -1] if folders else None), left
+
+
+def place_of(row):
+    """Where a retired board is, as the end of a sentence."""
+    return f"is in {row['folder']}" if row["folder"] else f"is in the backup {row['backup']}" if row.get("backup") \
+        else "is not there any more"
+
+
+def board_file_command(home, file, *words):
+    """The JSON object of `hermes kanban boards ...` for a board archive. No error names a temporary file or a token."""
+    # Hermes makes its own temporary files below the folder of `file`, so they go away with it.
+    env = dict(kanban_env(home), TMPDIR=str(file.parent))
+    try:
+        out = json.loads(run(hermes_argv(home, "kanban", "boards", *words, "--json"), env=env).stdout)
+    except ValueError:
+        out = None
+    except ProjectsError as error:
+        text = re.sub(re.escape(str(file.parent)) + r"[^\s'\":,;]*", "<temporary file>", str(error))
+        raise ProjectsError(TOKENS.sub("***", SECRET_VALUES.sub(r"\1***", text)))
+    if not isinstance(out, dict) or not isinstance(out.get("counts"), dict) or not isinstance(out["counts"].get("tasks"), int):
+        raise ProjectsError(f"unexpected output from 'hermes kanban boards {words[0]}'")
+    return out
+
+
+def export_board(home, board, *options):
+    """(the bytes of the archive, its counts) of a local board."""
+    with tempfile.TemporaryDirectory(prefix="issue-flow-board-") as folder:
+        file = Path(folder).resolve() / "board.tar.gz"
+        counts = board_file_command(home, file, "export", board, "-o", str(file), *options)["counts"]
+        return file.read_bytes(), counts
+
+
+def step_board_out(home, request):
+    """Give the board of the project as an archive. It changes nothing."""
+    board = find(load_registry(home), request["slug"])["board"]
+    data, counts = export_board(home, board)
+    # The look comes after the export: a card that could start before it is then seen.
+    cards = board_cards(home, board)
+    refuse_startable(home, board, only_open(cards), travels=True)
+    return {"archive": base64.b64encode(data).decode("ascii"), "sha256": hashlib.sha256(data).hexdigest(),
+            "counts": counts, "open": card_rows(cards)}
+
+
+def read_board_archive(board, text, sha256):
+    """Return the archive bytes and the row counts after import. Refuse an incomplete or unreadable archive."""
+    try:
+        data = base64.b64decode(text, validate=True)
+    except (ValueError, TypeError):
+        data = b""
+    if hashlib.sha256(data).hexdigest() != sha256:
+        raise ProjectsError(f"the archive of board {board!r} did not arrive whole: it has another SHA-256")
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+            members = {member.name.partition("/")[2]: member for member in archive if member.isfile()}
+            if "kanban.db" in members:
+                counts = json.load(archive.extractfile(members["manifest.json"]))["counts"]
+                if isinstance(counts, dict) and all(type(n) is int and n >= 0 for n in counts.values()):
+                    # Hermes adds one `imported` event per task. A kill can prevent us from reading its answer.
+                    counts["task_events"] += counts["tasks"]
+                    return data, counts
+    except (tarfile.TarError, OSError, EOFError, zlib.error, KeyError, TypeError, ValueError):
+        pass
+    raise ProjectsError(f"the archive of board {board!r} cannot be read")
+
+
+def finish_retirement(home, slug, board, meta):
+    """Complete the note after a kill, before an import or a clear takes the folder away."""
+    note = read_board_note(home, slug)
+    if note and note[-1].get("folder") is None:
+        folders = retired_folders(home, board)
+        if (meta is None or meta.get("archived")) and folders:
+            note[-1]["folder"] = folders[-1]
+            write_json_atomic(board_note_path(home, slug), {"version": 1, "retired": note})
+        else:
+            note.pop()
+    return note
+
+
+def free_board_name(home, slug, board):
+    """Retire a board of this name that is here, so that the import can take the name. Returns the note of this move."""
+    place = boards_folder(home) / board
+    meta = list_boards(home).get(board)
+    note = finish_retirement(home, slug, board, meta)
+    if meta is not None and not place.exists():
+        raise ProjectsError(f"the folder of board {board!r} on the target is not {place}")
+    if not place.exists():
+        return note
+    if not (meta or {}).get("archived"):
+        # Without `board.json`, Hermes knows no such board: an import that was stopped left the folder.
+        cards = open_cards(home, board) if meta is not None else []
+        running = [card["id"] for card in cards if card["status"] == "running"]
+        if running:         # its worker would lose the board
+            raise ProjectsError(f"cards of the old board {board} run on the target: {', '.join(running)}; wait for them")
+        note.append({"folder": None, "open": [card["id"] for card in cards]})
+        write_json_atomic(board_note_path(home, slug), {"version": 1, "retired": note})
+        note[-1]["folder"] = retire_board(home, board)
+        write_json_atomic(board_note_path(home, slug), {"version": 1, "retired": note})
+    # The one call that deletes. So the look at the folder itself stands directly before it.
+    if not is_marker(place):
+        raise ProjectsError(f"the folder {place} on the target holds more than the marker of an archived board; "
+                            "nothing was deleted, so look at it and move it away")
+    run(hermes_argv(home, "kanban", "boards", "rm", "--delete", board), env=kanban_env(home))
+    return note
+
+
+def step_board_in(home, request):
+    """Import the board of the project under its own name. A board of this name that is here is retired first."""
+    slug, board = check_name(request["slug"], "slug"), check_board(request["board"])
+    entry = next((e for e in load_registry(home)["projects"] if e.get("slug") == slug), None)
+    folder = board_state(home, board, target_folder(home, entry, slug, request["client"], request["dest"]))[1]
+    if folder:
+        raise ProjectsError(OTHER_FOLDER.format(board, folder))
+    refuse_start_on_target(home, board, request["cards"])       # a card or a setting can have changed since `inspect`
+    data, incoming = read_board_archive(board, request["archive"], request["sha256"])
+    # With the lock of the registry, no step `take` of another move makes this machine the owner between the look and
+    # the import.
+    with registry_lock(home):
+        entry = next((e for e in load_registry(home)["projects"] if e.get("slug") == slug), None)
+        if entry is not None:
+            refuse_newer_board(home, entry, incoming)
+        note = free_board_name(home, slug, board)
+        note_board_rows(home, slug, incoming)
+        with tempfile.TemporaryDirectory(prefix="issue-flow-board-") as tmp:
+            file = Path(tmp).resolve() / "board.tar.gz"
+            file.write_bytes(data)
+            out = board_file_command(home, file, "import", str(file), "--as", board)
+        if out.get("board") == board:
+            with suppress(OSError):         # the counts from the manifest stay if the second write fails
+                note_board_rows(home, slug, out["counts"])
+    boards = old_boards(home, slug, note)
+    if out.get("board") != board or out["counts"]["tasks"] != request["tasks"]:
+        old = next((row for row in boards if row["open"]), boards[-1] if boards else None)
+        raise ProjectsError(f"Hermes imported board {board!r} as {out.get('board')!r} with {out['counts']['tasks']} of "
+                            f"{request['tasks']} cards; "
+                            + (f"the old board of the target {place_of(old)}" if old else "the target had no old board"))
+    cards = board_cards(home, board)
+    retired, left = not_arrived(boards, {card["id"] for card in cards})
+    return {"cards": len(cards), "lands": {card["id"]: card["status"] for card in only_open(cards)},
+            "noProfile": missing_profiles(home, request["cards"]["assignees"]), "retired": retired, "left": left}
+
+
+def board_output(tasks, rows, lands, no_profile, source, target, left):
+    """The key `board` of the output of a move."""
+    return {"cards": tasks,
+            "open": [{"id": row["id"], "title": row["title"], "status": row["status"],
+                      "lands": lands.get(row["id"], row["lands"]), "assignee": row["assignee"],
+                      "assigneeHere": row["assignee"] not in no_profile} for row in rows],
+            "retired": {"source": source, "target": target}, "leftOnOldBoard": [card for row in left for card in row["open"]]}
+
+
+def left_warnings(left):
+    return [f"target: these open cards were only on the old board of the target: {', '.join(row['open'])}. "
+            f"That board {place_of(row)}" for row in left]
 
 
 HAND_OFF_KEYS = ("idea", "component")     # what a hand-off adds to an entry; a transfer keeps them
 # A transfer keeps these too. They name the messages that are in the channel already, so no second one is posted.
-TRANSFER_KEYS = (*HAND_OFF_KEYS, "discordGuide", "discordFirst", "discordStatus", "discordQuestions")
+TRANSFER_KEYS = (*HAND_OFF_KEYS, "discordGuide", "discordFirst", "discordStatus", "discordQuestions", "hold")
 TAKEN_FIELDS = ("client", "discordChannel", "notifyTarget")     # `take` writes these over an entry of the target
 
 
@@ -5172,18 +5810,30 @@ def inspect_source(home, request):
     owner = owner_of(entry)
     if owner not in ("local", target):
         raise ProjectsError(f"project {slug!r} is not owned by the source machine; its owner there is {owner!r}")
-    cards = open_cards(home, entry["board"])
-    refuse_startable(home, cards)
+    board, travels = entry["board"], request.get("cards") is True
+    # An archived board is one that an earlier run of this move retired. `run_move` asks the target whether it is there.
+    retired = board_is_retired(home, board)
+    everything = board_cards(home, board) if travels and not retired else []
+    cards = [] if retired else only_open(everything) if travels else open_cards(home, board)
+    refuse_startable(home, board, cards, travels)
     path = Path(entry["path"])
     forge_of(path)                          # raises for a folder that is not a clone with an `origin`
     refuse_other_push_address(path)
     push, on_origin = branches_to_push(path)
     dirty, detached, warnings = left_in_worktrees(path, on_origin)
+    reports = verdict_files(home, board, everything)
+    if reports:
+        warnings.append(REPORTS_STAY.format(", ".join(f"{card} ({name})" for card, name in reports)))
     return {"origin": url_without_user(origin_url(path)), "given": owner == target, "push": push,
             "project": {**{key: entry.get(key) for key in ("client", "board", "discordChannel", "notifyTarget")},
                         # Without a null: the first message that is not posted yet stays the work of this machine.
-                        **{key: entry[key] for key in TRANSFER_KEYS if entry.get(key) is not None}},
+                        **{key: entry[key] for key in TRANSFER_KEYS if entry.get(key) is not None},
+                        # Also as null: the target then takes away a hold that was released here (contract 12.189).
+                        "hold": entry.get("hold")},
             "values": taken_values(entry), "key": project_key(entry),
+            "keepsRecord": True,
+            "carriesBoard": True, **({"boardRetired": True} if retired else {}),
+            **({"cards": {"ids": [c["id"] for c in everything], "open": card_rows(cards)}} if travels else {}),
             "left": {"dirty": dirty, "detached": detached, "cards": [c["id"] for c in cards]}, "warnings": warnings}
 
 
@@ -5210,14 +5860,19 @@ def no_binding(home):
 def inspect_target(home, request):
     """{"done": whether an earlier transfer gave the project to this machine already, "keepsIdea": true, "values"}.
 
-    `keepsIdea` says that the step `take` of this version stores `HAND_OFF_KEYS` (contract 12.35).
-    `values` holds the `TAKEN_FIELDS` of the entry here (contract 12.95). It is missing without an entry.
+    `keepsIdea` says that the step `take` of this version stores `HAND_OFF_KEYS` (contract 12.35), and `keepsHold`
+    that it stores `hold` (contract 12.189).
+    `values` holds the `TAKEN_FIELDS` of the entry here (contract 12.95), and `hold` its hold or null. Both are
+    missing without an entry.
     With `channel` in the request, `noChannel` is the reason why a channel cannot be bound here, or null (contract 12.168).
+    `carriesBoard` and the other keys of `inspect_target_board` are of contract 12.188.
     """
     slug = request["slug"]
     entry = next((e for e in load_registry(home)["projects"] if e.get("slug") == slug), None)
     if entry is None:
-        return {"done": False, "keepsIdea": True, **({"noChannel": no_binding(home)} if request.get("channel") else {})}
+        return {"done": False, "keepsIdea": True, "keepsHold": True, "keepsRecord": True,
+                **({"noChannel": no_binding(home)} if request.get("channel") else {}),
+                **inspect_target_board(home, request, None)}
     origin = origin_url(Path(entry["path"])) if is_git_repo(Path(entry["path"])) else None
     if origin:
         same = same_url(url_without_user(origin), request["origin"])
@@ -5230,7 +5885,41 @@ def inspect_target(home, request):
     if request["given"] and owner_of(entry) != "local":
         raise ProjectsError(f"project {slug!r} on the target is owned by {owner_of(entry)!r}; "
                             "the source gave it away before")
-    return {"done": request["given"], "keepsIdea": True, "values": taken_values(entry)}
+    return {"done": request["given"], "keepsIdea": True, "keepsHold": True, "keepsRecord": True,
+            "values": taken_values(entry), "hold": entry.get("hold"), "runsHere": owner_of(entry) == "local",
+            **inspect_target_board(home, request, entry)}
+
+
+def inspect_target_board(home, request, entry):
+    """What this target says about the board of the project (contract 12.188). It writes nothing.
+
+    `oldOpen` holds the open cards of the board that a move would retire here, and `noProfile` the assignees that are
+    no profile here. When the source retired its board already, `arrived` holds that board as it is here, or null.
+    """
+    out, cards = {"carriesBoard": True}, request.get("cards")
+    done = entry is not None and request["given"]       # an earlier transfer is complete, so no board comes
+    board = request.get("board")        # the hand-off looks at the target without one (contract 12.35)
+    if request.get("boardRetired") is True:
+        # Only a move that stopped in its step `release` leaves a retired board there and an owner here. With a note, a
+        # complete move did not come to its step `back`.
+        note, meta = read_board_note(home, request["slug"]), list_boards(home).get(board)
+        out["arrived"] = None
+        if (entry is not None and owner_of(entry) == "local" and meta is not None and not meta.get("archived")
+                and (note or not done)):
+            found = board_cards(home, board)
+            rows = card_rows(found)
+            retired, left = not_arrived(old_boards(home, request["slug"], note), {card["id"] for card in found})
+            out["arrived"] = {"cards": len(found), "open": rows, "retired": retired, "left": left,
+                              "noProfile": missing_profiles(home, target_checks(rows)["assignees"])}
+    elif isinstance(cards, dict) and not done:
+        refuse_start_on_target(home, board, cards)
+        meta = list_boards(home).get(board)
+        folder = target_folder(home, entry, request["slug"], cards["client"], cards["dest"])
+        # The step `board-in` refuses a board of another folder. Its cards are of another project.
+        shown = meta is not None and not meta.get("archived") and not other_workdir(meta, folder)
+        out["oldOpen"] = [card["id"] for card in open_cards(home, board)] if shown else []
+        out["noProfile"] = missing_profiles(home, cards["assignees"])
+    return out
 
 
 def step_inspect(home, request):
@@ -5254,13 +5943,16 @@ def board_state(home, board, path):
     return bool(meta.get("archived")), other_workdir(meta, path)
 
 
+OTHER_FOLDER = "the board {!r} on the target belongs to another folder: {}"
+
+
 def check_target_board(home, board, path):
     """Refuse a board that `ensure_board` would refuse. A transfer has no --board, so the text is another one."""
     archived, folder = board_state(home, board, path)
     if archived:
         raise ProjectsError(f"the board {board!r} on the target is archived; restore or delete it there first")
     if folder:
-        raise ProjectsError(f"the board {board!r} on the target belongs to another folder: {folder}")
+        raise ProjectsError(OTHER_FOLDER.format(board, folder))
 
 
 def step_take(home, request):
@@ -5285,13 +5977,14 @@ def step_take(home, request):
         argv += [] if channel else ["--no-discord"]      # a move makes no channel (contract 12.168)
         parsed = build_parser().parse_args(argv)
         parsed.guide = project.get("discordGuide")
+        parsed.held = project.get("hold")   # before the channel is bound, so that the first prompt has the hold
         out = cmd_add(home, parsed)
         if not out["created"]["clone"]:     # a clone of an earlier run lacks what the source pushed since
             git_text(out["project"]["path"], "fetch", "--quiet", "origin")
         if channel and not notify:          # `add` takes the channel as the notify target when none is given
             change_project(home, build_parser().parse_args(["set", f"--slug={slug}", "--notify-target=none"]))
         # `add` stores `discordGuide`. The other keys of the transfer are written here.
-        kept = {key: project[key] for key in TRANSFER_KEYS if key != "discordGuide" and key in project}
+        kept = {key: project[key] for key in TRANSFER_KEYS if key not in ("discordGuide", "hold") and key in project}
         if kept:
             with registry_lock(home):
                 data = load_registry(home)
@@ -5299,7 +5992,8 @@ def step_take(home, request):
                 write_json_atomic(registry_path(home), data)
         if not later:
             say_back(home, out)             # a board of an earlier entry can be there
-        return take_output(out, out["created"], [], later)
+        return record_step(home, "received", "take", request, take_output(
+            out, out["created"], rows_of_new_owner(home, slug, project["board"]), later))
     path = Path(entry["path"])
     check_target_board(home, entry["board"], path)
     warnings = []
@@ -5313,6 +6007,9 @@ def step_take(home, request):
         if request["keep"]:                 # after a complete transfer the entry of the target is the newer one
             project = dict(entry)
             channel, notify = entry.get("discordChannel"), entry.get("notifyTarget")
+        elif (owner_of(entry) == "local" and "targetHold" in request
+              and entry.get("hold") not in (request["targetHold"], project.get("hold"))):
+            raise ProjectsError(HOLD_CHANGED)
         for other in data["projects"]:
             if channel and other is not entry and other.get("discordChannel") == channel:
                 raise ProjectsError(f"project {other.get('slug')!r} already uses discord channel {channel}")
@@ -5328,15 +6025,38 @@ def step_take(home, request):
             entry.pop("discordQuestions", None)
             entry.pop("discordIgnored", None)
         ensure_client(data, check_name(project["client"], "client"))
+        held = entry.get("hold")
         entry.update(client=project["client"], discordChannel=check_channel(channel) if channel else None,
                      notifyTarget=check_notify(notify) if notify else None,
                      **{key: project[key] for key in TRANSFER_KEYS if key in project})
+        # A null says that the source released it. It counts only for an entry that was away: one that runs here
+        # already can have a newer hold, from after a run that failed. An older source sends no key at all.
+        if "hold" in project and project["hold"] is None and owner_of(entry) == "local":
+            entry["hold"] = held
+        if not entry.get("hold"):
+            entry.pop("hold", None)
+        elif is_git_repo(path):
+            # `change_owner` binds the channel before it writes the local file, and `cards.py` reads that file.
+            write_local_file(path, entry["board"], entry.get("notifyTarget"), owner_of(entry), slug, entry["hold"])
         settings = load_settings(home)[1]
         # A run before this one can have added the entry and stopped later. Then the channel can be new here.
         own = owner_of(entry) != "local" and old_channel == channel
         out, bound = change_owner(home, settings, data, entry, "local")
     add_gateway(home, out, change, bound)
-    return take_output(come_back(home, settings, out, own, comment=not later), created, warnings, later)
+    out = come_back(home, settings, out, own, comment=not later)
+    warnings += rows_of_new_owner(home, slug, entry["board"])       # after the comments of `come_back`
+    return record_step(home, "received", "take", request, take_output(out, created, warnings, later))
+
+
+def rows_of_new_owner(home, slug, board):
+    """Note the rows of the board when no step did it. Returns the warnings. A move without its board comes here."""
+    if read_board_rows(home, slug) is not None:
+        return []
+    try:
+        note_board_rows(home, slug, export_board(home, board, "--no-attachments")[1])
+    except (ProjectsError, OSError) as error:
+        return [ROWS_NOT_NOTED.format(board, os_reason(error) if isinstance(error, OSError) else error)]
+    return []
 
 
 def take_output(out, created, warnings, later):
@@ -5348,34 +6068,267 @@ def take_output(out, created, warnings, later):
 def step_back(home, request):
     """Write the `Back:` comments of a transfer. It writes nothing in the registry (contract 12.185)."""
     out = say_back(home, {"project": find(load_registry(home), request["slug"])})
-    return {"commentedBack": out.get("commentedBack", []), "warnings": out.get("warnings", [])}
+    forget_board_note(home, request["slug"])        # the move is complete, and the caller has what the note said
+    return record_step(home, "received", "back", request,
+                       {"commentedBack": out.get("commentedBack", []), "warnings": out.get("warnings", [])})
+
+
+def refuse_changed_hold(entry, request):
+    """Raise when the hold of the project is not the one that `inspect` of this move saw (contracts 12.189 and 12.205).
+
+    The lock of a move is on the calling machine only, so this machine can set or release its hold during the move.
+    """
+    if "hold" in request and entry.get("hold") != request["hold"]:
+        raise ProjectsError(HOLD_CHANGED)
 
 
 def step_release(home, request):
-    """Ignore the channel, comment on the open cards, and give the project to the target. The owner is written last."""
+    """Ignore the channel, retire the board or comment on its open cards, and give the project to the target.
+
+    `counts` in the request is of the export that the target has: then the board moved, and it is retired here
+    (contract 12.188). Without it, the cards stay and get the comment. The owner is written last.
+    """
     slug, target = request["slug"], request["target"]
     board, text, commented = find(load_registry(home), slug)["board"], MOVED.format(target), []
-    cards = open_cards(home, board)
-    refuse_startable(home, cards)           # a card can have started while the steps before this one ran
+    refuse_changed_hold(find(load_registry(home), slug), request)
+    counts, retired = request.get("counts"), None
+    travelled = isinstance(counts, dict)
+    gone = board_is_retired(home, board)        # an earlier run stopped after `boards rm`
+    cards = [] if gone else open_cards(home, board)
+    refuse_startable(home, board, cards, travelled)     # a card can have started while the steps before this one ran
+    if travelled and not gone:
+        now_here = export_board(home, board, "--no-attachments")[1]
+        if any(counts.get(key) != now_here.get(key) for key in {*counts, *now_here} - {*FILE_COUNTS}):
+            raise ProjectsError(BOARD_CHANGED)
     # First the channel: the target answers there since `take`, and the comments of many cards need minutes.
     with registry_lock(home):
         data = load_registry(home)
         entry = find(data, slug)
+        refuse_changed_hold(entry, request)     # the export before this can need minutes
         if entry.get("discordChannel"):
             ignore_channel(home, data, entry)
-    for card in cards:
+    for card in [] if travelled else cards:
         if newest_mark(card_comments(home, board, card["id"])) != text:
             add_comment(home, board, card["id"], text)
             commented.append(card["id"])
+    if gone:
+        retired = (retired_folders(home, board) or [None])[-1]
+    elif travelled:
+        retired = retire_board(home, board)
     with registry_lock(home):
         data = load_registry(home)
+        # `set --hold` needs this lock too, and it refuses a project of another owner. So no hold is lost after this look.
+        refuse_changed_hold(find(data, slug), request)
         out, change = change_owner(home, load_settings(home)[1], data, find(data, slug), target)
+    forget_board_note(home, slug)
     add_gateway(home, out, change)
-    return {"commented": commented, "gateway": out.get("gateway"), "warnings": out.get("warnings", [])}
+    said = {"commented": commented, **({"retired": retired} if gone or travelled else {}),
+            "gateway": out.get("gateway"), "warnings": out.get("warnings", [])}
+    return record_step(home, "given", "release", request, said,
+                       {"retired": retired, "leftOnOldBoard": []} if retired else None)
 
 
-TRANSFER_STEPS = {"inspect": step_inspect, "push": step_push, "take": step_take, "release": step_release,
-                  "back": step_back}
+# ---- the records of a move (contract 12.190) -------------------------------------------------
+# Each machine keeps one record as the source (`given`) and one as the target (`received`). A record is for a
+# reader. No step decides by it whether work is done: the registry and the board decide that.
+
+RECORD_KINDS = ("given", "received")
+RECORD_STEPS = ("take", "release", "back")
+RECORD_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+RECORD_RUN = re.compile(r"[0-9a-f]{16}")
+NOT_WRITTEN = "the record of the move cannot be written: {}"
+NOT_FINISHED = "{}: the record of the move was not finished there: {}"
+COPY_FILES = "copy the files that git does not hold, such as .env"
+RESTART_ITEM = "restart the gateway: {}"
+BACKUP_ITEM = "look at the backup of the old board: {} cards are not on the new one"
+OLD_BOARD_ITEM = "look at the old board: {} cards are not on the new one"
+
+
+def record_path(home, slug, kind):
+    return home / "issue-flow" / "transfers" / f"{slug}.{kind}.json"
+
+
+def read_record(home, slug, kind):
+    """The record of this kind, or None when no file can be read or it is of another project (contract 12.106)."""
+    try:
+        record = read_json_object(record_path(home, slug, kind), "the record of the move")
+    except ProjectsError:
+        return None
+    return None if record.get("version") != 1 or of_another_project(home, slug, record) else record
+
+
+def last_record(home, slug):
+    """The newer one of the two records, or None."""
+    found = []
+    for kind in RECORD_KINDS:
+        record = read_record(home, slug, kind)
+        if not record:
+            continue
+        try:
+            written = record_path(home, slug, kind).stat().st_mtime_ns
+        except OSError:         # `remove` deleted it after the read
+            continue
+        # Two moves can end in one second. Then the time of the file decides.
+        found.append((str(record.get("at")), written, record))
+    return max(found, key=lambda row: row[:2])[2] if found else None
+
+
+def matching(value, pattern):
+    """`value` when it is a text that `pattern` allows, else None. A request comes from another machine."""
+    return value if isinstance(value, str) and pattern.fullmatch(value) else None
+
+
+def machine_name_of(value):
+    """The name of a machine for a record, or None. A record never says `local`.
+
+    A saved machine without an id has its host as the id, and that can be an IP address.
+    """
+    name = None if value == "local" else matching(value, MACHINE_ID)
+    return name and record_text(name)
+
+
+# As `SECRET_VALUES`, and also a name in quotes as in JSON, a value in quotes, and the word before a token in a header.
+RECORD_SECRET = re.compile(
+    r"(?i)((?:authorization|token|password|secret|api[_-]?key)[\"']?\s*[=:]\s*(?:(?:bearer|basic|bot|token)\s+)?"
+    r"|bearer\s+)(?:\"[^\"]*\"|'[^']*'|\S+)")
+DISCORD_TOKEN = re.compile(r"(?<![\w-])[\w-]{23,30}\.[\w-]{6,7}\.[\w-]{27,}")
+# Words of letters with `_` between them. One word, or a digit, can be a credential in capitals.
+VARIABLE_NAME = re.compile(r"[A-Z]+(?:_[A-Z]+)+")
+# Two colons or more, with the zone of a link address. A word before it, as in `std::string`, is no address.
+IPV6_FORM = re.compile(r"(?<!\w)[0-9a-fA-F.]*:[0-9a-fA-F.]*:[0-9a-fA-F.:]*(?:%[\w.-]*\w)?(?!\w)")
+# Four numbers, also with a port behind them. Five numbers are no address.
+IPV4_FORM = re.compile(r"(?<!\d)(?<!\d\.)(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)")
+
+
+def hidden_address(match):
+    """`<address>` for an IP address. A time looks alike, and it stays.
+
+    A dot or a colon can follow the address in a sentence, so the longest part that is an address counts.
+    """
+    text = match.group(0)
+    for end in range(len(text), len(text.rstrip(".:")) - 1, -1):
+        try:
+            ipaddress.ip_address(text[:end])
+        except ValueError:
+            continue
+        return "<address>" + text[end:]
+    return text
+
+
+def record_text(text):
+    """A text as a record keeps it: without a credential and without an IP address.
+
+    The name of a variable, such as `DISCORD_BOT_TOKEN`, stays.
+    """
+    def hidden(match):
+        value = match.group(0)[len(match.group(1)):]
+        return match.group(0) if VARIABLE_NAME.fullmatch(value) else match.group(1) + "***"
+
+    safe = DISCORD_TOKEN.sub("***", TOKENS.sub("***", RECORD_SECRET.sub(hidden, scrub(str(text)))))
+    # SSH names the address that a host name led to, and no saved value holds it.
+    for form in (IPV6_FORM, IPV4_FORM):      # IPv6 first: it can end in an IPv4 address
+        safe = form.sub(hidden_address, safe)
+    return safe
+
+
+def write_record(home, kind, request, change, starts=False):
+    """Write the record of `kind` after `change(record)` changed it.
+
+    A record of an earlier run is replaced. A caller without a `run` starts a new one when `starts` is true.
+    Raises OSError when the file cannot be written.
+    """
+    slug, run_id = request["slug"], matching(request.get("run"), RECORD_RUN)
+    record = read_record(home, slug, kind)
+    if record is None or record.get("run") != run_id or (run_id is None and starts):
+        # A caller of an older version names no machine. This machine still knows its own name.
+        names = {"given": (short_host_name(), request.get("target")), "received": (None, short_host_name())}[kind]
+        record = {"version": 1, "slug": slug, "run": run_id,
+                  "from": machine_name_of(request.get("from", names[0])),
+                  "to": machine_name_of(request.get("to", names[1])),
+                  "startedAt": matching(request.get("startedAt"), RECORD_TIME), "at": None, "state": "running",
+                  "steps": {}, "warnings": [], "todo": [], "key": None}
+    change(record)
+    board = record.get("board")
+    if isinstance(board, dict) and board.get("retired"):
+        record["board"] = {**board, "retired": record_text(board["retired"])}
+    record.update(at=now(), key=local_key(home, slug) or record["key"])
+    write_json_atomic(record_path(home, slug, kind), record)
+
+
+def merged_steps(record, request, own=None):
+    """The end times of the steps: the ones that the caller told, then the ones that ran here."""
+    told = request.get("steps") if isinstance(request.get("steps"), dict) else {}
+    known = {**{step: matching(told.get(step), RECORD_TIME) for step in told}, **record["steps"]}
+    if own:
+        known[own] = now()
+    return {step: known[step] for step in RECORD_STEPS if known.get(step)}
+
+
+def record_step(home, kind, step, request, out, board=None):
+    """Note in the record that `step` ran here. A failure is a warning in `out`, and the move goes on."""
+    def change(record):
+        record["steps"] = merged_steps(record, request, step)
+        record["warnings"] += [record_text(text) for text in out["warnings"]]
+        if board:
+            record["board"] = board
+
+    try:
+        write_record(home, kind, request, change, starts=step != "back")     # `back` adds to the record of `take`
+    except OSError as error:
+        out["warnings"] = [*out["warnings"], NOT_WRITTEN.format(error.strerror)]
+    return out
+
+
+def step_note(home, request):
+    """Finish the record of one side: the `todo` of the whole move, its warnings there, and the state `done`."""
+    kind = {"source": "given", "target": "received"}.get(request.get("side"))
+    if kind is None:
+        raise ProjectsError("the request of the step `note` names no side")
+
+    def change(record):
+        record.update(state="done", steps=merged_steps(record, request),
+                      todo=[{key: record_text(text) for key, text in item.items()} for item in request["todo"]],
+                      warnings=[record_text(text) for text in request["warnings"]])
+        if request.get("board"):
+            record["board"] = request["board"]
+
+    try:
+        write_record(home, kind, request, change)
+    except OSError as error:
+        raise ProjectsError(NOT_WRITTEN.format(error.strerror))
+    return {"warnings": []}
+
+
+def move_todo(names, gateways, left):
+    """What somebody still has to do after a move. `names` and `gateways` are by side.
+
+    `left` has the retired boards of the target with a card that is not on the new one. Both records get the list, so
+    no item has a path. A board that is not there any more gives no item, because nobody can look at it.
+    """
+    items = [{"machine": names[side], "who": "operator", "what": RESTART_ITEM.format(gateways[side]["command"])}
+             for side in ("source", "target") if gateways[side]]
+    items.append({"machine": names["source"], "who": "operator", "what": COPY_FILES})
+    for item, key in ((OLD_BOARD_ITEM, "folder"), (BACKUP_ITEM, "backup")):
+        cards = sum(len(row["open"]) for row in left if row.get(key))
+        if cards:
+            items.append({"machine": names["target"], "who": "agent", "what": item.format(cards)})
+    return items
+
+
+def without_address(text, machine):
+    """`text` without the address and the key path of the saved machine. A record holds neither.
+
+    Only a whole host name counts. `box` stays in `sandbox`, in `box-2` and in `box.example.net`.
+    """
+    if machine["key"]:
+        text = text.replace(machine["key"], "<key>")
+    for value in (ssh_address(machine), machine["host"]):
+        text = re.sub(rf"(?i)(?<![\w-])(?<!\w\.){re.escape(value)}(?![\w-])(?!\.\w)", "<address>", text)
+    return text
+
+
+TRANSFER_STEPS = {"inspect": step_inspect, "push": step_push, "board-out": step_board_out, "board-in": step_board_in,
+                  "take": step_take, "release": step_release, "back": step_back, "note": step_note}
 
 
 def cmd_transfer_step(home, args):
@@ -5385,6 +6338,8 @@ def cmd_transfer_step(home, args):
         request = None
     if not isinstance(request, dict):
         raise ProjectsError("--request is not a JSON object")
+    if args.step == "board-in":
+        request["archive"] = sys.stdin.read()       # it is too long for a command line
     # A shell of `ssh` often has no ~/.local/bin on its PATH.
     hermes = request.get("hermes") or (None if have_executable(hermes_bin()) else "~/.local/bin/hermes")
     if hermes:
@@ -5411,12 +6366,13 @@ def saved_machine(home, machine_id):
 
 
 def remote_step(machine, step, request):
-    """Run one step of a transfer with the installed projects.py of another machine."""
-    request = json.dumps(dict(request, hermes=machine["hermes"]))
+    """Run one step of a transfer with the installed projects.py of another machine. An `archive` goes through stdin."""
+    archive = request.get("archive", "")
+    request = json.dumps({**{key: value for key, value in request.items() if key != "archive"}, "hermes": machine["hermes"]})
     command = ('python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step '
                f"{step} --request {shlex.quote(request)}")
     try:
-        return ssh_json(machine, command, timeout=TRANSFER_SECONDS, limit=TRANSFER_REASON_MAX)
+        return ssh_json(machine, command, archive, timeout=TRANSFER_SECONDS, limit=TRANSFER_REASON_MAX)
     except RemoteError as error:
         text = str(error)
         if "invalid choice: 'transfer-step'" in text:
@@ -5455,18 +6411,20 @@ def cmd_transfer(home, args):
     if args.dry_run:
         last_key = take_stored_options(home, args, slug, ends) if args.go_on else None
         return run_move(args, slug, source, target, ends, name or target_name(args), last_key,
-                        lambda step, side, key=None: None)
+                        lambda *_, **__: None, machine)
     with transfer_lock(home, slug):
         # With the lock, so that no other move changes the file now.
         last_key = take_stored_options(home, args, slug, ends) if args.go_on else None
         name = name or target_name(args)
         record = MoveRecord(home, slug, ends, args, last_key)
         try:
-            out = run_move(args, slug, source, target, ends, name, last_key, record.enter)
+            out = run_move(args, slug, source, target, ends, name, last_key, record.enter, machine,
+                           {key: record.data[key] for key in ("run", "startedAt")})
         except ProjectsError as error:
             record.write(state="failed", message=str(error).replace("\n", " "))
             raise
-        record.finish(out, "source" if args.source is None else "target")
+        here_is_source = args.source is None
+        record.finish(out, "source" if here_is_source else "target", [LEFT_HERE.format(slug)] if here_is_source else [])
         return out
 
 
@@ -5485,56 +6443,165 @@ def given_folder(text):
     return text if text.startswith(("/", "~")) else str(absolute(text))
 
 
-def run_move(args, slug, source, target, ends, name, last_key, enter):
+def too_old_for_board(target):
+    """True when the target answers and its projects.py cannot take a board.
+
+    The empty slug is no project, so the answer only says what the version can do.
+    """
+    try:
+        return target("inspect", {"side": "target", "slug": "", "origin": "", "board": "", "given": False}
+                      ).get("carriesBoard") is not True
+    except ProjectsError:       # the caller then shows the refusal of the source
+        return False
+
+
+def run_move(args, slug, source, target, ends, name, last_key, enter, machine, run_of=None):
     """Run the steps of a transfer and return its output.
 
     `last_key` is the key of the run whose options `args` has, when only the source can compare it, or None.
     `enter(step, side)` is called before each step. The second call also has the key of the project on the source.
+    `run_of` holds `run` and `startedAt` of this run. A dry run has none, and it writes no record.
     """
+    names = {"source": short_host_name() if ends[0] == "local" else ends[0], "target": name}
+    # Each request names both machines and the run, for the records of the two sides (contract 12.190).
+    move = {"from": names["source"], "to": names["target"], **run_of} if run_of else {}
+    ran = {}        # the end time of each step that a record names
     enter("inspect", "source")
-    found = source("inspect", {"side": "source", "slug": slug, "target": name})
+    ask = {"side": "source", "slug": slug, "target": name, **move}
+    older_target = False
+    try:
+        found = source("inspect", ask if args.no_cards else {**ask, "cards": True})
+    except ProjectsError:
+        # The source can refuse a card for a board that moves only. With an older target, no board moves (12.205).
+        if args.no_cards or not too_old_for_board(target):
+            raise
+        older_target, found = True, source("inspect", ask)
     # Before `enter` stores the new key: a next --continue must not take the options of the other project either.
     if last_key and is_key(found.get("key")) and found["key"] != last_key:
         raise ProjectsError(f"the last move of {slug} was of another project; run it again without --continue")
     enter("inspect", "target", found.get("key"))
+    board, place = found["project"]["board"], {"client": found["project"]["client"], "dest": args.dest}
+    # A source of an older version gives neither of the two. Then the cards stay there (contract 12.188).
+    cards, retired = found.get("cards"), found.get("boardRetired") is True
+    asked = {"boardRetired": True} if retired else {"cards": {**place, **target_checks(cards["open"])}} if cards else {}
     checked = target("inspect", {"side": "target", "slug": slug, "origin": found["origin"],
-                                 "board": found["project"]["board"], "given": found["given"]})
-    out = {"slug": slug, "from": ends[0], "to": ends[1]}
+                                 "board": board, "given": found["given"], **asked, **move})
+    arrived = checked.get("arrived")
+    if retired and not checked["done"] and not arrived:
+        raise ProjectsError(f"the board {board!r} on the source machine is archived, and the target machine does not have "
+                            "its cards; restore it on the source machine first")
+    carries = bool(cards) and not retired and not checked["done"] and checked.get("carriesBoard") is True
     warnings = [f"source: {text}" for text in found["warnings"]]
+    if not (args.no_cards or retired or carries):
+        if cards and any(card["status"] == "todo" for card in cards["open"]):
+            # The source let these cards pass for a board that moves. They stay, so it must refuse them.
+            enter("inspect", "source")
+            source("inspect", ask)
+        if not checked["done"]:
+            warnings.append(f"{'target' if cards or older_target else 'source'}: {TOO_OLD_FOR_CARDS}")
+    if carries or retired:
+        found["left"]["cards"] = []
+    out = {"slug": slug, "from": ends[0], "to": ends[1]}
     replaces = written_over(found, checked)     # before `take`, which changes the entry of the target
+    sent_hold = found["project"].get("hold")
+    if sent_hold and not checked.get("keepsHold"):
+        held = sent_hold
+        warnings.append(HOLD_NOT_MOVED)
+    # A target that has the project keeps its own entry. So does one that runs it already, unless the source has a
+    # hold. An older source says nothing, so the target keeps what it has.
+    elif not checked["done"] and (sent_hold or ("hold" in found["project"] and not checked.get("runsHere"))):
+        held = sent_hold
+    else:
+        held = checked.get("hold")
+
+    def arrived_board(source_folder, target_folder):
+        """The key `board` for a run that goes on after the source retired its board, or None."""
+        return arrived and board_output(arrived["cards"], arrived["open"], {}, arrived["noProfile"], source_folder,
+                                        target_folder, arrived["left"])
+
     if args.dry_run:
-        return {**out, "dryRun": True, "pushed": found["push"], "left": found["left"], "replaces": replaces,
-                "warnings": warnings}
+        moved = arrived_board(None, None)       # a dry run names no retired folder, also after a run that stopped
+        if carries:
+            here = set(cards["ids"])
+            old = [card for card in checked["oldOpen"] if card not in here]
+            moved = board_output(len(here), cards["open"], {}, checked["noProfile"], None, None, [{"open": old}])
+            if old:
+                warnings.append(f"target: these open cards are only on the old board of the target: {', '.join(old)}. "
+                                "The move retires that board")
+        return {**out, "dryRun": True, "pushed": found["push"], "board": moved, "left": found["left"],
+                "replaces": replaces, "hold": held, "warnings": warnings}
 
     def do(step, side, where, request):
-        enter(step, where)
+        shown = step.partition("-")[0]          # `board-out` and `board-in` are the two halves of the step `board`
+        # After a run that stopped, the cards can be on the target already. Then this run sends no board.
+        enter(shown, where, carries=not args.no_cards and bool(carries or arrived))
         try:
-            return side(step, {"slug": slug, **request})
+            out = side(step, {"slug": slug, **request, **move, **({"steps": dict(ran)} if ran else {})})
+            if step in RECORD_STEPS:
+                ran[step] = now()
+            return out
         except (ProjectsError, OSError) as error:
-            reason = str(error).removesuffix(f", {AGAIN}")       # `add --clone` ends its errors with the same words
-            raise ProjectsError(f"step {step} failed on the {where} machine: {reason}; {AGAIN}")
+            # These errors end with the words that follow here, or with the first of them.
+            reason = str(error).removesuffix(f", {AGAIN}").removesuffix("; " + AGAIN.removesuffix(" to continue"))
+            raise ProjectsError(f"step {shown} failed on the {where} machine: {reason}; {AGAIN}")
 
     pushed = do("push", source, "source", {})
+    sent = landed = None
+    if carries:
+        sent = do("board-out", source, "source", {})
+        landed = do("board-in", target, "target", {
+            "board": board, **place, "sha256": sent["sha256"], "tasks": sent["counts"]["tasks"],
+            "cards": target_checks(sent["open"]), "archive": sent.pop("archive")})
+    left = (landed or arrived or {"left": []})["left"]
+    warnings += left_warnings(left)
     taken = do("take", target, "target", {"origin": found["origin"], "project": found["project"], "dest": args.dest,
-                                          "keep": checked["done"], "backLater": True})
-    released = do("release", source, "source", {"target": name})
+                                          "targetHold": checked.get("hold"), "keep": checked["done"], "backLater": True})
+    # A run of an older source sends no `hold` to `inspect`, so there is nothing to compare then.
+    seen = {"hold": found["project"]["hold"]} if "hold" in found["project"] else {}
+    released = do("release", source, "source",
+                  {"target": name, **seen, **({"counts": sent["counts"]} if sent else {})})
+    moved = board_output(landed["cards"], sent["open"], landed["lands"], landed["noProfile"], released["retired"],
+                         landed["retired"], landed["left"]) if sent else \
+        arrived_board(released.get("retired"), arrived and arrived["retired"])
     # Only now is the source silent, so the `Back:` comments come here (contract 12.185). A target of an older
     # version wrote them in `take`, and it does not know the step `back`.
+    short = {}      # a warning with a reason that this caller wrote, and the same one for the record of the side
     if taken.get("backLater") is True:
         # No call of `enter`: the move is complete, and the pages read `release` as its last step.
         try:
-            back = target("back", {"slug": slug})
+            back = target("back", {"slug": slug, **move, **({"steps": dict(ran)} if ran else {})})
+            ran["back"] = now()
         except (ProjectsError, OSError) as error:
-            board = taken["target"]["board"]
-            back = {"commentedBack": [], "warnings": [f"the cards of board {board} {NOT_SAID_BACK}: {error}"]}
+            said = f"the cards of board {board} {NOT_SAID_BACK}"
+            back = {"commentedBack": [], "warnings": [f"{said}: {error}"]}
+            # The reason can name a file of this machine, and the record of the target must not hold one.
+            short[f"target: {said}: {error}"] = f"target: {said}"
     else:
         back = {"commentedBack": taken.get("commentedBack", []), "warnings": []}     # 12.177: older ones give none
     warnings += [f"target: {text}" for text in [*taken["warnings"], *back["warnings"]]]
     warnings += [f"source: {text}" for text in released["warnings"]]
+    gateways = {"source": released["gateway"], "target": taken["gateway"]}
+    todo = move_todo(names, gateways, left)
+    unfinished = []
+    for where, side, answer in (("source", source, found), ("target", target, checked)):
+        if answer.get("keepsRecord") is not True:       # an older version has no step `note`
+            continue
+        mine = [without_address(short.get(text, text)[len(where) + 2:], machine)
+                for text in warnings if text.startswith(f"{where}: ")]
+        request = {"slug": slug, **move, "side": where, "steps": dict(ran), "todo": todo, "warnings": mine}
+        if moved:       # each record has only the retired folder of its own machine
+            request["board"] = {"retired": (moved["retired"] or {}).get(where),
+                                "leftOnOldBoard": moved["leftOnOldBoard"]}
+        # No call of `enter`: the move is complete, and the pages read `release` as its last step.
+        try:
+            side("note", request)
+        except (ProjectsError, OSError) as error:
+            unfinished.append(NOT_FINISHED.format(where, error))
+    warnings += unfinished
     return {**out, "pushed": pushed["pushed"], "target": taken["target"], "commented": released["commented"],
-            "commentedBack": back["commentedBack"],
-            "left": found["left"], "replaces": replaces,
-            "gateway": {"source": released["gateway"], "target": taken["gateway"]}, "warnings": warnings}
+            "commentedBack": back["commentedBack"], "board": moved,
+            "left": found["left"], "replaces": replaces, "hold": held,
+            "gateway": gateways, "warnings": warnings}
 
 
 # ---- the state of a move, for the Projects page (contract 12.91) -----------------------------
@@ -5612,7 +6679,7 @@ class MoveRecord:
         self.source_key = last_key      # until the source gives one, the options in `args` are of this project
         self.data = {"version": 1, "slug": slug, "from": ends[0], "to": ends[1], "state": "running",
                      "step": None, "side": None, "startedAt": now(), "at": None, "message": None, "result": None,
-                     "key": None, "dest": args.dest, "as": args.as_name,
+                     "key": None, "dest": args.dest, "as": args.as_name, "noCards": args.no_cards, "carriesBoard": False,
                      "run": secrets.token_hex(8)}       # two runs can start in one second (contract 12.106)
 
     def write(self, **changes):
@@ -5623,19 +6690,19 @@ class MoveRecord:
         except OSError as error:
             self.problem = f"the state of the move cannot be written to {self.path}: {error.strerror}"
 
-    def enter(self, step, side, key=None):
+    def enter(self, step, side, key=None, carries=False):
+        """Store the step before it runs. `carries` says that the board moves. No step before `push` knows it."""
         if is_key(key):
             self.source_key = key
-        self.write(step=step, side=side)
+        self.write(step=step, side=side, carriesBoard=carries)
 
-    def finish(self, out, here):
-        """Store the output of the move. `here` is the side of this machine, for the warning."""
-        noted = self.problem
-        if noted:
-            out["warnings"].append(f"{here}: {noted}")
+    def finish(self, out, here, last=()):
+        """Store the output of the move. `here` is the side of this machine, for the warning. `last` ends the warnings."""
+        noted, warnings = self.problem, out["warnings"]
+        out["warnings"] = [*warnings, *([f"{here}: {noted}"] if noted else []), *last]
         self.write(state="done", result=out)
         if self.problem and not noted:
-            out["warnings"].append(f"{here}: {self.problem}")
+            out["warnings"] = [*warnings, f"{here}: {self.problem}", *last]
 
 
 def read_move(home, slug):
@@ -5666,9 +6733,10 @@ def of_another_project(home, slug, stored):
 
 
 def take_stored_options(home, args, slug, ends):
-    """Give `args` the stored --dest and --as of a move with the same ends that failed or stopped (contract 12.106).
+    """Give `args` the stored --dest, --as and --no-cards of a move with the same ends that failed or stopped.
 
-    An option of the command line wins. The caller of a real move holds the lock, so `running` means `stopped` there.
+    See contract 12.106 and 12.188. An option of the command line wins. The caller of a real move holds the lock, so
+    `running` means `stopped` there.
     Returns the stored key when the project has no key here. Then only the source can say whether it is the same project.
     With --run, the command refuses when the file is not of that run. A caller without the lock can only look.
     """
@@ -5686,6 +6754,8 @@ def take_stored_options(home, args, slug, ends):
         args.dest = stored["dest"]
     if args.as_name is None and isinstance(stored.get("as"), str):
         args.as_name = stored["as"]
+    # Before 12.188 a move always left both boards in place.
+    args.no_cards = args.no_cards or stored.get("noCards", True) is True
     return stored["key"] if is_key(stored.get("key")) and local_key(home, slug) is None else None
 
 
@@ -5693,8 +6763,8 @@ def cmd_transfer_status(home, args):
     slug = check_name(args.slug, "slug")
     stored = move_state(home, slug)
     if stored is None or of_another_project(home, slug, stored):
-        return {"slug": slug, "state": "none"}
-    return stored
+        stored = {"slug": slug, "state": "none"}
+    return {**stored, "last": last_record(home, slug)}
 
 
 def move_state(home, slug):
@@ -5783,6 +6853,19 @@ def forget_move(home, slug):
     return []
 
 
+def forget_records(home, slug):
+    """Delete both records of the project. Returns the warnings."""
+    warnings = []
+    for kind in RECORD_KINDS:
+        try:
+            record_path(home, slug, kind).unlink()
+        except NO_MOVE:
+            pass
+        except OSError as error:
+            warnings.append(f"the record of the last move could not be deleted: {error.strerror}")
+    return warnings
+
+
 def move_kept(error):
     return f"the state of the last move could not be deleted: {error.strerror}"
 
@@ -5830,12 +6913,529 @@ def cmd_remove(home, args):
             data["projects"] = [e for e in data["projects"] if e is not entry]
             left = note_left(data, entry.get("discordChannel"), entry.get("discordGuide"))
             write_json_atomic(registry_path(home), data)
-            forgotten = forget_move(home, entry["slug"])
+            forgotten = [*forget_move(home, entry["slug"]), *forget_records(home, entry["slug"])]
+            forget_board_note(home, entry["slug"])
+            forget_board_rows(home, entry["slug"])
         warnings = [*retire_guide(home, entry["slug"], left), *forgotten]
     out = add_gateway(home, {"removed": args.slug, "boardArchived": archived}, change)
     if warnings:
         out["warnings"] = warnings
     return out
+
+
+# ---- what a move leaves on the source (contract 12.191) --------------------------------------
+# `leftovers` only reads. `leftovers --clear` is the one command of this script that deletes the clone of a project, so
+# each refusal comes before the first removal.
+
+LEFT_HERE = "source: the clone and the old board are still here; projects.py leftovers --slug {} lists them"
+KEPT = "nothing was removed: "
+IGNORED = "ignored: "
+CARD_CLEARS = "a card cannot clear the leftovers of {}; the operator does it in a normal session"
+LINK = "{} is a link, and no link is followed"
+CLEAR_MARK = ".issue-flow-clear"     # ends the name of a folder that a clear moved aside to delete it
+# With one of these, each `git -C <clone>` would read another repository.
+GIT_PLACES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE")
+
+
+def os_reason(error):
+    return f"{error.filename}: {error.strerror}" if error.filename else str(error.strerror or error)
+
+
+def is_there(path):
+    """True when something is at this path, also a link. Each other error than `not there` is raised."""
+    try:
+        os.lstat(path)
+    except NO_MOVE:
+        return False
+    return True
+
+
+def is_real_folder(path):
+    return os.path.isdir(path) and not os.path.islink(path)
+
+
+def files_below(folder):
+    """Each path below `folder` that is no folder. It follows no link. A folder that cannot be read raises OSError."""
+    if not is_real_folder(folder):
+        yield str(folder)
+        return
+
+    def stop(error):
+        raise error
+
+    for place, folders, files in os.walk(folder, onerror=stop):
+        links = [name for name in folders if os.path.islink(os.path.join(place, name))]
+        yield from (os.path.join(place, name) for name in (*files, *links))
+
+
+def bytes_of(paths):
+    return sum(os.lstat(path).st_size for path in paths)
+
+
+def size_text(number):
+    """A size for a person, such as `5 B`, `1.2 KB` and `72 MB`."""
+    for unit in ("B", "KB", "MB", "GB"):
+        if number < 1000 or unit == "GB":
+            break
+        number /= 1000
+    return f"{number:.1f} {unit}" if unit != "B" and number < 10 else f"{number:.0f} {unit}"
+
+
+def left_entry(data, slug):
+    """The entry of a project that another machine owns."""
+    entry = find(data, slug)
+    if owner_of(entry) == "local":
+        raise ProjectsError(f"{slug} runs on this machine; leftovers are of a project that moved away")
+    return entry
+
+
+def need_clone(entry):
+    """True when the clone of the entry is at its path, False when nothing is there. Anything else is refused."""
+    path, forge = entry["path"], entry.get("forge") or {}
+    name = f"{forge.get('owner')}/{forge.get('repo')}"
+    if not is_there(path):
+        return False
+    if os.path.islink(path):
+        raise ProjectsError(LINK.format(path))
+    # In a linked worktree and in a submodule, `.git` is a file, and the repository is somewhere else.
+    if is_real_folder(os.path.join(path, ".git")):
+        top, url = git_text(path, "rev-parse", "--show-toplevel").rstrip("\n"), origin_url(path)
+        if os.path.realpath(top) == os.path.realpath(path) and url and "/".join(owner_repo(url)).lower() == name.lower():
+            return True
+    raise ProjectsError(f"{path} is no clone of {name}; look at it and move it away")
+
+
+def clone_trees(path):
+    """(the fields of the main checkout, the fields of each other worktree) from `git worktree list`."""
+    text = run([git_bin(), "-C", str(path), "worktree", "list", "--porcelain"], errors="surrogateescape").stdout
+    blocks = [dict(line.partition(" ")[::2] for line in block.splitlines()) for block in text.split("\n\n") if block.strip()]
+    return blocks[0], blocks[1:]
+
+
+def live_trees(path, trees):
+    """The worktrees whose folder is there and belongs to the clone at `path`.
+
+    git still names a worktree when another repository is in its folder now. So the `.git` file there must name the clone.
+    """
+    def belongs(folder):
+        try:
+            text = Path(folder, ".git").read_text(encoding="utf-8", errors="surrogateescape")
+        except OSError:         # no file, or the `.git` folder of another clone
+            return False
+        own = os.path.join(folder, text.removeprefix("gitdir: ").strip())
+        return os.path.realpath(os.path.dirname(own)) == os.path.realpath(os.path.join(path, ".git", "worktrees"))
+
+    return [tree for tree in trees if "prunable" not in tree and belongs(tree["worktree"])]
+
+
+def origin_state(path):
+    """(the commits of the branches of `origin`, the objects of all its refs, None), or the reason as the third one.
+
+    It asks `origin` itself. A remote-tracking branch can be of a branch that `origin` does not have any more.
+    """
+    try:
+        refs = [line.partition("\t")[::2] for line in git_text(path, "ls-remote", "origin").splitlines()]
+        fetch_heads(path)
+    except ProjectsError as error:
+        return [], set(), str(error)
+    return sorted({commit for commit, ref in refs if ref.startswith("refs/heads/")}), {commit for commit, _ in refs}, None
+
+
+def beside_trees(folder, trees):
+    """What an ignored `folder` holds next to the worktrees in it. Without a worktree, it is the folder itself."""
+    if not any(tree.startswith(folder + "/") for tree in trees):
+        return [folder + "/"] if next(files_below(folder), None) else []
+    found = []
+    for name in sorted(os.listdir(folder)):
+        place = os.path.join(folder, name)
+        if is_real_folder(place):
+            found += [] if place in trees else beside_trees(place, trees)
+        else:
+            found.append(place)
+    return found
+
+
+def tree_files(folder, trees, asides):
+    """(the changed and untracked files, the ignored ones) of one worktree, without the other worktrees in it.
+
+    An ignored folder counts one time. The local file of this script is left out, because the registry has its values.
+    `asides` are folders that an earlier clear passed already and did not delete whole.
+    """
+    folder, changed, ignored = os.path.realpath(folder), [], []
+    text = run([git_bin(), "--no-optional-locks", "-C", folder, "status", "--porcelain", "-z", "--no-renames",
+                "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none"], errors="surrogateescape").stdout
+    for record in filter(None, text.split("\0")):
+        name = record[3:]
+        place = os.path.join(folder, name).rstrip("/")
+        if place in trees or any((place + "/").startswith(aside + "/") for aside in asides):
+            continue
+        if not record.startswith("!! "):
+            changed.append(name)
+        elif name == LOCAL_FILE:
+            continue
+        elif name.endswith("/"):
+            ignored += [found[len(folder) + 1:] for found in beside_trees(place, trees | asides)]
+        else:
+            ignored.append(name)
+    return changed, ignored
+
+
+def look_at_clone(path, out, asides):
+    """Put what the clone holds into `out`.
+
+    Returns (what no option removes, what --accept-loss removes, the reason why `origin` gave no answer or None).
+    """
+    heads, known, silent = origin_state(path)
+
+    def only_here(commit):
+        # A branch without a commit has only zeros.
+        return commit.strip("0") != "" and int(git_text(path, "rev-list", "--count", "--max-count=1", commit, "--not", *heads)) > 0
+
+    main, trees = clone_trees(path)
+    live = live_trees(path, trees)
+    folders = {os.path.realpath(tree["worktree"]) for tree in (main, *live)}
+    kept, other = [], []
+    for line in git_text(path, "for-each-ref", "--format=%(objectname) %(refname)").splitlines():
+        commit, _, ref = line.partition(" ")
+        if ref.startswith("refs/heads/"):
+            name, pushed = ref[len("refs/heads/"):], not only_here(commit)
+            out["branches"].append({"name": name, "commit": commit, "onOrigin": pushed})
+            kept += [] if pushed else [f"commits on branch {name}"]
+        elif ref == "refs/stash":
+            out["stashes"] = 1      # its reflog can be away, and then `git stash list` is empty
+        elif not ref.startswith("refs/remotes/") and commit not in known:
+            target = run([git_bin(), "-C", str(path), "rev-parse", "--verify", "--quiet", ref + "^{commit}"],
+                         check=False).stdout.strip()
+            # An annotated tag is an object with a text of its own, also on a commit that `origin` has.
+            other += [f"commits on ref {ref}"] if target != commit or only_here(target) else []
+    kept += other
+    kept += [f"commits of the detached worktree {tree['worktree']}" for tree in (main, *trees)
+             if "detached" in tree and only_here(tree["HEAD"])]
+    out["stashes"] = max(out["stashes"], len(git_text(path, "stash", "list").splitlines()))
+    kept += [f"{out['stashes']} stashes"] if out["stashes"] else []
+    loose = []
+    for tree in (main, *live):
+        folder = str(path) if tree is main else tree["worktree"]
+        changed, ignored = tree_files(folder, folders, asides)
+        kept += [f"{len(changed)} changed files in {folder}"] if changed else []
+        loose += [f"{len(ignored)} ignored files in {folder}"] if ignored else []
+        if tree is main:
+            out["changed"] = [*changed, *(IGNORED + name for name in ignored)][:LEFT_FILES]
+        else:
+            branch = tree.get("branch")
+            out["worktrees"].append({"path": folder, "branch": branch and branch.removeprefix("refs/heads/"),
+                                     "changed": len(changed), "onOrigin": not only_here(tree["HEAD"])})
+    out["clone"] = {"path": str(path), "bytes": bytes_of(files_below(path))}
+    return kept, loose, silent
+
+
+def count_cards(folder):
+    """The number of all cards of a board folder, or None when its `kanban.db` cannot be read.
+
+    It reads a copy: SQLite makes files beside a database in the write-ahead mode, also for a reader.
+    """
+    with tempfile.TemporaryDirectory(prefix="issue-flow-board-") as tmp:
+        try:
+            for name in ("kanban.db", "kanban.db-wal"):
+                if is_there(os.path.join(folder, name)):
+                    shutil.copyfile(os.path.join(folder, name), os.path.join(tmp, name))
+            db = sqlite3.connect(os.path.join(tmp, "kanban.db"))
+            try:
+                return db.execute("SELECT count(*) FROM tasks").fetchone()[0]
+            finally:
+                db.close()
+        except (OSError, sqlite3.Error):
+            return None
+
+
+def active_board(home, board):
+    """The folder of the board when it still holds more than the marker of an archived board, or None."""
+    place = boards_folder(home) / check_board(board)
+    return str(place) if is_there(place) and not is_marker(place) else None
+
+
+def look_at_leftovers(home, entry):
+    """(the object that `leftovers` prints, whether it has something that no option removes, why `origin` is silent)."""
+    out = {"slug": entry["slug"], "owner": owner_of(entry), "clone": None, "worktrees": [], "branches": [], "stashes": 0,
+           "changed": [], "boards": [], "only": []}
+    asides = {os.path.realpath(aside) for aside in read_clear_note(home, entry["slug"])}
+    kept, loose, silent = look_at_clone(entry["path"], out, asides) if need_clone(entry) else ([], [], None)
+    board = entry.get("board")
+    active = active_board(home, board) if board else None
+    for folder in [*(retired_folders(home, board) if board else []), *([active] if active else [])]:
+        place, workspaces = os.path.join(folder, "workspaces"), []
+        for card in sorted(os.listdir(place)) if is_real_folder(place) else []:
+            files = list(files_below(os.path.join(place, card)))
+            workspaces.append({"card": card, "bytes": bytes_of(files)})
+            loose += [f"the workspace of card {card} ({size_text(workspaces[-1]['bytes'])})"] if files else []
+        out["boards"].append({"path": folder, "bytes": bytes_of(files_below(folder)), "cards": count_cards(folder),
+                              "workspaces": workspaces})
+    out["only"] = kept + loose
+    return add_warnings(out, [f"origin gave no answer, so no commit counts as on origin: {silent}"] if silent else []), \
+        bool(kept), silent
+
+
+def has_submodule(folder):
+    """True when a submodule of this worktree has a repository. An old one keeps it in its own `.git` folder."""
+    text = run([git_bin(), "-C", str(folder), "ls-files", "-s", "-z"], errors="surrogateescape").stdout
+    return any(is_there(os.path.join(folder, row.partition("\t")[2], ".git")) for row in text.split("\0")
+               if row.startswith("160000 "))
+
+
+def clear_targets(home, data, entry, out):
+    """(the worktrees, the clone or None, the board folders) that a clear removes. Raises for a path that is not safe."""
+    path, board = entry["path"], entry.get("board")
+    # A worktree can hold another one. So the inner one goes first.
+    trees = sorted((tree["path"] for tree in out["worktrees"]), reverse=True)
+    clone = path if out["clone"] else None
+    active = active_board(home, board) if board else None
+    if active:
+        raise ProjectsError(f"{KEPT}the board {board} is still at {active}; archive it first: hermes kanban boards rm {board}")
+    boards = [one["path"] for one in out["boards"]]
+    for folder in (*trees, *boards):
+        if not is_real_folder(folder):
+            raise ProjectsError(KEPT + LINK.format(folder))
+    others = [other for other in (*data["projects"], *ideas_of(data)) if other is not entry]
+    for other in others:
+        if board and other.get("board") == board:
+            raise ProjectsError(f"{KEPT}the board {board} is also the one of {other.get('slug')}")
+    if clone:
+        for tree in clone_trees(path)[1]:
+            if "locked" in tree:
+                raise ProjectsError(f"{KEPT}the worktree {tree['worktree']} is locked; unlock it first: "
+                                    f"git -C {path} worktree unlock {tree['worktree']}")
+        # The commits of a submodule are in a repository of its own, and nothing above looked at it.
+        git = Path(path, ".git")
+        if (any(place.is_dir() and any(place.iterdir()) for place in (git / "modules", *git.glob("worktrees/*/modules")))
+                or any(has_submodule(folder) for folder in (path, *trees))):
+            raise ProjectsError(f"{KEPT}{path} has submodules, and their commits are not checked; remove the clone by hand")
+        # A rebase or a merge with --autostash keeps the changed files in a commit that only a file of these names.
+        if any(is_there(place / name) for place in (git, *git.glob("worktrees/*"))
+               for name in ("rebase-merge", "rebase-apply", "MERGE_AUTOSTASH")):
+            raise ProjectsError(f"{KEPT}{path} has a rebase or a merge that is not finished; finish it first")
+    # A clone can be a folder above other things, such as the home folder of a person who keeps it in git.
+    inside = [(str(home), "the Hermes home"), (str(boards_folder(home)), "the boards of Hermes"),
+              (str(Path.home()), "the home folder of this user"), *((path, "the clone") for _ in [0] if clone),
+              *((str(other["path"]), f"the folder of {other.get('slug')}") for other in others if other.get("path"))]
+    for folder in (*trees, *([clone] if clone else [])):
+        top = os.path.realpath(folder)
+        for place, what in inside:
+            if (folder, what) != (clone, "the clone") and (os.path.realpath(place) + "/").startswith(top + "/"):
+                raise ProjectsError(f"{KEPT}{folder} holds {what}: {place}")
+    return trees, clone, boards
+
+
+def backup_files(boards):
+    """{the name in the archive: the path} of the database and the attachments of each board folder."""
+    found = {}
+    for folder in boards:
+        # The last cards can be only in the write-ahead log.
+        places = [os.path.join(folder, name) for name in ("kanban.db", "kanban.db-wal")]
+        attachments = os.path.join(folder, "attachments")
+        files = [*filter(is_there, places), *(sorted(files_below(attachments)) if is_there(attachments) else [])]
+        found.update((os.path.relpath(path, os.path.dirname(folder)), path) for path in files)
+    return found
+
+
+def file_mark(path):
+    """The SHA-256 of a file, or the target of a link. Nothing else can be in the backup."""
+    if os.path.islink(path):
+        return "link: " + os.readlink(path)
+    if not os.path.isfile(path):
+        raise ProjectsError(f"{path} is no file")
+    with open(path, "rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def file_marks(files):
+    return {name: file_mark(path) for name, path in files.items()}
+
+
+def write_archive(handle, files):
+    with tarfile.open(fileobj=handle, mode="w:gz") as archive:
+        for name, path in files.items():
+            archive.add(path, arcname=name, recursive=False)
+
+
+def archive_marks(path):
+    """{name: `file_mark`} of each file in the archive, as it is on the disk."""
+    marks = {}
+    with tarfile.open(path, mode="r:gz") as archive:
+        for member in archive:
+            marks[member.name] = "link: " + member.linkname if member.issym() else \
+                hashlib.file_digest(archive.extractfile(member), "sha256").hexdigest()
+    return marks
+
+
+def backup_path(home, slug):
+    return home / "issue-flow" / "backups" / f"{slug}-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}.tar.gz"
+
+
+def write_backup(target, files):
+    """Write the archive and compare it with the files. Returns their `file_marks`. After a failure, no archive is there."""
+    part = target.with_name(target.name + ".part")
+    mine = part
+    try:
+        before = file_marks(files)
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if is_there(target):
+            raise ProjectsError(f"{target} is there already")
+        # Only this user reads it: the cards are in it.
+        with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "wb") as handle:
+            write_archive(handle, files)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            marks = archive_marks(part)
+        except (tarfile.TarError, EOFError, zlib.error) as error:
+            raise ProjectsError(f"the archive cannot be read again: {error}")
+        for name in sorted({*before, *marks}):
+            if before.get(name) != marks.get(name):
+                raise ProjectsError(f"{name} has another SHA-256 in the archive")
+        os.rename(part, target)
+        mine = target
+        folder = os.open(target.parent, os.O_RDONLY)
+        try:
+            os.fsync(folder)        # without it, a crash of the machine can lose the new name
+        finally:
+            os.close(folder)
+        return before
+    except (ProjectsError, OSError) as error:
+        with suppress(OSError):
+            mine.unlink()
+        # The name of the archive has the time, so a failure to write names only its folder.
+        named = isinstance(error, OSError) and str(error.filename) == str(part)
+        reason = f"{target.parent}: {error.strerror}" if named else os_reason(error) if isinstance(error, OSError) else error
+        raise ProjectsError(f"{KEPT}the backup failed: {reason}")
+
+
+def clear_note_path(home, slug):
+    return home / "issue-flow" / f"clearing-{slug}.json"
+
+
+def aside_of(path):
+    return os.path.join(os.path.dirname(path), f".{os.path.basename(path)}{CLEAR_MARK}")
+
+
+def read_clear_note(home, slug):
+    """The folders that an earlier clear moved aside and did not delete whole."""
+    try:
+        rows = read_json_object(clear_note_path(home, slug), "the note of the clear").get("aside")
+    except ProjectsError as error:
+        if isinstance(error.__context__, NO_MOVE):
+            return []
+        raise
+    # Only a name that `aside_of` makes. So a note that a person changed deletes no other folder.
+    return [row for row in rows if isinstance(row, str) and os.path.isabs(row) and os.path.basename(row).startswith(".")
+            and row.endswith(CLEAR_MARK) and is_there(row)] if isinstance(rows, list) else []
+
+
+def remove_aside(home, slug, aside):
+    """Delete a folder that a clear moved aside, and its row in the note."""
+    shutil.rmtree(aside)            # it follows no link, and it refuses a link as its argument
+    rest = read_clear_note(home, slug)
+    if rest:
+        write_json_atomic(clear_note_path(home, slug), {"version": 1, "aside": rest})
+    else:
+        clear_note_path(home, slug).unlink(missing_ok=True)
+
+
+def remove_folder(home, slug, path):
+    """Delete a folder that `clear_targets` passed.
+
+    It gets another name first. A delete that stops in the middle then leaves no half clone at the path of the project,
+    and the next run finds the rest by the note.
+    """
+    aside = aside_of(path)
+    if not is_real_folder(path):
+        raise ProjectsError(LINK.format(path) if is_there(path) else f"{path} is not there any more")
+    if is_there(aside):
+        raise ProjectsError(f"{aside} is in the way")
+    write_json_atomic(clear_note_path(home, slug), {"version": 1, "aside": [*read_clear_note(home, slug), aside]})
+    os.rename(path, aside)
+    remove_aside(home, slug, aside)
+
+
+def remove_tree(home, slug, clone, tree):
+    """Remove one worktree with git, without force. git then refuses a change that came after the look."""
+    try:
+        run([git_bin(), "-C", clone, "worktree", "remove", tree])
+    except ProjectsError:
+        # After a file that it cannot delete, git forgets the worktree and leaves the rest of the folder.
+        named = {os.path.realpath(one["worktree"]) for one in clone_trees(clone)[1]}
+        if os.path.realpath(tree) in named or not is_there(tree):
+            raise
+        remove_folder(home, slug, tree)
+
+
+def cmd_leftovers(home, args):
+    slug = check_name(args.slug, "slug")
+    if not args.clear and (args.dry_run or args.accept_loss):
+        raise ProjectsError("--dry-run and --accept-loss go with --clear")
+    if args.clear and not args.dry_run and in_a_card():
+        raise ProjectsError(CARD_CLEARS.format(slug))
+    for name in GIT_PLACES:
+        os.environ.pop(name, None)
+    data = load_registry(home)
+    entry = left_entry(data, slug)
+    try:
+        if args.clear and not args.dry_run:
+            with transfer_lock(home, slug):     # a move that brings the project back must not start now
+                return clear_leftovers(home, slug, args.accept_loss)
+        out = look_at_leftovers(home, entry)[0]
+        rest = read_clear_note(home, slug)
+        if not args.clear:
+            return add_warnings(out, [f"an earlier clear stopped, and the rest of a folder is at {path}" for path in rest])
+        trees, clone, boards = clear_targets(home, data, entry, out)
+        files = backup_files(boards)
+        return add_warnings({"slug": slug, "removes": [*rest, *trees, *([clone] if clone else []), *boards],
+                             "backup": str(backup_path(home, slug)) if files else None, "only": out["only"]},
+                            out.get("warnings", []))
+    except OSError as error:
+        raise ProjectsError(os_reason(error))
+
+
+def same_leftovers(one, other):
+    """True when two looks saw the same. The size of the clone can change: the look itself can download commits."""
+    return {**one, "clone": bool(one["clone"])} == {**other, "clone": bool(other["clone"])}
+
+
+def clear_leftovers(home, slug, accept_loss):
+    """Remove the worktrees, the clone and the retired boards. The entry stays, so the project can come back."""
+    data = load_registry(home)
+    entry = left_entry(data, slug)
+    out, kept, silent = look_at_leftovers(home, entry)
+    trees, clone, boards = clear_targets(home, data, entry, out)
+    if silent:
+        raise ProjectsError(f"{KEPT}origin gave no answer, so no commit counts as on origin: {silent}")
+    if out["only"] and (kept or not accept_loss):
+        raise ProjectsError(f"{KEPT}these things are only on this machine: {'; '.join(out['only'])}")
+    files = backup_files(boards)
+    backup = backup_path(home, slug) if files else None
+    marks = write_backup(backup, files) if backup else {}
+    changed = f"{KEPT}the leftovers changed during the backup; run the same command again"
+    if not same_leftovers(out, look_at_leftovers(home, entry)[0]):      # a backup can need minutes
+        raise ProjectsError(changed)
+    removed = []
+    # With the lock of the registry, the other machine cannot make this one the owner between two removals.
+    with registry_lock(home):
+        if left_entry(load_registry(home), slug) != entry:
+            raise ProjectsError(f"{KEPT}the entry of {slug} changed; run the same command again")
+        if file_marks(backup_files(boards)) != marks:       # a changed row can leave each size and each number the same
+            raise ProjectsError(changed)
+        if boards and board_note_path(home, slug).exists():
+            finish_retirement(home, slug, entry["board"], list_boards(home).get(entry["board"]))
+        steps = [*((place, lambda place: remove_aside(home, slug, place)) for place in read_clear_note(home, slug)),
+                 *((place, lambda place: remove_tree(home, slug, clone, place)) for place in trees),
+                 *((place, lambda place: remove_folder(home, slug, place)) for place in ([clone] if clone else []) + boards)]
+        for place, remove in steps:
+            try:
+                remove(place)
+            except (ProjectsError, OSError) as error:
+                reason = os_reason(error) if isinstance(error, OSError) else error
+                raise ProjectsError(f"the clear stopped at {place}: {reason}; {AGAIN}")
+            removed.append(place)
+    return {"slug": slug, "removed": removed, "backup": str(backup) if backup else None, "only": out["only"]}
 
 
 # ---- ideas and planning rooms (contract 12) --------------------------------------------------
@@ -8530,7 +10130,9 @@ def check_receiver(settings, machine, entries, channel):
 def send_project(home, slug, machine_id):
     """Move one new project with the steps of `transfer --to`. Returns (the warnings, whether the target restarts)."""
     out = cmd_transfer(home, build_parser().parse_args(["transfer", f"--slug={slug}", f"--to={machine_id}"]))
-    return (out["warnings"] + [f"{side}: {note['reason']}" for side, note in out["gateway"].items() if note],
+    # The line on what is left is for a move that the operator called (contract 12.191). A hand-off moves a new project.
+    return ([text for text in out["warnings"] if text != LEFT_HERE.format(slug)]
+            + [f"{side}: {note['reason']}" for side, note in out["gateway"].items() if note],
             bool(out["gateway"]["target"]))
 
 
@@ -8614,6 +10216,20 @@ def make_project(home, settings, idea, entry, state, layout, plan, commit, priva
     return (([OLD_FILES_STAY.format(where=where)] if stays else [])
             + ([COPY_REMOVED.format(why=now_open.reason) + SPEC_STAYS] if removed and not seed_removed else [])
             + left), who, path, "gateway" in out
+
+
+class NoCloneHere(ProjectsError):
+    """The project runs on another machine, and its clone here is gone. The hand-off goes on without it (12.205)."""
+
+
+def need_clone_of_copy(project):
+    """The clone here of a project that another machine owns. The copy of the plan is committed from it."""
+    path, forge = Path(project.get("path") or ""), project.get("forge") or {}
+    if not is_git_repo(path):
+        url = clone_url(f"{forge.get('owner')}/{forge.get('repo')}")
+        raise NoCloneHere(f"the project runs on {owner_of(project)!r} and has no clone here; make one with: "
+                          f"git clone {shlex.quote(url)} {shlex.quote(str(path))}")
+    return path
 
 
 def close_hand_off(home, idea, layout, commit):
@@ -8720,11 +10336,8 @@ def hand_off(home, args):
                 start(name, entry["slug"], restart)
                 out["done"].append(name)
             else:
-                owner = owner_of(project)
-                if owner != "local":        # the commit goes to the forge, so 12.20 does not refuse it
-                    path = Path(project.get("path") or "")
-                    if not is_git_repo(path):
-                        raise ProjectsError(f"the project runs on {owner!r} and has no clone here")
+                if owner_of(project) != "local":    # the commit goes to the forge, so 12.20 does not refuse it
+                    path = need_clone_of_copy(project)
                     refuse_other_clone(project, entry, path)        # before the fetch writes into the clone
                     git_text(path, "fetch", "--quiet", "origin")
                 changed, removed, left, who = update_copy(project, entry, idea["slug"], commit, copy, private)
@@ -8748,6 +10361,9 @@ def hand_off(home, args):
                                            f"run the hand-off again with --machine {waits}, or keep it here with: "
                                            f"projects.py set --slug {project['slug']} --owner local")
                 out["updated" if changed else "skipped"].append(name)
+        except NoCloneHere as error:
+            reason = ODD_CHARS.sub(" ", str(error)).replace("\n", " ")
+            out.setdefault("leftOut", []).append({"name": name, "reason": reason})
         except (ProjectsError, OSError) as error:
             # A failed transfer ends with the words that the line below adds.
             reason = str(error).removesuffix(f"; {AGAIN}")
@@ -8755,10 +10371,11 @@ def hand_off(home, args):
             break
     stored = find_idea(load_registry(home), idea["slug"]) if out["failed"] else close_hand_off(home, idea, layout, commit)
     out.update(status=stored["status"], projects=stored.get("projects") or [])
-    if out["failed"]:
+    missed = [*out.get("leftOut", []), *([out["failed"]] if out["failed"] else [])]
+    if missed:
         count = len(out["done"]) + len(out["updated"]) + len(out["skipped"])
-        raise PartialFailure(f"{name}: {out['failed']['reason']}; {count} of {len(work)} repositories are done; {AGAIN}",
-                             out)
+        raise PartialFailure("; ".join(f"{one['name']}: {one['reason']}" for one in missed)
+                             + f"; {count} of {len(work)} repositories are done; {AGAIN}", out)
     return out
 
 
@@ -8781,10 +10398,25 @@ CARD_STARTED = "The card {} on the board {} started during the update; look at i
 NEED_RESTART = ("Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
                 "a plugin of issue-flow still runs the old version.")
 INSTALL_OPEN = "OPEN: "         # a line on stdout for each point that needs a person (contract 12.71)
+# What Hermes writes into its error log when it refuses an update of this plugin, and the reason in it (contract
+# 12.196). The two values of the reason come from a plugin.yaml of `main`, so only the characters of a version pass.
+REFUSED_UPDATE = f"auto-apply of {PLUGIN} not applied: "
+NEEDS_HERMES = re.compile(r"requires hermes ([<>=!]{0,2}[0-9][0-9A-Za-z.,<>=! ]{0,40}), "
+                          r"running ([0-9][0-9A-Za-z.+?]{0,30}) ")
+WAITS_FOR_HERMES = "The update waits for a newer Hermes: it needs {}, and Hermes was {} at the last try."
 RELOAD_PLUGINS = "issue-flow-reload-plugins"    # a command of the plugin issue-flow-projects (contract 12.181)
 RELOAD_SECONDS = 90          # it asks the gateway to load the plugins of each home, one after the other
 OVERSIGHT = "issue-flow-oversight"
-NOT_LOADED = "The gateway did not load them again: {}."
+# What a plugin cannot do in a process of its own (contract 12.198). The plugin writes the same sentence into the log.
+PROJECTS_PLUGIN = "issue-flow-projects"
+HOST_MODE = {
+    PROJECTS_PLUGIN: ("issue-flow-projects gives a running gateway no new routes and no new plugin code while "
+                      "plugins.isolation is host: run `hermes -p {} config set plugins.isolation in_process` and restart "
+                      "the gateway."),
+    CHANNELS_PLUGIN: ("issue-flow-channels makes no thread and files no chat while plugins.isolation is host: run "
+                      "`hermes -p {} config set plugins.isolation in_process` and restart the gateway."),
+}
+NOT_LOADED = "The gateway did not load the plugins again: {}."
 BOARD_GONE = "the board {} of the project {} is not there"
 UNINSTALLED = ("issue-flow was uninstalled on this machine, and nothing is updated. "
                "Remove the plugin: hermes -p default plugins remove issue-flow")
@@ -9453,6 +11085,60 @@ def main_state(home, record, commit):
     return None, None
 
 
+def names_isolation(home):
+    """Whether config.yaml of this home or of the administrator has the word `isolation`. It starts no process."""
+    for folder in (home, Path(os.environ.get("HERMES_MANAGED_DIR", "").strip() or "/etc/hermes")):
+        try:
+            if "isolation" in config_file(folder).read_text(encoding="utf-8", errors="replace"):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def host_sentences(home):
+    """One sentence for each plugin that Hermes runs in a process of its own and that does not work there (12.198).
+
+    A configuration that cannot be read gives no sentence: `version` must still answer.
+    """
+    found = []
+    try:
+        places = {PROJECTS_PLUGIN: home, CHANNELS_PLUGIN: pm_profile_home(home, load_settings(home)[1])}
+    except ProjectsError:
+        places = {PROJECTS_PLUGIN: home}
+    for plugin, place in places.items():
+        if not names_isolation(place):      # the default is in_process, and most answers need no call of `hermes`
+            continue
+        try:
+            plugins = config_get_json(place, "plugins")[1]
+        except ProjectsError:
+            continue
+        if isinstance(plugins, dict) and str(plugins.get("isolation")).strip().lower() == "host" \
+                and plugin in (plugins.get("enabled") or []):
+            found.append(HOST_MODE[plugin].format("default" if place == home else place.name))
+    return found
+
+
+def waits_for_hermes(home, latest):
+    """The sentence for an update to `latest` that Hermes refused because it is too old, else None (contract 12.196).
+
+    Hermes keeps the refused commit in `auto-apply.json` and the reason only in its error log. Both are read, and
+    nothing is asked of Hermes or of the network."""
+    told = read_quiet(home / "plugin-update-checks" / "auto-apply.json").get(PLUGIN)
+    if told != ["failed", latest]:
+        return None
+    for name in ("errors.log", "errors.log.1"):          # the newer file first: Hermes rotates the log
+        try:
+            lines = (home / "logs" / name).read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in reversed(lines):
+            if REFUSED_UPDATE in line:                   # the last refusal of this plugin decides
+                found = NEEDS_HERMES.search(line)
+                return WAITS_FOR_HERMES.format(found[1], found[2]) if found else None
+    return None
+
+
 def cmd_version(home, args):
     applied, commit = applied_commit(home), checkout_commit(home)
     pinned = ahead = latest = None
@@ -9474,9 +11160,12 @@ def cmd_version(home, args):
             message.append("Hermes has not looked at main for this version yet.")
         else:
             message.append(f"main is ahead: {commit_name(home, latest)}." if ahead else "main is not ahead.")
+            waits = waits_for_hermes(home, latest) if ahead else None
+            if waits:
+                message.append(waits)
     return {"applied": applied, "checkout": commit, "pinned": pinned, "mainAhead": ahead, "latest": latest,
-            "message": " ".join(message), "update": read_quiet(home / "issue-flow" / "update.json") or None,
-            "restartDue": restart_due(home)}
+            "message": " ".join([*message, *host_sentences(home)]),
+            "update": read_quiet(home / "issue-flow" / "update.json") or None, "restartDue": restart_due(home)}
 
 
 class Parser(argparse.ArgumentParser):
@@ -9530,12 +11219,17 @@ def build_parser():
     p.add_argument("--discord-channel")
     p.add_argument("--notify-target")
     p.add_argument("--owner")
+    p.add_argument("--hold", metavar="REASON",
+                   help="put the project on hold; the pinned message of the channel shows the reason")
+    p.add_argument("--hold-by", metavar="NAME", help="who may release the hold; default: the operator")
+    p.add_argument("--release-hold", action="store_true")
     p = command("transfer")
     p.add_argument("--slug", required=True)
     p.add_argument("--to")
     p.add_argument("--from", dest="source")
     p.add_argument("--dest")
     p.add_argument("--as", dest="as_name")
+    p.add_argument("--no-cards", action="store_true")
     p.add_argument("--continue", dest="go_on", action="store_true")
     p.add_argument("--run")
     p.add_argument("--dry-run", action="store_true")
@@ -9544,6 +11238,13 @@ def build_parser():
     p.add_argument("--request", required=True)
     p = command("transfer-status")
     p.add_argument("--slug", required=True)
+    p = command("leftovers")
+    p.add_argument("--slug", required=True)
+    p.add_argument("--clear", action="store_true",
+                   help="remove the worktrees, the clone and the retired boards, after a backup of the boards")
+    p.add_argument("--dry-run", action="store_true", help="with --clear: print what it would remove")
+    p.add_argument("--accept-loss", action="store_true",
+                   help="with --clear: also remove ignored files and the workspaces of cards")
     p = command("machine-projects")
     p.add_argument("--machine", required=True)
     p = command("remove")
@@ -9714,6 +11415,7 @@ COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("sh
             ("remove", None): cmd_remove, ("channel-prompt", None): cmd_channel_prompt,
             ("transfer", None): cmd_transfer, ("transfer-step", None): cmd_transfer_step,
             ("transfer-status", None): cmd_transfer_status, ("machine-projects", None): cmd_machine_projects,
+            ("leftovers", None): cmd_leftovers,
             ("machines", None): cmd_machines, ("remote-status", None): cmd_remote_status,
             ("digest", None): cmd_digest,
             ("parked", "show"): cmd_parked_show, ("parked", "answer"): cmd_parked_answer,

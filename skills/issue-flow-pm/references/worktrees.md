@@ -23,9 +23,10 @@ below prevent.
   the worktree when it is clean and fully pushed — see
   [Teardown](#teardown-is-still-the-pms-job).
 
-All Hermes behaviour recorded here was read from the source of Hermes Agent v0.23.5 or
-measured in the port's spike on 2026-12-01; re-verify against the running version if
-something reads as stale.
+All Hermes behaviour recorded here was checked with the source of Hermes Agent v1.1.2 on
+2027-01-01, or measured in the port's spike on 2026-12-01. Not checked in v1.1.2: that no
+setting pins a session to a worktree, that two cards on one path have no lock, and what
+guards a shell command. Re-verify against the running version if something reads as stale.
 
 ## Why: one worktree per card
 
@@ -68,11 +69,13 @@ here. The hazards that do exist are these:
 
 ## What `cards.py launch` does instead
 
-Verified against Hermes v0.23.5 and the port's spike:
+Checked with Hermes v1.1.2 and the port's spike:
 
 - `worktree.py create` fetches `<remote>`, resolves the base, and runs
   `git worktree add -b issue/<n>-<slug> .worktrees/worker_<n> <base sha>`. When the local
-  branch already exists, it checks that branch out instead and does not move it.
+  branch already exists, it checks that branch out instead. With the matching remote worker branch as
+  the base, it advances a clean branch only by fast-forward. It also checks a retained tree.
+  For a card that came with a move, use Phase 0 step 12 before archive, not the normal relaunch below.
 - It copies each file that `.worktreeinclude` names and git ignores from the main checkout
   into the new tree, so a tracked file is never overwritten.
 - When no ignore rule covers `.worktrees/`, it adds the line to the local git exclude file,
@@ -86,8 +89,8 @@ Verified against Hermes v0.23.5 and the port's spike:
 - A card in `review` or `blocked` keeps its workspace. Hermes cleans a workspace up only on
   completion or archive.
 - `hermes kanban set-model` on a card that already ran applies to its next run (measured).
-  `cards.py escalate`, `cards.py step-up` and repair round 2 of `cards.py rework` use this;
-  they are the only commands that change a card's model.
+  `cards.py escalate`, `cards.py step-up`, `cards.py quota-switch` and repair round 2 of
+  `cards.py rework` use this; they are the only commands that change a card's model.
 - **The scratch directory is not isolated.** Workers share the temporary root of their
   profile, so each card makes its own directory under it, `card-<board>-<card id>` (the worker
   runbook, Worktree boundary). `cards.py check-verdict`, `verify-verdict`, `finish` and `merge`
@@ -100,15 +103,29 @@ Verified against Hermes v0.23.5 and the port's spike:
 
 ## Messaging a worker
 
-Hermes has no channel into a running card. A card's worker reads its card context — the
-body (the brief), the earlier attempts, and the comment thread — when its run starts, and
-its runbook makes it read the card's comments and the tracking issue's `finding:` comments
-again before it opens its PR and before Verify. So:
+A comment on a running card reaches the worker in the same run, often within seconds, at the
+latest after the tool call that runs. It is an order: say what to do with it. Nothing tells you
+that it arrived. So put each correction on the issue first, then comment on the card, and look
+for it in the verdict. Use `reclaim` only for a run that must stop at once.
+
+A note for the record does not go on a running card. The run takes each new comment as an order,
+with the text `New note on your kanban task from the operator`. Your note goes on the issue. A
+comment from the profile of the run itself does not reach it, and no `delegate_task` child gets
+one (docs/phase2-contract.md, section 12.194).
+
+Write no opinion on the result on the card of a running checker. You may correct a fact of the
+brief, such as a command. The verdict then names the correction. For another commit, start a
+new check.
+
+A card's worker also reads its card context — the body (the brief), the earlier attempts, and the
+comment thread — when its run starts, and its runbook makes it read the card's comments and the
+tracking issue's `finding:` comments again before it opens its PR and before Verify. For a
+correction:
 
 1. **Put it on the forge first.** The tracker is the source of truth, and the next run of the
    card reads the issue too.
 2. For an answer to a parked question, use [the steps for an answer](collaboration.md#an-answer-to-a-parked-question) instead of the following steps.
-   **Then add a card comment**, at most 2048 characters (Hermes truncates a longer one):
+   **Then add a card comment**, at most 2048 characters (a large card context cuts a longer one):
    `hermes kanban --board <slug> comment <card> "<text>"`. For a card in `review`, use
    `cards.py checkpoint` with the text, or the link to it, as `--remaining`: it comments and
    queues the card again, and it is no repair round. **For a criterion that failed, use
@@ -116,7 +133,7 @@ again before it opens its PR and before Verify. So:
    says what comes after the last round. For each other text to a `blocked` card, use
    `cards.py answer --issue <n> --card <id> --text-file <file>`: it comments and queues the
    card again with `unblock`.
-3. **Stop a run only when waiting is worse.** `hermes kanban --board <slug> reclaim <card>`
+3. **Stop a run only when it must stop at once.** `hermes kanban --board <slug> reclaim <card>`
    ends the running worker and puts the card back in `ready`; the next run starts from the
    pushed branch and reads the comment. Work that the stopped run had not committed stays in
    the tree; work that it had not pushed is not on the PR yet. A card with a full PR URL in a
@@ -190,7 +207,8 @@ leftover worktree under `.worktrees/worker_<n>` on that branch is reused by
 
 Hermes removes a card's worktree when the card completes (or is archived) **and** the tree
 is clean **and** every commit in it is on a remote-tracking ref. A dirty or unpushed tree is
-kept. Hermes keeps the branch: it deletes only the default `wt/<card id>` branches it names
+kept. So is a tree with submodule work, an embedded repository or ignored files that Hermes
+cannot read. Hermes keeps the branch: it deletes only the default `wt/<card id>` branches it names
 itself, and `cards.py launch` always names the branch.
 
 So one command merges a member and tears it down:

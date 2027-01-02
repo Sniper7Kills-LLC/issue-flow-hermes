@@ -124,7 +124,9 @@ These paragraphs are short forms. The contract sections have the exceptions.
 
 "Guarded" means a `pre_tool_call` hook ([`hooks/readonly-guard.py`](hooks/readonly-guard.py))
 blocks file writes outside scratch directories, git state changes, forge writes and
-`hermes` CLI writes. The guard is best effort, not a sandbox: it cannot see what a script
+`hermes` CLI writes. It also blocks the tools that run code or start other work, and input for a
+program that runs. `browser_exec` stays open for `if-verifier` and `if-explorer`, which work with it.
+The guard is best effort, not a sandbox: it cannot see what a script
 or a test suite does when it runs.
 
 The `if-pm` profile also gets the planning skills: `project-planner`, `project-inherit`,
@@ -147,6 +149,10 @@ A `light` worker that is blocked for a technical reason moves to `standard` firs
 not the escalation. The models behind the tiers are set for each repository in
 `.issue-flow.hermes.json`.
 
+A worker card whose provider has no quota left waits. Only the owner of a project permits a move to the other provider,
+with `"quotaSwitch": true` in `.issue-flow.hermes.json`, and it costs another model than the plan chose and the quota
+of the other provider.
+
 The default model names are in `models.json`, under the keys `modelLight`, `modelStandard`,
 `modelStrong`, `secondCheck`, `designWorker`, `architect2` and `challenger`. `install.sh`
 takes the models of `if-architect-2` and `if-challenger` from the last two. To see which
@@ -159,7 +165,8 @@ python3 scripts/models_check.py --project <your repository>
 ## Install and stay current
 
 This way installs issue-flow as a plugin of Hermes. Hermes then keeps it current from the branch
-`main`. It was built and tested with Hermes 1.1.0. The other requirements are the ones of
+`main`. It needs Hermes 1.1.2 or newer. Section 12.196 of [the contract](docs/phase2-contract.md) says what an
+older Hermes does. The other requirements are the ones of
 [the install by hand](#install-by-hand).
 
 issue-flow has a version, for example `0.1.0`. It is the `version` line of the file `plugin.yaml` at the
@@ -270,7 +277,8 @@ You see it at four places:
   project gets no message. `projects.py update` by hand (points 6 and 7) prints its result and posts nothing.
 - The pinned message of each project channel shows the version in use, a version that waits and a restart that
   is needed. The plugin edits this message.
-- This command says which commit is in use, and whether `main` is ahead:
+- This command says which commit is in use, whether `main` is ahead, and when an update waits for a newer
+  Hermes:
 
 ```bash
 python3 ~/.hermes/issue-flow/projects.py version
@@ -295,7 +303,7 @@ python3 ~/.hermes/issue-flow/projects.py version
 | A new version has no role for a profile any more | The profile stays with everything in it, and this is a point that needs a person: `the profile <name> belongs to no role any more and stays` | Delete the profile when you do not need it. Or leave it |
 | The board of a project was deleted or archived | The update goes on, and this is a point that needs a person: `the board <board> of the project <project> is not there` | Remove the project on the Projects page when you do not need it. Or leave it |
 | The page, the oversight plugin or the plugin for the Discord channels declares something new | The update stops: `plugins/<plugin>/plugin.yaml declares something new; run install.sh --all by hand` | Read that file in the checkout. Then run `bash ~/.hermes/plugins/issue-flow/install.sh --all` |
-| The Python files of a plugin changed: the page, the oversight plugin, or the plugin for the Discord channels when it is enabled | The new version is in use. The update loads the files into the running gateway by itself. Only when that did not work, the message says why and asks for a restart. A changed tool of the oversight plugin is in use in a new chat | Nothing. When the message asks, run `hermes -p default gateway restart` at a quiet moment, and restart `hermes serve` or `hermes dashboard` when one runs |
+| The Python files of a plugin changed: the page, the oversight plugin, or the plugin for the Discord channels when it is enabled | The new version is in use. The update loads the files into the running gateway by itself. It loads all plugins of the default profile, the PM profile and each profile with the oversight plugin again, and not only those of issue-flow: changed code of another plugin in the same profile comes into use, too. Only when that did not work, the message says why and asks for a restart. A changed tool of the oversight plugin is in use in a new chat | Nothing. When the message asks, run `hermes -p default gateway restart` at a quiet moment, and restart `hermes serve` or `hermes dashboard` when one runs |
 | The plugin itself asks for more rights, or the scan does not give `safe` | Hermes keeps the old version and tells you once | Run `hermes -p default plugins update issue-flow` and read what it says. No option takes a version with the verdict `dangerous` |
 
 The message of `projects.py update` and a notice on the page name each point that needs a person, for
@@ -405,7 +413,7 @@ write access should use a second factor. If you do not want to rely on these rul
 
 Use this for a machine without the plugin way. Such an install does not follow `main`.
 
-Requirements: Hermes Agent 0.23.5 (the version this was built and tested on), Python 3.11
+Requirements: Hermes Agent 1.1.2 or newer, Python 3.11
 or later, `git`, and `gh` (GitHub) or `tea` (Gitea) logged in as the account the agents
 act as.
 
@@ -674,6 +682,9 @@ a project:
 - Each new chat of the channel and of its threads is filed under the Hermes project of that project. The project list of
   the classic side bar does not show Discord chats, filed or not.
 
+Leave `plugins.isolation` of Hermes at its default `in_process`: with `host`, this plugin does nothing, a new channel and
+new plugin code need a restart of the gateway, and `projects.py version` says so.
+
 Without the plugin, a mention stays in the conversation of the channel, and no chat is filed. `install.sh` puts the plugin
 into the PM profile and keeps it current. It does not enable it. Enable it once, and then restart the gateway:
 
@@ -867,6 +878,35 @@ python3 $P discord channels
 `add` and `idea hand-off` make a Discord channel for each new project. With `--no-discord` they make none. With
 `--discord-create`, a channel that cannot be made stops the command.
 
+### A project on hold
+
+On the machine that owns the project, open it in **Projects** in the desktop app or Webapp.
+Select **Hold the project**. Give the reason and select **Hold**. To let the PM start cards again,
+select **Release the hold**, then **Confirm**. The web dashboard shows **On hold** without these actions.
+
+A hold says that no work may start on a project for now. It is a field of the registry, so the PM, `cards.py` and a
+move know it:
+
+```bash
+P=~/.hermes/issue-flow/projects.py
+python3 $P set --slug widgets --hold "the audit runs" --hold-by "Ada"
+python3 $P set --slug widgets --release-hold
+```
+
+The reason has at most 300 characters in one line. The pinned message of the channel shows it, so write it for each
+member of the channel. Without `--hold-by`, `the operator` releases the hold.
+
+While the hold is there:
+
+- `cards.py` starts no card and merges nothing. `finish` still runs, so a member that a person merged can be closed.
+- The PM of the channel answers questions and starts nothing.
+- A transfer takes the hold to the other machine.
+- A Kanban card can set a hold and cannot release one.
+
+The hold does not stop a `hermes kanban` command of a person. A service that starts runs by itself must look for
+`hold` in `.issue-flow.hermes.local.json` of the clone. The details are in section 12.189 of
+[the contract](docs/phase2-contract.md).
+
 ### Two machines
 
 A project has one owner: the machine whose PM and board work on it. Open **Projects** in the
@@ -881,8 +921,8 @@ After setup (below), use the page on the machine with the saved SSH connection. 
   - **It runs here** takes the project from `thebeast`. It first shows the preview of that move. The preview also
     shows which values of the entry here will change. When that move is done, only this machine counts as owner.
 - **Move:** Choose **Move to another machine** and select the destination. For the return trip, choose
-  **Bring to this machine**. Select **Show what will happen**. Check the branches and the files, commits
-  and cards that stay behind. The new machine gets a new board. Copy files such as `.env` separately.
+  **Bring to this machine**. Select **Show what will happen**. Check the branches, and the files and commits
+  that stay behind. The board moves with all of its cards. Copy files such as `.env` separately.
   Choose **Move the project**. Read the question and its effects. Open **What will happen** to check the preview again.
   Choose **Confirm** to move the project. After a failure, open **Message** for the full reason.
 - **Check the result:** You can close the page during the move. Open it again to see the current step.
@@ -891,6 +931,7 @@ After setup (below), use the page on the machine with the saved SSH connection. 
   If the connection is lost, the move can still run. The page says so and asks again.
   If the move stops, fix the problem and choose **Continue**. When the page names a gateway after the handover,
   restart it, in the order shown. To undo a finished move, move the project back.
+  With another bot on the new machine, the channel gets the pinned message of that bot, and the old one loses its pin.
 
 Before the first transfer, do these steps in this order.
 
@@ -938,8 +979,9 @@ Before the first transfer, do these steps in this order.
      `gh auth setup-git` gives that login to `git`.
    - Its default profile does not start reviewers, and does not change a card in `triage`. It is
      the profile whose gateway runs the Kanban dispatcher. The source needs both settings too.
+     `transfer` reads them on both machines. A card that lands in `triage` counts, too.
      Without `kanban.review_dispatch: false`, `transfer` refuses a project with a card in
-     `review`. `transfer` does not read `kanban.auto_decompose`:
+     `review`. Without `kanban.auto_decompose: false`, it refuses a project with a card in `triage`:
 
    ```bash
    hermes -p default config set kanban.review_dispatch false
@@ -954,6 +996,29 @@ Before the first transfer, do these steps in this order.
    python3 $P settings set --key discord.guildId --value <server id>
    ```
 
+**Cards that stop a transfer.** `transfer` refuses while Hermes can start a card of the board on the source. One
+refusal names each such card with its step. A card in `blocked` does not stop a transfer, unless only the count of its
+failed runs holds it. The move resets that count, so hold the card with the command in the refusal. A card in `scheduled`
+without a deadline does not stop it. A card in `todo` does not stop it while one of its parents is open. With
+`--no-cards`, each card in `todo` stops it.
+
+A card in `scheduled` with a deadline becomes `ready` when the deadline passes, and `block` does not take such a
+card. Run these commands on the source, in this order, to take the deadline away. The card is never `ready` in
+between. `<board>` is the board in the refusal, and `<card>` is the card. `create` prints the id of a new card:
+that is `<hold>`.
+
+```bash
+hermes kanban --board <board> create "Hold for the move" --initial-status blocked
+hermes kanban --board <board> link <hold> <card>
+hermes kanban --board <board> unblock <card>
+hermes kanban --board <board> schedule <card> "held for the move"
+hermes kanban --board <board> unlink <hold> <card>
+hermes kanban --board <board> archive <hold>
+```
+
+You can archive the card instead. `archive` removes the workspace and the worktree of the card. Hermes keeps a
+worktree that has changes or commits that are not pushed.
+
 5. **Look first, then transfer.** Use the page as above or run these commands on the machine that calls:
 
    ```bash
@@ -966,19 +1031,56 @@ Before the first transfer, do these steps in this order.
 
    `remote-status` refuses a project of this machine. When the other machine owns no project yet, leave
    it out: the `--dry-run` tests the connection too. After the transfer it shows `widgets`. After a
-   failure, run the same `transfer` command again. You can also give it `--continue` without `--dest` and `--as`: it then takes
-   the values of the run that failed or stopped. **Continue** on the page does the same in the report of such a run. With `--run` and
+   failure, run the same `transfer` command again. You can also give it `--continue` without `--dest`, `--as` and
+   `--no-cards`: it then takes the values of the run that failed or stopped. **Continue** on the page does the same in the report of such a run. With `--run` and
    the `run` of `transfer-status`, `--continue` moves nothing when another move ran after that one. The output lists under `left` what stays behind:
-   files without a commit and open cards. It lists under `replaces` the client, the channel and the notify target
+   files without a commit, and the open cards when the board did not move. It lists under `replaces` the client, the channel and the notify target
    that the transfer writes over on the target. During a transfer, `set` and `remove` of the project are
    refused on this machine. `python3 $P transfer-status --slug widgets` shows the step of a transfer
-   that runs, or how the last one ended. `python3 $P machine-projects --machine thebeast` lists the projects in
+   that runs, or how the last one ended.
+
+   **Both machines keep a record of the move.** `transfer-status` on each one shows it under `last`, also on the machine
+   that did not call. It has the two machine names, the times, the warnings of that machine and under `todo` what is
+   left to do. The state `running` means that the move did not finish that record. `python3 $P show --slug widgets` on
+   the new machine names the old one under `movedFrom`. `remove` deletes the records.
+
+   `python3 $P machine-projects --machine thebeast` lists the projects in
    the registry of the other machine and says which of them it owns.
+
+   **The board moves with the project.** Each card keeps its id, its state, its comments and its attachments. The
+   output lists the open cards under `board`:
+
+   - `lands` is the state of the card on the new machine. A card in `todo` or `scheduled` with a worktree lands in
+     `triage`.
+   - `assigneeHere` is `false` when the new machine has no profile of this name. Make the profile there, or give
+     the card another assignee.
+   - `retired` names the folder of the old board on each machine. Nothing in it is deleted. The workspaces of the
+     cards stay there, too.
+   - `leftOnOldBoard` names the open cards that only an older board of the new machine had. Look at them in the
+     folder `retired.target`. When `leftovers --clear` deleted that folder, a warning names the backup.
+
+   The full report of an auditor or explorer card stays on the old machine. `transfer` names each such file in one
+   warning. Copy the ones that you need within a day, because Hermes deletes them.
+
+   A card of a worker has no worktree after the move. The PM archives such a card and launches its issue again from
+   the branch.
+
+   Nobody works on the board during a move. When `transfer` sees a new row on the old board, it stops. Run the same
+   command again. It does not see a change without a new row, or a write directly before it retires the board. Such a
+   write is only in the folder `retired.source`.
+
+   When the new owner has worked on its board already, a later `transfer` of the same move does not replace that board.
+   It stops and names the step. This is so for a move that both machines called, and for one that stopped.
+
+   With `--no-cards`, the cards stay on the old machine, and each open card gets a comment that starts with "Moved:".
+   A new machine without a board of the project gets an empty one. A machine that had the project before keeps its old
+   board and the cards on it. Look at them before the PM starts there. When an earlier move retired that board,
+   `transfer` stops and names the step.
 
 6. **Restart a gateway only when the output names it.** Under `gateway`, the output has `source` and `target`. A
    side with `null` needs nothing. For each other side, restart the gateway of that machine, the source first. The
-   machine that gave the project away ignores the channel and its threads before the cards get their comments, and
-   that needs no restart:
+   machine that gave the project away ignores the channel and its threads before it retires its board, and that needs
+   no restart:
 
    ```bash
    hermes -p default gateway restart
@@ -995,7 +1097,33 @@ Before the first transfer, do these steps in this order.
    python3 $P transfer --slug widgets --from thebeast
    ```
 
-The limits of a transfer are in section 12.23 of [the contract](docs/phase2-contract.md).
+**Clear the old machine.** After a move, the old machine still has the clone, its worktrees and the retired board.
+Open the project there. Select **What is still here** to see the list. The page removes nothing.
+Run these commands on the old machine:
+
+```bash
+P=~/.hermes/issue-flow/projects.py
+python3 $P leftovers --slug widgets                     # lists what is left, changes nothing
+python3 $P leftovers --slug widgets --clear --dry-run   # names what a clear removes
+python3 $P leftovers --slug widgets --clear             # makes a backup of the boards, then removes all of it
+```
+
+`only` in the list names what exists nowhere else. `--clear` removes nothing while it has an entry. Copy the ignored files
+such as `.env`, and look at the workspaces of the cards. Then add `--accept-loss` to remove both. Commits, stashes and
+changed files that are only there are refused also with `--accept-loss`. Push or commit them first. After a squash merge,
+the old branch counts as such commits: push it, or delete it with `git branch -D`.
+
+The backup is in `~/.hermes/issue-flow/backups/`. When it fails, nothing is removed. The registry entry stays, so you can
+move the project back. A Kanban card can read the list and cannot clear. After `--no-cards`, the old board is still
+active. `--clear` then names the command that archives it. After a stop, run the same command again.
+After a clear, the hand-off of an amended plan leaves this project out, because it needs the clone on this machine. It
+goes on with the other projects and names the command that makes the clone again.
+
+The limits of a transfer are in sections 12.23, 12.188, 12.191 and 12.205 of [the contract](docs/phase2-contract.md).
+
+A [hold](#a-project-on-hold) on the project goes with it. The output and the dry run show it under `hold`. When the
+`projects.py` on the other machine is older, the output warns that the hold did not move. Then install this version
+there and set the hold there.
 
 ### The oversight agent
 
@@ -1009,6 +1137,9 @@ project, on whichever machine owns it:
 | `issue_flow_parked_show` | Reads one parked card |
 | `issue_flow_request` | Hands a planning result to the PM of a project, as an issue with the label `from:oversight` |
 | `issue_flow_parked_answer` | Writes your answer to a parked card |
+
+The plugin uses the plugin SDK of Hermes. The oldest Hermes for it is 1.1.2, as for issue-flow itself. An
+update keeps your setting of the profile, and you do nothing.
 
 `./install.sh --dashboard-plugin` copies the plugin to `~/.hermes/plugins/` and does not enable
 it. Enable it for one profile, here `planner`:
@@ -1027,7 +1158,8 @@ The default profile needs no link. Leave out the first two commands, and write `
 Every other profile, every agent that `delegate_task` starts and every Kanban worker is refused.
 Each call of the two writing tools, also a refused one, is one line in
 `logs/issue-flow-oversight.jsonl` of the profile that called, here
-`~/.hermes/profiles/planner/logs/`. The agent must pass your own words to a parked card. A tool
+`~/.hermes/profiles/planner/logs/`. A call with wrong arguments adds no line, because Hermes
+refuses it before the tool runs. The agent must pass your own words to a parked card. A tool
 cannot check that, so look at the log and the card.
 
 To stop it, run `hermes -p planner plugins disable issue-flow-oversight`, remove the link and restart the
@@ -1043,7 +1175,7 @@ Each command checks what already exists and is safe to run again after a failure
 
 | Script | Purpose |
 |---|---|
-| `cards.py` | Every card state change with its trace on the forge: `launch`, `check`, `check-verdict`, `rework`, `checkpoint`, `step-up`, `escalate`, `answer`, `block-reason`, `verify`, `verify-verdict`, `review-card`, `merge`, `finish`. `merge` merges a batch member only when its checks are green on the head commit. `rework` counts the repair rounds and gives each one its model. `wait` blocks until a named card or a parked card needs the PM. `sweep` removes the scratch directories of finished cards |
+| `cards.py` | Every card state change with its trace on the forge: `launch`, `check`, `check-verdict`, `rework`, `checkpoint`, `step-up`, `escalate`, `answer`, `block-reason`, `verify`, `verify-verdict`, `review-card`, `merge`, `finish`. `merge` merges a batch member only when its checks are green on the head commit. `rework` counts the repair rounds and gives each one its model. `wait` blocks until a named card or a parked card needs the PM. `sweep` removes the scratch directories of finished cards. `quota-switch` moves a worker card that waits long for a quota to the other provider, when the project permits it |
 | `forge.py` | Status label swaps that leave exactly one `status:` label, comments, sub-issue links |
 | `trusted_text.py` | The text of one issue or pull request that a person with write access wrote or accepted ([whose text the agents read](#whose-text-the-agents-read)) |
 | `worktree.py` | Create and remove the worktree of a card |

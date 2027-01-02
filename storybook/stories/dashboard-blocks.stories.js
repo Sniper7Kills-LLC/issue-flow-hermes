@@ -3,7 +3,7 @@ import { expect } from 'storybook/test'
 import { refusal } from '../host/backend.js'
 import { showDashboard } from '../host/dashboard.js'
 import { click, fill, mark, sees } from '../host/person.js'
-import { WIDGETS, registry } from '../samples/answers.js'
+import { HOLD, WIDGETS, registry } from '../samples/answers.js'
 
 const ONE_PROJECT = { 'GET /projects': registry([WIDGETS]) }
 
@@ -46,6 +46,16 @@ export const AddProjectWithoutAChannel = {
     const form = (await fillProject(story)).closest('section')
     await story.userEvent.click([...form.querySelectorAll('button')].find(button => button.textContent === 'Add project'))
     mark(await sees(story, 'shelf-labels: ' + NO_CHANNEL))
+  }
+}
+
+// The web dashboard shows only the badge of a hold. The reason is its title (contract 12.192).
+export const ProjectOnHold = {
+  parameters: { answers: { 'GET /projects': registry([{ ...WIDGETS, hold: HOLD }]) } },
+  play: async story => {
+    const badge = await sees(story, 'On hold')
+    await expect(badge).toHaveAttribute('title', HOLD.reason)
+    mark(badge.closest('tr'))
   }
 }
 

@@ -5,6 +5,39 @@ machine", "Next: phase 2" and "Phase 3 and the gap closing" are a record of 2026
 later sections have their own dates. The present state is on the tracker. For the next
 working session, read `design.md` first.
 
+## Before each batch goes into `dev`
+
+Run these commands at the commit of the batch, and put the last lines of each into the pull request
+(contract section 12.198). `hermes plugins validate` must end with `Validation passed.` The plugin
+`issue-flow-oversight` 0.2.0 has no warning `private core imports` (12.197). Where the warning stays,
+the first command checks these names.
+
+```bash
+python3 -m unittest tests.test_hermes_names
+for plugin in plugins/*/; do hermes plugins validate "$plugin"; done
+folder=$(mktemp -d) && git archive HEAD | tar -x -C "$folder" && hermes plugins validate "$folder"
+```
+
+The last command checks the top plugin in an export, because the scan does not end in a checkout with
+worktrees.
+
+**Before a machine takes a new Hermes**, run the first command against its checkout. It writes
+nothing there and starts no gateway. `HERMES_PYTHON` names a Python with the packages of that Hermes:
+
+```bash
+HERMES_SOURCE=<checkout of Hermes> HERMES_PYTHON=<python> python3 -m unittest tests.test_hermes_names
+```
+
+Each name that it prints is in the table of section 12.198, with what stops when it is gone.
+
+`tests.test_oversight_hermes` tests `issue-flow-oversight` with the plugin SDK of Hermes (12.197). It
+sees only the installed Hermes, and it does not read `HERMES_SOURCE`. So run it after the update of a
+test machine, and not before it:
+
+```bash
+python3 -m unittest tests.test_oversight_hermes
+```
+
 ## Before each promotion into `main`
 
 Check out the commit that goes into `main`, and run this command:
@@ -253,7 +286,7 @@ this version on both machines and before the first transfer (README, section "Tw
 
 ## The unattended run on thebeast (2026-12-25)
 
-One PM session worked the backlog of this repository. The contract sections 12.20 to 12.185 are built.
+One PM session worked the backlog of this repository. The contract sections 12.20 to 12.204 are built.
 
 | Batch | Contract |
 |---|---|
@@ -301,6 +334,12 @@ One PM session worked the backlog of this repository. The contract sections 12.2
 | #453 no restart of the gateway after a channel change, a move or an update of the plugins, a `hermes` call that names the default profile, the findings of its review, and `version` 0.4.0 | 12.180 to 12.183 |
 | #464 six rules from the PM runs: a refused call, a lost assertion, a criterion on several commands, the list of test modules, a false warning of `cards.py check`, and a refused step in a script | 12.184 |
 | #468 the audit before v0.4.0: in a move back, the old machine is silent before the new one comments on its cards, and the page says when a restart is due | 12.185 |
+| #492 Hermes 1.1.2: the guards cover its tools, a comment reaches a running worker, `cards.py wait` says why a card is held, the list of facts is checked again, and the plugin names the oldest Hermes | 12.193 to 12.196 |
+| #503 the read-only guard knows each shell that reads its commands from stdin, a planning room changes no board and no account, a test names each private function of Hermes that our plugins use, and the oversight plugin uses the plugin SDK | 12.197, 12.198, 12.200, 12.201 |
+| #513 the usage report counts the children and the auxiliary calls of a run, a verify card gets no worktree, and a setting of the owner lets a worker card change the provider for a quota | 12.202 to 12.204 |
+| #481 a move between two machines carries the whole board, the hold and the guide message, both machines keep a record, `projects.py leftovers` lists and clears what is left, and the page shows all of it | 12.186 to 12.192, 12.199 |
+| #531 a late move protects the new board and hold, the hand-off skips a missing clone, and the report names what stayed behind | 12.205 |
+| #537 a move from an older version keeps both boards, and the PM checks the worker branch before it archives a moved card | 12.207 |
 
 On 2026-12-25, the Projects plugin was version 0.7.0, the plugin `issue-flow` at the top was 0.1.0, and the oversight plugin was 0.1.0 and not enabled. The `plugin.yaml` of each plugin has its present version.
 

@@ -47,6 +47,115 @@ class TextCase(unittest.TestCase):
                 self.assertIn(rule, text)
 
 
+class PmHeldCardTest(TextCase):
+    """Contract 12.195: the next step of the PM for each hold of Hermes."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.stage = between(read("issue-flow-pm/SKILL.md"), "**How an event reaches you.**", "- With an operator at")
+
+    def test_the_table_has_one_next_step_for_each_reason(self):
+        rows = [line.strip() for line in self.stage.splitlines() if line.strip().startswith("|")]
+        self.assertEqual(rows, [
+            "| `heldReason` | The next step |",
+            "|---|---|",
+            "| `active_pr` | `cards.py requeue --card <id>`, then wait again |",
+            "| `rate_limit_cooldown` | Go on with other work, and wait again with `--held <id>:rate_limit_cooldown`. "
+            "Name the card and `heldUntil` in the digest. It is no repair round. Do not start another card on this "
+            "provider |",
+            "| `infrastructure_cooldown` | Wait again with `--held`. When it holds longer than 30 minutes, name it in "
+            "the digest as a fault of the machine |",
+            "| `blocker_auth` | The login of the provider failed. Park one card `OPS: log in to <provider> on "
+            "<machine>`. After the login, run `cards.py requeue --card <id>`, then wait again |",
+            "| `recent_success` | A run of this card ended well within the last hour. Read its verdict before "
+            "anything else |",
+            "| another one | Name it in the digest, and wait again with `--held` |",
+        ])
+
+    def test_a_second_check_that_waits_for_a_quota_stays_a_missing_check(self):
+        self.assert_rules(self.stage, [
+            "A second check that waits for a quota stays a missing check. Never drop it, and never run it on the "
+            "provider of the first check.",
+            "Waiting for a quota is no repair round and no failure of the worker.",
+        ])
+
+    def test_a_long_wait_for_a_quota_goes_in_the_digest_and_the_model_stays(self):
+        self.assert_rules(self.stage, [
+            "When `heldUntil` is more than one hour away, or a wait without `heldUntil` lasts longer than one "
+            "hour, name the card and the time in the digest, and go on with other work. The model of the card "
+            "stays.",
+        ])
+        self.assertNotIn("set-model", self.stage)
+
+    def test_the_digest_names_a_card_that_waits_for_a_quota(self):
+        self.assert_rules(read("issue-flow-pm/SKILL.md"), [
+            "It names each card that waits for a quota, with its `heldUntil` when `cards.py wait` gave one."])
+
+
+class QuotaSwitchTextTest(TextCase):
+    """Contract 12.202: the setting `quotaSwitch` and the command that it permits."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.pm = read("issue-flow-pm/SKILL.md")
+        cls.command = "python3 ${HERMES_SKILL_DIR}/scripts/cards.py quota-switch --card <id>"
+
+    def test_the_quota_step_has_the_setting_and_the_command(self):
+        stage = between(self.pm, "**How an event reaches you.**", "- With an operator at")
+        self.assert_rules(stage, [
+            "**The one exception for a quota: `cards.py quota-switch`.** It works only when `.issue-flow.hermes.json` "
+            "has `quotaSwitch: true`. Only the owner of the project turns this on. Never set it yourself, and do not "
+            "ask for it in the setup. Without it, the card waits.",
+            self.command,
+            "It is no repair round and no escalation. A card moves only once. A check never moves. When the command "
+            "refuses, the card waits as above. When it fails after the comment, run the same command again.",
+        ])
+
+    def test_the_later_steps_of_a_moved_card_are_in_the_skill(self):
+        self.assert_rules(self.pm, [
+            "**A card that `cards.py quota-switch` moved keeps its model in rounds 1 and 2.** Round 3 goes to the "
+            "provider that the card does not have now.",
+            "After a `quota switch: ` comment on the issue, both providers can have written the change. Then the "
+            "member needs both checks, too, and `cards.py merge` refuses one check.",
+            "**A card that `cards.py quota-switch` moved is the exception.** It has no other tier, also when it runs "
+            "on the main provider now. This holds after an escalation, too. When the trigger fires on it, and a repair "
+            "round is left, post the `blocker` on the issue. Then send it with `cards.py rework`.",
+            "When `cards.py rework` exits 1 with `has no open pull request`, round 3 cannot start. Then set "
+            "`status:blocked`",
+            "Leave out `--status`, because the label of a technical `blocked` did not change.",
+            "A card that `cards.py quota-switch` moved goes on with `cards.py rework` instead, when a round is left "
+            "(above).",
+        ])
+        self.assert_rules(read("issue-flow-pm/references/issue-worker.md"), [
+            "A card that `cards.py quota-switch` moved goes on with `cards.py rework` instead."])
+        self.assert_rules(read("issue-flow-pm/references/headless-card.md"), [
+            "Such a card gets no tier step and no escalation: use the row of the next repair round.",
+            "A session of a card moves no card for a quota, because the command for it does not run in a card. The card "
+            "waits."])
+
+    def test_the_list_of_the_settings_has_the_key(self):
+        rows = [line.strip() for line in read("issue-flow-pm/references/session-config.md").splitlines()
+                if line.strip().startswith("| `quotaSwitch` |")]
+        self.assertEqual(rows, [
+            "| `quotaSwitch` | Optional, `true` or `false`. Missing or `false`: a worker card waits for its quota. "
+            "`true`: `cards.py quota-switch --card <id>` may move a worker card that waits long to the other provider, "
+            "once. The other provider is `designWorker` with its one model, or for a design worker the main provider "
+            "with `modelStrong`. Each other value stops that command. Only the owner of the project turns it on. The "
+            "PM, a worker and the setup never write this key by themselves, and the setup does not ask for it. |"])
+
+    def test_the_readme_names_the_setting_and_its_cost(self):
+        self.assert_rules((ROOT / "README.md").read_text(encoding="utf-8"), [
+            "Only the owner of a project permits a move to the other provider, with `\"quotaSwitch\": true` in "
+            "`.issue-flow.hermes.json`, and it costs another model than the plan chose and the quota of the other "
+            "provider."])
+
+    def test_the_persona_of_the_pm_names_the_command(self):
+        self.assert_rules((ROOT / "profiles/if-pm/SOUL.md").read_text(encoding="utf-8"), [
+            "- You never change a card's model by hand. `cards.py` does it. The one exception for a quota is "
+            "`cards.py quota-switch`: only for a worker card that waits long, and only when the owner has set "
+            "`quotaSwitch` to `true` for the project."])
+
+
 class PmUnattendedTest(TextCase):
     @classmethod
     def setUpClass(cls):
@@ -2934,6 +3043,36 @@ class OneLaunchTest(TextCase):
             "the same `cards.py launch` again with the same brief. The brief is the body of the card.",
         ])
 
+    def test_recovery_checks_work_before_archive_and_requires_a_fresh_verdict(self):
+        recovery = between(self.skill, "12. **State recovery.**", "   - `git branch -r` entries")
+        self.assert_rules(recovery, [
+            "Keep a worker that waits for an answer parked until the answer arrives.",
+            "Check the original base, source worktree, commits and PR before you archive this card.",
+            "Run `python3 ${HERMES_SKILL_DIR}/scripts/worktree.py create --project . --task <task> "
+            "--branch <branch> --remote <remote> --base <remote>/<branch>` before archive.",
+            "Add `--before-first-commit <remote>/<original-base>` only in this case.",
+            "Even for a `ready-to-merge` verdict in `review`, use the fresh worker and the same PR.",
+            "Run Stage C1 only on the new card with its own verdict and checks on the current head.",
+        ])
+        self.assertNotIn("needs no new worker", recovery)
+        self.assertLess(recovery.index("--before-first-commit"), recovery.index("Archive the card"))
+
+    def test_a_worker_card_that_came_with_a_move_gets_a_new_card(self):
+        """Contract 12.188: a board moves without the workspaces of its cards."""
+        recovery = between(self.skill, "12. **State recovery.**", "13. ")
+        self.assert_rules(recovery, [
+            "**A worker card that came with a move of the project** has no worktree on this machine.",
+            "Its signs: the `workspace_path` and the `branch_name` of the card are null, its issue has the comment "
+            "`worker launched: <card id>` (`fix worker launched: <card id>` for a fix worker), and the status is "
+            "`blocked`, `review`, `triage`, `todo` or `scheduled`. Do this before the other points of this step.",
+            "Archive the card on this machine (`hermes kanban --board <slug> archive <card>`). Then launch the issue "
+            "again with `--base <remote>/issue/<n>-<slug>`, and put the findings or the answer into the brief.",
+            "The pull request and the branch stay. Never send such a card back with `cards.py answer` or "
+            "`cards.py rework`.",
+        ])
+        # It stands first, because the later points take a card without a branch for another case.
+        self.assertLess(recovery.index("came with a move of the project"), recovery.index("`git branch -r` entries"))
+
     def test_after_the_comment_the_state_of_the_card_decides(self):
         self.assert_rules(between(self.skill, "12. **State recovery.**", "13. "), [
             "It starts no second card and changes no status of a card. Then go on with the state of the card:** A "
@@ -2989,7 +3128,7 @@ class OneLaunchTest(TextCase):
             "look whether "
             "the newest round has its card (point 2). That look has the step for this case. Go on only when it is "
             "`review`, `blocked` or `triage`. Two cards must never work in one tree. Hermes puts a card that blocks "
-            "twice for the same reason into `triage`. Go on from it with a new card, as from a `blocked` card.",
+            "twice for the same kind of block into `triage`. Go on from it with a new card, as from a `blocked` card.",
         ])
         self.assert_rules(section, ["The old card stays in `review`, `blocked` or `triage`. Name it in the result."])
         self.assert_rules(between(self.headless, "1. **Look for a card first.**", "2. "), [
@@ -3513,6 +3652,18 @@ class OtherOwnerTest(TextCase):
         ]:
             with self.subTest(skill=name):
                 self.assert_rules(between(read(f"{name}/SKILL.md"), start, end), [self.RULE])
+
+
+class ProjectOnHoldTest(TextCase):
+    """Phase 0 of the PM for a project on hold (12.189)."""
+
+    def test_the_step_stands_directly_after_another_owner(self):
+        phase = between(read("issue-flow-pm/SKILL.md"), "# Phase 0", "1. **Repo and forge check.**")
+        parts = [flat(part).strip() for part in phase.split("\n\n")]
+        (place,) = [n for n, part in enumerate(parts) if part.startswith("**Another owner.**")]
+        self.assertEqual(parts[place + 1], (
+            "**A project on hold.** When `.issue-flow.hermes.local.json` has `hold`, say its `reason` and who "
+            "releases it (`by`), start nothing, and end the run."))
 
 
 class ReadmeHandOffTest(TextCase):
@@ -4485,12 +4636,12 @@ class TriageCardTest(TextCase):
 
     def test_stage_c_reads_a_card_in_triage(self):
         self.assert_rules(between(self.skill, "### Reading a worker notification", "### C1"), [
-            "`block_loop_detected` (a second block for the same reason: the card is in `triage`)",
+            "`block_loop_detected` (a second block of the same kind: the card is in `triage`)",
             "`reason` `card`: a named card is in `review`, `blocked`, `triage`, `done` or `archived`;",
             "Its `ready` is true when that status is `review`, `blocked`, `triage`, `done` or `archived`.",
             "3. **A worker card in `review`, `blocked` or `triage`, or a checker card in `done`, with verdict JSON** → "
             "read it with",
-            "**Hermes puts a card that blocks twice for the same reason into `triage`. Read it and act on it as on a "
+            "**Hermes puts a card that blocks twice for the same kind of block into `triage`. Read it and act on it as on a "
             "`blocked` card.**",
         ])
 
@@ -4631,12 +4782,22 @@ class NextCardTest(TextCase):
 
     def test_the_newest_comment_wins_for_a_card_with_an_earlier_run(self):
         rule = (
-            "**When this card has an earlier run of its own, the newest comment of the PM on the card is the work, and "
-            "the last block of the brief is history.** The rules on the last block hold only for the first run of a "
-            "card.")
+            "**When this card has an earlier run of its own that gave a verdict, the newest comment of the PM on the "
+            "card is the work, and the last block of the brief is history.** The rules on the last block hold only "
+            "for the first run of a card.")
         self.assert_rules(self.worker, [rule])
         text = flat(self.worker)
         self.assertLess(text.index(rule), text.index("**When your brief has more than one block"))
+
+    def test_a_run_without_a_verdict_leaves_the_unfinished_work(self):
+        rule = (
+            "**When the newest earlier run ended without a verdict, for example at a quota, a crash or a reclaim, the "
+            "work is the unfinished work of the issue plus the newest comment.** The open findings of the last block "
+            "are a part of that work.")
+        text = flat(self.worker)
+        self.assert_rules(text, [rule])
+        self.assertLess(text.index("the last block of the brief is history.**"), text.index(rule))
+        self.assertLess(text.index(rule), text.index("**One exception: when the newest comment answers"))
 
     def test_an_answer_to_a_question_keeps_the_open_findings(self):
         exception = (
@@ -6137,7 +6298,7 @@ class AutoDecomposeTest(TextCase):
             "- Its default profile does not start reviewers, and does not change a card in `triage`. It is the "
             "profile whose gateway runs the Kanban dispatcher. The source needs both settings too.",
             "Without `kanban.review_dispatch: false`, `transfer` refuses a project with a card in `review`. "
-            "`transfer` does not read `kanban.auto_decompose`:",
+            "Without `kanban.auto_decompose: false`, it refuses a project with a card in `triage`:",
             f"hermes -p default config set kanban.review_dispatch false {self.COMMAND} ```",
         ])
 
@@ -7463,6 +7624,82 @@ class RedRunTest(TextCase):
         self.assertEqual(found[1], (
             "- **Run one command at a time that writes into the worktree.** A test suite, a build and a browser run "
             "write there. This also holds for a run of a child. Start the next one when the one before it has ended."))
+
+
+class HeldSecondCheckTest(TextCase):
+    """Fix of the batch review of #492: a held card is not a card without a verdict."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.pm = read("issue-flow-pm/SKILL.md")
+
+    def test_a_second_check_that_hermes_holds_for_a_quota_keeps_its_card(self):
+        step = between(self.pm, "     **Second check on another vendor.**", "     **Repair rounds.**")
+        self.assert_rules(step, [
+            "When the provider of the second check cannot run, look at the card first. A card that Hermes holds for a "
+            "quota stays in `ready`. Take the step of the table for its `heldReason`: wait with `--held`, and do not "
+            "archive it or start another one. When the card ended without a verdict, for example after a rejected "
+            "login, the same rule applies as in the point above. Never drop the second check to keep the batch "
+            "moving.",
+        ])
+
+    def test_a_held_card_in_ready_has_the_step_of_the_table(self):
+        events = between(self.pm, "Read each event in this order:", "**A card that ended with")
+        self.assert_rules(between(events, "2. **A card that is `running` or `ready`**", "3. "), [
+            "A `ready` card with `held` is the exception: take the step of the table for its `heldReason`.",
+        ])
+
+
+class CommentInARunTest(TextCase):
+    """Contract 12.194: a comment on a running card reaches the run."""
+
+    def section(self):
+        return between(read("issue-flow-pm/references/worktrees.md"), "## Messaging a worker", "## ")
+
+    def test_no_file_says_that_nothing_reaches_a_running_card(self):
+        denied = re.compile(
+            r"(?:\bno\b|\bnot an?\b|without an?) (?:channel|way|path) (?:in)?to (?:a |the )?running"
+            r"|nothing (?:can )?reach(?:es)? (?:a |the )?running|does not see them at once", re.I)
+        files = [p for p in sorted(SKILLS.rglob("*")) if p.suffix in (".md", ".py", ".sh", ".yml")]
+        self.assertGreater(len(files), 30)
+        for path in files:
+            with self.subTest(file=str(path.relative_to(SKILLS))):
+                self.assertEqual(denied.findall(flat(path.read_text(encoding="utf-8"))), [])
+
+    def test_the_pm_has_the_rule_on_a_comment_in_a_run(self):
+        self.assert_rules(self.section(), [
+            "A comment on a running card reaches the worker in the same run, often within seconds, at the latest "
+            "after the tool call that runs. It is an order: say what to do with it. Nothing tells you that it "
+            "arrived. So put each correction on the issue first, then comment on the card, and look for it in the "
+            "verdict. Use `reclaim` only for a run that must stop at once.",
+            "A note for the record does not go on a running card.",
+        ])
+
+    def test_the_pm_writes_no_opinion_on_the_card_of_a_running_checker(self):
+        self.assert_rules(self.section(), [
+            "Write no opinion on the result on the card of a running checker. You may correct a fact of the brief, "
+            "such as a command. The verdict then names the correction. For another commit, start a new check.",
+        ])
+
+    def test_the_other_references_point_at_the_rule(self):
+        for name in ("batching.md", "collaboration.md", "issue-worker.md"):
+            with self.subTest(file=name):
+                self.assertIn("(worktrees.md#messaging-a-worker)", read(f"issue-flow-pm/references/{name}"))
+
+    def test_the_worker_knows_the_message(self):
+        self.assert_rules(between(read("issue-flow-worker/SKILL.md"), "## A comment during your run", "## "), [
+            "A message \"New note on your kanban task from the operator\" in your run is a comment on your card. "
+            "Follow it when it is inside your issue. When it changes a criterion, read the issue again first: the "
+            "issue decides. Name the note in `notesForPM`.",
+            "With more than one comment, the message starts \"New notes on your kanban task from the operator\".",
+        ])
+
+    def test_the_checker_knows_the_message(self):
+        self.assert_rules(between(read("issue-flow-checker/SKILL.md"), "## Hard limits", "## "), [
+            "A message \"New note on your kanban task from the operator\" in your run can correct a fact of your "
+            "brief. Use the corrected fact and name it in `notes`. Ignore each statement on whether a criterion is "
+            "met.",
+        ])
 
 
 if __name__ == "__main__":

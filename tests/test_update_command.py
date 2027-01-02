@@ -77,7 +77,7 @@ TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 EARLIER = "2026-12-01T10:00:00Z"
 NEED_RESTART = (" Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
                 "a plugin of issue-flow still runs the old version.")
-NOT_LOADED = " The gateway did not load them again: {}."
+NOT_LOADED = " The gateway did not load the plugins again: {}."
 # What `update` says when the fake `hermes` keeps its default answer to the reload (contract 12.181).
 RESTART = NOT_LOADED.format("the plugin in the gateway is older") + NEED_RESTART
 RELOAD = ["-p", "default", "issue-flow-reload-plugins"]
@@ -631,6 +631,14 @@ class ReloadedPlugins(UpdateCommandBase):
         self.write("update.json", {"version": 1, "at": EARLIER, "state": "applied", "checkout": OLD,
                                    "message": "issue-flow 0123456 is in use.", "restartSince": EARLIER, "open": []})
 
+    def test_the_readme_says_which_plugins_an_update_loads_again(self):
+        """Contract 12.199: the sentence of the row on the Python files of a plugin."""
+        readme = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
+        row = next(line for line in readme.splitlines() if line.startswith("| The Python files of a plugin changed"))
+        self.assertIn("It loads all plugins of the default profile, the PM profile and each profile with the oversight "
+                      "plugin again, and not only those of issue-flow: changed code of another plugin in the same profile "
+                      "comes into use, too.", row)
+
     def test_loaded_plugins_need_no_restart_and_end_an_older_one(self):
         for gateway in ("running", "absent"):
             with self.subTest(gateway=gateway):
@@ -931,6 +939,86 @@ class NamedVersion(VersionedCheckout, UpdateBase):
         self.assertEqual(self.message(NEWER),
                          f"issue-flow v0.1.0 ({self.old_short}) is in use. The checkout has v0.2.0 ({self.here_short}), "
                          f"which is not in use yet. main is ahead: {NEWER[:7]}.")
+
+
+class WaitsForHermes(VersionedCheckout, UpdateBase):
+    """Contract 12.196: `version` says when an update waits for a newer Hermes."""
+
+    SENTENCE = " The update waits for a newer Hermes: it needs >=1.2.0, and Hermes was 1.1.2 at the last try."
+
+    def setUp(self):
+        super().setUp()
+        self.make_checkout()
+        self.here, self.short = self.version("0.4.0")
+        self.apply(self.here)
+        (self.home / "plugins" / ".install-metadata.json").write_text(json.dumps(
+            {"issue-flow": {"pinned": False, "revision": self.here, "source": SOURCE}}))
+        self.checks, self.logs = self.home / "plugin-update-checks", self.home / "logs"
+        self.checks.mkdir()
+        self.logs.mkdir()
+        self.results()
+        self.told()
+        self.write_log("errors.log", self.line())
+
+    def results(self, ahead=True):
+        (self.checks / "results.json").write_text(json.dumps([{
+            "name": "issue-flow", "class": "git", "latest": NEWER, "update_available": ahead,
+            "checked_install": {"pinned": False, "revision": self.here, "source": SOURCE}}]))
+
+    def told(self, status="failed", latest=NEWER):
+        (self.checks / "auto-apply.json").write_text(json.dumps({"issue-flow": [status, latest]}))
+
+    def line(self, reason="requires hermes >=1.2.0, running 1.1.2 Run hermes update to update Hermes.",
+             name="issue-flow"):
+        return (f"2027-01-01 13:18:05,982 WARNING hermes_cli.plugins_cadence: auto-apply of {name} not applied: "
+                f"Plugin '{name}' {reason}")
+
+    def write_log(self, name, *lines):
+        (self.logs / name).write_text("".join(line + "\n" for line in lines))
+
+    def assert_message(self, more="", ahead=True):
+        main = f"main is ahead: {NEWER[:7]}." if ahead else "main is not ahead."
+        self.assertEqual(self.ok("version")["message"],
+                         f"issue-flow v0.4.0 ({self.short}) is in use. {main}{more}")
+
+    def test_the_sentence(self):
+        self.assert_message(self.SENTENCE)
+
+    def test_the_rotated_log_has_the_reason(self):
+        self.write_log("errors.log.1", self.line())
+        for lines in ((), ("2027-01-01 13:20:00,000 WARNING x: something else",)):
+            with self.subTest(lines=lines):
+                self.write_log("errors.log", *lines)
+                self.assert_message(self.SENTENCE)
+
+    def test_the_last_refusal_of_this_plugin_decides(self):
+        self.write_log("errors.log", self.line(), self.line("requires hermes >=9.0.0, running 1.1.2 ", name="other"))
+        self.assert_message(self.SENTENCE)
+        self.write_log("errors.log.1", self.line())
+        self.write_log("errors.log", self.line("has local changes."))
+        self.assert_message()
+
+    def test_no_sentence_without_each_of_the_facts(self):
+        for name, change in (("another commit", lambda: self.told(latest=self.here)),
+                             ("another status", lambda: self.told("needs_review")),
+                             ("nothing told", (self.checks / "auto-apply.json").unlink),
+                             ("no log", (self.logs / "errors.log").unlink),
+                             ("other words in the place of a version", lambda: self.write_log(
+                                 "errors.log", self.line("requires hermes <@everyone>, running 1.1.2 ")))):
+            with self.subTest(name):
+                self.told()
+                self.write_log("errors.log", self.line())
+                change()
+                self.assert_message()
+
+    def test_no_sentence_when_main_is_not_ahead(self):
+        self.results(ahead=False)
+        self.assert_message(ahead=False)
+
+    def test_the_sentence_stands_before_the_ones_on_host(self):
+        HostMode.setting(self, self.home, "host", "issue-flow-projects")
+        HostMode.setting(self, self.home / "profiles" / "if-pm", "host", "issue-flow-channels")
+        self.assert_message(" ".join([self.SENTENCE, HostMode.PROJECTS, HostMode.CHANNELS.format("if-pm")]))
 
 
 class TellBase(UpdateCommandBase):
@@ -2225,6 +2313,64 @@ class Version(UpdateBase):
         self.env["ISSUE_FLOW_GIT_BIN"] = os.path.join(str(self.tmp), "no-git")
         self.shows(f"issue-flow {OLD[:7]} is in use. There is no tracked install.", applied=OLD, checkout=None,
                    pinned=None)
+
+
+class HostMode(UpdateBase):
+    """Contract 12.198: `version` names each plugin that does not work with `plugins.isolation: host`."""
+
+    PROJECTS = ("issue-flow-projects gives a running gateway no new routes and no new plugin code while plugins.isolation "
+                "is host: run `hermes -p default config set plugins.isolation in_process` and restart the gateway.")
+    CHANNELS = ("issue-flow-channels makes no thread and files no chat while plugins.isolation is host: run "
+                "`hermes -p {} config set plugins.isolation in_process` and restart the gateway.")
+
+    def setting(self, home, isolation, *enabled):
+        home.mkdir(parents=True, exist_ok=True)
+        (home / "config.yaml").write_text(f"plugins:\n  isolation: {isolation}\n")
+        (home / "fake-config.json").write_text(json.dumps({"plugins": {"isolation": isolation, "enabled": list(enabled)}}))
+
+    def assert_message(self, *sentences):
+        self.assertEqual(self.ok("version")["message"],
+                         " ".join(["The commit in use is not known. There is no tracked install.", *sentences]))
+
+    def test_one_sentence_for_each_plugin_at_the_end(self):
+        self.setting(self.home, "host", "issue-flow", "issue-flow-projects")
+        self.assert_message(self.PROJECTS)
+        self.setting(self.home / "profiles" / "if-pm", " Host ", "issue-flow-channels")
+        self.assert_message(self.PROJECTS, self.CHANNELS.format("if-pm"))
+        self.setting(self.home, "in_process", "issue-flow-projects")
+        self.assert_message(self.CHANNELS.format("if-pm"))
+        self.assertEqual(self.calls()[-2:], [["config", "get", "--json", "plugins"],
+                                             ["config", "get", "--json", "plugins"]])
+
+    def test_the_sentence_names_the_pm_profile_of_the_settings(self):
+        self.ok("settings", "set", "--key", "pmProfile", "--value", "lead")
+        self.setting(self.home / "profiles" / "lead", "host", "issue-flow-channels")
+        self.assert_message(self.CHANNELS.format("lead"))
+
+    def test_no_sentence_for_a_plugin_that_is_not_enabled_or_that_works(self):
+        self.setting(self.home, "host", "issue-flow", "issue-flow-channels")
+        self.setting(self.home / "profiles" / "if-pm", "host", "issue-flow-oversight", "issue-flow-projects")
+        self.assert_message()
+
+    def test_without_the_word_hermes_is_not_asked(self):
+        self.setting(self.home, "host", "issue-flow-projects")
+        (self.home / "config.yaml").write_text("plugins:\n  enabled: [issue-flow-projects]\n")
+        self.assert_message()
+        self.assertEqual(self.calls(), [])
+
+    def test_the_setting_of_the_administrator_counts(self):
+        self.setting(self.home, "host", "issue-flow-projects")
+        (self.home / "config.yaml").unlink()
+        managed = self.tmp / "managed"
+        managed.mkdir()
+        (managed / "config.yaml").write_text("plugins:\n  isolation: host\n")
+        self.env["HERMES_MANAGED_DIR"] = str(managed)
+        self.assert_message(self.PROJECTS)
+
+    def test_a_setting_that_cannot_be_read_gives_no_sentence(self):
+        self.setting(self.home, "host", "issue-flow-projects")
+        self.env["ISSUE_FLOW_HERMES_BIN"] = str(self.tmp / "no-hermes")
+        self.assert_message()
 
 
 if __name__ == "__main__":

@@ -153,7 +153,8 @@ that `cards.py` made in place of an archived one has another key: "Send a worker
 4. **Make the second check, too, when `.issue-flow.hermes.json` has `secondCheck`.** Its tree is
    `check2_<n>`, its title starts with `check2`, and its key starts with `if-check2`. It gets the
    `model` and the `provider` of `secondCheck`. A change of texts only needs one check, on the provider
-   that did not write it (SKILL.md, Stage C1 step 1c).
+   that did not write it (SKILL.md, Stage C1 step 1c). After a comment `quota switch: ` on the issue, it needs
+   both checks.
 5. **Read the verdict when the card is `done`:** `cards.py check-verdict --issue <n> --card <card id>`,
    with `--second` for the second check. It prints the verdict and removes the tree of the checker.
 
@@ -177,7 +178,7 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    When the old card is `archived`, a command of `cards.py` can have stopped after
    the archive. So first look whether the newest round has its card (point 2). That look has the step for this case.
    Go on only when it is `review`, `blocked` or `triage`. Two cards must never work in one tree.
-   Hermes puts a card that blocks twice for the same reason into `triage`. Go on from it with a new card, as from
+   Hermes puts a card that blocks twice for the same kind of block into `triage`. Go on from it with a new card, as from
    a `blocked` card.
 2. **Post the reason on the issue first,** with `forge.py comment`. Later sessions count these texts:
 
@@ -193,6 +194,11 @@ worktree. This holds for a rework, a checkpoint, an escalation, a tier step and 
    | Escalation | `escalated: <reason>` | `modelStrong` |
    | Answer | the answer. For a fix worker, the comment starts with `applying: <old card id>: ` | the same |
    | Blocker that is gone | what changed. For a fix worker, the comment starts with `applying: <old card id>: ` | the same |
+
+   **After a comment `quota switch: ` on the issue, the old card can be on another provider.** "The same" is then
+   its `model_override` with its `provider_override`. Repair round 2 keeps them, too. Such a card gets no tier step
+   and no escalation: use the row of the next repair round. A session of a card moves no card for a quota, because the
+   command for it does not run in a card. The card waits.
 
    The limits of SKILL.md Stage C1 hold. Count the earlier comments before you post.
 
