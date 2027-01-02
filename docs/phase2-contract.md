@@ -24797,8 +24797,9 @@ Older tests that changed:
 ### 12.205 Seven gaps of a move
 
 Issue #528, batch #531. It changes sections 12.35, 12.91 and 12.187 to 12.192. Each place names it. It changes
-`scripts/projects.py`, the desktop page of `issue-flow-projects` and `README.md`. The version of the plugin stays
-`0.19.0`, because it is raised once for the epic #481 (section 12.187).
+`scripts/projects.py`, the desktop page of `issue-flow-projects` and `README.md`. The release is `0.5.0` because
+`0.4.0` has a tag already. The page change raises `issue-flow-projects` to `0.20.0` in both plugin files.
+`Manifest.test_the_version_is_the_same_in_both_files` checks these versions in place of `0.4.0` and `0.19.0`.
 
 **Readers:** the PM and the operator on both machines; must not see: a path of the other machine in a record, an
 address or a token.
@@ -24968,8 +24969,10 @@ no answer or can take a board, the refusal of the source stays.
 - `tests/test_transfer.py`:
   - `TwoMovesFromBothMachines`: in both directions, a whole move of the other machine between `board-out` and `board-in`,
     with new work and without it; a caller without a `run`; a move with `--no-cards` before it; work after a move that
-    stopped; six places of a kill, each one two times; the whole file with the rows; the warning.
+    stopped; six places of a kill, each one two times; a delayed export; a kill before the answer of the import;
+    the whole file with the rows; the warning.
   - `HoldDuringAMove`: a hold before each step and inside `release`, in both directions, and the next run.
+    A delayed `take` cannot put an older hold back.
   - `ReportsThatStay`: the whole warning in the dry run, the move and the record of the source.
   - `OldBoardThatWasCleared`: the whole warning, `retired.target`, `todo` and both records, with a backup and without
     one; the error of an import.
