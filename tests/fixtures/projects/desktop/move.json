@@ -1,0 +1,44 @@
+{
+  "hold": {
+    "project": {"slug":"widgets", "client":"acme", "path":"/src", "board":"if-widgets",
+      "forge":{"type":"gitea", "owner":"acme", "repo":"widgets"}, "discordChannel":"123456789012345678",
+      "notifyTarget":"discord:123456789012345678", "addedAt":"today", "owner":"local", "hermesProject":"p_fake",
+      "hold":{"reason":"Wait for Jo", "by":"Jo", "since":"noon"}},
+    "warnings":["No bot token."]
+  },
+  "leftovers": {
+    "slug":"widgets", "owner":"lab", "clone":{"path":"/src", "bytes":5},
+    "worktrees":[{"path":"/tree", "branch":"dev", "changed":0, "onOrigin":true}],
+    "branches":[{"name":"dev", "commit":"abc", "onOrigin":true}], "stashes":0, "changed":[],
+    "boards":[{"path":"/old", "bytes":673, "cards":2, "workspaces":[]}], "only":[]
+  },
+  "preview": {
+    "slug":"widgets", "from":"local", "to":"lab", "dryRun":true, "pushed":[],
+    "board":{"cards":2, "open":[
+      {"id":"a", "title":"First", "status":"review", "lands":"review", "assignee":"if-pm", "assigneeHere":true},
+      {"id":"b", "title":"Second", "status":"triage", "lands":"triage", "assignee":"ops", "assigneeHere":false}],
+      "retired":{"source":null, "target":null}, "leftOnOldBoard":[]},
+    "left":{"dirty":[], "detached":[], "cards":[]}, "replaces":[], "hold":null, "warnings":[]
+  },
+  "status": {
+    "version":1, "slug":"widgets", "from":"local", "to":"lab", "state":"done", "step":"release", "side":"source",
+    "startedAt":"morning", "at":"noon", "message":null, "key":"fa9ce76cc0b3547d", "dest":null, "as":null,
+    "noCards":false, "run":"d05fc022c8b0bb0f",
+    "result":{
+      "slug":"widgets", "from":"local", "to":"lab", "pushed":[],
+      "target":{"path":"/src", "board":"if-widgets", "created":{"clone":true, "board":false, "channelPrompt":true,
+        "repo":false, "route":true, "freeResponse":true, "hermesProject":true}},
+      "commented":[], "commentedBack":[], "board":{"cards":0, "open":[], "retired":{"source":"/old", "target":null}, "leftOnOldBoard":[]},
+      "left":{"dirty":[], "detached":[], "cards":[]}, "replaces":[], "hold":null,
+      "gateway":{"source":{"restartNeeded":true, "reason":"config_unreadable", "command":"hermes -p default gateway restart"},
+        "target":{"restartNeeded":true, "reason":"config_unreadable", "command":"hermes -p default gateway restart"}},
+      "warnings":[]
+    },
+    "last":{"version":1, "slug":"widgets", "run":"d05fc022c8b0bb0f", "from":"desk", "to":"lab", "startedAt":"morning",
+      "at":"noon", "state":"done", "steps":{"take":"morning", "release":"noon", "back":"noon"}, "warnings":[],
+      "todo":[{"machine":"desk", "who":"operator", "what":"restart the gateway: hermes -p default gateway restart"},
+        {"machine":"lab", "who":"operator", "what":"restart the gateway: hermes -p default gateway restart"},
+        {"machine":"desk", "who":"operator", "what":"copy the files that git does not hold, such as .env"}],
+      "key":"fa9ce76cc0b3547d", "board":{"retired":"/old", "leftOnOldBoard":[]}}
+  }
+}

@@ -32,10 +32,10 @@ from unittest import mock
 try:
     from tests.test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase, key_of, \
         RemoteBase
-    from tests.test_transfer import BoardBase
+    from tests.test_transfer import BoardBase, REFUSED
 except ImportError:      # `unittest discover -s tests` imports the modules by their bare names
     from test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase, RemoteBase, key_of
-    from test_transfer import BoardBase
+    from test_transfer import BoardBase, REFUSED
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugins" / "issue-flow-projects"
@@ -1080,6 +1080,7 @@ class RouterLayer(PluginBase):
                    ("POST", "/projects/{slug}/parked/{card}/answer")}
         version = {("GET", "/version")}                             # contract 12.68
         move = {("POST", "/projects/{slug}/transfer"), ("GET", "/projects/{slug}/transfer"),        # contract 12.91
+                ("POST", "/projects/{slug}/hold"), ("GET", "/projects/{slug}/leftovers"),
                 ("GET", "/machines/{machine}/projects"), ("POST", "/projects/{slug}/owner")}
         self.assertEqual(found, first_version | added | spec | pm | ideas | remote | version | move)
 
@@ -2026,6 +2027,24 @@ class MoveRoutes(PluginBase):
         over_http = TestClient(app).request(method, path, json=body)
         return [self.api.dispatch(method, path, body), (over_http.status_code, over_http.json())]
 
+    def test_hold_and_leftovers_use_only_the_named_options(self):
+        path = '/projects/widgets/hold'
+        for body in ({}, {'reason': 'wait', 'release': True}, {'release': False}, {'release': 1},
+                     *({'reason': value} for value in (None, 1, '', ' ', 'a\nb', 'a\0b', 'a' * 301))):
+            self.assertEqual(self.both('POST', path, body), [(400, {'detail': 'give a reason or release: true'})] * 2)
+        for key in ('clear', 'accept-loss', 'by'):
+            self.assertEqual(self.both('POST', path, {'reason': 'wait', key: True}),
+                             [(400, {'detail': f"unknown field '{key}'"})] * 2)
+        self.assertEqual(self.runs, [])
+        for method, route, body, args, limit in (
+                ('POST', path, {'reason': 'wait'}, ['set', '--slug', 'widgets', '--hold', 'wait'], 600),
+                ('POST', path, {'reason': '-wait'}, ['set', '--slug', 'widgets', '--hold=-wait'], 600),
+                ('POST', path, {'release': True}, ['set', '--slug', 'widgets', '--release-hold'], 600),
+                ('GET', '/projects/widgets/leftovers', None, ['leftovers', '--slug', 'widgets'], 300)):
+            self.runs.clear()
+            self.assertEqual(self.both(method, route, body), [(200, {'ok': True})] * 2)
+            self.assertEqual(self.runs, [(args, limit)] * 2)
+
     def test_the_argument_list_and_the_time_limit_of_each_route(self):
         move = ["transfer", "--slug", "widgets"]
         for method, path, body, args, limit in (
@@ -2181,6 +2200,43 @@ class MoveOverRpc(PluginBase, BoardBase):
         super().setUp()
         if self.api.router is None:
             self.skipTest("fastapi is not importable in this interpreter")
+
+    def test_desktop_move_answers_match_the_commands(self):
+        self.begin("to")
+
+        def call(route, body=None):
+            status, answer = self.api.dispatch("GET" if body is None else "POST", "/projects/widgets/" + route, body)
+            self.assertEqual(status, 200, answer)
+            return answer
+
+        hold = call("hold", {"reason": "Wait for Jo"})
+        call("hold", {"release": True})
+        self.edit_state(self.source, useRoutes=REFUSED)
+        self.edit_state(self.target, useRoutes=REFUSED)
+        preview = call("transfer", {"to": "thebeast"})
+        result = call("transfer", {"to": "thebeast", "dryRun": False})
+        state = call("transfer")
+        left = call("leftovers")
+        examples = json.loads((DESKTOP_FIX / "move.json").read_text())
+
+        def compare_keys(example, actual, path):
+            if isinstance(example, dict):
+                self.assertEqual(example.keys(), actual.keys(), path)
+                for key, value in example.items():
+                    compare_keys(value, actual[key], f"{path}.{key}")
+            elif isinstance(example, list) and actual:
+                for item in example:
+                    compare_keys(item, actual[0], path + "[]")
+
+        self.assertEqual(state["result"], result)
+        self.assertEqual(state["last"]["run"], state["run"])
+        self.assertEqual(len(state["last"]["todo"]), 3)
+        self.assertTrue(preview["board"]["open"])
+        self.assertTrue(left["boards"])
+        # The test clone has no linked worktree. Check that row against look_at_clone (12.191).
+        self.assertEqual(examples["leftovers"]["worktrees"], [
+            {"path": "/tree", "branch": "dev", "changed": 0, "onOrigin": True}])
+        compare_keys(examples, dict(hold=hold, preview=preview, status=state, leftovers=left), "desktop")
 
     def test_the_move_goes_on_when_the_page_goes_away(self):
         self.begin("to")
@@ -2370,6 +2426,12 @@ class DashboardOwner(unittest.TestCase):
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
         return json.loads(r.stdout)
+
+    def test_a_hold_has_a_badge_but_no_action(self):
+        hold = {"reason": "Check the board", "by": "Jo", "since": "noon"}
+        out = self.show(self.row("widgets", hold=hold), self.row("tools", owner="lab", hold=hold))
+        self.assertEqual(out["holds"], [["On hold", "Check the board"]] * 2)
+        self.assertEqual([r["buttons"] for r in out["tables"][0]["rows"]], [self.BUTTONS, []])
 
     def test_the_row_shows_the_warnings_of_a_change_of_the_channel_until_its_next_action(self):
         """Contract 12.174."""
@@ -2736,6 +2798,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(seen, {("GET", "/projects"), ("POST", "/projects"), ("PATCH", "/projects/{}"),
                                 ("DELETE", "/projects/{}"), ("GET", "/projects/{}/usage"),
                                 ("POST", "/projects/{}/transfer"), ("GET", "/projects/{}/transfer"),
+                                ("POST", "/projects/{}/hold"), ("GET", "/projects/{}/leftovers"),
                                 ("POST", "/projects/{}/owner"), ("GET", "/machines/{}/projects"),
                                 ("GET", "/projects/{}/remote"), ("GET", "/projects/{}/digest"),
                                 ("GET", "/projects/{}/parked/{}"),
@@ -2776,7 +2839,8 @@ class DesktopHalf(unittest.TestCase):
             (module / "package.json").write_text(json.dumps({"name": name, "type": "module", "exports": exports}))
         shutil.copy2(DESKTOP, tmp / "plugin.mjs")
         shutil.copy2(DESKTOP_FIX / "driver.mjs", tmp / "driver.mjs")
-        r = subprocess.run([NODE, str(tmp / "driver.mjs"), str(tmp / "plugin.mjs"), json.dumps(VERSION_ANSWERS)],
+        r = subprocess.run([NODE, str(tmp / "driver.mjs"), str(tmp / "plugin.mjs"), json.dumps(VERSION_ANSWERS),
+                            (DESKTOP_FIX / "move.json").read_text()],
                            capture_output=True, text=True,
                            cwd=str(tmp), timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr[-9000:])  # the driver names each case that fails

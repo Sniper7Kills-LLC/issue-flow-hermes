@@ -2398,6 +2398,7 @@ function moveView({ slug, owner, move, hidden, released, answers, machines, noti
   const say = (text, controls) => { view.says.push({ text, ...controls }) }
   const unreachable = !local && machines && !saved(owner)
   const { state, step, from, to } = move || {}
+  if (state === 'none' && !hidden) view.record = move.last
   if (state === 'running') {
     view.moveState = move.lost ? 'disconnected' : 'running'
     view.report = { kind: 'running' }
@@ -2528,7 +2529,17 @@ function MovePreview({ answer }) {
     ...warnings.map(w => div(null, w)),
     div(S.quiet, (answer.board ? 'The board moves with its cards.'
       : 'The new machine gets a new board, or it keeps the board that it has.')
-      + ' A file such as .env is not copied.'))
+      + ' A file such as .env is not copied.'),
+    answer.board ? div(S.group,
+      div(S.title, answer.board.open.length ? `Open cards that move: ${answer.board.open.length}` : 'No open card moves.'),
+      ...answer.board.open.map(card => h('div', { key: card.id },
+        div(null, card.title), div(S.quiet, `${card.lands} on ${target}`),
+        card.assigneeHere === false ? div(null, `${target} has no profile ${card.assignee}. The card waits there.`) : null))) : null)
+}
+
+function openPoints(items) {
+  return items?.length ? div(S.group, div(S.title, 'Still to do'),
+    ...items.map(({ machine, who, what }, i) => h('div', { key: i }, `${machine}, ${who}: ${what}`))) : null
 }
 
 function MoveReport({ report, move, repeat, close }) {
@@ -2539,19 +2550,24 @@ function MoveReport({ report, move, repeat, close }) {
     div(S.title, `The project runs on ${to}. The report of the move was lost.`), restart(from), restart(to),
     div(S.row, sbtn('Close', close)))
   if (report.kind === 'done') {
-    const gateway = result.gateway || {}
+    // The result has no list. The status read after the command can still name an older record.
+    const last = move.run && move.last?.run === move.run ? move.last : null
+    const todo = last?.state === 'done' ? last.todo : null
+    const gateway = todo?.length ? {} : result.gateway || {}
     return div(moveStyle,
       div(S.title, `${slug} runs on ${to} now.`),
       at ? div(S.quiet, `Finished at ${at}.`) : null,
       ...(result.warnings || []).map((text, i) => h('div', { key: i }, text)),
+      openPoints(todo),
       gateway.source ? restart(from) : null,
       gateway.target ? restart(to) : null,
+      last?.state === 'running' ? div(null, 'The record of this move was not finished.') : null,
       // Without `at` the page could not remember that the report is closed.
       at ? div(S.row, sbtn('Close', close)) : null)
   }
   const steps = [['inspect', 'Check both machines'], ['push', 'Push the branches'], ['take', 'Set up on the new machine'], ['release', 'Hand over']]
-  // The step `board` has no line of its own yet (contract 12.188).
-  const current = steps.findIndex(([name]) => name === (step === 'board' ? 'take' : step))
+  if (move.noCards === false || step === 'board') steps.splice(2, 0, ['board', 'Move the cards'])
+  const current = steps.findIndex(([name]) => name === step)
   return div(moveStyle,
     report.kind === 'running' || report.denied ? null : div(S.group,
       report.text ? div(null, report.text) : null,
@@ -2583,7 +2599,8 @@ function stepOf(refusal, last) {
 const START_READS = 3 // so many answers in a row with the state from before a lost request mean that the move did not start
 // Two states of the file are the same state of one run when this is equal. An older version wrote no `run`, and `startedAt`
 // has whole seconds only (contract 12.106).
-const fileKey = file => [file.state, file.step, file.run ?? file.startedAt, file.at, file.message].join('|')
+const reportTime = file => file.state === 'none' ? file.last?.at : file.at
+const fileKey = file => [file.state, file.step, file.run ?? file.startedAt, reportTime(file), file.message].join('|')
 // The page asks for the state every three seconds: a move that runs, and a success whose time is not known yet.
 const isOpen = move => !!move && (move.state === 'running' || (move.state === 'done' && !move.at))
 
@@ -2782,13 +2799,14 @@ function useMoves(api, load, alive, registry, machines, kept) {
         states.set(slug, misses === START_READS
           ? { ...before, misses: undefined, lost: false, state: 'failed', step: 'inspect', message: 'The move did not start.' }
           : { ...before, misses, lost: false, message: null })
-      } else if (before.at) closed.set(slug, api.closedMoves.has(slug, before.at)) // another window can have closed it
+      } else if (reportTime(before)) closed.set(slug, api.closedMoves.has(slug, reportTime(before)))
       return
     }
     if (file.state === 'none') {
       // The project was removed, and another one can have its slug now. Or the other machine moved it later (contract 12.109).
       // Nothing of the last move counts any more.
       if (before?.at) forget(s => s === slug)
+      closed.set(slug, !!file.last && api.closedMoves.has(slug, file.last.at))
       states.set(slug, { ...file, key, since })
       return
     }
@@ -2871,7 +2889,7 @@ function useMoves(api, load, alive, registry, machines, kept) {
   // `Close` and `Show it` change only this. A read that runs still counts.
   function hide(slug, hidden) {
     closed.set(slug, hidden)
-    const { at } = states.get(slug)
+    const at = reportTime(states.get(slug))
     if (at) api.closedMoves.set(slug, at, hidden)
   }
 
@@ -3003,7 +3021,12 @@ function ProjectBody({ project, api, moves, view, content, isCurrent }) {
     : open.kind === 'name' ? (view.says.some(s => s.on === open.machine) ? open : null)
       : open.kind === 'move' ? (view.usual ? open : null) : open
   const focus = useQuestionFocus(shown ? shown.kind + ':' + shown.machine : '')
+  const last = view.record
   return h('div', { ref: focus.row, tabIndex: -1, style: { ...S.panel, gap: '8px' } },
+    last && !shown ? div(moveStyle,
+      div(S.title, `Moved${last.from ? ` from ${last.from}` : ''}${last.to ? ` to ${last.to}` : ''} at ${last.at}.`),
+      last.state === 'running' ? div(null, 'The record of this move was not finished.') : openPoints(last.todo),
+      div(S.row, sbtn('Close', () => moves.hide(slug, true)))) : null,
     view.report && !shown ? h(MoveReport, { report: view.report, move, repeat, close: () => { setNotice(''); moves.hide(slug, true) } }) : null,
     ...view.says.map(({ text, on, here }) => h('div', { key: text, style: on || here ? moveStyle : plainStyle },
       div(on || here ? S.title : null, text),
@@ -3105,8 +3128,8 @@ function LocalProject(props) {
   const p = project
   const entryNumber = useEntryNumber(p)
   const spec = formOf(p, 'spec'), place = placeOf(p)
-  // '', 'channel' or 'remove'. An open form is one of `drafts`, so it is still there when the row comes back.
-  const mode = ['channel', 'remove'].find(kind => drafts.get(formOf(p, kind))) || ''
+  const modes = ['channel', 'remove', 'hold', 'release']
+  const mode = modes.find(kind => drafts.get(formOf(p, kind))) || ''
   const [manageOpen, setManageOpen] = useState(mode === 'remove')
   const draft = mode ? drafts.get(formOf(p, mode)) : {}
   const keep = change => drafts.keep(formOf(p, mode), change)
@@ -3115,7 +3138,7 @@ function LocalProject(props) {
   function setMode(next) {
     clicked.current = !!next
     setError('')
-    for (const kind of ['channel', 'remove']) drafts.close(formOf(p, kind))
+    for (const kind of modes) drafts.close(formOf(p, kind))
     if (next) drafts.keep(formOf(p, next), {})
   }
   const [busy, setBusy] = useState('')
@@ -3192,7 +3215,23 @@ function LocalProject(props) {
 
   const working = busy !== '' || !!draft.sending
   let actions
-  if (mode === 'channel') {
+  if (mode === 'hold' || mode === 'release') {
+    const release = mode === 'release', reason = draft.text || ''
+    const invalid = !reason.trim() || [...reason].length > 300 || /[\0\n-\r\x1c-\x1e\x85\u2028\u2029]/.test(reason)
+    async function submit() {
+      const body = release ? { release: true } : { reason }
+      const done = await drafts.send(formOf(p, mode), SLOW_MS, () =>
+        api.call('POST', '/projects/' + encodeURIComponent(p.slug) + '/hold', body, SLOW_MS))
+      if (done && drafts.isHere()) api.sources.changed('list')
+    }
+    actions = h('div', { ref: focus.question, tabIndex: -1, style: S.box },
+      release ? div(null, 'Release the hold? The PM can start cards again.')
+        : h(Field, { id: 'ifp-hold-' + p.slug, label: 'Reason', value: reason, disabled: working,
+          onChange: text => keep({ text }), hint: 'The pinned message of the channel shows the reason.',
+          problem: reason && invalid ? 'Give one line of 1 to 300 characters.' : '' }),
+      div(S.row, btn(release ? 'Confirm' : 'Hold', submit, working || !release && invalid),
+        sbtn('Cancel', () => setMode(''), working)), h(ErrorBox, { text: draft.error }))
+  } else if (mode === 'channel') {
     actions = h(ChannelEditor, { project: p, api, draft, focus: clicked.current, onKeep: keep, refusal: () => drafts.refusal(draft),
       onSend: request => send('channel', 'Channel changed.', request), onCancel: () => setMode('') })
   } else if (mode === 'remove') {
@@ -3211,6 +3250,8 @@ function LocalProject(props) {
       S.row,
       p.state && p.state.spec ? sbtn('Spec', () => setSpecOpen(true), specOpen) : null,
       sbtn('Usage', showUsage, working),
+      p.hold ? sbtn('Release the hold', () => setMode('release'), working, 'release')
+        : sbtn('Hold the project', () => setMode('hold'), working, 'hold'),
       sbtn('Edit channel', () => setMode('channel'), working, 'channel')
     )
   }
@@ -3222,7 +3263,7 @@ function LocalProject(props) {
       h(ErrorBox, { text: error })) : null,
     // Its choice belongs to one entry. The row can stay when another entry gets the slug (contract 12.132).
     next: nextStepKind(p) === 'configured' ? null : h(NextStep, { key: entryNumber, project: p, pmProfile, channelNames, api, fresh, session }),
-    manage: mode === 'channel' ? null : h('details', { style: { borderTop: S.line.borderBottom, paddingTop: '8px' },
+    manage: mode && mode !== 'remove' ? null : h('details', { style: { borderTop: S.line.borderBottom, paddingTop: '8px' },
       open: manageOpen, onToggle: e => setManageOpen(e.currentTarget.open) },
       h('summary', { style: { cursor: 'pointer' } }, 'Manage'),
       mode === 'remove' ? h('div', { ref: focus.question, tabIndex: -1 }, actions)
@@ -3254,6 +3295,8 @@ function cardAge(card) {
 // machine has its name as the id of its card. The page keeps what is open above the rows, because a new answer of a source can
 // take away the card or the whole row, and bring it back.
 const FORMS = new Map([
+  ['hold', { title: 'Hold ', label: 'Reason', there: 'Hold the project there.' }],
+  ['release', { title: 'Release the hold of ', there: 'Release the hold there.' }],
   ['spec', { title: 'Comment on the spec of ', label: 'Comment', there: 'Add comments there.' }],
   ['channel', { title: 'Channel of ', label: 'Channel id', there: 'Change its channel there.' }],
   ['remove', { title: 'Remove ', there: 'Remove it there.' }]
@@ -3477,6 +3520,49 @@ function ProjectRead({ source, name }) {
     h('details', { style: S.problem }, h('summary', null, 'Reasons'), h('div', null, source.error)))
 }
 
+function Leftovers({ api, slug }) {
+  const [list, setList] = useState(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function read() {
+    setBusy(true)
+    setError('')
+    setList(null)
+    try {
+      setList(await api.call('GET', '/projects/' + encodeURIComponent(slug) + '/leftovers', undefined, 320000))
+    } catch (err) {
+      setError(messageOf(err, 320000))
+    } finally {
+      setBusy(false)
+    }
+  }
+  // Match size_text in projects.py (12.191).
+  function cloneSize(bytes) {
+    const units = ['B', 'KB', 'MB', 'GB']
+    let i = 0
+    while (bytes >= 1000 && i < units.length - 1) {
+      bytes /= 1000
+      i++
+    }
+    return bytes.toFixed(i > 0 && bytes < 10 ? 1 : 0) + ' ' + units[i]
+  }
+  function details({ clone, worktrees, boards, only, warnings = [] }) {
+    if (!clone && !worktrees.length && !boards.length && !warnings.length) return 'Nothing of this project is left on this machine.'
+    return div(S.group,
+      clone ? div(null, `Clone: ${clone.path} (${cloneSize(clone.bytes)})`) : null,
+      ...worktrees.map(t => h('div', { key: t.path }, `Worktree: ${t.path}` + (t.branch ? ` (${t.branch})` : ''))),
+      ...boards.map(b => h('div', { key: b.path }, `Old board: ${b.path} (${b.cards ?? 'unknown'} cards)`)),
+      ...warnings.map(text => div(null, text)),
+      div(S.title, 'Only on this machine'),
+      ...(only.length ? only : ['Nothing here would be lost.']).map(text => div(null, text)),
+      div(null, 'To remove it, run this on this machine:'),
+      div(S.mono, `python3 ~/.hermes/issue-flow/projects.py leftovers --slug ${slug} --clear`))
+  }
+  return div(S.group, div(S.row, sbtn('What is still here', read, busy)),
+    busy || list ? h('div', { role: 'status' }, busy ? 'Reading. This can take a minute.' : details(list)) : null,
+    h(ErrorBox, { text: error }))
+}
+
 function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow, says, next, controls, panels, manage, channelNames, loading, navigation }) {
   const remoteRow = useRef(null)
   const row = localRow || remoteRow
@@ -3518,6 +3604,7 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
     if (open) readSource(digest)
   }
   const report = remote ? board.answer : project.openCards && { cards: project.openCards }
+  const hold = remote && report ? report.hold : project.hold
   const parked = report ? report.cards.filter(card => card.parked) : []
   const work = report ? report.cards.filter(card => !card.parked) : []
   const questions = parked.filter(card => card.parked === 'WILL' && card.status === 'blocked').length
@@ -3555,6 +3642,7 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
       controls,
       moving ? null : says,
       panels,
+      remote ? h(Leftovers, { key: place, api, slug }) : null,
       remote && state?.spec ? div(S.row, sbtn('Spec', () => setSpecOpen(true), specOpen)) : null,
       specOpen ? h(SpecView, { key: 'spec:' + (project.key || ''), project, api, onClose: () => setSpecOpen(false) }) : null))
   const part = 'ifp-row-' + slug + '-'
@@ -3564,18 +3652,21 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
       style: { ...S.plain, padding: '15px 10px', minHeight: 44, display: 'grid', alignItems: 'center', gap: '4px 12px',
         textAlign: 'left', overflowWrap: 'anywhere', cursor: 'pointer', border: 0, width: '100%' },
       'aria-label': slug + ', open project', ref: navigation.isReturn(project) ? navigation.row : null,
-      'aria-describedby': [part + 'machine', part + 'counts', questions && part + 'questions', line && part + 'notice'].filter(Boolean).join(' '),
+      'aria-describedby': [part + 'machine', part + 'counts', hold && part + 'hold', questions && part + 'questions', line && part + 'notice'].filter(Boolean).join(' '),
       onClick: () => navigation.open(project) },
       span({ ...S.title, textDecoration: 'underline' }, slug),
       h('span', { id: part + 'machine', style: S.quiet }, 'Runs on ' + machine),
       h('span', { id: part + 'counts' }, rowCounts(remote ? report?.counts : project.cards, remote ? board : navigation.list)),
+      hold ? h('span', { id: part + 'hold', style: S.chip }, 'On hold') : null,
       questions ? h('span', { id: part + 'questions', style: { ...S.title, textAlign: 'right', gridArea: 'questions' } }, questions === 1 ? '1 question' : questions + ' questions') : null,
       line ? h('strong', { id: part + 'notice', style: { gridColumn: '1 / -1' } }, line) : null),
     // Keep the forms mounted while the operator visits the list.
     div(navigation.current ? { ...S.panel, gap: '8px' } : { display: 'none' },
       div(S.row, span(S.chip, 'Runs on ' + machine),
+        hold ? span(S.chip, 'On hold') : null,
         remote && !report ? null : h(CardCounts, { cards: remote ? report.counts : project.cards, loading }),
         h(ProjectRead, { source: remote ? board : navigation.list, name: 'Board' })),
+      hold ? div(null, `On hold: ${hold.reason}. Released by: ${hold.by}. Since ${hold.since}.`) : null,
       h(ProjectBody, { project, api, moves, view, content, isCurrent: navigation.current === project }),
       moving ? metadata : manage,
       moving ? says : null))

@@ -12316,6 +12316,7 @@ It shows the state of each step in words. It marks the failed step and shows the
 |---|---|---|
 | `inspect` | `Check both machines` | `This run changed nothing.` |
 | `push` | `Push the branches` | `The project still runs on <from>. Some branches can be on GitHub already.` |
+| `board` | `Move the cards` (12.192) | The text of `take` or `push` (12.188, point 14). |
 | `take` | `Set up on the new machine` | `The project still runs on <from>. <to> can have a part of it.` |
 | `release` | `Hand over` | `Both machines count as owner now. Continue soon, so that only one PM works.` |
 
@@ -12335,7 +12336,7 @@ A refusal can hold the word `aborted`, for example in the name of a branch. A te
 Beside it the row offers `Move to another machine` or `Bring to this machine`, unless the table says "no usual control".
 
 On success the row names the new machine without a reload. The panel says `<slug> runs on <machine> now.` and shows each warning.
-For each non-null `gateway` it says `Restart the gateway of <machine>.` The old machine comes first.
+Without `todo` (12.192), each non-null `gateway` gives `Restart the gateway of <machine>.` The old machine comes first.
 The result stays until `Close`, also when the move ended while the page was closed (12.96, point 2).
 
 **Two owners.** On entry to the tab and on `Refresh`, the page asks `GET /machines/{machine}/projects` once per saved machine, and again after an end.
@@ -14618,7 +14619,7 @@ Row 18 of 12.96 is now two rows. Row 18 is for a machine `<M>` that counts as ow
 
 Row 18a is for a machine `<M>` that does not count as owner. The report has only these parts, for `inspect`, `push` and `take`:
 
-- the four steps with their states
+- the steps with their states (four or five, section 12.192)
 - `Message` with the whole message of the move (12.100)
 - `Close`
 
@@ -22395,7 +22396,7 @@ findings. The pull request and the branch stay.
 
 **14. The page.** Its own texts for a move with a board are section 12.192. Here only what would be wrong changes:
 
-- The step `board` shows the line `Set up on the new machine`. After a failure it has the text of `take`. When this
+- The step `board` shows the line `Move the cards` (12.192). After a failure it has the text of `take`. When this
   machine already counts as owner of a return trip, it has the text of `push`.
 - The preview says `The board moves with its cards.` when the board moves. Otherwise it says
   `The new machine gets a new board, or it keeps the board that it has.` Before, it always promised a new board.
@@ -22769,7 +22770,7 @@ Each warning then goes through these rules:
   `board` then.
 - The text `look at the old board: <n> cards are not on the new one` says `cards` also for one card.
 - A record that `take` or `back` could not write gives its warning once for each of the two steps.
-- The pages do not show the records yet. Section 12.192 does that.
+- The desktop page shows the record (section 12.192).
 - Not run: a move between two real machines. It waits for the operator.
 
 #### Tests
@@ -23012,7 +23013,7 @@ This section says more than the text of the issue, or something else, in these p
 - When the project comes back after a clear that stopped, the rest of a folder stays until the project moves away again,
   or until a person deletes it. The error named it.
 - Hermes keeps its marker of the archived board. The next move to this machine deletes it (section 12.188).
-- The pages show nothing of this yet. Section 12.192 does that.
+- The desktop page shows the list (section 12.192).
 - Not run: a clear on a real machine. What is there from an earlier move is a decision of the owner.
 
 #### Tests
@@ -23046,7 +23047,55 @@ whole list as before, with this line in it:
 
 ### 12.192 The pages show what a move carries, a hold, and what is left
 
-Reserved for issue #482.
+The operator needs the facts of sections 12.188 to 12.191 without a shell. The desktop page and the Webapp use
+the same controls. Both use the routes of the dashboard. The plugin stays at 0.19.0 (12.187).
+
+1. Below `The board moves with its cards.` the preview says `Open cards that move: <n>` or `No open card moves.`
+   Each card has its title and `<lands> on <machine>`. When `assigneeHere` is false it adds
+   `<machine> has no profile <assignee>. The card waits there.` Only the warning names `leftOnOldBoard`.
+   A null board keeps the old text.
+2. `Move the cards` goes between `Push the branches` and `Set up on the new machine`. The state of `board`
+   goes on that line, also on failure. With `noCards` true or an older file without the step, four lines remain.
+3. The report shows `Still to do` and `<machine>, <who>: <what>` for each item of `todo`.
+   The command gives no list. The page reads `transfer-status` again directly after the command.
+   For `done`, only `last` with the same `run` gives the list. Otherwise the restart instructions stay.
+   A restart in the list replaces the separate restart instruction. On the other machine `last` gives the same list
+   below `Moved from <from> to <to> at <time>.` Omit each unknown machine and its preposition.
+   For example, without the source the line is `Moved to <to> at <time>.`
+   A `running` record says `The record of this move was not finished.` This also applies below a finished report.
+   `Close` hides this report also after a new start. The record cannot start or continue a move.
+4. The row and the project view show `On hold`. The view says `On hold: <reason>. Released by: <by>. Since <time>.`
+   Only the owner has `Hold the project`. The draft has `Reason` (one line, 1 to 300 characters), `Hold`, `Cancel`
+   and `The pinned message of the channel shows the reason.` Instead, `Release the hold` asks
+   `Release the hold? The PM can start cards again.` with `Confirm` and `Cancel`. Each question takes focus.
+   A wrong reason gives `Give one line of 1 to 300 characters.` A success refreshes the list.
+   The answer of the remote board replaces the hold of the local entry. The web dashboard shows only the badge with the reason as its title.
+5. Only a project of another machine has `What is still here`. Only a click starts the request.
+   `Reading. This can take a minute.` precedes the clone and its size, the worktrees and the old boards with card counts.
+   The lines are `Clone: <path> (<size>)`, `Worktree: <path> (<branch>)` and `Old board: <path> (<n> cards)`.
+   Sizes follow 12.191: `5 B`, `1.2 KB`, `72 MB` or `5.1 GB`. One KB is 1000 bytes.
+   A detached worktree omits the branch. An unreadable board gives `unknown` for the count. Each warning follows.
+   `Only on this machine` lists `only`, or says `Nothing here would be lost.` Then `To remove it, run this on this machine:`
+   precedes `python3 ~/.hermes/issue-flow/projects.py leftovers --slug <slug> --clear`.
+   After a clear stops, the page keeps each warning and the command even if no clone, worktree or board remains.
+   Only when there is no clone, worktree, board or warning,
+   the page says `Nothing of this project is left on this machine.` Neither page can clear anything.
+6. HTTP and the desktop connection take `POST /projects/{slug}/hold` with `{"reason":"<text>"}` or `{"release":true}`.
+   They run `set --slug <slug> --hold <text>` or `set --slug <slug> --release-hold` (600 seconds).
+   A reason that starts with `-` takes the form `--hold=<text>`. A reason cannot contain a null character.
+   An unknown key gives `unknown field '<key>'`. Other wrong combinations give `give a reason or release: true` (400).
+   `GET /projects/{slug}/leftovers` runs only `leftovers --slug <slug>` (300 seconds). Neither route takes loss options.
+7. Missing fields of an older script keep the old preview, steps and report. The page shows refusals as they are.
+
+`test_projects_plugin` checks both transports, the arguments and refusals. The desktop driver checks the card texts,
+each step, a failure, old answers, both reports, focus, the hold requests and the lists after a click.
+It checks all four size units and the warnings after a clear stops.
+`MoveOverRpc.test_desktop_move_answers_match_the_commands` compares the keys of the desktop examples with real answers
+for the preview, `board.open`, the hold, `transfer`, `transfer-status` and `leftovers`.
+The dashboard driver checks the badge and its title. Two older route lists now include the routes of point 6:
+`test_every_route_is_mounted_under_the_plugin_prefix` and `test_every_rest_path_is_a_route_of_the_backend`.
+In `test_stub_sdk_run`, the move table and the refusal test expect `Move the cards` instead of the line of `take`.
+`checkBoard` and the test of a replacement project now expect `What is still here` in the whole row.
 
 ### 12.193 The guards cover the tools that Hermes has now
 

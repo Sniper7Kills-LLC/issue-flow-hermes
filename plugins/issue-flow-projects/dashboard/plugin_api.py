@@ -89,6 +89,7 @@ IDEA_ADD_TIMEOUT = 180   # idea add makes five gateway connections
 TICKET_WAIT = 10         # seconds to wait for one answer line of the ticket server (contract 12.11.9)
 IDEA_KICKOFF_MAX = 8000
 QUICK_TIMEOUT = 120      # settings, clients, one Discord or GitHub lookup
+LEFTOVERS_TIMEOUT = 300  # The list asks origin about branches.
 TRANSFER_LOOK_TIMEOUT = 2000     # a dry run: two reads, and projects.py gives the other machine 900 seconds for each
 TRANSFER_TIMEOUT = 5400  # four calls of the other machine, 900 seconds for each, and time for the work here
 # A step that failed (contract 12.23). The group is the side.
@@ -999,6 +1000,23 @@ def need_fields(body, *names):
     return body
 
 
+def change_hold(slug, body):
+    slug, body = need_name(slug, "slug"), need_fields(body, "reason", "release")
+    reason = body.get("reason")
+    if len(body) == 1 and body.get("release") is True:
+        options = ["--release-hold"]
+    elif (len(body) == 1 and isinstance(reason, str) and reason.strip() and len(reason) <= 300
+          and reason.splitlines() == [reason] and "\0" not in reason):
+        options = ["--hold=" + reason] if reason.startswith("-") else ["--hold", reason]
+    else:
+        raise PluginError(400, "give a reason or release: true")
+    return projects_cli(["set", "--slug", slug, *options])
+
+
+def get_leftovers(slug):
+    return projects_cli(["leftovers", "--slug", need_name(slug, "slug")], LEFTOVERS_TIMEOUT)
+
+
 def transfer_project(slug, body):
     """POST /projects/{slug}/transfer, body {"to": id} or {"from": id}, "dryRun", "continue" and "run" (contract 12.106).
 
@@ -1179,6 +1197,14 @@ else:
     @router.get("/machines/{machine}/projects")
     def route_machine_projects(machine: str):
         return _call(machine_projects, machine)
+
+    @router.post("/projects/{slug}/hold")
+    def route_hold(slug: str, body: dict):
+        return _call(change_hold, slug, body)
+
+    @router.get("/projects/{slug}/leftovers")
+    def route_leftovers(slug: str):
+        return _call(get_leftovers, slug)
 
     @router.get("/projects/{slug}/transfer")
     def route_transfer_status(slug: str):
