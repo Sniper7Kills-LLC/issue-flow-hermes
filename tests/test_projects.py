@@ -10030,7 +10030,7 @@ class RealHermesRequires(unittest.TestCase):
                               text=True, env=self.env)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(json.loads(done.stdout)["message"],
-                         f"The commit in use is not known. The checkout has v0.4.0 ({commit[:7]}), which is not in use "
+                         f"The commit in use is not known. The checkout has v0.5.0 ({commit[:7]}), which is not in use "
                          f"yet. main is ahead: {newer[:7]}. The update waits for a newer Hermes: it needs >=99.0.0, "
                          f"and Hermes was {self.ask('versions')['running']} at the last try.")
 

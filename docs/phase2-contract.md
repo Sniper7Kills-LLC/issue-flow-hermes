@@ -24996,5 +24996,9 @@ no answer or can take a board, the refusal of the source stays.
   `test_a_project_of_another_machine_without_a_clone_is_left_out_and_the_others_get_the_copy`. It asserted that the run
   stops there and that only the first project is updated. Point 3 changes both. The project without a clone still gets
   no commit.
-- `tests/fixtures/projects/hermes`: `show` gives the `runs` of a card.
+- `tests/test_transfer.py` `TransferTo.test_the_other_half_runs_the_installed_script_through_ssh` checks one more key
+  in the request of `take`: `targetHold` is the hold that `inspect` saw on the target, or null (point 2).
+- `tests/test_projects.py` `RealHermesRequires.test_version_says_that_an_unattended_update_waits` checks `v0.5.0`
+  in the message because the test copies the top `plugin.yaml`.
+- `tests/fixtures/projects/hermes`: `show` gives the `runs` of a card. The manifest includes the row counts (point 1).
 - `storybook/samples/answers.js`: two state files have the key `carriesBoard`.

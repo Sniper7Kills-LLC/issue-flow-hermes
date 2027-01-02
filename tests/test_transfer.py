@@ -618,7 +618,7 @@ class TransferTo(TransferBase):
         requests = [("inspect", {"side": "target", "slug": "widgets", "origin": str(self.origin),
                                  "board": "if-widgets", "given": False, **move}),
                     ("take", {"slug": "widgets", "origin": str(self.origin), "project": project, "dest": None,
-                              "keep": False, "backLater": True, **move}),
+                              "targetHold": None, "keep": False, "backLater": True, **move}),
                     ("back", {"slug": "widgets", **move, "steps": steps[2]}),
                     ("note", {"slug": "widgets", **move, "side": "target", "steps": steps[3],
                               "todo": [{"machine": move["from"], "who": "operator",
