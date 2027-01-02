@@ -165,7 +165,7 @@ export const HoldQuestion = {
     await click(story, 'Hold the project')
     const field = await fill(story, 'Reason', HOLD.reason)
     await sees(story, 'The pinned message of the channel shows the reason.')
-    mark(field.closest('div').parentElement)
+    mark(field.closest('div').parentElement.parentElement)
   }
 }
 

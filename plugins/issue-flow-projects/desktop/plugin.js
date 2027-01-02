@@ -1448,7 +1448,7 @@ function IdeaForm({ api, drafts, clients, settings, onCancel }) {
       tooMany ? h('span', { id: 'ifp-idea-team-problem', style: S.problem }, 'A room seats at most ' + ROOM_MAX + ' members: uncheck one role.') : null
     ),
     div(
-      S.field,
+      { ...S.field, flex: '0 0 auto' },
       h('label', { htmlFor: 'ifp-idea-text', style: S.title }, interview ? 'First words (optional)' : 'Describe your idea'),
       h('textarea', {
         id: 'ifp-idea-text', style: { ...S.input, width: '100%', minHeight: '140px' }, value: form.text, disabled: busy,
@@ -3226,9 +3226,10 @@ function LocalProject(props) {
     }
     actions = h('div', { ref: focus.question, tabIndex: -1, style: S.box },
       release ? div(null, 'Release the hold? The PM can start cards again.')
-        : h(Field, { id: 'ifp-hold-' + p.slug, label: 'Reason', value: reason, disabled: working,
+        // In a row: in the column of the box, the width of a field would be its height (12.192).
+        : div(S.fields, h(Field, { id: 'ifp-hold-' + p.slug, label: 'Reason', value: reason, disabled: working,
           onChange: text => keep({ text }), hint: 'The pinned message of the channel shows the reason.',
-          problem: reason && invalid ? 'Give one line of 1 to 300 characters.' : '' }),
+          problem: reason && invalid ? 'Give one line of 1 to 300 characters.' : '' })),
       div(S.row, btn(release ? 'Confirm' : 'Hold', submit, working || !release && invalid),
         sbtn('Cancel', () => setMode(''), working)), h(ErrorBox, { text: draft.error }))
   } else if (mode === 'channel') {
@@ -3558,7 +3559,7 @@ function Leftovers({ api, slug }) {
       div(null, 'To remove it, run this on this machine:'),
       div(S.mono, `python3 ~/.hermes/issue-flow/projects.py leftovers --slug ${slug} --clear`))
   }
-  return div(S.group, div(S.row, sbtn('What is still here', read, busy)),
+  return div(busy || list || error ? S.group : null, div(S.row, sbtn('What is still here', read, busy)),
     busy || list ? h('div', { role: 'status' }, busy ? 'Reading. This can take a minute.' : details(list)) : null,
     h(ErrorBox, { text: error }))
 }

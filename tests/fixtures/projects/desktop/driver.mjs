@@ -131,7 +131,7 @@ function render() {
     for (const [key, s] of [...rt.store]) if (!rt.seen.has(key)) { if (s.cleanup) s.cleanup(); rt.store.delete(key) }
     const run = rt.effects.splice(0)
     run.forEach(f => f())
-    if (!rt.dirty && !rt.effects.length) return checkControlNames()
+    if (!rt.dirty && !rt.effects.length) return checkControlNames(), checkFieldRows()
   }
   throw new Error('render does not settle')
 }
@@ -158,6 +158,16 @@ const has = id => { let found = false; walk(tree, n => { if (n.props && n.props.
 const val = id => byId(id).props.value
 // A primary action is the kit's Button, a secondary or destructive one a plain button.
 const isButton = n => n.tag === 'Button' || n.tag === 'button'
+// The flex basis of a field is a width. In a column it is a height, and it leaves a gap below the field (12.192).
+function checkFieldRows() {
+  walk(tree, n => {
+    if (n.props?.style?.flexDirection !== 'column') return
+    for (const kid of n.kids) {
+      const style = kid.props?.style
+      assert.ok(style?.flexDirection !== 'column' || !/px$/.test(style.flex || ''), `A field is directly in a column: ${kid.path}`)
+    }
+  })
+}
 function checkControlNames() {
   const labels = findAll('label', n => textOf(n).trim())
   const wrapped = new Set()
@@ -400,6 +410,9 @@ async function visitProject(slug, check) {
   await openProject('widgets')
   const requests = () => summary(h).filter(c => c[1].includes('leftovers'))
   assert.deepEqual(requests(), [])
+  // A box around the button alone says that there is something to see.
+  const boxes = () => findAll('div', n => n.props.style?.border && n.kids.some(k => k.kids?.some(b => textOf(b) === label)))
+  assert.equal(boxes().length, 0, 'no box before a list is read')
   const empty = { ...moveAnswers.leftovers, clone: null, worktrees: [], boards: [], branches: [] }
   const warnings = ['an earlier clear stopped, and the rest of a folder is at /one',
     'an earlier clear stopped, and the rest of a folder is at /two']
@@ -407,7 +420,9 @@ async function visitProject(slug, check) {
   async function checkList(answer, expected) {
     await click(label)
     assert.ok(pageText().includes('Reading. This can take a minute.'))
+    assert.equal(boxes().length, 1, 'a box for the wait')
     await reply(h, path, answer)
+    assert.equal(boxes().length, 1, 'a box for the list')
     const view = findAll('div', n => n.props.role === 'status' && textOf(n).includes('this machine'))
     assert.deepEqual(view.map(n => textOf(n).trim()), [expected])
   }
@@ -421,6 +436,7 @@ async function visitProject(slug, check) {
   }
   await click(label); await fail(h, path, new Error('400: {"detail":"projects.py: unknown command leftovers"}'))
   assert.ok(pageText().includes('projects.py: unknown command leftovers'))
+  assert.equal(boxes().length, 1, 'a box for the error')
   assert.deepEqual(requests(), Array(7).fill(['GET', path, null, 320000]))
   assert.ok(!findButtons(n => /clear|accept-loss/i.test(textOf(n))).length)
 }
