@@ -708,6 +708,12 @@ upstream_sha256 = ""
 notes = "Port-only file."
 
 [[file]]
+path = "tests/fixtures/projects/desktop/move.json"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
 path = "tests/fixtures/projects/desktop/jsx-runtime.mjs"
 mode = "new"
 upstream_sha256 = ""
