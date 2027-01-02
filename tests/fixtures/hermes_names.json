@@ -69,6 +69,7 @@
   {"name": "hermes_cli.plugins_state.PluginState.profile_home", "used": ["issue-flow"], "public": true, "of": "$STATE", "answer": {"equals": "$HOME"}},
   {"name": "hermes_cli.web_server_plugin_remount.remount_updated_plugin_apis", "used": ["issue-flow-projects"], "public": false, "called": "directly", "args": [], "answer": {"items": {"failed": []}}},
   {"name": "hermes_constants.get_hermes_home", "used": ["issue-flow-projects"], "public": true, "called": "directly", "args": [], "answer": {"equals": "$HOME"}},
+  {"name": "hermes_constants.get_process_hermes_home", "used": ["issue-flow-projects"], "public": true, "called": "directly", "args": [], "answer": {"equals": "$HOME"}},
   {"name": "hermes_sdk.Plugin", "used": ["issue-flow-oversight"], "public": true, "beta": true, "called": "directly", "args": [], "answer": {"type": "Plugin"}},
   {"name": "hermes_sdk.Plugin.tool", "used": ["issue-flow-oversight"], "public": true, "beta": true, "called": "directly", "args": ["$PLUGIN"], "kwargs": {"toolset": "issue-flow-oversight"}, "answer": {"type": "function"}},
   {"name": "hermes_sdk.Services.process_role", "used": ["issue-flow-oversight"], "public": true, "beta": true, "calls": [

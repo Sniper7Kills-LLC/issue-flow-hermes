@@ -89,17 +89,21 @@ IDEA_ADD_TIMEOUT = 180   # idea add makes five gateway connections
 TICKET_WAIT = 10         # seconds to wait for one answer line of the ticket server (contract 12.11.9)
 IDEA_KICKOFF_MAX = 8000
 QUICK_TIMEOUT = 120      # settings, clients, one Discord or GitHub lookup
+LEFTOVERS_TIMEOUT = 300  # The list asks origin about branches.
 TRANSFER_LOOK_TIMEOUT = 2000     # a dry run: two reads, and projects.py gives the other machine 900 seconds for each
-TRANSFER_TIMEOUT = 5400  # two reads and three more steps of 900 seconds, and time to spare
+TRANSFER_TIMEOUT = 5400  # four calls of the other machine, 900 seconds for each, and time for the work here
 # A step that failed (contract 12.23). The group is the side.
-FAILED_STEP = re.compile(r"projects\.py: step (?:push|take|release) failed on the (source|target) machine: ")
+FAILED_STEP = re.compile(r"projects\.py: step (?:push|board|take|release) failed on the (source|target) machine: ")
 # The refusals of a move (contract 12.23). `is too old` is not here: it stays a 502 (contract 12.35).
 MOVE_REFUSED = re.compile(
     r"projects\.py: (a transfer of project '[^']*' runs already$|"
     r"another move of \S+ ran in the meantime, so nothing was moved$|"
     r"project '[^']*' is not owned by the source machine; |project '[^']*' on the target is (another project$|owned by )|"
     r"these cards are (running or can start|in review and Hermes can start them|"
-    r"in todo and Hermes starts them when their parents are done): |"
+    r"in todo and Hermes starts them when their parents are done): |"    # the texts of an older source
+    r"Hermes can start cards of board \S+ on the source machine\. |"
+    r"Hermes would start cards of board \S+ on the target machine\. |"
+    r"the board '[^']*' on the source machine is archived, and the target machine does not have its cards; |"
     r"the clone at .* pushes origin to another address than it reads: |origin of .* names no default branch$|"
     r"branch \S+ (is ahead of origin/|is not on origin and holds |and origin/\S+ have diverged; ))")
 COMMENT_PAGE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
@@ -996,6 +1000,23 @@ def need_fields(body, *names):
     return body
 
 
+def change_hold(slug, body):
+    slug, body = need_name(slug, "slug"), need_fields(body, "reason", "release")
+    reason = body.get("reason")
+    if len(body) == 1 and body.get("release") is True:
+        options = ["--release-hold"]
+    elif (len(body) == 1 and isinstance(reason, str) and reason.strip() and len(reason) <= 300
+          and reason.splitlines() == [reason] and "\0" not in reason):
+        options = ["--hold=" + reason] if reason.startswith("-") else ["--hold", reason]
+    else:
+        raise PluginError(400, "give a reason or release: true")
+    return projects_cli(["set", "--slug", slug, *options])
+
+
+def get_leftovers(slug):
+    return projects_cli(["leftovers", "--slug", need_name(slug, "slug")], LEFTOVERS_TIMEOUT)
+
+
 def transfer_project(slug, body):
     """POST /projects/{slug}/transfer, body {"to": id} or {"from": id}, "dryRun", "continue" and "run" (contract 12.106).
 
@@ -1176,6 +1197,14 @@ else:
     @router.get("/machines/{machine}/projects")
     def route_machine_projects(machine: str):
         return _call(machine_projects, machine)
+
+    @router.post("/projects/{slug}/hold")
+    def route_hold(slug: str, body: dict):
+        return _call(change_hold, slug, body)
+
+    @router.get("/projects/{slug}/leftovers")
+    def route_leftovers(slug: str):
+        return _call(get_leftovers, slug)
 
     @router.get("/projects/{slug}/transfer")
     def route_transfer_status(slug: str):

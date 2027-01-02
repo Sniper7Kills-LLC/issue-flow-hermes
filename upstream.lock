@@ -684,6 +684,12 @@ upstream_sha256 = ""
 notes = "Port-only file."
 
 [[file]]
+path = "tests/fixtures/projects/card_terminal.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
 path = "tests/fixtures/projects/hermes"
 mode = "new"
 upstream_sha256 = ""
@@ -709,6 +715,12 @@ notes = "Port-only file."
 
 [[file]]
 path = "tests/fixtures/projects/desktop/driver.mjs"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/projects/desktop/move.json"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."

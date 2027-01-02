@@ -92,6 +92,71 @@ export const MOVE_FAILED = {
   message: 'step push failed on the source machine: the remote refused the branch; run the same command again to continue'
 }
 
+// The parts of a move, a hold and what is left (contract 12.192). The forms are those of tests/fixtures/projects/desktop/move.json.
+export const HOLD = { reason: 'Wait for Jo', by: 'Jo', since: 'noon' }
+export const MOVE_PREVIEW_WITH_CARDS = {
+  slug: 'widgets', from: 'local', to: LAB, dryRun: true, pushed: [],
+  board: {
+    cards: 2,
+    open: [
+      { id: 'a', title: 'First', status: 'review', lands: 'review', assignee: 'if-pm', assigneeHere: true },
+      { id: 'b', title: 'Second', status: 'triage', lands: 'triage', assignee: 'ops', assigneeHere: false }
+    ],
+    retired: { source: null, target: null }, leftOnOldBoard: []
+  },
+  left: { dirty: [], detached: [], cards: [] }, replaces: [], hold: null, warnings: []
+}
+export const MOVE_FAILED_AT_BOARD = {
+  ...MOVE_FAILED, step: 'board', noCards: false,
+  message: 'step board failed on the target machine: the board could not be written; run the same command again to continue'
+}
+
+const todo = [
+  { machine: ATTIC, who: 'operator', what: 'restart the gateway: hermes -p default gateway restart' },
+  { machine: LAB, who: 'operator', what: 'restart the gateway: hermes -p default gateway restart' },
+  { machine: ATTIC, who: 'operator', what: 'copy the files that git does not hold, such as .env' }
+]
+const record = (slug, from, to) => ({
+  version: 1, slug, run: 'run-2', from, to, startedAt: 'morning', at: 'noon', state: 'done',
+  steps: { take: 'morning', release: 'noon', back: 'noon' }, warnings: [], todo, key: 'key-' + slug,
+  board: { retired: `/home/someone/.hermes/kanban/boards/_archived/if-${slug}-1`, leftOnOldBoard: [] }
+})
+// A finished move of `gadgets` from this machine, as the source reads it.
+export const MOVE_DONE = {
+  version: 1, slug: 'gadgets', from: 'local', to: LAB, state: 'done', step: 'release', side: 'source', run: 'run-2', key: 'key-gadgets',
+  startedAt: 'morning', at: 'noon', dest: null, as: null, noCards: false, message: null,
+  result: {
+    slug: 'gadgets', from: 'local', to: LAB, pushed: [], warnings: [], replaces: [], hold: null,
+    left: { dirty: [], detached: [], cards: [] }
+  },
+  last: record('gadgets', ATTIC, LAB)
+}
+// The machine that got `widgets` has only the record of the move.
+export const MOVE_RECORD = { state: 'none', last: record('widgets', LAB, ATTIC) }
+
+const OLD_CLONE = `${SOURCE}/acme/gadgets`
+const OLD_TREE = OLD_CLONE + '/.worktrees/worker_45'
+const OLD_BOARD = '/home/someone/.hermes/kanban/boards/_archived/if-gadgets-1'
+const leftovers = more => ({
+  slug: 'gadgets', owner: LAB, clone: { path: OLD_CLONE, bytes: 72000000 },
+  worktrees: [{ path: OLD_TREE, branch: 'dev', changed: 0, onOrigin: true }],
+  branches: [{ name: 'dev', commit: 'abababababababababababababababababababab', onOrigin: true }], stashes: 0, changed: [],
+  boards: [{ path: OLD_BOARD, bytes: 673, cards: 2, workspaces: [] }], only: [], ...more
+})
+export const LEFT_NOTHING_ONLY_HERE = leftovers()
+export const LEFT_ONLY_HERE = leftovers({
+  worktrees: [{ path: OLD_TREE, branch: 'issue/45-stock-of-a-shelf', changed: 2, onOrigin: false }],
+  branches: [{ name: 'issue/45-stock-of-a-shelf', commit: 'abababababababababababababababababababab', onOrigin: false }],
+  changed: ['ignored: .env'],
+  boards: [{ path: OLD_BOARD, bytes: 1873, cards: 2, workspaces: [{ card: 't_11', bytes: 1200 }] }],
+  only: ['commits on branch issue/45-stock-of-a-shelf', `2 changed files in ${OLD_TREE}`, `1 ignored files in ${OLD_CLONE}`,
+    'the workspace of card t_11 (1.2 KB)']
+})
+export const LEFT_NOTHING = leftovers({ clone: null, worktrees: [], branches: [], boards: [] })
+export const LEFT_AFTER_A_STOPPED_CLEAR = {
+  ...LEFT_NOTHING, warnings: [`an earlier clear stopped, and the rest of a folder is at ${SOURCE}/acme/.gadgets.issue-flow-clear`]
+}
+
 export const NORMAL = {
   'GET /version': { message: 'Version 1.0.0.', restart: false, update: null },
   'GET /projects': registry(PROJECTS),

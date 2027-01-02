@@ -390,9 +390,12 @@ lists, no shell). Options for every command: `--hermes-home DIR`. Executables fr
 | `version` | Print the commit in use, the one of the checkout, and whether `main` is ahead (section 12.67). After an uninstall it says so (section 12.72). | the object of section 12.67 |
 | `add --slug S --client C (--path DIR \| --clone URL [--dest DIR]) [--board B] [--discord-channel ID \| --discord-create \| --no-discord] [--notify-target T]` | Makes a channel by default (section 12.168). 1. Validate names; refuse a slug that exists (the message names another owner, section 12.20). 2. With `--clone`: `gh repo clone URL DEST` when the forge is GitHub and `gh` exists, else `git clone URL DEST`; `DEST` defaults to `~/src/<client>/<slug>`; refuse a destination that exists and is not empty (a clone of the same repository is taken as it is, section 12.18). 3. `path` must be a git repository with a remote `origin`; read the forge from the remote URL as `forge.py` does. 4. Board: default `if-<slug>`; create it when it is missing (`hermes kanban boards create`) and set its default working directory to `path` (the real subcommands and flags come from `hermes kanban boards --help`). 5. Write `<path>/.issue-flow.hermes.local.json` with `board` and, when set, `notifyTarget` (keep other keys); add that file name to `<path>/.git/info/exclude` when no ignore rule covers it. 6. With `--discord-channel`: set the channel prompt (section 10.3); `notifyTarget` defaults to `discord:<ID>`. 7. Append the registry entry, with `"owner": "local"` (section 12.20). A failure after step 2 leaves the clone in place and says so. Safe to run again after a failure: steps that are already done are skipped, and the entry is written last. | `{"project": {...}, "created": {"clone": bool, "board": bool, "channelPrompt": bool}}` |
 | `set --slug S [--client C] [--discord-channel ID\|none] [--notify-target T\|none]` | Refuse a project of another owner (section 12.20). Update the entry, the local file and the channel prompt. With `--discord-channel`, the topic and the message of the channel follow (section 12.84). With `--client`, they do so too (section 12.88). | `{"project": {...}}` |
+| `set --slug S --hold REASON [--hold-by NAME] \| --release-hold` | Put the project on hold, or release the hold (section 12.189). A Kanban card cannot release it. | `{"project": {...}}` |
 | `set --slug S --owner local\|M` | Change the owner, for every owner; no other option (section 12.20). | `{"project": {...}}`, with `gateway` and `warnings` when they apply |
 | `transfer --slug S (--to M \| --from M) [--dest DIR] [--as NAME] [--dry-run]` | Move the project to or from a saved SSH machine: inspect both sides, push the branches, take the project on the target, release it on the source (section 12.23). Without `--dry-run`, write the state of the move before each step (section 12.91). | the object of section 12.23 |
 | `transfer-status --slug S` | Print the state of the last move of the project, and change nothing (section 12.91). | the object of section 12.91 |
+| `leftovers --slug S` | List what a project that moved away left on this machine, and change nothing in it (section 12.191). | the object of section 12.191 |
+| `leftovers --slug S --clear [--dry-run] [--accept-loss]` | Make a backup of the retired boards, then remove the worktrees, the clone and these boards. The entry stays. A Kanban card cannot do it (section 12.191). | `{"slug", "removed", "backup", "only"}` |
 | `machine-projects --machine M` | Read the slugs in the registry of a saved SSH machine, and which of them that machine owns (section 12.91). | the object of section 12.91 |
 | `remove --slug S [--archive-board]` | Refuse a project of another owner (section 12.20). Remove the channel prompt and the registry entry. Unpin the message of the channel and empty its topic (section 12.84). What fails there stays in `discordLeft` of the registry (section 12.88). Never deletes the clone. The board is archived only with `--archive-board`. | `{"removed": S, "boardArchived": bool}` |
 | `channel-prompt --slug S` | Print the prompt text that step 6 would set, and change nothing. | `{"slug", "channel", "prompt"}` |
@@ -419,6 +422,8 @@ is empty) or `project-inherit` (the repository has code). Otherwise load the ski
 When a spec under `docs/specs/` is ready for review, say that it can be read and
 commented on in the Projects page, under the project's "Spec" control.
 ```
+
+The prompt of a project on hold has one more line after these (section 12.189).
 
 How the key is written (the `hermes config set` form for a mapping keyed by a numeric
 string, or a direct YAML edit when the CLI cannot express it) is decided from the real
@@ -575,7 +580,8 @@ decided on a temporary Hermes home with the real CLI, and every write is read ba
 home is `hermes -p default config …`. Without `-p default`, `hermes` writes and reads the keys of the profile that
 `hermes profile use` made the active one. Since section 12.180, a command that changed a route
 asks the running gateway to use it. The output says that the gateway must be restarted only when the gateway did not
-take the route. A change of only the ignored channels, the prompt or the free channels needs no restart.
+take the route. A change of only the ignored channels, the prompt or the free channels needs no restart. Since section
+12.199, `add` and `set --discord-channel <id>` ask also when no route changed.
 
 ### 11.4 New repositories
 
@@ -2200,7 +2206,7 @@ object stops the command before any write. Then the function does these steps in
    channel, it makes the three writes of section 11.3, and the channel leaves the ignored ones.
 2. The local file. When the clone is there, it writes `"owner": "M"` to
    `.issue-flow.hermes.local.json`, or removes `owner` for `local`. It also writes `board` and
-   `notifyTarget` of the entry, as `set` does.
+   `notifyTarget` of the entry, and `hold` with `slug` for a project on hold (section 12.189), as `set` does.
 3. The registry. It stores `owner`. `discordChannel` and `notifyTarget` stay in the entry. With another
    machine, the entry can get `discordIgnored`. That key is stored before step 1 (section 12.88).
 
@@ -2239,6 +2245,7 @@ The allowed commands are the constant `OWNER_FREE_COMMANDS`. `sweep` is one of t
 removes scratch directories of finished cards on this machine. After a transfer they are still here.
 `requeue` is refused, because it can start work on this machine.
 `preflight.py`, `plan-state.py` and six skills stop for such a project, too (12.51).
+A project on hold has a second refusal in `cards.py`, after this one (section 12.189).
 
 **Plugin.** `status_for` gives 409 for the two texts with `is owned by machine`. The plugin
 version is `0.4.0` in `plugin.yaml` and `dashboard/manifest.json` (12.32 raises it to `0.5.0`). This one change of the
@@ -2288,7 +2295,7 @@ a saved machine and returns its JSON answer. The argument list is, in this order
 - A failure raises `RemoteError` with one line: no `ssh`, a nonzero exit, no answer in time, or no
   JSON object.
 
-The script of this section reads the file of the board, and else runs `hermes kanban --board B list --json` (section 12.98). It does nothing else. It installs
+The script of this section reads the file of the board, and else runs `hermes kanban --board B list --json` (section 12.98). Since section 12.189, it also reads the entry of the board in the registry there, for `hold`. It does nothing else. It installs
 and writes nothing on the other machine. `parked show` and `parked answer` (section 12.22) use the
 same function. The script of `parked answer` writes on the board there. `transfer` (section 12.23)
 uses its inner function `ssh_json(machine, command, script="", timeout=None, limit=300)`, which takes
@@ -2302,6 +2309,8 @@ any last argument and does write there.
  "cards": [{"id", "title", "assignee", "status", "createdAt", "startedAt", "parked"}],
  "digest": {"text", "url", "updatedAt"} or null, "digestError": null or text}
 ```
+
+A project on hold has the key `hold`, too (section 12.189).
 
 - The board is the `board` of the registry entry.
 - `counts` holds every status except `archived`, as `list --cards` counts a local board.
@@ -2521,14 +2530,14 @@ Decisions (architect and PM, 2026-12-25):
 
 - The machine that holds the SSH entry of the other one runs both halves. The other machine needs
   no key.
-- The board is not copied. The target gets a new board with the same slug. The work continues from
-  the forge.
+- The board moves with all of its cards (section 12.188). With `--no-cards`, the target gets a new board with the same
+  slug, or it keeps its old one (see the limits). The work continues from the forge.
 - Uncommitted files are listed and never copied.
 - The project moves in both directions from the calling machine. A second run after a failure must
   still know the other side, so there is no `--to local`.
 
 ```
-projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--continue [--run RUN]] [--dry-run]
+projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--no-cards] [--continue [--run RUN]] [--dry-run]
 ```
 
 - `--to M` sends a project that is here. `--from M` fetches one that is there. With `--from` the
@@ -2537,7 +2546,9 @@ projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--co
   target that has an entry keeps its folder, and `warnings` says so.
 - `--as` is the name that the source stores for this machine. It goes with `--from` only. The
   default is the short host name in lower case.
-- `--continue` takes the `--dest` and `--as` of a run that failed or stopped, and `--run` names that run (section 12.106).
+- `--no-cards` leaves the cards on the source (section 12.188).
+- `--continue` takes the `--dest`, `--as` and `--no-cards` of a run that failed or stopped, and `--run` names that run
+  (section 12.106).
 
 **The other half.** The local half and the other half are the same functions. The other half runs
 over SSH, with the argument list of section 12.21 and this last argument:
@@ -2546,7 +2557,9 @@ over SSH, with the argument list of section 12.21 and this last argument:
 python3 "${HERMES_HOME:-$HOME/.hermes}/issue-flow/projects.py" transfer-step STEP --request JSON
 ```
 
-- `transfer-step` is an internal command. `STEP` is `inspect`, `push`, `take`, `release` or `back` (section 12.185).
+- `transfer-step` is an internal command. `STEP` is `inspect`, `push`, `board-out`, `board-in` (section 12.188),
+  `take`, `release`, `back` (section 12.185) or `note` (section 12.190).
+- Each request of a real move also names both machines and the run, for the records of section 12.190.
 - The request is one JSON object, quoted for the shell. Its `hermes` is the saved path of `hermes`
   there. `~/` at its start is the home directory there (section 12.44). Without a saved path the step takes
   the `hermes` of section 12.21.
@@ -2562,10 +2575,7 @@ the state of the move on the calling machine before each step (section 12.91).
    changes. It refuses in these cases, checked in this order:
    - The source does not own the project. A project that the source gave to this target already is
      allowed, and the steps that are left are done.
-   - A card of the source board is in `running`, `ready`, `scheduled` or `triage`.
-   - A card of the source board is in `review`, and `kanban.review_dispatch` of the source is not `false`
-     (section 12.44).
-   - A card of the source board is in `todo` (section 12.47).
+   - Hermes can start a card of the source board (section 12.187 has the states and the text).
    - The clone of the source pushes `origin` to another repository than it reads (section 12.59).
    - The local default branch has commits that the default branch of `origin` lacks.
    - Another shared branch holds a commit that must not be pushed (section 12.47).
@@ -2577,7 +2587,9 @@ the state of the move on the calling machine before each step (section 12.91).
    The answer of the target has `"keepsIdea": true`. The answer of the source holds `idea` and
    `component` of the entry when it has them, and `take` stores them on the target (section 12.35). `discordGuide` goes
    the same way (section 12.84), and so do `discordStatus` and `discordQuestions` (section 12.167) and the id in `discordFirst` (section 12.168). Both answers have `values`, for the list `replaces` (section 12.95). The answer of the
-   source has `key`, for the state file (section 12.106).
+   source has `key`, for the state file (section 12.106). Section 12.188 adds the keys on the board, and two more
+   refusals. Since section 12.189, the source sends `hold`, also as null, and the target answers `"keepsHold": true`,
+   and `hold` when it has an entry.
 2. **`push`**, on the source. It pushes each local branch with commits that no branch of `origin`
    has, to the same name. It never uses force. It never pushes the default branch, `main`, `master`, `dev`,
    `develop` or `development` (section 12.47), and it never pushes the further shared branches of section
@@ -2586,6 +2598,8 @@ the state of the move on the calling machine before each step (section 12.91).
    `origin` takes all of the branches or none, so
    the next run finds the same list. Without it, a refused branch whose commits are on another
    pushed branch would never reach `origin`. An `origin` that has no atomic push fails the step.
+
+   After it, the step `board` carries the board from the source to the target (section 12.188).
 3. **`take`**, on the target. It first refuses a board that is archived or that belongs to another folder,
    and then changes nothing (section 12.44).
    - Without an entry it does the steps of `add --clone`, with the `origin` URL, the client, the
@@ -2602,9 +2616,10 @@ the state of the move on the calling machine before each step (section 12.91).
      comment `Back:`, and step 5 writes them. Only a request without this key makes `take` write them: after the
      steps of section 12.88 for a target with an entry, and after the steps of `add` for a target without one.
      The `git fetch origin` does not depend on the key.
-4. **`release`**, on the source. It refuses cards that can start again, with the texts of step 1: a
-   card can have started since, and `kanban.review_dispatch` can have changed. Since section 12.180, it then puts the
-   channel into the ignored ones of the source, so the source gives no answer there while the comments are written. It
+4. **`release`**, on the source. It refuses cards that can start again, with the text of step 1 (section 12.187):
+   a card can have started since, and a setting can have changed. Since section 12.180, it then puts the
+   channel into the ignored ones of the source, so the source gives no answer there while the comments are written.
+   When the board moved, it then retires the board of the source and writes no comment (section 12.188). Otherwise, it
    comments on each card that is not `done` or `archived`. A card
    whose newest mark is this comment gets no second one (section 12.177). Then it does the steps of `set --owner M`.
    It writes
@@ -2617,22 +2632,25 @@ Moved: this project now runs on machine 'thebeast'. This card stays here as a re
 
 5. **`back`**, on the target, only when the output of `take` has `"backLater": true` (section 12.185). Each open card
    with a `Moved:` comment gets the comment `Back:`. The state file does not name this step. A failure is a warning.
+6. **`note`**, on the source and then on the target (section 12.190). It finishes the record of the move on each side.
+   The steps `take`, `release` and `back` also write that record. The state file does not name the step `note`.
 
 **Output:**
 
 ```
 {"slug", "from", "to", "pushed": ["issue/5-x"],
- "target": {"path", "board", "created": {...}}, "commented": ["t_a"], "commentedBack": [],
+ "target": {"path", "board", "created": {...}}, "commented": ["t_a"], "commentedBack": [], "board": {...} or null,
  "left": {"dirty": [{"worktree", "count": 1, "files": ["..."]}], "detached": [{"worktree", "commit"}],
           "cards": ["t_a"]},
- "replaces": [{"field", "old", "new"}],
+ "replaces": [{"field", "old", "new"}], "hold": {"reason", "by", "since"} or null,
  "gateway": {"source": {...} or null, "target": {...} or null}, "warnings": [...]}
 ```
 
 - `from` and `to` are the machine id, and `local` for the calling machine.
 - `created` is that of `add`. For a target with an entry it is `{"clone": bool, "board": bool}`.
+- `board` says what moved with the board (section 12.188). It is null when the board did not move.
 - `commented` holds the cards that got the comment in this run. `left.cards` holds every card of
-  the source board that is not `done` or `archived`.
+  the source board that is not `done` or `archived`. Both are `[]` when the board moved.
 - `commentedBack` holds the cards of the target that got the comment `Back:` in this run (section 12.177). Since
   section 12.185, it comes from the step `back`.
 - `dirty` holds the modified and untracked files that no ignore rule covers, for the main checkout
@@ -2646,16 +2664,14 @@ Moved: this project now runs on machine 'thebeast'. This card stays here as a re
 - Each text of `warnings` starts with `source: ` or `target: `.
 
 With `--dry-run` only step 1 runs. The output is `{"slug", "from", "to", "dryRun": true, "pushed",
-"left", "replaces", "warnings"}`. `pushed` holds the branches that a run would push. `replaces` holds the values that a run
-would write over (section 12.95).
+"board", "left", "replaces", "hold", "warnings"}`. `pushed` holds the branches that a run would push. `replaces` holds
+the values that a run would write over (section 12.95). `hold` is that of section 12.189.
 
 **Messages.** Each one is an error with exit 1. The refusals of step 1:
 
 ```
 projects.py: project 'widgets' is not owned by the source machine; its owner there is 'x'
-projects.py: these cards are running or can start: t_a, t_b; wait for them or block them first
-projects.py: these cards are in review and Hermes can start them: t_a; set kanban.review_dispatch to false on the source machine first
-projects.py: these cards are in todo and Hermes starts them when their parents are done: t_a, t_b; archive them on the source machine first
+projects.py: Hermes can start cards of board if-widgets on the source machine. running: t_a (wait for them). ready: t_b (block them)
 projects.py: the clone at <path> pushes origin to another address than it reads: <address>; remove remote.origin.pushurl first
 projects.py: branch main is ahead of origin/main by 2 commit(s); a transfer never pushes the default branch
 projects.py: branch dev is ahead of origin/dev by 1 commit(s); a transfer never pushes a branch that pull requests merge into
@@ -2679,7 +2695,7 @@ projects.py: origin of <path> names no default branch
 projects.py: machine 'M' gave no answer: <reason of section 12.21>
 ```
 
-A failure in step 2, 3 or 4 names the step and the side:
+A failure in step 2, 3 or 4 names the step and the side. So does one in the step `board` (section 12.188):
 
 ```
 projects.py: step push failed on the source machine: <reason>; run the same command again to continue
@@ -2687,17 +2703,26 @@ projects.py: step take failed on the target machine: <reason>; run the same comm
 projects.py: step release failed on the source machine: <reason>; run the same command again to continue
 ```
 
-The warnings of this section, next to those of `add` and `set` and the ones of sections 12.91, 12.109, 12.177 and 12.179:
+The warnings of this section, next to those of `add` and `set` and the ones of sections 12.91, 12.109, 12.177, 12.179
+and 12.188:
 
 ```
 source: <worktree> has 51 changed files; the list holds the first 50
 target: the project is at <path> already; --dest was not used
 ```
 
+When the calling machine is the source, `warnings` ends with this line (section 12.191). A dry run and a move with
+`--from` do not have it:
+
+```
+source: the clone and the old board are still here; projects.py leftovers --slug <slug> lists them
+```
+
 **Limits:**
 
 - A card in `blocked` does not stop a transfer. Hermes frees it only after `unblock`, a new assignee or a
-  higher failure limit. Do none of these on the source after the move (section 12.47).
+  higher failure limit. Do none of these on the source after the move (section 12.47). When the board moves, a card
+  that only the count of its failed runs holds stops it (section 12.188).
 - `transfer` protects the names of sections 12.47 and 12.55 and the default branch. It does not read the
   branch names of `.issue-flow.json`, and an integration branch (`epic/`, `batch/`) is pushed like any other
   branch.
@@ -2706,12 +2731,15 @@ target: the project is at <path> already; --dest was not used
   a restart, the source first.
 - After a failed run, a side can have a route that its gateway did not take, and the next run does not ask for a route
   that it does not change. Restart that gateway when the channel gets no answer (section 12.180).
-- An ignored file such as `.env` is neither copied nor listed. Copy it by hand.
-- A stash and a tag are neither pushed nor listed.
-- A target that had the project before keeps its old board and the old cards on it. Look at them
+- An ignored file such as `.env` is neither copied nor listed. Copy it by hand. After the move, `leftovers` on the
+  source lists it (section 12.191).
+- A stash and a tag are neither pushed nor listed. `leftovers` names both when they hold something that is only there.
+- A target that had the project before has an old board. When the board moves, the old one is retired, and a warning
+  names its open cards (section 12.188). With `--no-cards`, the target keeps the old board and its cards. Look at them
   before the PM starts there.
 - `--dry-run` does not try the steps of `add` on the target. An archived board, a board of another folder
-  or a folder that is not empty stops the step `take`. Section 12.44 has the texts for the board.
+  or a folder that is not empty stops the step `take`. Section 12.44 has the texts for the board. When the board
+  moves, a board of another folder stops the step `board`, and an archived board stops nothing (section 12.188).
 - A target that has a clone gets `git fetch` only. Its checkout can be old until somebody pulls.
 - For a target with an entry and without its clone, "another project" is judged by the owner and the name
   of the repository. The registry holds no host (ruling in #11). Such an entry has no `key` (section 12.106).
@@ -5084,20 +5112,10 @@ the reason of section 12.21 changes in two cases:
 - The words around the reason stay: `machine 'x' did not answer: <reason>` and `machine 'x' gave no
   answer: <reason>`.
 
-**Cards that can start.** Step 1 and step 4 of `transfer` refuse these cards of the source board, in this
-order:
-
-1. A card in `running`, `ready`, `scheduled` or `triage`.
-2. A card in `review`, unless `kanban.review_dispatch` of the source is `false`. The value is the one of
-   the Hermes home that holds the registry, which is the default profile. It is read with `hermes config
-   get --json kanban.review_dispatch`, and only when a card is in `review`. A missing value is not `false`.
-3. A card in `todo` (section 12.47).
-
-```
-projects.py: these cards are running or can start: t_a, t_b; wait for them or block them first
-projects.py: these cards are in review and Hermes can start them: t_a; set kanban.review_dispatch to false on the source machine first
-projects.py: these cards are in todo and Hermes starts them when their parents are done: t_a, t_b; archive them on the source machine first
-```
+**Cards that can start.** Step 1 and step 4 of `transfer` refuse the cards of the source board that Hermes can
+start. Section 12.187 has the states, their order and the one text. The settings are the ones of the Hermes home that
+holds the registry, which is the default profile. Each one is read with `hermes config get --json`, and only when a
+card needs it. A missing value is not `false`.
 
 A refusal writes nothing. In step 4 the message also names the step and the side, as section 12.23 says.
 
@@ -5281,21 +5299,22 @@ Cause. The review of the promotion pull request #64 found three gaps of `transfe
 - No text said what to do with a project that was moved by hand before section 12.23. The old machine has
   it in the registry without an owner, and that counts as `local`. So both machines are owners.
 
-**Cards in `todo`.** Step 1 and step 4 refuse them, in both directions, after the two refusals of cards of
-section 12.44. The text names all of these cards:
+**Cards in `todo`.** Step 1 and step 4 refuse them, in both directions. Since section 12.188, a card with an open parent
+is no reason to refuse when the board moves. They are the last part of the one refusal of
+section 12.187:
 
 ```
-projects.py: these cards are in todo and Hermes starts them when their parents are done: t_a, t_b; archive them on the source machine first
+projects.py: Hermes can start cards of board if-widgets on the source machine. todo: t_a, t_b (archive them)
 ```
 
 The text says `archive`, because `hermes kanban block` changes only a card in `running` or `ready`. A
 refusal in step 1 changes nothing on either side. A refusal in step 4 writes nothing itself. A card in
 `blocked` does not stop a transfer: Hermes frees it only after `unblock`, a new assignee or a higher
-failure limit.
+failure limit. Section 12.188 has one exception, for a board that moves.
 
 **The whole text arrives.** With `--from`, a refusal of the source comes through `ssh`. A line from a step
 of a transfer is cut at 20000 characters, not at 2000. So a refusal that names cards has all ids for up to
-1000 cards, and the instruction after them. This holds for each of the three refusals of cards. Every
+1000 cards, and the instructions after them. This holds for the one refusal of cards (section 12.187). Every
 other limit of a remote reason stays.
 
 **Shared branches.** `main`, `master`, `dev`, `develop` and `development` are never pushed, and neither is
@@ -7139,7 +7158,7 @@ routes stay old. And `__init__.py` of the page keeps the old `plugin_api.py` for
 files. Hermes itself needs no restart for a changed page that it updated and activated in the same process.
 Section 12.181 changes both causes: `_api()` loads a changed `plugin_api.py` again, and `update` asks the running gateway
 to load the plugins again. The message with the restart comes only when that did not work, and it then also has the
-sentence `The gateway did not load them again: <reason>.`
+sentence `The gateway did not load the plugins again: <reason>.` (the words of 12.199).
 The message with the restart (its first sentence is the one of section 12.67, the second one is the one of 12.72, and the
 channels get the texts of 12.68 and 12.72):
 
@@ -7819,7 +7838,7 @@ Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` wh
 ```
 
 `restart` is true when the last line of `install.sh` on stdout has `Restart the gateway: ` (12.65) and the running
-gateway did not load the plugins again (12.181). Then the sentence `The gateway did not load them again: <reason>.`
+gateway did not load the plugins again (12.181). Then the sentence `The gateway did not load the plugins again: <reason>.`
 stands directly before the sentence for the restart. `restart` is false for each
 other state. Hermes can move the checkout before `install.sh` reads its commit. So after step 4, `<new>` and `checkout`
 are the commit that `applied.json` has.
@@ -10942,10 +10961,12 @@ No sentence of issue #175 was changed there. Section 12.88 says why the question
 
 `discordGuide` is `{"message": "<id>", "topic": "<the topic that was written>"}`. A value that was never written is `null`.
 Since 12.166, it also has the key `hash` of the message. Since 12.171, a failed read of the topic leaves the value as it is.
-The page and the registry show it. No text for Discord has it. A transfer (12.23) takes it to the target, so the target
-edits the message and posts no second one. It does so in the transfer (12.88). A target that puts the project on another
+The page and the registry show it. No text for Discord has it. A transfer (12.23) takes it to the target. With the same
+bot there, the target edits the message and posts no second one. A message of another bot cannot be edited: then section
+12.186 says what the target does. It does so in the transfer (12.88). A target that puts the project on another
 channel drops it. Since section 12.168, a hand-off
-(12.32) describes the channel of each new project too.
+(12.32) describes the channel of each new project too. Since 12.186, the key `discordGuideOwn` is beside it, and no
+transfer sends that one.
 
 #### A second run
 
@@ -10956,8 +10977,8 @@ three steps: the topic, the message and the pin stay as they are.
 |---|---|
 | The new topic, stored or not | No write of the topic. It is stored as the one of the script |
 | A topic that is not empty, not the stored one, not one of `discordLeft` (12.88) and not the new one | The topic stays, without `--force`. The rest is done. A topic of this script for another project stops the rest too, and a topic of this script for the same project is replaced (12.93) |
-| Another text in the message | It edits the message. Since 12.166, another time in the line **Written** alone is no other text |
-| The message is gone (404) | It posts a new one |
+| Another text in the message | It edits the message. Since 12.166, another time in the line **Written** alone is no other text. Since 12.186, an edit that gets 403 makes the command use a message of this machine |
+| The message is gone (404) | It posts a new one. Since 12.199, it first uses the own message of this machine |
 | The message is not pinned | It pins it |
 | The message cannot be read (another error) | No new message is posted. The pin is tried |
 
@@ -10991,9 +11012,11 @@ can leave a second message in a channel:
 
 - Discord takes the post, and its answer is lost. No id is stored, so the next run posts again.
 - The project leaves a channel and comes back to it. The old message stays there, unpinned, as "The channel is left" says.
+- The project moves to a machine with another bot. Each bot then has a message of its own in the channel (12.186).
 
-A message that another bot wrote cannot be edited. After a transfer to a machine with another bot, each `describe` has the
-warning `the message of <slug> was not posted: 403`.
+A message that another bot wrote cannot be edited. Until section 12.186, each `describe` after a transfer to a machine
+with another bot had the warning `the message of <slug> was not posted: 403`. Since 12.186, the machine uses a message of
+its own, and takes the pin of the other one away.
 
 #### When Discord refuses
 
@@ -11005,7 +11028,7 @@ tried. A limit of Discord (429) is not waited for, and no call is made again.
 | `the topic of the channel of <slug> was not set: the bot needs the right Manage Channels` | 403 for the write of the topic | 0 |
 | `the message of <slug> was not pinned: the bot needs the right Pin Messages` | 403 for the pin | 1 |
 | `the topic of the channel of <slug> was not set: <status or class>` | Another failure of the write. Since 12.171, also each failure of the read, with 403. Then no other step is tried | 1 |
-| `the message of <slug> was not posted: <status or class>` | A failure of the read, the post or the edit | 1 |
+| `the message of <slug> was not posted: <status or class>` | A failure of the read, the post or the edit. Since 12.186, a 403 for the edit alone is no failure | 1 |
 | `the message of <slug> was not pinned: <status or class>` | Another failure of the pin | 1 |
 
 `<status or class>` is the HTTP status, or the name of the class of the error, for example `URLError`. No text of an answer
@@ -11017,8 +11040,8 @@ stderr after `projects.py: `, joined with `; `. A missing token stops the comman
 
 `set --discord-channel none`, a change to another channel and `remove` unpin the message of the old channel and leave it
 there. They empty the topic only when it is still the stored one. They take `discordGuide` out, and what fails stays in
-`discordLeft` and is tried again (section 12.88). Section 12.167 adds `discordStatus` and `discordQuestions`, which leave
-the entry with the channel. A change to another channel
+`discordLeft` and is tried again (section 12.88). Section 12.167 adds `discordStatus` and `discordQuestions`, and section
+12.186 adds `discordGuideOwn`. These leave the entry with the channel. A change to another channel
 does this before it describes the new one. A failure is a warning, and `remove` gets the key `warnings` only then. What is
 gone already (404) gives none.
 
@@ -11723,7 +11746,8 @@ registry lock. Since 12.179, the comments of step 4 are last.
 1. An entry without `hermesProject` gets it. The Hermes project is found or made as `add` does it (12.17).
 2. The chats of the channel are filed (12.83), when the entry was of another machine and had this channel. So they are the
    project's own. Else the chats can be of another project, and the warning of "Chats from before the binding" names them.
-3. The channel is described (12.84). Since 12.166, the pinned message then names this machine and this folder.
+3. The channel is described (12.84). Since 12.166, the pinned message then names this machine and this folder. Since
+   12.186, this holds also when the stored message is of another bot.
 4. Since 12.177, each open card with a `Moved:` comment gets the comment `Back:`, also without a channel (12.179).
 
 Without a channel, only the first step and the comments of step 4 run. Each failure is a warning with the text of its
@@ -12061,14 +12085,16 @@ Issue #200, the first part of #192. The page itself is section 12.92. This secti
 
 {"version": 1, "slug": "widgets", "from": "local", "to": "thebeast", "state": "running",
  "step": "push", "side": "source", "startedAt": "2026-12-27T01:02:03Z", "at": "2026-12-27T01:02:09Z",
- "message": null, "result": null, "key": "3871802dcb404b62", "dest": null, "as": null, "run": "9f86d081884c7d65"}
+ "message": null, "result": null, "key": "3871802dcb404b62", "dest": null, "as": null, "noCards": false,
+ "run": "9f86d081884c7d65"}
 ```
 
-- `key`, `dest`, `as` and `run` are of section 12.106. `remove` deletes the file. So do the steps `take` and `release` of a later move that the other
+- `key`, `dest`, `as` and `run` are of section 12.106. `noCards` is true for a move with `--no-cards` (section 12.188). `remove` deletes the file. So do the steps `take` and `release` of a later move that the other
   machine calls (section 12.109).
 - The move writes the file before each step and at its end, with a temporary file and a rename. `inspect` runs on both sides, so it
   has two writes: first with the side `source`, then with the side `target`.
-- `state` is `running`, `failed` or `done`. `step` is `inspect`, `push`, `take` or `release`. `side` is `source` or `target`.
+- `state` is `running`, `failed` or `done`. `step` is `inspect`, `push`, `board`, `take` or `release`. `side` is `source` or
+  `target`. `board` runs on both sides, so it has two writes as `inspect` has (section 12.188).
   The step `back` of section 12.185 has no write. While it writes the comments, the file says `release` and `source`.
 - `from` and `to` are the ones of the output of 12.23. `startedAt` is the start of this run, and `at` is the time of this write.
 - `message` is the text of the error without `projects.py: `. It is null when there is no error.
@@ -12081,7 +12107,8 @@ Issue #200, the first part of #192. The page itself is section 12.92. This secti
 - The hand-off (section 12.35) uses the same function. So it writes the file for each project that it sends.
 - The texts are the ones that the command prints, so an address in them has no password and no token (sections 12.44, 12.59 and 12.64).
 
-A file that cannot be written does not stop the move. The output then has this warning once, as the last one. Its first word is the
+A file that cannot be written does not stop the move. The output then has this warning once, as the last one. Only the
+line on `leftovers` comes after it (section 12.191). Its first word is the
 side of the calling machine. A move that fails prints only its error.
 
 ```
@@ -12113,8 +12140,11 @@ projects.py: a transfer of project 'widgets' runs already
 It prints the object of the file. Without a file it prints:
 
 ```
-{"slug": "widgets", "state": "none"}
+{"slug": "widgets", "state": "none", "last": null}
 ```
+
+Since section 12.190, each output of the command also has the key `last`: the newer record of a move that this machine
+took part in, or null.
 
 When the file says `running` and nobody holds the lock, the process was killed or ended without an answer. Then the output has
 `"state": "stopped"` and this `message`. The other keys are the ones of the file, so `step` is the one that ran:
@@ -12175,7 +12205,8 @@ Each route works over HTTP and through `dispatch` (section 12.15).
 
 - Only `"dryRun": false` moves the project. A body without `dryRun` is a dry run, so a wrong call moves nothing.
 - `--dest` and `--as` have no field. The defaults of 12.23 hold. With `"continue": true` the stored values of the last move hold (section 12.106).
-- One call of the other machine ends after 900 seconds. The limit of a move is longer than the two reads of `inspect` and the three other steps.
+- One call of the other machine ends after 900 seconds. A move makes at most four calls of it (section 12.188), and its limit leaves
+  time for the work of this machine.
 - When the page goes away, the move goes on. `GET /projects/{slug}/transfer` gives its state and its result.
   Section 12.96 says how the page uses them: after a lost connection, on `Refresh`, and for a move that ended while the page was closed.
 
@@ -12215,7 +12246,7 @@ body: a JSON object is required
 
 | Status | Lines |
 |---|---|
-| 409 | `a transfer of project '<slug>' runs already`, `another move of <slug> ran in the meantime, so nothing was moved` (section 12.106), and the refusals of step 1 in 12.23, also `origin of <path> names no default branch` |
+| 409 | `a transfer of project '<slug>' runs already`, `another move of <slug> ran in the meantime, so nothing was moved` (section 12.106), and the refusals of step 1 in 12.23 and 12.188, also `origin of <path> names no default branch` |
 | 502 | `machine '<id>' gave no answer: ...`, and `the projects.py on machine '<id>' is too old ...` as in 12.35 |
 | 502 | `step <step> failed on the <side> machine: ...` when that side is the other machine |
 | 500 | `step <step> failed on the <side> machine: ...` when that side is this machine |
@@ -12275,7 +12306,9 @@ For another owner it offers neither. It says `This machine cannot reach <machine
 - For commits: `Commits on no branch. They stay on the old machine:` then each worktree and its commits.
 - For each value that the move writes over on the target: the line of 12.96, point 4.
 - Each warning.
-- `The new machine gets a new board. A file such as .env is not copied.`
+- `The new machine gets a new board, or it keeps the board that it has. A file such as .env is not copied.` When the
+  board moves, this line is
+  `The board moves with its cards. A file such as .env is not copied.` (section 12.188).
 
 `Move the project` asks `Move <slug> to <machine>?` (12.112).
 `Cancel` sends nothing. `Confirm` sends `dryRun: false` once, even on a double click.
@@ -12288,6 +12321,7 @@ It shows the state of each step in words. It marks the failed step and shows the
 |---|---|---|
 | `inspect` | `Check both machines` | `This run changed nothing.` |
 | `push` | `Push the branches` | `The project still runs on <from>. Some branches can be on GitHub already.` |
+| `board` | `Move the cards` (12.192) | The text of `take` or `push` (12.188, point 14). |
 | `take` | `Set up on the new machine` | `The project still runs on <from>. <to> can have a part of it.` |
 | `release` | `Hand over` | `Both machines count as owner now. Continue soon, so that only one PM works.` |
 
@@ -12307,7 +12341,7 @@ A refusal can hold the word `aborted`, for example in the name of a branch. A te
 Beside it the row offers `Move to another machine` or `Bring to this machine`, unless the table says "no usual control".
 
 On success the row names the new machine without a reload. The panel says `<slug> runs on <machine> now.` and shows each warning.
-For each non-null `gateway` it says `Restart the gateway of <machine>.` The old machine comes first.
+Without `todo` (12.192), each non-null `gateway` gives `Restart the gateway of <machine>.` The old machine comes first.
 The result stays until `Close`, also when the move ended while the page was closed (12.96, point 2).
 
 **Two owners.** On entry to the tab and on `Refresh`, the page asks `GET /machines/{machine}/projects` once per saved machine, and again after an end.
@@ -14181,8 +14215,10 @@ version has no `dest` and no `as`, so nothing is lost. When another window start
 #### `transfer --continue`
 
 ```
-projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--continue [--run RUN]] [--dry-run]
+projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--no-cards] [--continue [--run RUN]] [--dry-run]
 ```
+
+Since section 12.188, `--continue` takes the stored `noCards` under the same conditions as `dest` and `as`.
 
 `dest` and `as` of the state file are the values of `--dest` and `--as` as they were given, or null. There is one exception. With `--from`, a relative
 `--dest` is a folder of this machine, and `Continue` runs in another folder than the shell. So it is stored with its whole path.
@@ -14532,6 +14568,7 @@ The operator reads the page. No text of this section gives a token.
 Only the other machine calls `transfer-step`. When its step `take` or `release` has succeeded on this machine, the command deletes the state file of
 the last move of the project here. The step has written the owner before that. `transfer-status` then gives `{"slug": S, "state": "none"}`.
 
+- The two records of section 12.190 are other files. The steps write them, and this delete keeps them.
 - The state in the file does not matter: `failed`, `stopped`, `done`, or `running` of a process that has ended.
 - `inspect` and `push` keep the file. So does a step that fails.
 - A move that runs on this machine keeps its file. The command asks for the lock of 12.91 as a shared lock and does not wait. When a move has the
@@ -14587,7 +14624,7 @@ Row 18 of 12.96 is now two rows. Row 18 is for a machine `<M>` that counts as ow
 
 Row 18a is for a machine `<M>` that does not count as owner. The report has only these parts, for `inspect`, `push` and `take`:
 
-- the four steps with their states
+- the steps with their states (four or five, section 12.192)
 - `Message` with the whole message of the move (12.100)
 - `Close`
 
@@ -14609,7 +14646,8 @@ No test opens a connection.
     can wait for it.
   - A file that cannot be deleted gives the exact warning, and the step succeeds. The folder has the modes 0500, 0400 and 0000. The machine that
     calls shows the warning with the side.
-  - A file in the place of the folder is no state: no warning and no lock file.
+  - A file in the place of the folder is no state: no warning of the delete and no lock file. The record of section
+    12.190 cannot be written there, and that gives its own warning.
   - A file that goes away during a look gives `none`.
 - `tests/test_transfer.py` `TransferStatus`: a folder with the modes 0400 and 0000, and a file with the mode 0000, give the exact error.
 - `tests/test_transfer.py` `MoveState` reads the file before each step and after the end of a move that this machine calls, in both directions. So
@@ -16558,8 +16596,9 @@ of a worker, or start work that no PM launched, before `cards.py` acts.
   `hermes -p default config set kanban.review_dispatch false`. Run `hermes -p default config set kanban.auto_decompose false`.`
 - README.md, the target of a transfer: `- Its default profile does not start reviewers, and does not change a card in `triage`.
   It is the profile whose gateway runs the Kanban dispatcher. The source needs both settings too. Without
-  `kanban.review_dispatch: false`, `transfer` refuses a project with a card in `review`. `transfer` does not read
-  `kanban.auto_decompose`:` Both `config set` commands follow it.
+  `kanban.review_dispatch: false`, `transfer` refuses a project with a card in `review`. Without
+  `kanban.auto_decompose: false`, it refuses a project with a card in `triage`:` Both `config set` commands follow it.
+  The last sentence is of section 12.187.
 
 **Limits.**
 
@@ -19794,6 +19833,7 @@ The pinned message starts with this part. It stands above `**How this channel wo
 - **Machine:** <machine>
 - **Folder:** `<folder>`
 - **Version:** issue-flow v<version> (<commit>)
+- **On hold:** <reason>
 - **Waits:** issue-flow v<version> (<commit>) is on this machine and not in use yet
 - **Restart:** the gateway of this machine needs a restart to finish the last update
 - **Written:** <t:<seconds>:f>
@@ -19809,6 +19849,7 @@ The pinned message starts with this part. It stands above `**How this channel wo
 - The line **Version** has the commit of `applied.json` with the name of 12.146: `issue-flow v<version> (<commit>)`, or
   `issue-flow <commit>` when the commit has no version. When `applied.json` has no commit that can be read, the line is
   `- **Version:** not known`.
+- The line **On hold** is there only for a project on hold (section 12.189).
 - The line **Waits** is there only when the checkout has another commit than `applied.json`, and both can be read. It has the
   same form of the name.
 - The line **Restart** is there only when `restartSince` of `update.json` is later than the start of the running gateway of the
@@ -19841,14 +19882,16 @@ so does the next `update --tell` that writes pinned messages (below, changed by 
 
 - Each command that describes a channel (12.84, 12.88) writes it: `add`, `set --discord-channel`, `set --client`,
   `client set --name`, `discord describe`, the way back of a project and the target of a transfer. So a transfer names the new
-  machine, in the message of the source.
+  machine, in the message of the source. When the two machines have different bots, section 12.186 says which message
+  names the new machine.
 - `update --tell` writes it at its end, for each project of this machine that has a channel and a `discordGuide`. It also does
   so after an update that failed. A watch of 12.165 that ends without a new run does the same. After an uninstall (12.72),
   none of them writes it (12.169). A try that meets another run of `install.sh` writes none. A watch that ends by its time
   after such a try still writes it, as before (12.169).
 - `idea hand-off` writes it for each project that it describes (12.168, named here by 12.169).
 - A change of any line but **Written** is a change. A run without a change makes no write, and **Written** keeps its time.
-  The same message is edited, and no second one is posted.
+  The same message is edited, and no second one is posted. A stored message of another bot is the exception: section
+  12.186 says which message the command then uses or posts.
 - `discordGuide` gets the key `hash`: the SHA-256 of the message without its line **Written**, as UTF-8 text in hex:
   `{"message": "<id>", "topic": "<topic>", "hash": "<64 hex>"}`. `update --tell` compares the new text with it. When both are
   equal, it makes no call to Discord.
@@ -19919,7 +19962,8 @@ limit of 1900 characters stays. The quote is cut first, and the end of the messa
   gateway changes the message at the next `update --tell`, which comes within about an hour.
 - The run of `update` that brings a new version into use has the code from before. A change of the form of this message
   comes with the next run.
-- A message that another bot wrote cannot be edited (12.84). Each change of the text then gives `notDescribed`.
+- A message that another bot wrote cannot be edited (12.84). Since 12.186, the next change of the text makes the machine use
+  and pin a message of its own. `notDescribed` then names the project only when that fails.
 - A pin that fails in `update --tell` is named once. `discord describe` tries it again.
 - `discord describe` on a machine without a new text reads the message and writes nothing.
 
@@ -20602,7 +20646,8 @@ message, and its edit gets 403:
   ```
 
 The output of each command has the warning in the list `warnings`. A 403 at the read of the message is an error as before.
-Since 12.174, the skill of the PM puts each warning into the digest.
+Since 12.174, the skill of the PM puts each warning into the digest. The pinned message has its own way for an edit that
+gets 403 (12.186).
 
 #### Before a restart
 
@@ -21158,7 +21203,8 @@ In "Standalone/hotfix", the sentence on weakened tests of 12.128 is now:
 ### 12.177 A card says that its project came back
 
 Issue #437. This section changes 12.23 (the steps `take` and `release`, and the output) and 12.88 (a project that comes
-back). Each place names it. It changes `scripts/projects.py` and `README.md`. No plugin changes.
+back). Each place names it. It changes `scripts/projects.py` and `README.md`. No plugin changes. Since section 12.188,
+`release` writes `Moved:` only when the board does not move.
 
 **Readers:** a PM or a worker on the board of the project, the operator on the board, and the caller of `transfer` and
 `set`; must not see: in a new text, anything beyond card ids, the name of the board and the reason of a failed command.
@@ -21413,6 +21459,7 @@ The RPC method `plugin.issue-flow-projects.routes` reads the configuration of th
 | Case | Answer |
 |---|---|
 | The configuration of the gateway does not come from its home (`loaded_from_home` is false) | `{"applied": false, "reason": "other_config"}` |
+| The call runs in the home of another profile (12.199) | `{"applied": false, "reason": "other_home"}` |
 | A part of Hermes that the method needs is not there | `{"applied": false, "reason": "other_hermes"}` |
 | The configuration cannot be read | `{"applied": false, "reason": "config_unreadable"}` |
 
@@ -21427,7 +21474,8 @@ with its state as the code.
 After its last write to `config.yaml`, a command that changed a route runs
 `hermes -p default issue-flow-use-routes`, one time. `HERMES_HOME` is the home of the default profile, and the limit is
 30 seconds. Without `-p default`, `hermes` takes the profile that `hermes profile use` made the active one. A change of
-only the ignored channels, the prompt or the free channels asks nothing. `idea hand-off` makes its projects one after the
+only the ignored channels, the prompt or the free channels asks nothing. Since 12.199, `add` and
+`set --discord-channel <id>` ask whenever the project has a channel after the command, also without a changed route. `idea hand-off` makes its projects one after the
 other. Each project is an `add` of its own, and with `--machine` a transfer of its own, too. So a hand-off asks for each
 of these steps.
 
@@ -21592,8 +21640,11 @@ profile, the PM profile (the setting `pmProfile`), and each other profile that h
   restart:
 
 ```
-The gateway did not load them again: <reason>.
+The gateway did not load the plugins again: <reason>.
 ```
+
+Section 12.199 gives this sentence its noun. The update loads all plugins of these profiles again, and not only those
+of issue-flow: changed code of another plugin in the same profile comes into use, too.
 
 | Answer | `<reason>` |
 |---|---|
@@ -21897,7 +21948,8 @@ The audit of `dev` before `v0.4.0` found these faults:
 
 #### Behaviour
 
-**1. The order of a transfer.** A real move is `push`, `take`, `release`, and then `back` on the target.
+**1. The order of a transfer.** A real move is `push`, `take`, `release`, and then `back` on the target. Section 12.188
+adds the step `board` between `push` and `take`.
 
 - The caller puts `"backLater": true` into the request of `take`.
 - A `take` with this key writes no `Back:` comment and reads no comment. Its output has `"backLater": true`, and no key
@@ -21990,31 +22042,1118 @@ These older tests changed, because the behaviour changed:
 
 ### 12.186 After a move, the pinned message names the machine that has the project
 
-Reserved for issue #469.
+Issue #469. This section changes 12.84, 12.88, 12.166 and 12.171. Each place names it. It changes `scripts/projects.py`
+and `README.md`. The plugin version does not change.
+
+**Readers:** the members of one project channel; must not see: the machine or the folder of another project, or a text
+that names the old machine as the present one.
+
+**Cause.** A transfer takes `discordGuide` to the target (12.84). With another bot there, the stored message is of the
+source. Discord lets only the author edit the content of a message, so each edit of the target got HTTP 403. The pinned
+message went on to name the old machine, the old folder and the old version. `describe` had the warning
+`the message of <slug> was not posted: 403`. 12.171 repaired this for the status message and the questions only.
+
+#### Behaviour
+
+Each bot has at most one message of this kind in the channel. The one of the machine that has the project is pinned. No
+message is deleted.
+
+1. The entry gets the key `discordGuideOwn`: `{"channel": "<id>", "message": "<id>"}`. It is the last message that this
+   machine posted itself for the pinned message. Each post stores it with `discordGuide`. It is not in `TRANSFER_KEYS`,
+   so a transfer neither sends it nor writes over it.
+2. When the edit of the stored message gets 403, the command takes the first of these that works:
+   1. `discordGuideOwn` is of this channel and is another message. The command reads it (`GET`). When the channel has it,
+      the command edits it if its text differs. A 404 goes on to 2. Since 12.199, an edit that gets 403 goes on to 2,
+      too. Each other failure is a failure of the message.
+   2. The command posts a new message. It stores the id at once, in `discordGuide` and in `discordGuideOwn`.
+
+   Since 12.199, a stored message that is gone (404) takes the same two steps.
+3. Then it pins its own message, and takes the pin of the other one away
+   (`DELETE /channels/<channel>/messages/pins/<old id>`). The output has `"message": "edited"`, `"unchanged"` or
+   `"posted"`, `"pinned": true` and no warning. The exit code is 0. Since 12.199, the pin of the other one stays when
+   the pin of the own message fails.
+4. When that `DELETE` fails, the pin of the old message stays. The exit code stays 0, and the output has this warning:
+
+   ```
+   the old pinned message <id> of <slug> is of another bot and stays pinned: the bot needs the right Pin Messages
+   the old pinned message <id> of <slug> is of another bot and stays pinned: <status or class>
+   ```
+
+   The first one is for 403. A 404 gives no warning: nobody has to act.
+5. When the own message cannot be read, edited or posted, the command fails as before, with
+   `the message of <slug> was not posted: <status or class>` and exit code 1. The stored id does not change, and no pin
+   is taken away. Since 12.199, a 403 for the edit of the own message is no failure.
+6. The machine that gives the project away does nothing with the message. Its own id stays in `discordGuideOwn`. After a
+   move back, it finds its own message and edits it, so the number of messages does not grow.
+7. A second run without a change reads the topic and the message, and writes nothing.
+
+A 403 at the read of a message stays an error, as in 12.171. `set --discord-channel` with another channel or with `none`
+removes `discordGuideOwn` with the other keys of the old channel. What happens to the message there does not change
+(12.88). The step `take` of a transfer leaves the key of the target as it is.
+
+The requests are those of "Edit Message" and "Unpin Message" of the Message resource:
+https://docs.discord.com/developers/resources/message#edit-message and
+https://docs.discord.com/developers/resources/message#unpin-message (read 2027-01-01). The unpin needs the right
+Pin Messages and answers with 204.
+
+#### Named limits
+
+- An entry of an older version has no `discordGuideOwn`. While its stored message can be edited or is unchanged, nothing
+  else happens. The key is written with the next post. So after a move there and back, the first machine can post one
+  more message once.
+- When the stored message has the text of this machine already, no edit is tried. The message of the other bot then stays
+  pinned. Only machines that show no place, or that have the same name, folder and version, can meet this.
+- The command does not try the unpin again. The same holds when a run ends between the post and the unpin. A person
+  removes that pin.
+- The command does not read the author of a message. So each 403 for an edit counts as a message of another bot.
+- Not run live: a move between two bots on a real Discord server.
+
+#### Tests
+
+No test talks to the real Discord. The fake Discord of `tests/test_projects.py` now stores the author of each message,
+and answers the edit of another bot with 403.
+
+- `tests/test_projects.py`, `Guide`: the takeover with all requests, the output and both keys; a second run; a refused
+  post; the unpin with 403, 500 and 404; an own message that is gone, of another channel, or that cannot be read; an
+  entry without the key; another channel and `none`.
+- `tests/test_transfer.py`, `TransferTo`: a move there and back with two bots; `discordGuideOwn` does not travel.
+- Three older tests changed, because point 1 adds the key `discordGuideOwn` at each post. Each one expects the whole entry
+  with that key: `Guide.test_a_new_binding_sends_these_calls_and_stores_the_entry`,
+  `NewChannel.test_a_bot_that_may_make_channels` and
+  `NewChannel.test_a_channel_of_this_name_that_is_there_already`.
 
 ### 12.187 A transfer names a step that Hermes accepts
 
-Reserved for issue #470.
+Issue #470, part of #481. It changes sections 12.23, 12.44, 12.47 and 12.125.
+
+**Cause.** `transfer` refused a card in `scheduled` and said "wait for them or block them first". Hermes refuses that
+step: `hermes kanban block` takes only a card in `running` or `ready`. The only way with commands was `unblock`, then
+`block`. Between the two, Hermes can start the card. In a real move, four cards for a production deploy were written
+to `blocked` by hand in the database of the board.
+
+**Facts** (Hermes 1.1.2, a temporary home, 2027-01-01):
+
+- A card in `scheduled` without a deadline (`scheduled_until` is null) never starts by itself. Only `unblock` takes
+  it out. `hermes kanban list --json` gives `scheduled_until` for each card.
+- A card in `scheduled` with a deadline becomes `ready` when the deadline passes.
+- The commands below take the deadline away. The states of the card are `scheduled`, `todo` and `scheduled`. It is
+  never `ready` in between, because a parent is open.
+- `block` refuses a card in `triage`, too. Hermes starts work on such a card only when `kanban.auto_decompose` is not
+  `false`. A missing setting means true.
+- `archive` removes a scratch workspace. It removes a worktree only when the worktree is clean and each of its
+  commits is on a remote. It keeps a folder of the kind `dir`.
+
+**Behaviour.** Step 1 and step 4 of `transfer` name each card of the source board that Hermes can start, in one
+refusal. `--dry-run` runs the look of step 1, so it gives the same text before anything is written.
+
+| Card | Refused | Step in the text |
+|---|---|---|
+| `running` | always | wait for it |
+| `ready` | always | block it |
+| `scheduled` with a deadline | always | take the deadline away as the README says |
+| `scheduled` without a deadline | no | |
+| `scheduled`, and the list has no key `scheduled_until` (an older Hermes) | always | as with a deadline |
+| `triage` | when `kanban.auto_decompose` of the source is not `false` | set it to false |
+| `review` | when `kanban.review_dispatch` of the source is not `false` | set it to false |
+| `todo` | always. Since section 12.188, not when the board moves and a parent of the card is open | archive it |
+| `blocked`, and only the count of its failed runs holds it | when the board moves (section 12.188) | hold it with `hermes kanban --board <board> schedule <card>` |
+| `blocked` for another reason | no | |
+
+The settings are those of the default profile of the source (section 12.44). A setting is read only when a card needs
+it.
+
+**Text.** One line. A part is there only when it has a card. The parts have the order of the table. The ids of a part
+are joined with `, `, and the parts with `. `. This text has each part of this section. When the board moves, section
+12.188 adds the part `blocked after failed runs` at the end, and it has the text of that part:
+
+```
+projects.py: Hermes can start cards of board if-widgets on the source machine. running: t_a (wait for them). ready: t_b (block them). scheduled with a deadline: t_c (take the deadline away as the README says under "Two machines", or archive them). triage: t_d (set kanban.auto_decompose to false there). review: t_e (set kanban.review_dispatch to false there). todo: t_f (archive them)
+```
+
+In step 4 the message also names the step and the side (section 12.23).
+
+**The page.** `plugin_api.py` answers this refusal with the status 409. It keeps the three older texts, because the
+source of a move can have an older version. The plugin `issue-flow-projects` is `0.19.0`. The top `plugin.yaml` is
+`0.4.0`.
+
+**README.** The part "Two machines" says which cards stop a transfer. It has these commands, and says that `archive`
+removes the workspace and the worktree of the card:
+
+```bash
+hermes kanban --board <board> create "Hold for the move" --initial-status blocked
+hermes kanban --board <board> link <hold> <card>
+hermes kanban --board <board> unblock <card>
+hermes kanban --board <board> schedule <card> "held for the move"
+hermes kanban --board <board> unlink <hold> <card>
+hermes kanban --board <board> archive <hold>
+```
+
+The point on the target no longer says that `transfer` does not read `kanban.auto_decompose`.
+
+**Older tests that changed**, because this section changes what they assert:
+
+- `tests/test_transfer.py` `StartableCards`, `Refusals`, `Continues` and `TransferStatus`: the one text replaces the
+  three older ones. The two tests on the order of the refusals are now one test on the order of the parts. A `triage`
+  card is refused with a part of its own. The test on the settings also covers `kanban.auto_decompose`.
+- `tests/test_projects.py` `ReadmeTwoMachines` and `tests/test_skill_texts.py`: the commands and the sentence of the
+  README.
+- `tests/test_projects_plugin.py`: the version, and one more text in the table of the statuses.
+
+Tests:
+
+- `tests/test_transfer.py` `StartableCards`: the whole text for each state and for a board with all of them; the cards
+  that do not stop a transfer; the settings missing, `true`, the text `false` and `false`; the dry run and the step
+  `release` with the same text.
+- `tests/test_projects.py` `RealHermesHold`: the commands of the README with the real Hermes in a temporary home, and
+  `block` on a card in `ready`. It follows the rules of section 12.108.
+- `tests/test_projects.py` `ReadmeTwoMachines`: the commands in the README are the ones that `RealHermesHold` runs.
 
 ### 12.188 The board of a project moves with it
 
-Reserved for issue #472.
+Issue #472, part of #481. It changes sections 12.23, 12.47, 12.91, 12.92, 12.106, 12.177, 12.185 and 12.187. Each place names it.
+It changes `scripts/projects.py`, the plugin `issue-flow-projects`, `skills/issue-flow-pm/SKILL.md` and `README.md`.
+
+**Readers:** the caller of `transfer`, and the PM and the operator on both machines; must not see: a card of another
+project, the path of a temporary file, or a token in an error of `hermes`.
+
+**Cause.** `transfer` moved the clone, the entry, the channel and the name of the board, but no card. After the first
+real move, the board of the target was empty. Eight open cards stayed on the source with a `Moved:` comment. They were
+moved by hand, and lost their ids, their events and their runs. The owner decided that the cards move by default.
+
+**Facts** (Hermes 1.1.2, two temporary homes, 2027-01-01). The source is `hermes_cli/kanban_transfer.py`.
+
+- `hermes kanban boards export <board> -o <file> --json` writes a whole board to an archive.
+  `hermes kanban boards import <file> --as <board> --json` makes a board of it. So nobody writes to a board database.
+- Each card travels, also in `done` and `archived`: the title, the body, the comments with their authors, the events,
+  the runs, the links, the attachments, the assignee, the priority and the status. The ids stay, so no map of old and new
+  ids is needed.
+- No workspace travels. `workspace_path` and `branch_name` of each card are empty after the import. Claims and chat
+  subscriptions do not travel.
+- `blocked`, `review`, `done` and `archived` stay. `todo` keeps its parents, and `scheduled` keeps its deadline. A card in
+  `todo` or `scheduled` whose workspace is a folder or a worktree lands in `triage`.
+- An import never writes into a board that is there. With a taken name it makes `<board>-2`.
+- `boards rm <board>` moves the whole folder of the board, with its workspaces, to `boards/_archived/<board>-<time>/`. It
+  deletes nothing. It leaves a marker in the old place: a folder with only `board.json`, where `archived` is true. The
+  marker counts as a taken name. `boards rm --delete <board>` then deletes only the marker. So these two commands free
+  the name and keep the old board.
+- `hermes kanban archive <card>` deletes the workspace and the worktree of the card (section 12.187 has the conditions).
+  So a move retires the board of the source with `boards rm`, and it archives no card.
+- An assignee that is no profile of the target stays as a name on the card. Hermes starts nothing for it.
+- An export sets the count of failed runs of each card to 0. Hermes blocks a card after too many failed runs, with the
+  event `gave_up`. Without the key `sticky` in that event, only the count holds the card. So Hermes makes such a card
+  `ready` after the import. `hermes kanban schedule <card>` takes a card in `blocked` and holds it without a deadline.
+- An import adds one event to each card. So two exports of the source can be compared, and never the source with the
+  target.
+
+#### Behaviour
+
+**1. When.** A move carries the board when both sides can do it and `--no-cards` is not given. Each side says so in its
+answer to `inspect`: `"carriesBoard": true`. When one side is older, the cards stay as before this section, with this
+warning. Its first word is the older side:
+
+```
+source: the cards stay on the source machine: the projects.py there is too old to carry them
+target: the cards stay on the source machine: the projects.py there is too old to carry them
+```
+
+When the target has the project from a complete move, a second run carries no board. The board of the target is the
+newer one.
+
+**2. The order** of a move is `push`, `board`, `take`, `release`, `back`. `board` has two internal steps: `board-out` on
+the source, and `board-in` on the target. In the state file and in the text of a failure, the step is `board`, with the
+side of the half that runs.
+
+**3. `board-out`** exports the board to a temporary file. Then it looks at the cards as step 1 does (section 12.187), so it
+sees a card that could start before the export. It gives
+the archive in base64, its SHA-256, the `counts` of the export, and the open cards. The temporary file goes away in each
+case. The archive goes to the other machine through stdin, never in a command line. In an error of `hermes`, the path
+of the file is `<temporary file>`, and a token is `***`.
+
+**4. `board-in`** does this, in this order:
+
+1. It refuses a board of this name that belongs to another folder. This is the text of section 12.44:
+
+   ```
+   the board 'if-widgets' on the target belongs to another folder: /srv/old
+   ```
+
+2. It looks at the settings again, with the text of point 5.
+3. It checks the SHA-256, and that the archive can be read. It has not changed anything up to here:
+
+   ```
+   the archive of board 'if-widgets' did not arrive whole: it has another SHA-256
+   the archive of board 'if-widgets' cannot be read
+   ```
+
+4. It retires a board of this name that is there, with `boards rm`. When Hermes lists the board and its folder is not at
+   the usual place, it stops before that:
+
+   ```
+   the folder of board 'if-widgets' on the target is not <folder>
+   ```
+
+   When a card of the old board runs, its worker would lose the board. So it stops before that, too:
+
+   ```
+   cards of the old board if-widgets run on the target: t_a; wait for them
+   ```
+
+   Directly before `boards rm --delete`, it reads the
+   folder. It deletes only a marker: `board.json` with `archived` true, and no other file. Two empty lock files of Hermes
+   can be beside it: `kanban.db.init.lock` and `kanban.db.dispatch.lock`. With anything else there, it stops:
+
+   ```
+   the folder <folder> on the target holds more than the marker of an archived board; nothing was deleted, so look at it and move it away
+   ```
+
+5. It imports with `--as <board>`. Then it checks that the answer names this board and the same number of cards:
+
+   ```
+   Hermes imported board 'if-widgets' as 'if-widgets-2' with 6 of 6 cards; the old board of the target is in <folder>
+   Hermes imported board 'if-widgets' as 'if-widgets' with 6 of 7 cards; the target had no old board
+   ```
+
+The file `<Hermes home>/issue-flow/retired-board-<slug>.json` of the target holds the folder and the open cards of each
+board that this move retired there. It is written before and after `boards rm`. So a run that was killed in between loses
+no name of a card. The file goes away at the end of the move, with a later move to another machine, and with `remove`.
+
+**5. No card starts by the move.** `inspect` of the target refuses when the source has a card in `review` and
+`kanban.review_dispatch` of the target is not `false`. It also refuses when a card is or lands in `triage` and
+`kanban.auto_decompose` of the target is not `false`. Nothing is written before. A part is there only when it has a card:
+
+```
+projects.py: Hermes would start cards of board if-widgets on the target machine. review: t_a (set kanban.review_dispatch to false there). triage: t_b (set kanban.auto_decompose to false there)
+```
+
+**6. Cards in `todo`.** When the board moves, a card in `todo` is no reason to refuse while one of its parents is neither
+`done` nor `archived`. That parent holds the card on the target, too. Each other card in `todo` is refused as in section
+12.187. When the board does not move, each card in `todo` is refused.
+
+**Cards in `blocked`.** When the board moves, `inspect`, `board-out` and `release` refuse a card that only the count of
+its failed runs holds. It is the last part of the refusal of section 12.187. A card that somebody blocked, and one whose
+event `gave_up` is `sticky`, are no reason:
+
+```
+projects.py: Hermes can start cards of board if-widgets on the source machine. blocked after failed runs: t_a, t_b (hold each one with 'hermes kanban --board if-widgets schedule <card>', because the move resets the count of its failed runs)
+```
+
+**7. `release`** exports the board once more, without attachments, and compares the `counts` with the ones of
+`board-out`. It leaves out `attachment_files` and `log_files`, because these two depend on the options of the export.
+An attachment also has a row, and that one counts. When the `counts` differ, somebody wrote on the board in the
+meantime. Then it stops before it changes anything:
+
+```
+projects.py: step release failed on the source machine: the board changed while it moved; run the same command again to continue
+```
+
+When they are the same, it ignores the channel and retires the board of the source with `boards rm`. It writes no
+`Moved:` comment. The owner is still written last. A second run that finds the board retired asks the target for it, and
+goes on. A `boards rm` that was killed can leave no marker. Then the folder in `boards/_archived` says that the board is
+retired. When the target does not have the board, somebody archived it by hand:
+
+```
+projects.py: the board 'if-widgets' on the source machine is archived, and the target machine does not have its cards; restore it on the source machine first
+```
+
+**8. A run that stops** between two calls is repaired by the same command. It exports again, and retires what the earlier
+run left on the target.
+
+**9. The output** has the key `board`. It is null when the cards stay on the source, and when an earlier move was complete.
+A run that goes on after the source retired its board has the key, too. It reads the cards on the target, so `status`
+there is the status on the target:
+
+```
+{"cards": 12,
+ "open": [{"id": "t_a", "title": "...", "status": "blocked", "lands": "blocked", "assignee": "if-worker", "assigneeHere": true}],
+ "retired": {"source": "<folder>", "target": "<folder>" or null}, "leftOnOldBoard": ["t_x"]}
+```
+
+- `cards` is the number of all cards. `open` has each card that is not `done` or `archived`.
+- `lands` is the status on the target. `assigneeHere` is false when the target has no profile of this name. It is true
+  for a card without an assignee.
+- `leftOnOldBoard` has the open cards of the retired boards of the target that the new board does not have. When a run
+  was repeated, `retired.target` is the first retired board that has such a card, and the newest one when none has. One
+  warning for each such board names them:
+
+  ```
+  target: these open cards were only on the old board of the target: t_x. That board is in <folder>
+  ```
+
+- `commented` and `left.cards` are `[]` when the board moved.
+
+**10. `--dry-run`** has the same key `board`. `retired` is null for both sides in each dry run, also when a run that
+stopped has retired a board already. The real run names the folders. A dry run exports nothing and writes nothing on
+either machine. It reads the list of the cards. Its warning on an old board is:
+
+```
+target: these open cards are only on the old board of the target: t_x. The move retires that board
+```
+
+It gives no warning for a board that a run that stopped has retired. The real run gives the one of point 9.
+
+**11. `--no-cards`** does as before this section. The target gets a new board, or it keeps its old board and the cards on
+it (section 12.23, limits). The open cards of the source get `Moved:` comments. The state file has `noCards`, and
+`--continue` takes it.
+
+**12. The hand-off** with `--machine` uses the same function. It carries the new, empty board.
+
+**13. A worker card that moved** has no worktree. Phase 0 step 12 of `skills/issue-flow-pm/SKILL.md` has the step: the PM
+archives the card on the new machine. It launches the issue again with `--base <remote>/issue/<n>-<slug>` and the
+findings. The pull request and the branch stay.
+
+**14. The page.** Its own texts for a move with a board are section 12.192. Here only what would be wrong changes:
+
+- The step `board` shows the line `Move the cards` (12.192). After a failure it has the text of `take`. When this
+  machine already counts as owner of a return trip, it has the text of `push`.
+- The preview says `The board moves with its cards.` when the board moves. Otherwise it says
+  `The new machine gets a new board, or it keeps the board that it has.` Before, it always promised a new board.
+- `plugin_api.py` answers the two new refusals of `inspect` with 409, and knows `step board failed`.
+- The version of the plugin stays `0.19.0`. It is raised once for the epic #481, in section 12.187.
+
+#### Rulings
+
+- "Each source card is closed with a comment that names the new card id" is not needed. The ids stay, and the whole board
+  of the source is retired.
+- "A card whose assignee does not exist on the target moves blocked" is not needed. No card can start by the move, so the
+  status stays, and `assigneeHere` names the card.
+
+This section says more than the text of the issue, or something else, in these places:
+
+- `board-out` looks at the cards after the export, and not before it (point 3). A look before the export does not see a
+  card that became startable in between.
+- `board-in` also looks at the settings again, and it stops for a folder at another place and for a card that runs on the
+  old board. It accepts two empty lock files beside the marker (point 4).
+- A card that only the count of its failed runs holds is refused, because the export sets that count to 0 (point 6).
+- The text of `release` in point 7 is the whole line of the command, with the step, the side and the last words of
+  section 12.23.
+- With `--no-cards`, a target that had the project before keeps its old board (point 11).
+
+#### Named limits
+
+- No workspace and no worker log moves. Both stay in the folder of the retired board. What to do with that folder is
+  section 12.191.
+- `release` compares numbers of rows. A change that adds no row to the board is not seen. After
+  `board-out`, such a change is in the retired folder only. Nobody works on the board during a move.
+- Somebody can write on the board between the last export and `boards rm`. That write is in the retired folder only.
+- After a run that stopped behind `board-in`, both machines have the cards. The source is still the owner. No card of
+  the target can start while the settings of point 5 stay `false`.
+- Each run that is repeated after `board-in` leaves one more retired board on the target. What somebody did on the target
+  to a card of the first run is then only in that retired board. `leftOnOldBoard` compares ids, so it does not name
+  such a card. Do not work on the target before the move is `done`.
+- `--no-cards` after a move with the board finds the marker of the retired board on the target. Then `take` stops with
+  `the board ... on the target is archived; restore or delete it there first`. `hermes kanban boards rm --delete <board>`
+  there deletes the marker. A run without `--no-cards` needs no such step.
+- `--no-cards` after a run that stopped behind `board-in` keeps the board that is on the target. Then both machines
+  have the cards. Repeat a move with the same options.
+- An import under another name leaves that board on the target. Nothing deletes it.
+- The archive is in the memory of both machines, and one call ends after 900 seconds. The largest board at this time has
+  a database of 19 MB.
+- Not run: a move between two real machines. It waits for the operator.
+
+#### Tests
+
+- `tests/test_transfer.py`:
+  - `BoardMoves`: the whole output, the calls of `hermes kanban boards` on both sides in their order, no comment, and the
+    owner that is written after `boards rm`, for `--to` and `--from`; the way there and back; a second run; the old board
+    of the target; the dry run.
+  - `BoardRefusals`: each text of points 5, 6 and 7 before a write.
+  - `BoardIn`: each error of point 4, and that no board was deleted.
+  - `BoardGoesOn`: a comment during the move, a kill at each call of `board-in`, and a kill in `release` after
+    `boards rm`, with a dry run after it that names no retired folder.
+  - `CardsStay`: an older source, an older target, `--no-cards` and `--continue`.
+  - `BoardMoveState`: the state file before each step, and a failure in each half.
+- `tests/test_projects.py` `RealHermesBoardMove`: a move there and back with the real Hermes in two temporary homes, and a
+  pass of `hermes kanban dispatch --dry-run` that promotes and starts nothing. A card that gave up is refused, and it
+  moves after `schedule`. The class follows the rules of section 12.108.
+- `tests/test_projects.py` `ReadmeTwoMachines` and `tests/test_skill_texts.py` `OneLaunchTest`: the texts.
+- `tests/test_projects_plugin.py`: the statuses, and the step `board` on the page in `driver.mjs`.
+
+**Older tests that changed:**
+
+- `tests/test_transfer.py`: the classes from before this section run with `--no-cards`, because they test a move that
+  leaves the cards. The outputs have `"board": null`, and the state file has `noCards`. Three assertions of
+  `assert_moved` on the cards of both sides are now in `assert_cards`, so that a move with a board has its own ones.
+- `tests/test_projects.py`, the later move that the other machine calls, and `tests/test_projects_plugin.py`
+  `MoveOverRpc`: the forced failure is `boards set-default-workdir`. A board that moved is there, so `boards create` does
+  not run.
+- `tests/test_projects_plugin.py`: the reason in the test on the time limit names the four calls. `driver.mjs` has one
+  more preview, so it counts one more request. Its line on a board that does not move has the new text of point 14.
 
 ### 12.189 A project on hold
 
-Reserved for issue #473.
+Issue #473, part of #481. It changes sections 10.3, 12.20, 12.21, 12.23 and 12.166. Each place names it.
+
+**Readers:** the members of one project channel (the pinned message has the reason), the PM and the operator; must not
+see: anything of another project.
+
+**Cause.** A project that was held on the source was not held on the target after `transfer`. The hold was a stopped
+service, blocked cards and a hand-off file. None of that is a field of the registry, so none of it moved. The channel
+prompt of the target then started a PM that knew nothing of the hold.
+
+#### Behaviour
+
+**1. The mark.** An entry of the registry can have `hold`: `{"reason": "<text>", "by": "<text>", "since": "<ISO
+time>"}`. Without a hold, the key is not there.
+
+```
+projects.py set --slug S --hold "<reason>" [--hold-by "<who may release it>"]
+projects.py set --slug S --release-hold
+```
+
+- `<reason>` has 1 to 300 characters and no line break. `--hold-by` has 1 to 80, and its default is `the operator`. A
+  text of blanks only counts as empty.
+- A second `--hold` writes the new reason and keeps `since`. It writes `by` from its own `--hold-by`, so without the
+  option `by` is `the operator` again.
+- `--release-hold` without a hold is no error and changes nothing.
+- In a process of a Kanban card, `--release-hold` is refused before anything is written, also without a hold. A card may
+  set a hold. `HERMES_KANBAN_TASK` or `HERMES_DELEGATED_CHILD_CONTEXT` says that it is a card. Section 12.191 has the
+  rule, "How a card is known". So the release from a child of `delegate_task` in a normal session is refused, too.
+- The refusal for another owner (12.20) and the one during a move (12.95) hold for both options.
+- `--help` of `set` says that the pinned message of the channel shows the reason.
+
+The refusals, each with exit code 1:
+
+```
+projects.py: a card cannot release the hold of S; <by> does it in a normal session
+projects.py: --hold and --release-hold exclude each other
+projects.py: --hold-by goes with --hold
+projects.py: give --owner without other options
+projects.py: --hold takes a reason of 1 to 300 characters, with no line break
+projects.py: --hold-by takes a name of 1 to 80 characters, with no line break
+```
+
+**2. `cards.py` reads it at run time.** `set` writes `hold` and `slug` into `.issue-flow.hermes.local.json`, beside
+`owner`. Without a hold, neither key is there. `set --hold` writes the file before the channel, and `--release-hold`
+writes it after the channel. So a run that fails in between stays held. Each command of `cards.py` that the refusal
+for another owner guards (12.20) refuses, except `finish`. So no card starts and no member merges, and a member that a
+person merged can still be closed. The refusal comes before any Kanban, git or forge call:
+
+```
+cards.py: hold: this project is on hold: <reason>. <by> releases it with: projects.py set --slug <slug> --release-hold
+```
+
+**3. The PM knows it.** The channel prompt of a held project ends with this line. Each write of the prompt has it:
+
+```
+This project is ON HOLD: <reason>. Answer questions. Start no card and no run, merge nothing and deploy nothing. <by> releases the hold.
+```
+
+A new prompt is in use within about 30 seconds (12.180), so the refusal of point 2 is the guard and not the prompt.
+Phase 0 of `skills/issue-flow-pm/SKILL.md` has this step directly after "Another owner":
+
+```
+**A project on hold.** When `.issue-flow.hermes.local.json` has `hold`, say its `reason` and who releases it (`by`), start nothing, and end the run.
+```
+
+**4. A move carries it.** `hold` is in `TRANSFER_KEYS`. The source sends it in `inspect`, also as null. The move
+has the steps of 12.188 and no new one. `hold` goes with `take`, also when the board moves. Setting or releasing a
+hold writes no row on the board. So `release` does not refuse with the text of a changed board for it. So `take`
+writes it into the entry, the local file and the prompt of the target, and takes away a hold that was released on the
+source. `take` writes the local file before it binds the channel. The output and the dry run have `"hold"`: the object,
+or null. It is the hold that the project has on the target after the move. For a target that has the project already, it
+is the one of the entry there.
+
+The target says `"keepsHold": true` in `inspect`. Without it, its `projects.py` is older and drops the key. The caller
+then has `"hold"` of the source in its output, and this warning:
+
+```
+target: the hold of the project did not move: the projects.py there is older
+```
+
+A source with an older `projects.py` sends no key. The target then keeps the hold that its entry has.
+
+A hold is lost in no run that fails:
+
+- `take` removes the hold of the target for a null only when the entry there was away. An entry that runs on the target
+  already keeps its hold. It can be newer: a run failed after `take`, and then someone set a hold there.
+- The caller sends the hold that `inspect` saw with `release`. The move lock is on the calling machine only, so the
+  source can set or release its hold during the move. Then `release` changes nothing, and the next run takes the new
+  value:
+
+  ```
+  projects.py: step release failed on the source machine: the hold of the project changed during the move; run the same command again to continue
+  ```
+
+- `set --hold` stores the entry before it writes the channel. So a channel that cannot be written leaves the project
+  held in the registry and in the local file.
+
+The source keeps `hold` in its entry and in its local file after the move, as it keeps the other values.
+
+**5. It is shown.** `list` and `show` have the key `hold` of the entry, only when there is one. `remote-status` has the
+key `hold` of the owner: its script reads the entry of the board in the registry there. When the machine does not
+answer, or its registry has no entry for the board, the entry here counts. `machine-projects` does not change. The
+pinned message of the channel has the line `- **On hold:** <reason>` after the line **Version** (12.166). `<reason>` is
+written as plain text, as a name of 12.84. `set --hold` and `--release-hold` write the message at once.
+
+#### Named limits
+
+- The hold stops `cards.py` and the PM that reads its runbook. It does not stop a `hermes kanban` command of a person.
+- The release does not check who gives it. It only refuses a card. A card that removes the project and adds it again,
+  or that edits the files, is not stopped.
+- `add` of a project writes the local file without a hold, as it does without an `owner`.
+- A service that starts runs by itself must look at the local file.
+- `preflight.py` and `plan-state.py` do not read the hold.
+- A machine that gave the project away shows in `list` and `show` the hold that the project had when it left. A release
+  on the other machine reaches it with the next move back.
+- A caller with an older `projects.py` cannot give the warning.
+- After a run that failed behind `take`, a release on the source does not reach the target. Release it on the target.
+- The two pages are of section 12.192. No version of a plugin changes here.
+- Not run live: a move of a held project between two machines.
+
+#### Tests
+
+No test opens a connection, and no test posts to the real Discord.
+
+- `tests/test_projects.py` `Hold`: the whole entry, the whole local file and the whole prompt after a hold with and
+  without `--hold-by`, a second `--hold`, a release and a release without a hold; each refusal with its whole text;
+  `list` and `show`. A card is refused with each of the two variables alone, and with the variables of the real Hermes
+  (12.191).
+- `tests/test_projects.py` `RemoteHold`: `remote-status` with a hold there, without one there, and without an entry
+  there.
+- `tests/test_projects.py` `WhoAnswers`: the whole pinned message with the line, and after the release.
+- `tests/test_cards.py` `HoldTest`: each writing command but `finish` with its whole refusal and no call; `wait` and
+  `finish`.
+- `tests/test_transfer.py` `HeldProject`: `--to` and `--from`, with and without an entry on the target; the way back;
+  a release and the way back; an older target and an older source; a hold that changes during the move; a hold that the
+  target got after a failed release. These moves run with `--no-cards`.
+- `tests/test_transfer.py` `HeldProjectWithItsBoard`: `--to` and `--from` with the board. The target has the hold and
+  the cards. `set --hold` and `--release-hold` call no `hermes kanban` command.
+- `tests/test_projects.py` `Hold`: also a channel that cannot be written.
+- `tests/test_skill_texts.py` `ProjectOnHoldTest`: the step of Phase 0, whole and at its place.
+
+Older tests that changed, because the output of `transfer` has the new key `hold`: the expected object of
+`tests/test_transfer.py` `TransferBase.expected`, and the dry runs in `DryRun`, `Replaces` and `BoardMoves`. Two tests of
+`TransferTo` changed, because the object that travels has `"hold": null`:
+`test_the_own_message_of_a_machine_does_not_travel` and `test_the_other_half_runs_the_installed_script_through_ssh`.
+The helper `who_part` of `tests/test_projects.py` takes the new line.
 
 ### 12.190 Both machines have a record of a move
 
-Reserved for issue #474.
+Issue #474, part of #481. It changes sections 12.23, 12.91 and 12.109. Each place names it. It changes
+`scripts/projects.py` and `README.md`.
+
+**Readers:** the PM and the operator on each machine; must not see: a path of the other machine, an SSH address, a token,
+or the text of a failed command that holds one of them.
+
+**Cause.** After a move, the machine that received the project had no record of it. `transfer-status` there gave `none`,
+because only the caller writes a state file, and `take` even deletes an older one (section 12.109). `show` named no
+earlier machine. So the PM on the target could not tell a finished move from a broken one.
+
+#### Behaviour
+
+**1. The files.** Each side keeps a record of the last move that it took part in:
+
+```
+<Hermes home>/issue-flow/transfers/<slug>.received.json     on the target
+<Hermes home>/issue-flow/transfers/<slug>.given.json        on the source
+```
+
+The steps `take`, `release` and `back` write it, whoever calls them. The state file of the caller (section 12.91) does
+not change. A record is for a reader. No step decides by it whether work is done.
+
+```
+{"version": 1, "slug": "widgets", "run": "9f86d081884c7d65", "from": "laptop", "to": "thebeast",
+ "startedAt": "2027-01-01T01:02:03Z", "at": "2027-01-01T01:02:09Z", "state": "done",
+ "steps": {"take": "...", "release": "...", "back": "..."}, "warnings": ["..."],
+ "todo": [{"machine": "laptop", "who": "operator", "what": "..."}], "key": "3871802dcb404b62",
+ "board": {"retired": "<folder>", "leftOnOldBoard": ["t_x"]}}
+```
+
+- `from` and `to` are names of machines, never `local`. The caller puts `from`, `to`, `run` and `startedAt` into each
+  request. It knows the other machine by the id of its saved machine, and itself by `--as` or by the host name.
+- `state` is `running` or `done`.
+- `steps` has the end time of each step that this side knows of. A side knows the steps that ran on it. The caller also
+  puts into each request the end times of the steps before it, and the step `note` gets all of them.
+- `warnings` has the warnings of this side only, without `source: ` and `target: `. Part 7 says what is hidden in them.
+- `key` is the identity of the project (section 12.106), as this machine reads it.
+- `board` is there when the board moved. `retired` is the folder of the retired board of this machine, or null.
+  `leftOnOldBoard` is the list of section 12.188.
+- A record has no hold. The registry of each machine has it (section 12.189), and `show` prints it. The output of the
+  move keeps its key `hold`.
+- `todo` is empty until the end of the move.
+- A record of another `run` is written over. A caller of an older version sends no `run`. Then `take` and `release`
+  write over the record, and `back` adds to it.
+
+**2. The end.** After its last step, the caller runs the internal step `note` on the source and then on the target. The
+request has `side`, the `todo` list of the whole move, the warnings of that side, the end times of the steps and the
+board. The step sets `state` to `done`. So the list is the same on both sides. The step `note` has no write of the state
+file. A side that cannot be reached then, or cannot write, is a warning of the move, and its record stays `running`.
+The move still ends with exit code 0:
+
+```
+<side>: the record of the move was not finished there: <reason>
+```
+
+A side of an older version has no step `note`, and gets none. It gives no warning. An `inspect` of this version says
+`"keepsRecord": true`.
+
+A failure to write a record in `take`, `release` or `back` is a warning of that step, and the move goes on:
+
+```
+the record of the move cannot be written: <reason of the system>
+```
+
+**3. `todo`** has these items in this order, each one only when it is true:
+
+| `machine` | `who` | `what` |
+|---|---|---|
+| each side that `gateway` names, the source first | `operator` | `restart the gateway: hermes -p default gateway restart` |
+| the source, always | `operator` | `copy the files that git does not hold, such as .env` |
+| the target, when `leftOnOldBoard` is not empty | `agent` | `look at the old board: <n> cards are not on the new one` |
+
+The command in the first row is the `command` of the `gateway` object.
+
+**4. Reading.** `transfer-status --slug S` prints one more key `last`: the newer one of the two records, or null. The
+newer one has the later `at`. When both have the same second, it is the file that was written later. The key is there for
+each `state`, also `none`. So `"state": "none"` keeps its meaning: this machine called no move.
+
+`show --slug S` has `movedFrom`: `{"machine", "at"}`, the `from` and the `at` of the record `received`. It is there for
+a project that this machine owns and that has this record. Otherwise the key is missing.
+
+**5. The end of a record.** `remove` deletes both records of the slug. A record with the key of another project does not
+count (section 12.106). So a project that is removed and added again has none. A file that cannot be read counts as no
+record. A file that cannot be deleted gives this warning of `remove`:
+
+```
+the record of the last move could not be deleted: <reason of the system>
+```
+
+**6. Nothing is copied.** No machine entry and no key of SSH goes to the target. It reads only its own record.
+
+**7. What no record holds.** A record holds no path of the other machine, no SSH address and no token. Each value has
+one source:
+
+| Key | Where the value comes from | Why it is safe |
+|---|---|---|
+| `version`, `state` | fixed values of `projects.py` | no other text can stand there |
+| `slug` | the slug of the project | it is a checked name |
+| `run`, `startedAt`, `steps` | the caller, and the clock of this machine | a value that is not 16 hex digits or not a time in UTC is left out |
+| `at` | the clock of this machine | it is a time |
+| `from`, `to` | the caller: the id of the saved machine, `--as` or the host name | only a machine name passes, and an IP address is `<address>` |
+| `key` | this machine, from its own registry | it is a hash |
+| `board.retired` | the steps on this machine | it is a folder of this machine, and the other record does not get it |
+| `board.leftOnOldBoard` | the old board of the target | it has only ids of cards |
+| `todo` | the caller: the fixed texts of part 3, a number and a machine name | `machine` is hidden as in `from` and `to`, and the command of the gateway is a fixed text |
+| `warnings` | the steps on this machine, and the caller | see the next list |
+
+The warnings have these sources:
+
+- **A step that ran on this machine.** Its text comes from Hermes, Discord, git or the system on this machine. So a path
+  in it is of this machine. A step opens no SSH connection.
+- **The caller, with a fixed text.** These are the two warnings about an older version, and the one that names open cards
+  of an old board. The last one has the ids of the cards and the folder that the target gave. Only the target gets it.
+- **The caller, with a reason.** Only the warning of a step `back` that failed has one. Its reason can be an error of SSH,
+  and that can name a file of the caller. So the record has the sentence without the reason:
+
+  ```
+  the cards of board if-widgets did not get the comment that the project is back
+  ```
+
+  The output of the move keeps the reason. The warnings `the record of the move was not finished there` and
+  `the state of the move cannot be written` come after the last step. They are only in the output. So is the last line
+  of a move from the calling machine, which names `leftovers` (section 12.191).
+
+Each warning then goes through these rules:
+
+- A credential is `***`: the value behind `token`, `password`, `secret`, `api_key` or `authorization` with `=` or `:`, also
+  as JSON and in quotes, the word behind `bearer`, the user part and the query of a URL, and a token with the form of
+  GitHub, `sk-` or Discord.
+- A value stays only when it looks like the name of a variable: at least two words of capital letters with `_` between
+  them, such as `token=DISCORD_BOT_TOKEN`. `token=ABC123XYZ987` is `token=***`.
+- The step `note` also gets the address of the saved machine as `<address>` and the path of its key as `<key>`. Only a
+  whole host name counts, in small or capital letters. The host `box` stays in `sandbox`, `box-2` and `box.example.net`.
+- Each other IP address is `<address>`.
+
+#### Named limits
+
+- A machine name that is a host name, such as `thebeast`, stays in `from`, `to` and `todo`. It is the name of the machine.
+- The name of a folder can be the same word as the host name. Then it is `<address>` in a warning, too.
+- A credential without a name before it and without a known form cannot be seen in a text.
+- A version number of four numbers, such as `1.2.3.4`, looks like an IPv4 address. It is `<address>` in a record, too.
+  A time and a version number such as `0.19.0` stay.
+- A dry run writes no record.
+- A caller of an older version sends no `run` and no names, and it runs no step `note`. Its records stay `running`. In
+  such a record of the target, `from` is null, and `show` has no `movedFrom`.
+- A move that stopped leaves its records as they are. The next run writes them again with its own `run`.
+- A run that repeats a complete move writes both records again. It carries no board, so the record `received` has no
+  `board` then.
+- The text `look at the old board: <n> cards are not on the new one` says `cards` also for one card.
+- A record that `take` or `back` could not write gives its warning once for each of the two steps.
+- The desktop page shows the record (section 12.192).
+- Not run: a move between two real machines. It waits for the operator.
+
+#### Tests
+
+- `tests/test_transfer.py` `Records`, in both directions where it applies:
+  - the whole records of both machines and the whole output of `transfer-status` on both;
+  - a refused post of the target, only in the record of the target;
+  - `todo` for the gateway of each side and for the files;
+  - the whole records of a project on hold: they have no hold, and the output of the move has it;
+  - the whole records after a warning with a credential in capitals, and after one with the host name alone and in longer
+    words;
+  - the whole records after a step `back` that failed with a path of the caller in the error of SSH;
+  - the whole records of a move from a machine whose name is an IP address;
+  - a move that is killed after `take`, and the next run;
+  - a side that does not answer the step `note`, and a side of an older version;
+  - a record that cannot be written;
+  - a move there and back, with `last`;
+  - `show` with `movedFrom`, `remove` and a new `add`, and a record of another project;
+  - no path of the other machine, no address and no token in a record;
+  - each form of an IPv4 and an IPv6 address, and each form of a credential, with the whole text before and after.
+- `tests/test_transfer.py` `RecordsOfABoard`: `todo` with cards that are not on the new board, and `todo` with all three
+  rows. Both machines have the same list.
+
+**Older tests that changed**, because each request now names the move, a move has two more steps `note`, and
+`transfer-status` has `last`:
+
+- `tests/test_transfer.py`:
+  - `MoveBase.status` takes `last` out of the output and compares it with the one record of the machine.
+  - `all_steps` and `BoardMoveState.STEPS` have the two calls of `note`.
+  - The request of `board-in` and the list of SSH calls of `TransferTo` have the names, the run and the step `note`.
+  - `test_a_second_run_changes_nothing` leaves out the record of the target, and checks that it has a new run.
+  - Two direct calls of `cmd_transfer_status` expect `last`.
+  - Where the folder `transfers/` cannot be written, the tests expect the warnings of the record too: in `MoveState`
+    and in `StepsOfTheOtherMachine`. There the file in the place of the folder now gives the warning of the record.
+    Section 12.109 still holds for the warning of the delete.
+- `tests/test_handoff.py`: the folder `transfers/` has the record `given` beside the two state files.
+- `tests/test_projects.py` `LaterMoveOfTheOtherMachine` and `tests/test_projects_plugin.py` `MoveOverRpc`: the output
+  of `transfer-status` has `last`.
 
 ### 12.191 What a move leaves on the source
 
-Reserved for issue #475.
+Issue #475, part of #481. It changes sections 10.2, 12.23, 12.91 and 12.190. Each place names it. It changes
+`scripts/projects.py` and `README.md`.
+
+**Readers:** the operator of the machine that gave a project away; must not see: the content of a file. The name of an
+ignored file such as `.env` is in the list, and no line of it.
+
+**Cause.** After `transfer` ends with `done`, the source still holds the whole project. No command said what is left, and
+none removed it. In the first live move, a person closed the eight old cards with `hermes kanban archive`. That
+deleted three scratch workspaces (one of 72 MB that nobody had read), three worktrees and two local branches. A backup
+step before it had failed, and the loop ran on. Since section 12.188, a move retires the whole board and deletes no
+workspace. This section is about the rest.
+
+**Facts.**
+
+- Hermes 1.1.2, `hermes_cli/kanban_db.py`: a board folder has `kanban.db`, `workspaces/<card>/`, `attachments/<card>/`
+  and `logs/`. `boards rm` moves the whole folder to `boards/_archived/<board>-<time>/`.
+- SQLite makes files beside a database in the write-ahead mode, also for a reader. So the number of cards comes from a
+  temporary copy of `kanban.db` and `kanban.db-wal`.
+- git 2.98: `git fetch --dry-run` downloads commits and writes no ref. A remote-tracking branch stays after `origin`
+  deleted the branch. So only `git ls-remote` says what `origin` has.
+- `git worktree remove` without force refuses a changed, untracked or locked worktree. It deletes ignored files. When it
+  cannot delete a file, it forgets the worktree and leaves the rest of the folder.
+
+#### Behaviour
+
+**1. `projects.py leftovers --slug S`** only reads. It works for a project that another machine owns:
+
+```
+{"slug": "widgets", "owner": "thebeast", "clone": {"path": "/srv/widgets", "bytes": 1234} or null,
+ "worktrees": [{"path": "<folder>", "branch": "issue/5-x" or null, "changed": 2, "onOrigin": true}],
+ "branches": [{"name": "issue/5-x", "commit": "<40 hex digits>", "onOrigin": true}], "stashes": 1,
+ "changed": ["notes.txt", "ignored: .env"],
+ "boards": [{"path": "<folder>", "bytes": 1234, "cards": 12, "workspaces": [{"card": "t_a", "bytes": 5}]}],
+ "only": ["..."]}
+```
+
+- `clone` is null when nothing is at the path of the entry. Then `worktrees`, `branches` and `changed` are empty, and
+  `stashes` is 0.
+- `worktrees` has the worktrees that `git worktree list` of the clone names and whose `.git` file names this clone.
+  `changed` counts
+  the changed and untracked files. `branch` is null for a detached worktree.
+- `onOrigin` is true when a branch of `origin` has the commit, whatever its name. The command asks `origin` itself and
+  downloads the commits of its branches. It uses `git fetch --dry-run origin`, as `transfer` does (section 12.23). So
+  only the object store of the clone can get new files. No ref and no other file changes.
+- `changed` has at most 50 names of the main checkout: first the changed and untracked files, then the ignored ones with
+  `ignored: ` in front. An ignored folder counts one time, with `/` at its end. An empty folder does not count, and
+  neither does a worktree in an ignored folder. `.issue-flow.hermes.local.json` is left out, because this script wrote it
+  from the registry.
+- `boards` has each folder `boards/_archived/<board>-<time>/` of the board of the entry, the oldest one first. Then comes
+  the folder of the board itself, when it holds more than the marker of an archived board.
+- `bytes` is the sum of the sizes of the files. `cards` counts all cards, also closed and archived ones. It is null when
+  `kanban.db` cannot be read.
+- `only` says in words what exists only here. It is empty when nothing would be lost. Its parts are in this order:
+
+  ```
+  commits on branch <name>
+  commits on ref <ref>
+  commits of the detached worktree <path>
+  <n> stashes
+  <n> changed files in <path>
+  <n> ignored files in <path>
+  the workspace of card <id> (<size>)
+  ```
+
+  The words stay the same for the number 1. `<ref>` is a tag or another ref that is no branch. A tag that `origin` has,
+  too, is not there. An annotated tag that `origin` does not have is there, also on a commit of `origin`, because its
+  text is only here. A workspace without a file is not there. `<size>` is `5 B`, `1.2 KB`, `72 MB` or `5.1 GB`, and
+  1 KB is 1000 bytes.
+- `warnings` is there only when it has a text:
+
+  ```
+  origin gave no answer, so no commit counts as on origin: <reason>
+  an earlier clear stopped, and the rest of a folder is at <path>
+  ```
+
+The command does not read the record `<slug>.given.json` of section 12.190. That record names the same machine and the
+same folder. The registry and the folders are true also for a move of an older version, which wrote no record.
+
+**2. `projects.py leftovers --slug S --clear [--dry-run] [--accept-loss]`** removes them. The registry entry stays, so the
+way back works. The order is:
+
+1. The list of point 1, and each refusal below.
+2. The backup.
+3. The list again. When it differs, nothing is removed. Then the entry is read again, with the lock of the registry, and
+   the SHA-256 of each file in the backup is compared with the file once more.
+4. The worktrees, with `git worktree remove` and without force. An inner worktree goes before the one that holds it.
+5. The clone.
+6. The boards, the oldest one first.
+
+The command holds the lock of a move from before point 1 to its end (section 12.91). So a move that this machine calls
+in that time is refused with `a transfer of project 'widgets' runs already`, and so is a clear during a move. It holds the
+lock of the registry from the second look at the entry to its end.
+
+**The backup** is `<Hermes home>/issue-flow/backups/<slug>-<time>.tar.gz`, with a time in UTC such as
+`20270101T010203Z`. It has `kanban.db` and the attachments of each board, below the name of the board folder. It also
+has `kanban.db-wal` when that file is there, because the last cards can be only in it. Only this user can read the
+archive. The command reads the archive again and compares the SHA-256 of each file. `backup` is null when no board is
+left. When the backup fails, nothing is removed, and no archive stays.
+
+**`--accept-loss`** accepts the loss of ignored files and of workspaces. Commits, stashes, and changed or untracked files
+are refused also with it. Push or commit them first. The refusal names the whole list `only`.
+
+**A safe target.** Each path that is removed is the clone of the entry, a worktree that `git worktree list` of this clone
+names, or a folder below `boards/_archived/` with the name of this board. All of them are checked before the first
+removal. The clone must be a real folder with its own `.git` folder, and its `origin` must have the owner and the name of
+the entry. A link at one of these paths is an error, and a link inside a folder is deleted as a link.
+
+**`--dry-run`** runs the same checks of the paths and writes nothing. It prints what a clear would remove, also when
+`only` is not empty:
+
+```
+{"slug": "widgets", "removes": ["<path>"], "backup": "<path>" or null, "only": ["..."]}
+```
+
+`warnings` is there as in point 1. The name of the backup has the time of the dry run. The output of a clear is the same
+object with `removed` in place of `removes`.
+
+**A removal that fails** stops the command with exit code 1. The same command goes on. The clone and each board first get
+another name in the same folder: `.<name>.issue-flow-clear`. So no half clone is ever at the path of the project.
+`<Hermes home>/issue-flow/clearing-<slug>.json` names these folders, and the next run deletes their rest first. The
+same is true for the rest of a worktree that git could not delete whole. A clear with nothing left ends with exit code
+0 and `"removed": []`.
+
+**The refusals**, each with exit code 1:
+
+```
+projects.py: S runs on this machine; leftovers are of a project that moved away
+projects.py: --dry-run and --accept-loss go with --clear
+projects.py: a card cannot clear the leftovers of S; the operator does it in a normal session
+projects.py: <path> is a link, and no link is followed
+projects.py: <path> is no clone of <owner>/<name>; look at it and move it away
+projects.py: nothing was removed: these things are only on this machine: <only, joined with "; ">
+projects.py: nothing was removed: the backup failed: <reason>
+projects.py: nothing was removed: origin gave no answer, so no commit counts as on origin: <reason>
+projects.py: nothing was removed: <path> is a link, and no link is followed
+projects.py: nothing was removed: the board if-widgets is still at <path>; archive it first: hermes kanban boards rm if-widgets
+projects.py: nothing was removed: the board if-widgets is also the one of <slug>
+projects.py: nothing was removed: the worktree <path> is locked; unlock it first: git -C <clone> worktree unlock <path>
+projects.py: nothing was removed: <clone> has submodules, and their commits are not checked; remove the clone by hand
+projects.py: nothing was removed: <clone> has a rebase or a merge that is not finished; finish it first
+projects.py: nothing was removed: <folder> holds <what>: <path>
+projects.py: nothing was removed: the leftovers changed during the backup; run the same command again
+projects.py: nothing was removed: the entry of S changed; run the same command again
+projects.py: the clear stopped at <path>: <reason>; run the same command again to continue
+```
+
+- The first line, and the two on the clone without `nothing was removed`, are also the ones of the list.
+- A card can run the list and `--clear --dry-run`. "How a card is known" below says what counts as a card.
+- Some reasons of a backup that failed are `<folder>: Permission denied`, `<name> has another SHA-256 in the archive`
+  and `the archive cannot be read again: <reason>`.
+- `<what>` is `the Hermes home`, `the boards of Hermes`, `the home folder of this user`, `the clone`, or `the folder of
+  <slug>` for another project or idea. So a clone that is the home folder of a person is never removed.
+
+**How a card is known.** The function `in_a_card` of `projects.py` decides it for `--clear` and for `set --release-hold`
+(section 12.189). A process is one of a card when one of these variables has a value that is not blank:
+
+- `HERMES_KANBAN_TASK`. The worker of a card has it.
+- `HERMES_DELEGATED_CHILD_CONTEXT`. Each process that the worker starts has it, so the terminal of a card has it. Hermes
+  takes `HERMES_KANBAN_TASK` out there (`agent/delegation_context.py`, `scrub_kanban_env` and
+  `DELEGATED_CHILD_ENV_MARKER`, read at commit `d8778557d3`).
+
+The terminal of a `delegate_task` child has the second variable too, also in a normal session. So both commands are
+refused there. The text of the refusal still says "a card".
+
+These other places of `projects.py` name `HERMES_KANBAN_TASK`. None of them guards a write, so they did not change:
+
+| Place | What it does now |
+|---|---|
+| `board_file_rows` (12.98) | With `HERMES_KANBAN_DB` or `HERMES_KANBAN_TASK`, it leaves the board file and lets `hermes kanban list` answer. The terminal of a card still has `HERMES_KANBAN_DB`, so the command answers there. It only reads |
+| `env_names_boards` (12.98) | It looks for the name in the `.env` files that Hermes loads. It does not look at its own process. It only reads |
+| `watch` (12.165) | It takes both variables out of its own process, so that its looks read the board files. It decides nothing by them |
+
+No file of `skills/`, `hooks/` or `plugins/` reads the variable. `hooks/readonly-guard.py` takes the id of the card from
+the input of the hook. `issue-flow-oversight` asks the SDK for the role, the card and the child (12.197).
+
+**3. `transfer` names it in one line.** When the calling machine is the source, `warnings` has this text as the last one:
+
+```
+source: the clone and the old board are still here; projects.py leftovers --slug <slug> lists them
+```
+
+It is in the state file, and not in the two records of section 12.190. A dry run does not have it. A hand-off with
+`--machine` uses the same steps (section 12.35), and its output does not have the line.
+
+**4. The way back** after a clear works: `take` clones again, and the board comes with the move (section 12.188).
+
+#### Rulings
+
+This section says more than the text of the issue, or something else, in these places:
+
+- The issue names five texts of `only`. Commits that only a tag, another ref or a detached worktree holds had none. So
+  they have two more texts, and they are refused as commits on a branch.
+- A board that is still active is in the list, and it is no safe target. So `--clear` refuses it and names the step. That
+  is the case after a move with `--no-cards`.
+- `git fetch --dry-run` takes the place of `git fetch origin`. It gives the same answer, and it changes no ref.
+- The backup also has `kanban.db-wal`.
+- A locked worktree, a submodule, a rebase or a merge that is not finished, a shared board, and another folder inside the
+  clone are refused, too. A rebase with `--autostash` keeps changed files in a commit that no list of git names.
+
+#### Named limits
+
+- After a squash merge, the commits of the merged branch are on no branch of `origin`. They count as only here, and
+  `--clear` refuses them. Push the branch, or delete it by hand with `git branch -D`.
+- A commit that only the reflog or a remote-tracking branch holds is not named. Neither is a local change that
+  `git update-index --assume-unchanged` or `--skip-worktree` hides.
+- The worker logs of a board and its `board.json` are not in the backup, and `only` does not name them.
+- The command does not look inside an ignored folder. A repository in it counts as one ignored folder.
+- A worktree that lost its `.git` file is no worktree for git. Outside of the clone, it stays and is not named.
+- A parent folder of a path can be a link. Only the path itself is checked.
+- Each retired board with the name of the board counts, also one of an earlier project with the same board name. The
+  backup has it.
+- Something that is written between the second look and the removal of its folder is lost. For a worktree, git looks
+  once more.
+- The other machine can call a move back during a clear. Its step `take` can then see the old clone, and the clear removes
+  it after that. `take` ends well, and so does the move. The new owner has no clone until the same `transfer` command runs
+  again. That run clones.
+- After a clear, the hand-off of an amended plan stops at this project, because it commits the copy of the plan from the
+  clone that is here (section 12.35). Its error says `the project runs on '<owner>' and has no clone here`.
+- A process keeps the variables of the terminal that started it. So a server of the pages that a card or a child started
+  can refuse a release of a hold, too. Start it again from a normal shell.
+- A process that is killed while git deletes a worktree leaves a worktree with deleted files. They count as changed.
+  `git -C <worktree> restore .` brings them back.
+- Nothing deletes an old backup. A run that goes on after a stop makes one more archive.
+- A folder whose parent cannot be written is seen only when its turn comes. The folders before it are removed then. Make
+  the parent writable, and run the same command again.
+- When the project comes back after a clear that stopped, the rest of a folder stays until the project moves away again,
+  or until a person deletes it. The error named it.
+- Hermes keeps its marker of the archived board. The next move to this machine deletes it (section 12.188).
+- The desktop page shows the list (section 12.192).
+- Not run: a clear on a real machine. What is there from an earlier move is a decision of the owner.
+
+#### Tests
+
+No test uses a path outside of its temporary folder.
+
+- `tests/test_projects.py` `Leftovers`: the whole list, and that each file is the same before and after; a branch that
+  `origin` deleted; a tag and a detached worktree; a stash without its reflog; another clone in the folder of a worktree;
+  ignored folders; 50 names; an active board; a card in the write-ahead
+  log; an `origin` that gives no answer; a project of this machine.
+- `tests/test_projects.py` `LeftoversClear`:
+  - the whole output, the files in the backup, and the entry that stays;
+  - each refusal with its whole text and no changed file, for commits, stashes and changed files also with
+    `--accept-loss`; an ignored file and a workspace without and with it;
+  - a backup folder that cannot be written, an archive that differs, and one that cannot be read;
+  - a change during the backup, and a project that came back during it;
+  - the dry run;
+  - a card with each of the two variables alone, and two blank variables, which are no card;
+  - a clone path that is a link, four paths that are no clone of the project, and worktrees that the clone does not name;
+  - a stop after the clone, one inside the clone, and one inside a worktree, each with the same command again.
+- `tests/test_transfer.py` `LeftoversOfAMove`: the line of point 3 in both directions; a clear and the way back in both
+  directions.
+- `tests/test_projects.py` `ReadmeTwoMachines`: the two commands.
+- `tests/test_projects.py` `Hold` and `LeftoversClear`, each with one test that has `real_hermes` in its name. The installed
+  Hermes makes the variables of the terminal with `scrub_kanban_env` (`tests/fixtures/projects/card_terminal.py`). Both
+  commands are refused with them, and nothing is written. The two tests follow the rules of section 12.108.
+
+`hermes_names.json` and the table of section 12.198 have no row for `scrub_kanban_env`, because only these tests use it. A
+new name of the function fails both tests with the `ImportError` of Hermes. A new name of the variable fails them too,
+because the commands are then not refused. They fail also when Hermes leaves `HERMES_KANBAN_TASK` in the terminal. Without
+a `hermes` on the `PATH`, they are skipped.
+
+**Older tests that changed**, because the output of a move with `--to` has one more line at its end. Each one compares the
+whole list as before, with this line in it:
+
+- `tests/test_transfer.py`: `TransferBase.expected`, and the lists in `TransferTo`, `ComesBack`, `LeftBehind`, `MoveState`,
+  `StepsOfTheOtherMachine`, `Records`, `BoardMoves` and `BoardGoesOn`. Where a failed write or a failed last step was the
+  last warning, it is now the one before the line.
+- `tests/test_projects.py` `ReadmeTwoMachines`: the lists of the commands have the new lines of the README.
 
 ### 12.192 The pages show what a move carries, a hold, and what is left
 
-Reserved for issue #482.
+The operator needs the facts of sections 12.188 to 12.191 without a shell. The desktop page and the Webapp use
+the same controls. Both use the routes of the dashboard. The plugin stays at 0.19.0 (12.187).
+
+1. Below `The board moves with its cards.` the preview says `Open cards that move: <n>` or `No open card moves.`
+   Each card has its title and `<lands> on <machine>`. When `assigneeHere` is false it adds
+   `<machine> has no profile <assignee>. The card waits there.` Only the warning names `leftOnOldBoard`.
+   A null board keeps the old text.
+2. `Move the cards` goes between `Push the branches` and `Set up on the new machine`. The state of `board`
+   goes on that line, also on failure. With `noCards` true or an older file without the step, four lines remain.
+3. The report shows `Still to do` and `<machine>, <who>: <what>` for each item of `todo`.
+   The command gives no list. The page reads `transfer-status` again directly after the command.
+   For `done`, only `last` with the same `run` gives the list. Otherwise the restart instructions stay.
+   A restart in the list replaces the separate restart instruction. On the other machine `last` gives the same list
+   below `Moved from <from> to <to> at <time>.` Omit each unknown machine and its preposition.
+   For example, without the source the line is `Moved to <to> at <time>.`
+   A `running` record says `The record of this move was not finished.` This also applies below a finished report.
+   `Close` hides this report also after a new start. The record cannot start or continue a move.
+4. The row and the project view show `On hold`. The view says `On hold: <reason>. Released by: <by>. Since <time>.`
+   Only the owner has `Hold the project`. The draft has `Reason` (one line, 1 to 300 characters), `Hold`, `Cancel`
+   and `The pinned message of the channel shows the reason.` Instead, `Release the hold` asks
+   `Release the hold? The PM can start cards again.` with `Confirm` and `Cancel`. Each question takes focus.
+   A wrong reason gives `Give one line of 1 to 300 characters.` A success refreshes the list.
+   The answer of the remote board replaces the hold of the local entry. The web dashboard shows only the badge with the reason as its title.
+5. Only a project of another machine has `What is still here`. Only a click starts the request.
+   `Reading. This can take a minute.` precedes the clone and its size, the worktrees and the old boards with card counts.
+   The lines are `Clone: <path> (<size>)`, `Worktree: <path> (<branch>)` and `Old board: <path> (<n> cards)`.
+   Sizes follow 12.191: `5 B`, `1.2 KB`, `72 MB` or `5.1 GB`. One KB is 1000 bytes.
+   A detached worktree omits the branch. An unreadable board gives `unknown` for the count. Each warning follows.
+   `Only on this machine` lists `only`, or says `Nothing here would be lost.` Then `To remove it, run this on this machine:`
+   precedes `python3 ~/.hermes/issue-flow/projects.py leftovers --slug <slug> --clear`.
+   After a clear stops, the page keeps each warning and the command even if no clone, worktree or board remains.
+   Only when there is no clone, worktree, board or warning,
+   the page says `Nothing of this project is left on this machine.` Neither page can clear anything.
+6. HTTP and the desktop connection take `POST /projects/{slug}/hold` with `{"reason":"<text>"}` or `{"release":true}`.
+   They run `set --slug <slug> --hold <text>` or `set --slug <slug> --release-hold` (600 seconds).
+   A reason that starts with `-` takes the form `--hold=<text>`. A reason cannot contain a null character.
+   An unknown key gives `unknown field '<key>'`. Other wrong combinations give `give a reason or release: true` (400).
+   `GET /projects/{slug}/leftovers` runs only `leftovers --slug <slug>` (300 seconds). Neither route takes loss options.
+7. Missing fields of an older script keep the old preview, steps and report. The page shows refusals as they are.
+
+`test_projects_plugin` checks both transports, the arguments and refusals. The desktop driver checks the card texts,
+each step, a failure, old answers, both reports, focus, the hold requests and the lists after a click.
+It checks all four size units and the warnings after a clear stops.
+`MoveOverRpc.test_desktop_move_answers_match_the_commands` compares the keys of the desktop examples with real answers
+for the preview, `board.open`, the hold, `transfer`, `transfer-status` and `leftovers`.
+The dashboard driver checks the badge and its title.
+
+The Storybook (12.172) shows these parts. `views.json` gives the view `Leftovers` to `blocks-desktop--leftovers-only-here`.
+
+| Part | Stories |
+|---|---|
+| What is still here: not read, and reading | `blocks-desktop--leftovers-not-read`, `blocks-desktop--leftovers-reading` |
+| Something only on this machine, and nothing only on it | `blocks-desktop--leftovers-only-here`, `blocks-desktop--leftovers-nothing-only-here` |
+| Nothing left, and a clear that stopped | `blocks-desktop--leftovers-nothing-left`, `blocks-desktop--leftovers-clear-stopped` |
+| A project on hold, and the two questions | `blocks-desktop--hold-question`, `blocks-desktop--project-on-hold`, `blocks-dashboard--project-on-hold` (the badge) |
+| The preview of a move with its cards, and the five steps | `blocks-desktop--move-preview-with-cards`, `blocks-desktop--move-steps-with-cards` |
+| `Still to do` after a move, and in the record of one | `blocks-desktop--move-still-to-do`, `blocks-desktop--move-record` |
+
+Two older route lists now include the routes of point 6:
+`test_every_route_is_mounted_under_the_plugin_prefix` and `test_every_rest_path_is_a_route_of_the_backend`.
+In `test_stub_sdk_run`, the move table and the refusal test expect `Move the cards` instead of the line of `take`.
+`checkBoard` and the test of a replacement project now expect `What is still here` in the whole row.
 
 ### 12.193 The guards cover the tools that Hermes has now
 
@@ -22649,7 +23788,8 @@ the SDK is no beta any more, and then the table gets the new value.
 ### 12.198 A new Hermes is checked for the private functions that our plugins use
 
 Issue #490, part of #503. It changes sections 12.68 and 12.76, and it adds a limit to sections 12.79, 12.83, 12.180 and
-12.181. `issue-flow-channels` gets the version 0.4.0, and `issue-flow-projects` the version 0.19.0.
+12.181. `issue-flow-channels` gets the version 0.4.0, and `issue-flow-projects` the version 0.19.0. The epic #481 raises
+`issue-flow-projects` to the same version (12.187). No release has it yet, so the number is raised once for both.
 
 **Cause.** Our plugins use functions that Hermes does not publish. Hermes can rename one in any version, and a machine
 takes a new Hermes when the operator runs an update. Then threads, moves without a restart and updates of the plugins
@@ -22717,7 +23857,8 @@ members are no names of Hermes.
 | `hermes_cli.plugins.PluginContext.state` | issue-flow | Has the home of the profile | is public | Issue-flow does not update itself |
 | `hermes_cli.plugins_state.PluginState.profile_home` | issue-flow | The home that is updated | is public | Issue-flow does not update itself |
 | `hermes_cli.web_server_plugin_remount.remount_updated_plugin_apis` | issue-flow-projects | Loads the HTTP routes of a changed page | none | New plugin code needs a restart of the gateway |
-| `hermes_constants.get_hermes_home` | issue-flow-projects | The home of the running process | is public | A new route and new plugin code need a restart |
+| `hermes_constants.get_hermes_home` | issue-flow-projects | The home of the profile of the call | is public | A new route and new plugin code need a restart |
+| `hermes_constants.get_process_hermes_home` | issue-flow-projects | The home that the gateway process started with (12.199) | is public | A new route needs a restart of the gateway |
 | `hermes_sdk.Plugin` | issue-flow-oversight | Declares the plugin | is public, beta | The plugin does not load |
 | `hermes_sdk.Plugin.tool` | issue-flow-oversight | Adds the four tools | is public, beta | The plugin does not load |
 | `hermes_sdk.Services.process_role` | issue-flow-oversight | Sees that a Kanban worker calls | is public, beta | Each tool refuses each call |
@@ -22937,7 +24078,130 @@ Three older tests changed, each for a new value and none for less. In `tests/tes
 
 ### 12.199 What the review of v0.4.0 found
 
-Reserved for issue #491.
+Issue #491, part of #481. It changes sections 11.3, 12.84, 12.180, 12.181 and 12.186. Each place names it. It changes
+`plugins/issue-flow-projects/__init__.py`, `scripts/projects.py`, `README.md` and `spikes/project-channels/probe.py`.
+The plugin `issue-flow-projects` stays `0.19.0`, because no release has that version yet.
+
+**Readers:** the operator who runs `projects.py`, and the members of a project channel; must not see: a value of
+`config.yaml`, or a home of another profile.
+
+#### Cause
+
+The review of #480 found six things:
+
+1. The method `routes` read the configuration of the home of the caller. With the plugin enabled in `if-pm` too,
+   `hermes -p if-pm issue-flow-use-routes` set 0 routes, and the project channel went to the default profile.
+2. After a gateway refused the routes, the same command again changed no route. So it did not ask and gave no `gateway`,
+   while the gateway still had the old routes.
+3. Two calls at the same time could store the older read last.
+4. The text on an update did not say that the gateway loads all plugins of these profiles again.
+5. `The gateway did not load them again` did not name what was not loaded.
+6. The pinned message had three gaps (12.186).
+
+#### Behaviour
+
+**The home.** `routes` compares two homes before it reads the routes:
+
+- the home of the call, `hermes_constants.get_hermes_home()`. Hermes runs each plugin method in the home of the profile
+  of the connection (`gateway/session_controls.py`, `_dispatch_scope`);
+- the home of the running gateway, `hermes_constants.get_process_hermes_home()`. It is the home that the process started
+  with, whatever the profile of a call. `gateway/run.py` reads its own home from it. `loaded_from_home` of the
+  configuration is only true or false, and it names no folder.
+
+Both paths are resolved. When they differ, the method changes nothing and answers
+`{"applied": false, "reason": "other_home"}`. The note of `projects.py` has the form of 12.180:
+
+```
+the running gateway did not take the new routes: the gateway answered other_home; they apply after `hermes -p default gateway restart`
+```
+
+**The lock.** The read of the routes and the store in `routes` stand under one lock. So the older read is never stored
+last.
+
+**The same command again.** `add` and `set --discord-channel <id>` ask the gateway whenever the project has a channel
+after the command, also when no route changed. A command without a channel option does as before: `set --client` or
+`set --notify-target` asks only after a changed route. `transfer`, `remove` and `idea hand-off` keep their rules: the
+`add` that a transfer runs on its target asks only after a changed route.
+
+**The text on an update.** `README.md` (the row on the Python files of a plugin) has these sentences, and 12.181 says
+the same: the update loads all plugins of these profiles again, and not only those of issue-flow. So changed code of
+another plugin in the same profile comes into use, too.
+
+**The noun.** The sentence of 12.181 is `The gateway did not load the plugins again: <reason>.`
+
+**The pinned message.**
+
+- When the pin of the own message fails, the pin of the old message stays. The exit code is 1, with
+  `the message of <slug> was not pinned: the bot needs the right Pin Messages` or
+  `the message of <slug> was not pinned: <status or class>`.
+- When the stored message is gone (404), and `discordGuideOwn` is of this channel and is another message, the command
+  reads that one and uses it before it posts. A 404 for it leads to a post. Another failure of the read or of the edit
+  is a failure of the message: the stored id does not change, and no message is pinned or unpinned. The next run tries
+  the same again.
+- When the edit of the own message gets 403, the command posts a new message, as for a stored message of another bot.
+  It takes the pin of the stored message of another bot away. It does the same for the own message of the other bot,
+  when that one is pinned. Each other failure stays a failure.
+
+#### Named limits
+
+- A gateway that starts at the moment of the call can answer `absent` for a short time. This is read in the code and is
+  not reproduced. The routes then count as taken.
+- The lock is one of the loaded plugin. A call that runs while the gateway loads the plugin again can meet another lock.
+- After a failed pin, the command does not try the unpin again. A later run pins the own message, and the old pin stays
+  too. A person removes it.
+
+#### The run with the real gateway
+
+`spikes/project-channels/run.sh routes` now enables the plugin in `if-pm`, too, and runs
+`hermes -p if-pm issue-flow-use-routes` after the new route. It printed this on 2027-01-01:
+
+```
+Hermes: 1.1.2
+
+== routes: a running gateway with the plugin issue-flow-projects in the default home and in if-pm
+before the route: #project -> #project; new threads: 0
+   the model got: profile default; channel prompt no; messages of the person ['m1']
+$ hermes issue-flow-use-routes: {"applied": true, "routes": 1} [exit 0]
+at once after the new route: #project -> #project; new threads: 0
+   the model got: profile if-pm; channel prompt no; messages of the person ['m2']
+$ hermes -p if-pm issue-flow-use-routes: {"applied": false, "reason": "other_home"} [exit 0]
+after the call of if-pm: #project -> #project; new threads: 0
+   the model got: profile if-pm; channel prompt no; messages of the person ['m2', 'm3']
+another channel: #free -> #free; new threads: 0
+   the model got: profile default; channel prompt no; messages of the person ['m4']
+$ hermes issue-flow-use-routes: {"applied": true, "routes": 0} [exit 0]
+at once after the route is removed: #project -> #project; new threads: 0
+   the model got: profile default; channel prompt no; messages of the person ['m1', 'm5']
+at once after the channel is ignored: #project -> no answer; new threads: 0
+processes of `gateway run`: 1
+the gateway is stopped. processes of `gateway run`: 0
+$ hermes issue-flow-use-routes: {"applied": false, "reason": "absent"} [exit 0]
+5 seconds later. processes of `gateway run`: 0
+```
+
+#### Tests
+
+- `tests/test_projects_plugin.py`, `RoutesMethod`: a call from another home; the home of the gateway through a link; two
+  calls at the same time, where the first read waits.
+- `tests/test_projects.py`, `UsedRoutes`: the same command two times, with a gateway that refuses and with one that takes
+  the routes; `add` with a route that is there already; the whole note for `other_home`. The note itself is the one of
+  12.180, so this one test also passes on the code before this section.
+- `tests/test_projects.py`, `Guide`: a failed pin; the own message after a gone one, and its failures; a refused edit of
+  the own message, after a stored message of another bot and after a gone one; another failure of that edit.
+- `tests/test_transfer.py`: a target that has the route already is not asked.
+- `tests/test_update_command.py`, `ReloadedPlugins`: the sentence of the README.
+- `tests/test_project_channels_spike.py`: the part `routes` runs the command for `if-pm`.
+
+**Older tests that changed**, because this section changes what they assert:
+
+- `tests/test_projects_plugin.py`, `RoutesMethod`: its fake of Hermes has the two homes now.
+- `tests/test_projects.py`, `UsedRoutes.test_a_change_without_a_route_asks_nothing`: `set --discord-channel` with the
+  same channel asks now. The two cases that used it use `--notify-target` and `--client`.
+- `tests/test_projects.py`, `FileChats.test_set_files_the_chats_of_its_own_channel_and_names_those_of_another_one`: its
+  gateway refuses, so the same channel again has `gateway` now.
+- `tests/test_projects.py`, `NewChannel`, the two tests on the line about the restart: a gateway that has the route
+  already has to say that it took the routes, because `add` asks now.
+- `tests/test_update_command.py` and `tests/test_self_update.py`: the new noun.
 
 ### 12.200 A shell that reads its commands from stdin, in each form
 

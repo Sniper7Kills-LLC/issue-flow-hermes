@@ -28,6 +28,7 @@ from pathlib import Path
 log = logging.getLogger(__name__)       # Hermes loads a plugin below `hermes_plugins`, which gateway.log takes
 _MODULE = "issue_flow_projects_plugin_api"
 _LOCK = threading.Lock()
+_ROUTES_LOCK = threading.Lock()     # one read and one store of the routes at a time (contract 12.199)
 _CHECKSUM = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()     # of the code that runs here (contract 12.68)
 ROUTES = "plugin.issue-flow-projects.routes"
 USE_ROUTES = "issue-flow-use-routes"
@@ -116,21 +117,28 @@ def _routes(params=None, **context):
         # The name `_gateway_runner_ref` gets a new value when the gateway starts. So each call reads it.
         from gateway import run
         from gateway.config import load_gateway_config
+        from hermes_constants import get_hermes_home, get_process_hermes_home
         config = run._gateway_runner_ref().config
         from_home, _ = config.loaded_from_home, config.profile_routes
         if "strict" not in inspect.signature(load_gateway_config).parameters:
             return not_applied("other_hermes")
     except (ImportError, AttributeError, TypeError, ValueError):
         return not_applied("other_hermes")
+    # Hermes runs a call in the home of its profile, and `load_gateway_config` reads that home. The routes of another
+    # profile must not replace the ones of the gateway (contract 12.199).
+    if get_hermes_home().resolve() != get_process_hermes_home().resolve():
+        return not_applied("other_home")
     if not from_home:       # `gateway run --config <file>`: the routes of the home are not its routes
         return not_applied("other_config")
-    try:
-        # Without `strict`, a broken config.yaml gives a configuration without its routes.
-        routes = load_gateway_config(strict=True).profile_routes
-    except Exception as error:
-        warn("the read of the configuration", error)
-        return not_applied("config_unreadable")
-    config.profile_routes = routes
+    # Without the lock, a slow older read can be stored after a newer one (contract 12.199).
+    with _ROUTES_LOCK:
+        try:
+            # Without `strict`, a broken config.yaml gives a configuration without its routes.
+            routes = load_gateway_config(strict=True).profile_routes
+        except Exception as error:
+            warn("the read of the configuration", error)
+            return not_applied("config_unreadable")
+        config.profile_routes = routes
     return {"applied": True, "routes": len(routes)}
 
 

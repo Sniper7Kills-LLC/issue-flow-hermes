@@ -1654,7 +1654,10 @@ class OtherMachine(WriteBase):
         """Contract 12.91."""
         self.fail_the_second_transfer()
         folder = self.home / "issue-flow" / "transfers"
-        states = {path.name: json.loads(path.read_text()) for path in folder.iterdir()}
+        # A record of a move stands beside the state of the one that is done (contract 12.190).
+        self.assertEqual(sorted(path.name for path in folder.iterdir()),
+                         sorted([f"{SLUGS[0]}.given.json", f"{SLUGS[0]}.json", f"{SLUGS[1]}.json"]))
+        states = {name: json.loads((folder / name).read_text()) for name in (f"{SLUGS[0]}.json", f"{SLUGS[1]}.json")}
         self.assertEqual(
             {name: (s["from"], s["to"], s["state"], s["step"], s["side"], s["message"]) for name, s in states.items()},
             {f"{SLUGS[0]}.json": ("local", "thebeast", "done", "release", "source", None),

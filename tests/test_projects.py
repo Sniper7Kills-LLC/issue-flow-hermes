@@ -12,6 +12,7 @@ import ast
 import base64
 import contextlib
 import datetime
+import fcntl
 import hashlib
 import html
 import importlib.util
@@ -28,6 +29,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
@@ -40,10 +42,22 @@ SCRIPT = ROOT / "scripts" / "projects.py"
 FIX = ROOT / "tests" / "fixtures" / "projects"
 CHANNEL = "123456789012345678"
 CHANNEL2 = "223456789012345678"
+# Each of these alone means a card (contract 12.191): its worker has the first one, and its terminal has the second one.
+CARD_MARKS = ({"HERMES_KANBAN_TASK": "t_ab12"}, {"HERMES_DELEGATED_CHILD_CONTEXT": "/srv/hermes-home"})
+BLANK_MARKS = {"HERMES_KANBAN_TASK": " ", "HERMES_DELEGATED_CHILD_CONTEXT": ""}
 PLAN_STATE = ROOT / "skills" / "project-planner" / "scripts" / "plan-state.py"
 USE_ROUTES = ["-p", "default", "issue-flow-use-routes"]
 # A gateway that keeps its old routes (contract 12.180), and what the output of a command says then.
 REFUSED = {"applied": False, "reason": "config_unreadable"}
+# The commands of the README on a card with a deadline (contract 12.187).
+README_HOLD = (
+    'hermes kanban --board <board> create "Hold for the move" --initial-status blocked',
+    "hermes kanban --board <board> link <hold> <card>",
+    "hermes kanban --board <board> unblock <card>",
+    'hermes kanban --board <board> schedule <card> "held for the move"',
+    "hermes kanban --board <board> unlink <hold> <card>",
+    "hermes kanban --board <board> archive <hold>",
+)
 NOT_TAKEN = ("the running gateway did not take the new routes: the gateway answered config_unreadable; "
              "they apply after `hermes -p default gateway restart`")
 GATEWAY = {"restartNeeded": True, "reason": NOT_TAKEN, "command": "hermes -p default gateway restart"}
@@ -89,6 +103,7 @@ class Base(unittest.TestCase):
         for key in ("HERMES_HOME", "ISSUE_FLOW_GIT_BIN", "FAKE_GH_FAIL", "FAKE_GH_SOURCE", "DISCORD_BOT_TOKEN",
                     # In a card these are set, and the last one names the boards of this machine (contract 12.98).
                     "HERMES_KANBAN_DB", "HERMES_KANBAN_TASK", "HERMES_KANBAN_HOME", "HERMES_MANAGED_DIR", "HERMES_REAL_HOME",
+                    "HERMES_DELEGATED_CHILD_CONTEXT",       # the terminal of a card has this one (contract 12.191)
                     "DISCORD_FREE_RESPONSE_CHANNELS", "DISCORD_FREE_RESPONSE_AUTO_THREAD",
                     "ISSUE_FLOW_DISCORD_API", "FAKE_GH_EXISTS", "FAKE_GH_FAIL_ON", "FAKE_GH_ORGS", "FAKE_GH_LOGIN"):
             self.env.pop(key, None)
@@ -1477,6 +1492,188 @@ class RemoteBase(OwnerBase):
                      "counts": {}, "cards": [], "digest": None, "digestError": None}, **changes)
 
 
+class Hold(OwnerBase):
+    """`set --hold` and `--release-hold` (contract 12.189): the entry, the local file, the prompt and the
+    pinned message."""
+
+    SINCE = r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$"
+    ID = "500000000000000001"           # the first message of the fake
+
+    def setUp(self):
+        super().setUp()
+        self.discord = FakeDiscord()        # with a token, `set` writes the pinned message and its record
+        self.addCleanup(self.discord.stop)
+        self.env.update(DISCORD_BOT_TOKEN=TOKEN, ISSUE_FLOW_DISCORD_API=self.discord.url)
+        self.ok("settings", "set", "--key", "discord.guildId", "--value", "3" * 18, "--key", "machineName",
+                "--value", "box")
+        self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
+        self.entry = self.add("widgets", "acme", self.repo, "--discord-channel", CHANNEL)["project"]
+        self.prompt = self.prompt_now()
+        self.local = {"board": "if-widgets", "notifyTarget": f"discord:{CHANNEL}"}
+
+    def prompt_now(self):
+        return self.fake_config()[f"discord.channel_prompts.{CHANNEL}"]
+
+    def assert_state(self, hold):
+        """The whole entry, local file, prompt and pinned message, with this hold or without one."""
+        entry, local, prompt = dict(self.entry), dict(self.local), self.prompt
+        message = guide_message("thread", folder=str(self.repo), hold=hold and hold["reason"])
+        entry["discordGuide"] = {
+            "message": self.ID, "hash": guide_mark(message),
+            "topic": "widgets (acme): the PM of this project answers here. Name the bot and write your question "
+                     "to start a thread."}
+        if hold:
+            entry["hold"], local["hold"], local["slug"] = hold, hold, "widgets"
+            prompt += (f"\nThis project is ON HOLD: {hold['reason']}. Answer questions. Start no card and no run, "
+                       f"merge nothing and deploy nothing. {hold['by']} releases the hold.")
+        self.assertEqual(self.entries(), [entry])
+        self.assertEqual(json.loads((self.repo / self.LOCAL).read_text()), local)
+        self.assertEqual(self.prompt_now(), prompt)
+        self.assertEqual(timeless(self.discord.messages[self.ID]["content"]), message)
+
+    def stored_since(self):
+        since = self.entries()[0]["hold"]["since"]
+        self.assertRegex(since, self.SINCE)
+        return since
+
+    def test_a_hold_and_its_release_without_a_name(self):
+        out = self.ok("set", "--slug", "widgets", "--hold", "the audit runs")
+        hold = {"reason": "the audit runs", "by": "the operator", "since": self.stored_since()}
+        self.assertEqual(out["project"]["hold"], hold)
+        self.assert_state(hold)
+        self.assertNotIn("hold", self.ok("set", "--slug", "widgets", "--release-hold")["project"])
+        self.assert_state(None)
+
+    def test_a_hold_with_a_name(self):
+        self.ok("set", "--slug", "widgets", "--hold", "x" * 300, "--hold-by", "y" * 80)
+        self.assert_state({"reason": "x" * 300, "by": "y" * 80, "since": self.stored_since()})
+
+    def test_a_second_hold_writes_the_new_reason_and_keeps_since(self):
+        self.ok("set", "--slug", "widgets", "--hold", "one", "--hold-by", "Ada")
+        data = json.loads(self.registry.read_text())
+        data["projects"][0]["hold"]["since"] = "2026-12-01T00:00:00Z"
+        self.registry.write_text(json.dumps(data))
+        self.ok("set", "--slug", "widgets", "--hold", "two")
+        self.assert_state({"reason": "two", "by": "the operator", "since": "2026-12-01T00:00:00Z"})
+
+    def test_a_release_without_a_hold_changes_nothing(self):
+        before = self.snapshot(self.repo)
+        self.log.unlink()
+        out = self.ok("set", "--slug", "widgets", "--release-hold")
+        self.assertEqual(out, {"project": self.entries()[0]})
+        self.assertEqual(self.snapshot(self.repo), before)
+        self.assertEqual(self.calls(), [])
+
+    def test_another_change_keeps_the_hold(self):
+        self.ok("set", "--slug", "widgets", "--hold", "the audit runs")
+        hold = self.entries()[0]["hold"]
+        self.ok("set", "--slug", "widgets", "--notify-target", f"discord:{CHANNEL}")
+        self.assert_state(hold)
+
+    def test_a_binding_that_fails_leaves_the_project_held_and_releasable(self):
+        broken = (self.home / "config.yaml").read_text()
+        (self.home / "config.yaml").write_text("discord:\n\tchannel_prompts:\n")
+        r = self.cli("set", "--slug", "widgets", "--hold", "the audit runs")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        hold = self.entries()[0]["hold"]
+        self.assertEqual(json.loads((self.repo / self.LOCAL).read_text())["hold"], hold)
+        (self.home / "config.yaml").write_text(broken)
+        self.ok("set", "--slug", "widgets", "--release-hold")
+        self.assert_state(None)
+
+    def refused(self, text, *args, env=None):
+        before = self.snapshot(self.repo)
+        self.log.unlink(missing_ok=True)
+        r = self.cli("set", "--slug", "widgets", *args, env=env)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", f"projects.py: {text}\n"))
+        self.assertEqual(self.snapshot(self.repo), before)
+        self.assertEqual(self.calls(), [])
+
+    def can_hold_and_cannot_release(self, card):
+        self.ok("set", "--slug", "widgets", "--hold", "the audit runs", "--hold-by", "Ada", env=card)
+        self.refused("a card cannot release the hold of widgets; Ada does it in a normal session",
+                     "--release-hold", env=card)
+
+    def test_a_card_cannot_release_a_hold_and_can_set_one(self):
+        for card in CARD_MARKS:
+            with self.subTest(card=card):
+                self.can_hold_and_cannot_release(card)
+
+    def test_a_card_cannot_release_without_a_hold_either(self):
+        for card in CARD_MARKS:
+            with self.subTest(card=card):
+                self.refused("a card cannot release the hold of widgets; the operator does it in a normal session",
+                             "--release-hold", env=card)
+
+    def test_a_blank_mark_is_no_card(self):
+        self.ok("set", "--slug", "widgets", "--hold", "the audit runs")
+        self.ok("set", "--slug", "widgets", "--release-hold", env=BLANK_MARKS)
+        self.assert_state(None)
+
+    @unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
+    def test_the_terminal_of_a_card_in_the_real_hermes_cannot_release_a_hold(self):
+        self.can_hold_and_cannot_release(env_of_a_card_terminal(self.home, self.user))
+
+    def test_the_refusals_of_wrong_options_and_values(self):
+        reason = "--hold takes a reason of 1 to 300 characters, with no line break"
+        name = "--hold-by takes a name of 1 to 80 characters, with no line break"
+        self.refused("--hold and --release-hold exclude each other", "--hold", "x", "--release-hold")
+        self.refused("--hold-by goes with --hold", "--hold-by", "Ada")
+        self.refused("give --owner without other options", "--hold", "x", "--owner", "thebeast")
+        self.refused("give --owner without other options", "--release-hold", "--owner", "thebeast")
+        for value in ("", "  ", "x" * 301, "one\ntwo", "one\rtwo", "one\n"):
+            with self.subTest(reason=value):
+                self.refused(reason, "--hold", value)
+        for value in ("", "y" * 81, "one\ntwo"):
+            with self.subTest(name=value):
+                self.refused(name, "--hold", "x", "--hold-by", value)
+
+    def test_a_project_of_another_machine_is_refused(self):
+        self.give_away(self.repo)
+        self.refused("project 'widgets' is owned by machine 'thebeast'; change it on that machine", "--hold", "x")
+
+    def test_list_and_show_have_the_key_only_with_a_hold(self):
+        def keys():
+            return ("hold" in self.ok("list")["projects"][0], "hold" in self.ok("show", "--slug", "widgets")["project"])
+
+        self.assertEqual(keys(), (False, False))
+        self.ok("set", "--slug", "widgets", "--hold", "the audit runs")
+        hold = self.entries()[0]["hold"]
+        self.assertEqual(self.ok("list")["projects"][0]["hold"], hold)
+        self.assertEqual(self.ok("show", "--slug", "widgets")["project"]["hold"], hold)
+        self.ok("set", "--slug", "widgets", "--release-hold")
+        self.assertEqual(keys(), (False, False))
+
+
+class RemoteHold(RemoteBase):
+    """`remote-status` says what the owner has on hold (contract 12.189)."""
+
+    HOLD = {"reason": "the audit runs", "by": "the operator", "since": "2027-01-01T00:00:00Z"}
+
+    def there(self, **entry):
+        """The registry of the other machine."""
+        folder = self.tmp / "remote-home" / "issue-flow"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "projects.json").write_text(json.dumps(
+            {"version": 1, "projects": [dict({"slug": "widgets", "board": "if-widgets"}, **entry)]}))
+
+    def test_the_hold_of_the_owner_is_there(self):
+        self.there(hold=self.HOLD)
+        out = self.status()
+        self.assertEqual(out, self.expected(out["fetchedAt"], hold=self.HOLD))
+
+    def test_an_owner_without_a_hold_wins_over_an_old_one_here(self):
+        self.there()
+        self.set_entry(hold=self.HOLD)
+        out = self.status()
+        self.assertEqual(out, self.expected(out["fetchedAt"]))
+
+    def test_without_an_entry_there_the_entry_here_counts(self):
+        self.set_entry(hold=self.HOLD)
+        out = self.status()
+        self.assertEqual(out, self.expected(out["fetchedAt"], hold=self.HOLD))
+
+
 class LaterMoveOfTheOtherMachine(Base):
     """Contract 12.109, with two homes. Each one is a machine that calls the other one through the fake `ssh`."""
 
@@ -1519,6 +1716,9 @@ class LaterMoveOfTheOtherMachine(Base):
     def status(self, name):
         return self.on(name, "transfer-status", "--slug", "widgets")
 
+    def record(self, name, kind):
+        return json.loads((self.tmp / name / "issue-flow" / "transfers" / f"widgets.{kind}.json").read_text())
+
     def owners(self):
         """The owner of the project in the registry of each machine."""
         return [json.loads((self.tmp / name / "issue-flow" / "projects.json").read_text())["projects"][0]["owner"]
@@ -1535,7 +1735,7 @@ class LaterMoveOfTheOtherMachine(Base):
         """laptop moves the project to thebeast, and the step `take` fails there. Gives the state on laptop."""
         state = self.tmp / "thebeast.json"
         before = json.loads(state.read_text()) if state.exists() else {}
-        state.write_text(json.dumps({**before, "fail": ["boards create"]}))
+        state.write_text(json.dumps({**before, "fail": ["boards set-default-workdir"]}))
         r = self.run_on("laptop", "transfer", "--slug", "widgets", "--to", "thebeast")
         self.assertEqual((r.returncode, r.stdout), (1, ""))
         state.write_text(json.dumps({**json.loads(state.read_text()), "fail": []}))
@@ -1548,10 +1748,12 @@ class LaterMoveOfTheOtherMachine(Base):
         run = self.fails_in_take()["run"]
         self.on("thebeast", "transfer", "--slug", "widgets", "--from", "laptop", "--as", "thebeast")
         self.assertEqual(self.owners(), ["thebeast", "local"])
-        self.assertEqual(self.status("laptop"), {"slug": "widgets", "state": "none"})
+        # `last` is the record of the move that the other machine called (contract 12.190).
+        self.assertEqual(self.status("laptop"), {"slug": "widgets", "state": "none", "last": self.record("laptop", "given")})
         self.on("thebeast", "transfer", "--slug", "widgets", "--to", "laptop")
         self.assertEqual(self.owners(), ["local", "laptop"])
-        self.assertEqual(self.status("laptop"), {"slug": "widgets", "state": "none"})
+        self.assertEqual(self.status("laptop"),
+                         {"slug": "widgets", "state": "none", "last": self.record("laptop", "received")})
         # The machine that called both moves keeps the state of the last one.
         stored = self.status("thebeast")
         self.assertEqual((stored["state"], stored["from"], stored["to"]), ("done", "local", "laptop"))
@@ -1570,6 +1772,629 @@ class LaterMoveOfTheOtherMachine(Base):
         self.assertEqual((out["from"], out["to"]), ("local", "thebeast"))
         self.assertEqual(self.owners(), ["thebeast", "local"])
         self.assertEqual(self.status("laptop")["state"], "done")
+
+
+class LeftoversBase(OwnerBase):
+    """A project that `thebeast` owns, with its clone and one retired board on this machine (contract 12.191)."""
+
+    KEPT = "projects.py: nothing was removed: "
+    ONLY = KEPT + "these things are only on this machine: {}\n"
+    AGAIN = "; run the same command again to continue\n"
+    DONE = {"slug": "widgets", "owner": "thebeast", "clone": None, "worktrees": [], "branches": [], "stashes": 0,
+            "changed": [], "boards": [], "only": []}
+
+    def setUp(self):
+        super().setUp()
+        self.maxDiff = None
+        self.origin = self.make_bare()
+        self.repo = self.tmp / "src" / "widgets"
+        self.ok("add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin), "--dest", str(self.repo),
+                "--no-discord")
+        self.give_away(self.repo)
+        with open(self.repo / ".git" / "info" / "exclude", "a") as handle:
+            handle.write(".env\n.worktrees/\nbuild/\n")
+        self.boards = self.home / "kanban" / "boards"
+        self.retired = self.retire("if-widgets-1700000000", [card(1, "done", 10), card(2, "blocked", 20)])
+        (self.boards / "if-widgets").mkdir()
+        (self.boards / "if-widgets" / "board.json").write_text('{"slug": "if-widgets", "archived": true}')
+        self.backups = self.home / "issue-flow" / "backups"
+
+    def retire(self, name, cards):
+        """A retired board of this name with one attachment."""
+        folder = self.boards / "_archived" / name
+        make_board_file(folder / "kanban.db", cards)
+        (folder / "board.json").write_text('{"slug": "if-widgets", "archived": false}')
+        (folder / "attachments" / "t_1").mkdir(parents=True)
+        (folder / "attachments" / "t_1" / "note.txt").write_text("a note\n")
+        return folder
+
+    def workspace(self, number="t_2", text="12345"):
+        folder = self.retired / "workspaces" / number
+        folder.mkdir(parents=True)
+        (folder / "report.md").write_text(text)
+        return folder
+
+    def commit(self, text, cwd=None):
+        self.git("commit", "-q", "--allow-empty", "-m", text, cwd=cwd or self.repo)
+        return self.git("rev-parse", "HEAD", cwd=cwd or self.repo).strip()
+
+    def branch(self, name):
+        """A branch with one commit that `origin` lacks. `main` stays checked out."""
+        self.git("switch", "-q", "-c", name, "main", cwd=self.repo)
+        commit = self.commit(f"work on {name}")
+        self.git("switch", "-q", "main", cwd=self.repo)
+        return commit
+
+    def worktree(self, name="five", *options):
+        tree = self.repo / ".worktrees" / name
+        self.git("worktree", "add", "-q", *(options or ("-b", f"issue/{name}")), str(tree), "main", cwd=self.repo)
+        return tree
+
+    def files(self):
+        """Each path of both homes, the clone and `origin`: the bytes of a file, the target of a link."""
+        out = {}
+        for root in (self.tmp / "src", self.home, self.origin, self.user):
+            for path in root.rglob("*"):
+                out[str(path)] = os.readlink(path) if path.is_symlink() else path.read_bytes() if path.is_file() else None
+        return out
+
+    def size(self, folder):
+        return sum(path.lstat().st_size for path in folder.rglob("*") if path.is_symlink() or not path.is_dir())
+
+    def board_row(self, folder=None, cards=2, workspaces=()):
+        folder = folder or self.retired
+        return {"path": str(folder), "bytes": self.size(folder), "cards": cards, "workspaces": list(workspaces)}
+
+    def main_row(self):
+        return {"name": "main", "commit": self.git("rev-parse", "main", cwd=self.repo).strip(), "onOrigin": True}
+
+    def look(self, **kw):
+        """`leftovers`, which changes no file."""
+        before = self.files()
+        out = self.ok("leftovers", "--slug", "widgets", **kw)
+        self.assertEqual(self.files(), before)
+        return out
+
+    def refused(self, text, *options, **kw):
+        """`--clear` ends with exit code 1 and the whole `text`, and no file changes. The lock file of a move may be new."""
+        before = self.files()
+        r = self.cli("leftovers", "--slug", "widgets", "--clear", *options, **kw)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", text))
+        after = self.files()
+        for state in (before, after):
+            state.pop(str(self.home / "issue-flow" / "transfer-widgets.lock"), None)
+        self.assertEqual(after, before)
+
+    def clear(self, *options, **kw):
+        return self.ok("leftovers", "--slug", "widgets", "--clear", *options, **kw)
+
+    def archive(self):
+        """The one backup, as {name: bytes}."""
+        (file,) = self.backups.iterdir()
+        with tarfile.open(file) as archive:
+            return file, {member.name: archive.extractfile(member).read() for member in archive}
+
+    def assert_cleared(self):
+        self.assertFalse(self.repo.exists())
+        self.assertEqual([path.name for path in self.repo.parent.iterdir()], [])
+        self.assertEqual(list((self.boards / "_archived").iterdir()), [])
+        self.assertEqual([path.name for path in (self.boards / "if-widgets").iterdir()], ["board.json"])
+        self.assertFalse((self.home / "issue-flow" / "clearing-widgets.json").exists())
+
+    def module_says(self, *options, **changes):
+        """Run `--clear` in this process with `changes` in the module. Gives (exit code, stderr)."""
+        module, err, code = load_module(), io.StringIO(), 0
+        with mock.patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stderr(err), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.ExitStack() as stack:
+            for name, value in changes.items():
+                stack.enter_context(mock.patch.object(module, name, value(module)))
+            try:
+                module.main(["--hermes-home", str(self.home), "leftovers", "--slug", "widgets", "--clear", *options])
+            except SystemExit as stop:
+                code = stop.code
+        return code, err.getvalue()
+
+
+class Leftovers(LeftoversBase):
+    """`leftovers` only reads."""
+
+    def test_the_whole_list(self):
+        tree = self.worktree()
+        (tree / "README.md").write_text("changed\n")
+        (tree / "draft.md").write_text("new\n")
+        here = self.branch("issue/6-here")
+        there = self.branch("issue/7-there")
+        self.git("push", "-q", "origin", "issue/7-there:refs/heads/other-name", cwd=self.repo)
+        (self.repo / "README.md").write_text("stashed\n")
+        self.git("stash", "-q", cwd=self.repo)
+        (self.repo / ".env").write_text("SECRET=1\n")
+        (self.repo / "notes.txt").write_text("new\n")
+        self.workspace()
+        (self.retired / "workspaces" / "t_1").mkdir()
+        main = self.main_row()
+        out = self.look()
+        self.assertEqual(out, {
+            "slug": "widgets", "owner": "thebeast", "clone": {"path": str(self.repo), "bytes": self.size(self.repo)},
+            "worktrees": [{"path": str(tree), "branch": "issue/five", "changed": 2, "onOrigin": True}],
+            "branches": [{"name": "issue/6-here", "commit": here, "onOrigin": False},
+                         {"name": "issue/7-there", "commit": there, "onOrigin": True},
+                         {"name": "issue/five", "commit": main["commit"], "onOrigin": True}, main],
+            "stashes": 1, "changed": ["notes.txt", "ignored: .env"],
+            "boards": [self.board_row(workspaces=[{"card": "t_1", "bytes": 0}, {"card": "t_2", "bytes": 5}])],
+            "only": ["commits on branch issue/6-here", "1 stashes", f"1 changed files in {self.repo}",
+                     f"2 changed files in {tree}", f"1 ignored files in {self.repo}", "the workspace of card t_2 (5 B)"]})
+        self.assertNotIn("SECRET", json.dumps(out))
+
+    def test_only_is_empty_when_nothing_would_be_lost(self):
+        self.worktree()
+        out = self.look()
+        self.assertEqual((out["only"], out["changed"], "warnings" in out), ([], [], False))
+
+    def test_a_branch_that_origin_does_not_have_any_more_is_only_here(self):
+        """The remote-tracking branch of the clone still names the commit."""
+        self.branch("issue/8-merged")
+        self.git("push", "-q", "-u", "origin", "issue/8-merged", cwd=self.repo)
+        self.assertEqual(self.look()["only"], [])
+        self.git("update-ref", "-d", "refs/heads/issue/8-merged", cwd=self.origin)
+        self.assertEqual(self.look()["only"], ["commits on branch issue/8-merged"])
+
+    def test_commits_without_a_branch_are_named(self):
+        tree = self.worktree("loose", "--detach")
+        self.commit("loose", tree)
+        commit = self.branch("issue/9-x")
+        self.git("tag", "v1", commit, cwd=self.repo)
+        self.git("branch", "-D", "issue/9-x", cwd=self.repo)
+        self.git("tag", "v0", "main", cwd=self.repo)
+        out = self.look()
+        self.assertEqual(out["only"], ["commits on ref refs/tags/v1", f"commits of the detached worktree {tree}"])
+        self.assertEqual(out["worktrees"], [{"path": str(tree), "branch": None, "changed": 0, "onOrigin": False}])
+        self.git("push", "-q", "origin", "v1", cwd=self.repo)
+        self.assertEqual(self.look()["only"], [f"commits of the detached worktree {tree}"])
+        self.git("tag", "-a", "-m", "the notes", "v2", "main", cwd=self.repo)     # its text is only here
+        self.assertEqual(self.look()["only"], ["commits on ref refs/tags/v2", f"commits of the detached worktree {tree}"])
+
+    def test_a_stash_without_its_reflog_counts(self):
+        (self.repo / "README.md").write_text("stashed\n")
+        self.git("stash", "-q", cwd=self.repo)
+        self.git("reflog", "expire", "--expire=now", "--all", cwd=self.repo)
+        self.assertEqual(self.git("stash", "list", cwd=self.repo), "")
+        out = self.look()
+        self.assertEqual((out["stashes"], out["only"]), (1, ["1 stashes"]))
+
+    def test_another_clone_in_the_folder_of_a_worktree_is_no_worktree(self):
+        tree = self.worktree()
+        shutil.rmtree(tree)
+        self.git("clone", "-q", str(self.origin), str(tree))
+        self.assertEqual(self.look()["worktrees"], [])
+        self.assertEqual(self.look()["only"], [f"1 ignored files in {self.repo}"])
+
+    def test_ignored_folders_count_one_time_and_worktrees_do_not_count(self):
+        tree = self.worktree()
+        (self.repo / "build" / "deep").mkdir(parents=True)
+        self.assertEqual(self.look()["only"], [])       # an empty folder is no loss
+        for name in ("a", "b"):
+            (self.repo / "build" / "deep" / name).write_text("")
+        (self.repo / ".worktrees" / "log.txt").write_text("")
+        (tree / ".env").write_text("X=1\n")
+        out = self.look()
+        self.assertEqual(out["changed"], ["ignored: .worktrees/log.txt", "ignored: build/"])
+        self.assertEqual(out["only"], [f"2 ignored files in {self.repo}", f"1 ignored files in {tree}"])
+
+    def test_at_most_50_names(self):
+        for number in range(51):
+            (self.repo / f"f{number:02}").write_text("")
+        (self.repo / ".env").write_text("")
+        out = self.look()
+        self.assertEqual(out["changed"], [f"f{number:02}" for number in range(50)])
+        self.assertEqual(out["only"], [f"51 changed files in {self.repo}", f"1 ignored files in {self.repo}"])
+
+    def test_each_retired_board_and_the_board_that_is_still_there(self):
+        newer = self.retire("if-widgets-1700000009-1", [card(3, "done", 10)])
+        self.retire("if-widgets-two-1700000000", [])
+        active = self.boards / "if-widgets"
+        make_board_file(active / "kanban.db", [card(4, "done", 10)])
+        self.assertEqual(self.look()["boards"], [self.board_row(), self.board_row(newer, 1), self.board_row(active, 1)])
+
+    def test_a_card_that_is_only_in_the_write_ahead_log_counts(self):
+        db = sqlite3.connect(self.retired / "kanban.db")
+        self.addCleanup(db.close)
+        insert_cards(db, [card(3, "done", 30)])
+        self.assertGreater((self.retired / "kanban.db-wal").stat().st_size, 0)
+        self.assertEqual(self.look()["boards"], [self.board_row(cards=3)])
+
+    def test_a_board_file_that_cannot_be_read_has_no_number(self):
+        (self.retired / "kanban.db").write_text("no database, and long enough for the header of one" * 9)
+        self.assertEqual(self.look()["boards"], [self.board_row(cards=None)])
+
+    def test_without_an_answer_of_origin_no_commit_counts_as_on_origin(self):
+        self.origin.rename(self.tmp / "away")
+        out = self.look()
+        self.assertEqual((out["branches"], out["only"]), ([dict(self.main_row(), onOrigin=False)], ["commits on branch main"]))
+        (warning,) = out["warnings"]
+        said = warning.removeprefix("origin gave no answer, so no commit counts as on origin: ")
+        self.assertRegex(said, r"^git -C \S+ failed: .+$")
+        self.refused(f"{self.KEPT}{warning}\n", "--accept-loss")
+
+    def test_a_project_of_this_machine_has_no_leftovers(self):
+        self.give_away(self.repo, "local")
+        for options in ([], ["--clear"], ["--clear", "--dry-run"]):
+            self.assertEqual(self.fails("leftovers", "--slug", "widgets", *options, code=1),
+                             "projects.py: widgets runs on this machine; leftovers are of a project that moved away\n")
+        self.assertTrue(self.repo.exists())
+
+    def test_the_options_of_clear_need_clear(self):
+        for option in ("--dry-run", "--accept-loss"):
+            self.assertEqual(self.fails("leftovers", "--slug", "widgets", option, code=1),
+                             "projects.py: --dry-run and --accept-loss go with --clear\n")
+
+    def test_the_text_of_a_size(self):
+        module = load_module()
+        self.assertEqual([module.size_text(number) for number in (0, 999, 1000, 1234, 72_400_000, 5_100_000_000, 10**13)],
+                         ["0 B", "999 B", "1.0 KB", "1.2 KB", "72 MB", "5.1 GB", "10000 GB"])
+
+
+class LeftoversClear(LeftoversBase):
+    """`leftovers --clear`. Each refusal leaves every file as it is."""
+
+    def test_it_removes_the_worktrees_the_clone_and_the_boards_and_keeps_the_entry(self):
+        inside, outside = self.worktree(), self.tmp / "src" / "outside"
+        self.git("worktree", "add", "-q", "-b", "issue/six", str(outside), "main", cwd=self.repo)
+        nested = inside / "nested"
+        self.git("worktree", "add", "-q", "-b", "issue/seven", str(nested), "main", cwd=self.repo)
+        newer = self.retire("if-widgets-1700000009", [card(3, "done", 10)])
+        other = self.retire("if-gadgets-1700000000", [])
+        kept = {name: (folder / name.partition("/")[2]).read_bytes() for folder in (self.retired, newer)
+                for name in (f"{folder.name}/kanban.db", f"{folder.name}/attachments/t_1/note.txt")}
+        before = self.registry.read_bytes()
+        out = self.clear()
+        file, held = self.archive()
+        self.assertEqual(out, {"slug": "widgets", "removed": [str(nested), str(inside), str(outside), str(self.repo),
+                                                              str(self.retired), str(newer)],
+                               "backup": str(file), "only": []})
+        self.assertRegex(file.name, r"^widgets-\d{8}T\d{6}Z\.tar\.gz$")
+        self.assertEqual(held, kept)
+        self.assertEqual((file.stat().st_mode & 0o777, self.backups.stat().st_mode & 0o777), (0o600, 0o700))
+        self.assertEqual(self.registry.read_bytes(), before)
+        self.assertEqual(list((self.boards / "_archived").iterdir()), [other])
+        shutil.rmtree(other)
+        self.assert_cleared()
+        self.assertEqual(self.look(), self.DONE)
+        self.assertEqual(self.clear(), {"slug": "widgets", "removed": [], "backup": None, "only": []})
+
+    def test_the_backup_has_the_write_ahead_log_and_a_link_as_a_link(self):
+        db = sqlite3.connect(self.retired / "kanban.db")
+        self.addCleanup(db.close)
+        insert_cards(db, [card(3, "done", 30)])
+        (self.retired / "attachments" / "link").symlink_to("/nowhere")
+        log = (self.retired / "kanban.db-wal").read_bytes()
+        out = self.clear()
+        with tarfile.open(out["backup"]) as archive:
+            self.assertEqual(archive.extractfile("if-widgets-1700000000/kanban.db-wal").read(), log)
+            self.assertEqual(archive.getmember("if-widgets-1700000000/attachments/link").linkname, "/nowhere")
+
+    def test_what_is_only_here_and_in_git_is_refused_also_with_accept_loss(self):
+        def stash():
+            (self.repo / "README.md").write_text("stashed\n")
+            self.git("stash", "-q", cwd=self.repo)
+
+        cases = {
+            "commit": (lambda: self.branch("issue/6-here"), "commits on branch issue/6-here"),
+            "stash": (stash, "1 stashes"),
+            "changed": (lambda: (self.repo / "README.md").write_text("changed\n"), "1 changed files in {repo}"),
+            "untracked": (lambda: (self.repo / "new.md").write_text("new\n"), "1 changed files in {repo}"),
+            "worktree": (lambda: (self.worktree() / "new.md").write_text("new\n"), "1 changed files in {repo}/.worktrees/five"),
+        }
+        for name, (make, text) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                make()
+                for options in ([], ["--accept-loss"]):
+                    self.refused(self.ONLY.format(text.format(repo=self.repo)), *options)
+
+    def test_an_ignored_file_and_a_workspace_need_accept_loss(self):
+        cases = {"ignored": (lambda: (self.repo / ".env").write_text("X=1\n"), "1 ignored files in {repo}"),
+                 "workspace": (self.workspace, "the workspace of card t_2 (5 B)")}
+        for name, (make, text) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                make()
+                text = text.format(repo=self.repo)
+                self.refused(self.ONLY.format(text))
+                out = self.clear("--accept-loss")
+                self.assertEqual(out, {"slug": "widgets", "removed": [str(self.repo), str(self.retired)],
+                                       "backup": str(self.archive()[0]), "only": [text]})
+                self.assert_cleared()
+
+    def test_the_refusal_names_each_thing(self):
+        self.branch("issue/6-here")
+        (self.repo / ".env").write_text("X=1\n")
+        self.workspace()
+        for options in ([], ["--accept-loss"]):
+            self.refused(self.ONLY.format(f"commits on branch issue/6-here; 1 ignored files in {self.repo}; "
+                                          "the workspace of card t_2 (5 B)"), *options)
+
+    def test_a_backup_folder_that_cannot_be_written(self):
+        self.backups.mkdir()
+        self.backups.chmod(0o500)
+        self.addCleanup(self.backups.chmod, 0o700)
+        self.refused(f"{self.KEPT}the backup failed: {self.backups}: Permission denied\n")
+
+    def test_a_backup_that_differs_when_it_is_read_again(self):
+        def other_archive(module):
+            write = module.write_archive
+
+            def wrong(handle, files):
+                fake = self.tmp / "other"
+                fake.write_text("other bytes")
+                write(handle, {name: fake if name.endswith("note.txt") else path for name, path in files.items()})
+            return wrong
+
+        def cut_archive(module):
+            return lambda handle, files: handle.write(b"no archive")
+
+        for change, text in ((other_archive, "if-widgets-1700000000/attachments/t_1/note.txt has another SHA-256 in the archive"),
+                             (cut_archive, "the archive cannot be read again: not a gzip file")):
+            with self.subTest(text):
+                before = self.files()
+                self.assertEqual(self.module_says(write_archive=change), (1, f"{self.KEPT}the backup failed: {text}\n"))
+                after = self.files()
+                self.assertEqual({path: data for path, data in after.items() if path not in before},
+                                 {str(self.backups): None, str(self.home / "issue-flow" / "transfer-widgets.lock"): b""}
+                                 if change is other_archive else {})
+                self.assertEqual({path: after.get(path, "gone") for path in before}, before)
+
+    def test_a_change_during_the_backup_stops_the_clear(self):
+        note = self.retired / "attachments" / "t_1" / "note.txt"
+        for change in (lambda: (self.repo / "late.md").write_text("new\n"),
+                       lambda: note.write_text("A NOTE\n")):        # the same size as before
+            def late(module):
+                write = module.write_backup
+
+                def slow(target, files):
+                    marks = write(target, files)
+                    change()
+                    return marks
+                return slow
+
+            self.assertEqual(self.module_says(write_backup=late), (
+                1, f"{self.KEPT}the leftovers changed during the backup; run the same command again\n"))
+            self.assertTrue(self.repo.exists() and self.retired.exists())
+            (self.repo / "late.md").unlink(missing_ok=True)
+            time.sleep(1.1)
+
+    def test_a_project_that_came_back_or_changed_during_the_backup_stays(self):
+        def late(change):
+            def wrapped(module):
+                write = module.write_backup
+
+                def slow(target, files):
+                    marks = write(target, files)
+                    change()
+                    return marks
+                return slow
+            return wrapped
+
+        self.assertEqual(self.module_says(write_backup=late(lambda: self.give_away(self.repo, "local"))), (
+            1, "projects.py: widgets runs on this machine; leftovers are of a project that moved away\n"))
+        self.assertTrue(self.repo.exists() and self.retired.exists())
+        self.give_away(self.repo)
+        time.sleep(1.1)
+        self.assertEqual(self.module_says(write_backup=late(lambda: self.give_away(self.repo, "laptop"))), (
+            1, f"{self.KEPT}the entry of widgets changed; run the same command again\n"))
+        self.assertTrue(self.repo.exists() and self.retired.exists())
+
+    def test_the_dry_run_has_the_whole_output_and_writes_nothing(self):
+        tree = self.worktree()
+        self.branch("issue/6-here")
+        self.workspace()
+        before = self.files()
+        out = self.clear("--dry-run")
+        self.assertEqual(self.files(), before)
+        self.assertRegex(out["backup"], rf"^{re.escape(str(self.backups))}/widgets-\d{{8}}T\d{{6}}Z\.tar\.gz$")
+        self.assertEqual(out, {"slug": "widgets", "removes": [str(tree), str(self.repo), str(self.retired)],
+                               "backup": out["backup"],
+                               "only": ["commits on branch issue/6-here", "the workspace of card t_2 (5 B)"]})
+
+    def test_a_card_can_look_and_cannot_clear(self):
+        for card in CARD_MARKS:
+            with self.subTest(card=card):
+                self.can_look_and_cannot_clear(card)
+
+    def test_a_blank_mark_is_no_card(self):
+        self.assertEqual(self.clear(env=BLANK_MARKS)["removed"], [str(self.repo), str(self.retired)])
+
+    @unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
+    def test_the_terminal_of_a_card_in_the_real_hermes_can_look_and_cannot_clear(self):
+        self.can_look_and_cannot_clear(env_of_a_card_terminal(self.home, self.user))
+
+    def can_look_and_cannot_clear(self, env):
+        for options in ([], ["--accept-loss"]):
+            self.refused("projects.py: a card cannot clear the leftovers of widgets; the operator does it in a normal "
+                         "session\n", *options, env=env)
+        before = self.files()
+        self.assertEqual(self.look(env=env)["only"], [])
+        self.assertEqual(self.clear("--dry-run", env=env)["removes"], [str(self.repo), str(self.retired)])
+        self.assertEqual(self.files(), before)
+
+    def test_a_clone_path_that_is_a_link_is_never_removed(self):
+        real = self.tmp / "src" / "real"
+        self.repo.rename(real)
+        self.repo.symlink_to(real)
+        for options in (["--accept-loss"], ["--accept-loss", "--dry-run"]):
+            self.refused(f"projects.py: {self.repo} is a link, and no link is followed\n", *options)
+
+    def test_an_entry_whose_path_is_no_clone_is_never_removed(self):
+        text = f"projects.py: {self.repo} is no clone of acme/widgets; look at it and move it away\n"
+        away = self.tmp / "src" / "away"
+
+        def plain():
+            self.repo.mkdir()
+            (self.repo / "a.txt").write_text("a\n")
+
+        def below_a_repository():
+            self.git("init", "-q", cwd=self.repo.parent)
+            plain()
+            (self.repo / ".git").mkdir()
+
+        for make in (plain, below_a_repository,
+                     lambda: self.git("worktree", "add", "-q", "-b", "x", str(self.repo), "main", cwd=away),
+                     lambda: self.git("clone", "-q", str(self.make_bare(repo="gadgets")), str(self.repo))):
+            self.setUp()
+            text, away = text.replace(text.split()[1], str(self.repo)), self.tmp / "src" / "away"
+            self.repo.rename(away)
+            make()
+            self.refused(text, "--accept-loss")
+
+    def test_a_worktree_that_the_clone_does_not_name_is_never_removed(self):
+        tree = self.tmp / "src" / "five"
+        self.git("worktree", "add", "-q", "-b", "issue/five", str(tree), "main", cwd=self.repo)
+        copy = self.tmp / "src" / "copy"        # its `.git` file names the same worktree
+        shutil.copytree(tree, copy)
+        other = self.tmp / "src" / "other"
+        self.git("clone", "-q", str(self.origin), str(other))
+        theirs = self.tmp / "src" / "theirs"
+        self.git("worktree", "add", "-q", "-b", "issue/six", str(theirs), "main", cwd=other)
+        self.assertEqual(self.clear()["removed"], [str(tree), str(self.repo), str(self.retired)])
+        self.assertEqual(sorted(path.name for path in (self.tmp / "src").iterdir()), ["copy", "other", "theirs"])
+        self.assertEqual([(folder / "README.md").read_text() for folder in (copy, other, theirs)], ["x\n"] * 3)
+
+    def test_a_link_in_the_place_of_a_board_or_in_the_clone_is_not_followed(self):
+        target = self.tmp / "src" / "target"
+        target.mkdir()
+        (target / "a.txt").write_text("a\n")
+        link = self.boards / "_archived" / "if-widgets-1700000005"
+        link.symlink_to(target)
+        self.refused(f"{self.KEPT}{link} is a link, and no link is followed\n", "--accept-loss")
+        link.unlink()
+        (self.repo / "build").mkdir()
+        (self.repo / "build" / "link").symlink_to(target)
+        self.clear("--accept-loss")
+        self.assertEqual((target / "a.txt").read_text(), "a\n")
+        self.assertFalse(self.repo.exists())
+
+    def test_what_else_stops_a_clear_before_the_first_removal(self):
+        active = self.boards / "if-widgets"
+
+        def lock():
+            self.git("worktree", "lock", str(self.worktree()), cwd=self.repo)
+
+        def second(**values):
+            data = json.loads(self.registry.read_text())
+            data["projects"].append({"slug": "gadgets", "client": "acme", "path": "/nowhere", "board": "if-gadgets", **values})
+            self.registry.write_text(json.dumps(data))
+
+        def old_submodule():
+            """Its repository is in its own folder, and `git status` shows nothing."""
+            self.git("clone", "-q", str(self.origin), str(self.repo / "lib"))
+            self.git("-c", "advice.addEmbeddedRepo=false", "add", "lib", cwd=self.repo)
+            self.git("commit", "-q", "-m", "lib", cwd=self.repo)
+            self.git("push", "-q", "origin", "main", cwd=self.repo)
+
+        def paused_rebase():
+            """`--autostash` keeps the change in a commit that no ref names."""
+            (self.repo / "README.md").write_text("changed\n")
+            self.env["GIT_SEQUENCE_EDITOR"] = "echo break >"
+            self.git("rebase", "-q", "-i", "--autostash", "main", cwd=self.repo)
+            self.assertEqual(self.git("status", "--porcelain", cwd=self.repo), "")
+
+        cases = [
+            (old_submodule, "{repo} has submodules, and their commits are not checked; remove the clone by hand"),
+            (paused_rebase, "{repo} has a rebase or a merge that is not finished; finish it first"),
+            (lambda: make_board_file(active / "kanban.db", []),
+             "the board if-widgets is still at {active}; archive it first: hermes kanban boards rm if-widgets"),
+            (lock, "the worktree {repo}/.worktrees/five is locked; unlock it first: "
+                   "git -C {repo} worktree unlock {repo}/.worktrees/five"),
+            (lambda: (self.repo / ".git" / "modules" / "lib").mkdir(parents=True),
+             "{repo} has submodules, and their commits are not checked; remove the clone by hand"),
+            (lambda: second(board="if-widgets"), "the board if-widgets is also the one of gadgets"),
+            (lambda: second(path=str(self.repo / "build" / "gadgets")),
+             "{repo} holds the folder of gadgets: {repo}/build/gadgets"),
+        ]
+        for make, text in cases:
+            with self.subTest(text):
+                self.setUp()
+                active = self.boards / "if-widgets"
+                make()
+                for options in (["--accept-loss"], ["--dry-run"]):
+                    self.refused(self.KEPT + text.format(repo=self.repo, active=active) + "\n", *options)
+
+    def test_a_clone_that_holds_the_hermes_home_is_never_removed(self):
+        """A person can keep the home folder in git."""
+        self.registry.write_text(self.registry.read_text().replace(str(self.repo), str(self.tmp)))
+        shutil.move(self.repo / ".git", self.tmp / ".git")
+        with open(self.tmp / ".git" / "info" / "exclude", "a") as handle:
+            handle.write("*\n")
+        self.git("reset", "-q", "--hard", cwd=self.tmp)
+        self.refused(f"{self.KEPT}{self.tmp} holds the Hermes home: {self.home}\n", "--accept-loss")
+
+    def test_a_clear_that_stops_after_the_clone_goes_on(self):
+        archived = self.boards / "_archived"
+        archived.chmod(0o500)
+        self.addCleanup(lambda: archived.exists() and archived.chmod(0o700))
+        r = self.cli("leftovers", "--slug", "widgets", "--clear")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (
+            1, "", f"projects.py: the clear stopped at {self.retired}: {self.retired}: Permission denied{self.AGAIN}"))
+        self.assertEqual((self.repo.exists(), self.retired.exists()), (False, True))
+        archived.chmod(0o700)
+        time.sleep(1.1)         # the name of the backup has the second
+        out = self.clear()
+        self.assertEqual(out["removed"], [str(self.retired)])
+        self.assert_cleared()
+        self.assertEqual(len(list(self.backups.iterdir())), 2)
+
+    def test_a_delete_that_stops_in_the_middle_of_a_folder_goes_on(self):
+        """The rest of the clone stays under another name, and the next run deletes it."""
+        fixed = self.repo / "build" / "fixed"
+        fixed.mkdir(parents=True)
+        (fixed / "a").write_text("a")
+        fixed.chmod(0o500)
+        rest = self.repo.parent / ".widgets.issue-flow-clear"
+        self.addCleanup(lambda: rest.exists() and (rest / "build" / "fixed").chmod(0o700))
+        text = self.fails("leftovers", "--slug", "widgets", "--clear", "--accept-loss", code=1)
+        # One version of Python names the file, and another one its folder.
+        self.assertEqual(text.replace("/fixed/a: ", "/fixed: "),
+                         f"projects.py: the clear stopped at {self.repo}: {rest}/build/fixed: Permission denied{self.AGAIN}")
+        out = self.look()
+        self.assertEqual((out["clone"], out["warnings"]), (
+            None, [f"an earlier clear stopped, and the rest of a folder is at {rest}"]))
+        self.assertEqual(self.clear("--dry-run")["removes"], [str(rest), str(self.retired)])
+        (rest / "build" / "fixed").chmod(0o700)
+        time.sleep(1.1)
+        self.assertEqual(self.clear("--accept-loss")["removed"], [str(rest), str(self.retired)])
+        self.assert_cleared()
+
+    def test_a_worktree_that_git_could_not_delete_whole_goes_on(self):
+        for place in (self.repo / "trees" / "five", self.repo / ".worktrees" / "five"):
+            with self.subTest(place.parent.name):
+                self.setUp()
+                tree = self.repo / place.parent.name / "five"
+                self.git("worktree", "add", "-q", "-b", "issue/five", str(tree), "main", cwd=self.repo)
+                fixed = tree / "build"
+                fixed.mkdir()
+                (fixed / "a").write_text("a")
+                fixed.chmod(0o500)
+                rest = tree.parent / ".five.issue-flow-clear"
+                self.addCleanup(lambda folder=rest / "build": folder.exists() and folder.chmod(0o700))
+                r = self.cli("leftovers", "--slug", "widgets", "--clear", "--accept-loss")
+                self.assertEqual((r.returncode, r.stderr.replace("/build/a: ", "/build: ")), (
+                    1, f"projects.py: the clear stopped at {tree}: {rest}/build: Permission denied{self.AGAIN}"))
+                self.assertEqual(self.look()["only"], [])
+                (rest / "build").chmod(0o700)
+                time.sleep(1.1)
+                self.assertEqual(self.clear()["removed"], [str(rest), str(self.repo), str(self.retired)])
+                self.assert_cleared()
+
+    def test_a_note_that_a_person_changed_deletes_no_other_folder(self):
+        other = self.tmp / "src" / "other"
+        other.mkdir()
+        (self.home / "issue-flow" / "clearing-widgets.json").write_text(json.dumps({"version": 1, "aside": [str(other), 5]}))
+        self.assertEqual(self.clear()["removed"], [str(self.repo), str(self.retired)])
+        self.assertTrue(other.exists())
+
+    def test_a_move_that_runs_stops_a_clear(self):
+        with open(self.home / "issue-flow" / "transfer-widgets.lock", "w") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            self.refused("projects.py: a transfer of project 'widgets' runs already\n")
 
 
 class Machines(RemoteBase):
@@ -2967,6 +3792,31 @@ class ReadmeTwoMachines(unittest.TestCase):
                          .split("\n7. **")[0].split())
         self.assertIn("For each other side, restart the gateway of that machine, the source first.", point)
 
+    def test_the_commands_on_a_card_with_a_deadline_are_the_ones_that_run_with_the_real_hermes(self):
+        """`RealHermesHold` runs `README_HOLD` (contract 12.187)."""
+        paragraph = self.section.split("**Cards that stop a transfer.**")[1].split("\n5. **")[0]
+        block = re.search(r"```bash\n(.*?)```", paragraph, re.S).group(1)
+        self.assertEqual(block.splitlines(), list(README_HOLD))
+        self.assertIn("`archive` removes the workspace and the worktree of the card.", " ".join(paragraph.split()))
+
+    def test_the_board_moves_with_the_project(self):
+        """Contract 12.188."""
+        text = " ".join(self.section.split())
+        for sentence in ("The board moves with all of its cards.",
+                         "A card in `todo` does not stop it while one of its parents is open. With `--no-cards`, each card "
+                         "in `todo` stops it.",
+                         "**The board moves with the project.** Each card keeps its id, its state, its comments and its "
+                         "attachments.",
+                         "Nobody works on the board during a move. When `transfer` sees a new row on the old board, it stops. "
+                         "Run the same command again. It does not see a change without a new row, or a write directly before "
+                         "it retires the board. Such a write is only in the folder `retired.source`.",
+                         "With `--no-cards`, the cards stay on the old machine, and each open card gets a comment that starts "
+                         "with \"Moved:\". A new machine without a board of the project gets an empty one. A machine that "
+                         "had the project before keeps its old board and the cards on it. Look at them before the PM starts "
+                         "there. When an earlier move retired that board, `transfer` stops and names the step."):
+            self.assertIn(sentence, text)
+        self.assertNotIn("The new machine gets a new board", text)
+
     def test_each_command_of_projects_py_is_accepted(self):
         module = load_module()
         calls = [shlex.split(line.replace("<server id>", CHANNEL))[2:] for line in self.lines
@@ -2978,7 +3828,8 @@ class ReadmeTwoMachines(unittest.TestCase):
             "set --slug <slug> --owner <machine>",
             f"settings set --key discord.guildId --value {CHANNEL}", "machines", "remote-status --slug gadgets",
             "transfer --slug widgets --to thebeast --dry-run", "transfer --slug widgets --to thebeast",
-            "transfer --slug widgets --from thebeast --dry-run", "transfer --slug widgets --from thebeast"])
+            "transfer --slug widgets --from thebeast --dry-run", "transfer --slug widgets --from thebeast",
+            "leftovers --slug widgets", "leftovers --slug widgets --clear --dry-run", "leftovers --slug widgets --clear"])
         self.assertIn("discord.guildId", module.SETTINGS)
 
     def test_every_other_command_is_a_known_one(self):
@@ -2989,8 +3840,9 @@ class ReadmeTwoMachines(unittest.TestCase):
             "P=~/.hermes/issue-flow/projects.py", "hermes -p default gateway restart",
             "ssh -o BatchMode=yes will@10.0.0.2 true", "hermes -p default config set kanban.review_dispatch false",
             "hermes -p default config set kanban.auto_decompose false",
-            "P=~/.hermes/issue-flow/projects.py", "P=~/.hermes/issue-flow/projects.py", "hermes -p default gateway restart",
-            "P=~/.hermes/issue-flow/projects.py"])
+            "P=~/.hermes/issue-flow/projects.py", *README_HOLD, "P=~/.hermes/issue-flow/projects.py",
+            "hermes -p default gateway restart",
+            "P=~/.hermes/issue-flow/projects.py", "P=~/.hermes/issue-flow/projects.py"])
         for option in ("--create-profiles", "--dashboard-plugin"):
             self.assertIn(f"\n    {option}) ", install)
 
@@ -3120,6 +3972,8 @@ class FakeDiscord:
         self.counter = 500000000000000000
         self.topics = {}
         self.messages = {}
+        self.bots = []          # the tokens of other bots that the fake takes
+        self.authors = {}       # message id -> the Authorization of its author. Only the author edits a message.
         self.slow = 0           # seconds before a post is stored, so that two runs can meet
         fake = self
 
@@ -3149,7 +4003,7 @@ class FakeDiscord:
                         self.close_connection = True
                         return None
                     return self.answer(status, payload, headers)
-                if self.headers.get("Authorization") != "Bot " + TOKEN:
+                if self.headers.get("Authorization") not in ["Bot " + token for token in (TOKEN, *fake.bots)]:
                     return self.answer(401, {"message": "401: Unauthorized", "code": 0})
                 parts = self.path.strip("/").split("/")
                 if method == "GET" and parts == ["users", "@me", "guilds"]:
@@ -3179,6 +4033,7 @@ class FakeDiscord:
                     fake.counter += 1
                     made = str(fake.counter)
                     fake.messages[made] = {"channel": parts[1], "content": (body or {}).get("content"), "pinned": False}
+                    fake.authors[made] = self.headers.get("Authorization")
                     return self.answer(200, dict(body or {}, id=made, channel_id=parts[1]))
                 if parts[0] == "channels" and len(parts) == 2:
                     if method == "PATCH":
@@ -3192,6 +4047,10 @@ class FakeDiscord:
                         message["pinned"] = method == "PUT"
                         return self.answer(204, None)
                     if method == "PATCH":
+                        who = self.headers.get("Authorization")
+                        if fake.authors.get(parts[-1], who) != who:
+                            return self.answer(403, {"message": "Cannot edit a message authored by another user",
+                                                     "code": 50005})
                         message["content"] = body["content"]
                     return self.answer(200, {"id": parts[3], "content": message["content"], "pinned": message["pinned"]})
                 self.answer(404, {"message": "Unknown route", "code": 0})
@@ -3559,8 +4418,8 @@ ISSUES = "https://github.com/acme/widgets/issues"
 
 
 def who_part(folder="~/w", head="widgets (acme)", machine="box", profile="if-pm", version="not known", waits=None,
-             restart=False):
-    """The whole part "Who answers here" of contract 12.166, written out here on its own.
+             restart=False, hold=None):
+    """The whole part "Who answers here" of contracts 12.166 and 12.189, written out here on its own.
 
     The time of the line "Written" is `0`, as `timeless` writes it."""
     lines = ["**Who answers here**", "", f"- **Role:** the PM of {head}, profile `{profile}`"]
@@ -3569,6 +4428,8 @@ def who_part(folder="~/w", head="widgets (acme)", machine="box", profile="if-pm"
     if folder:
         lines.append(f"- **Folder:** `{folder}`")
     lines.append(f"- **Version:** {version}")
+    if hold:
+        lines.append(f"- **On hold:** {hold}")
     if waits:
         lines.append(f"- **Waits:** {waits} is on this machine and not in use yet")
     if restart:
@@ -3830,7 +4691,8 @@ class Guide(DiscordBase):
         entry = {"slug": "widgets", "client": "acme", "path": str(self.repo), "board": "if-widgets",
                  "forge": {"type": "github", "owner": "acme", "repo": "widgets"}, "discordChannel": CHANNEL,
                  "notifyTarget": f"discord:{CHANNEL}", "addedAt": out["project"]["addedAt"], "owner": "local",
-                 "hermesProject": "p_fake", "discordGuide": self.stored()}
+                 "hermesProject": "p_fake", "discordGuide": self.stored(),
+                 "discordGuideOwn": {"channel": CHANNEL, "message": self.ID}}
         self.assertEqual(entry, out["project"])
         self.assertEqual([entry], self.entries())
         self.assertNotIn("warnings", out)
@@ -4060,6 +4922,226 @@ class Guide(DiscordBase):
         self.assertEqual([NO_TOKEN], self.bind()["warnings"])
         self.assertEqual(([], None), (self.discord.requests, self.guide()))
         self.fails("discord", "describe", "--slug", "widgets", text=NO_TOKEN)
+
+    # -- a message of another bot, after a move (contract 12.186) --
+    ID2 = "500000000000000002"
+    OTHER_BOT = "Bot the-other-machine"
+    STAYS = f"the old pinned message {ID} of widgets is of another bot and stays pinned"
+
+    def of_another_bot(self, **own):
+        """The stored message is of another bot, and the machine has another name than its text says."""
+        self.bound()
+        self.discord.authors[self.ID] = self.OTHER_BOT
+        self.edit_entry(discordGuideOwn=own or None)
+        self.ok("settings", "set", "--key", "machineName", "--value", "other")
+
+    def edit_entry(self, **changes):
+        """Set keys of the entry. A key with None goes."""
+        data = json.loads(self.registry.read_text())
+        entry = data["projects"][0]
+        entry.update(changes)
+        for key, value in changes.items():
+            if value is None:
+                del entry[key]
+        self.registry.write_text(json.dumps(data))
+
+    def own(self):
+        return self.entries()[0].get("discordGuideOwn")
+
+    def takeover_calls(self, *between):
+        body = {"content": self.message(machine="other"), "allowed_mentions": {"parse": []}}
+        return [("GET", self.CH, None), ("GET", f"{self.POSTS}/{self.ID}", None),
+                ("PATCH", f"{self.POSTS}/{self.ID}", body), *between]
+
+    def posted_calls(self):
+        body = {"content": self.message(machine="other"), "allowed_mentions": {"parse": []}}
+        return [("POST", self.POSTS, body), ("PUT", f"{self.POSTS}/pins/{self.ID2}", None),
+                ("DELETE", f"{self.POSTS}/pins/{self.ID}", None)]
+
+    def assert_new_message(self):
+        self.assertEqual(self.stored(self.message(machine="other"), self.ID2), self.guide())
+        self.assertEqual({"channel": CHANNEL, "message": self.ID2}, self.own())
+
+    def test_a_message_of_another_bot_gets_a_message_of_this_machine_and_loses_its_pin(self):
+        self.of_another_bot()
+        r = self.cli("discord", "describe", "--slug", "widgets")
+        self.assertEqual((0, ""), (r.returncode, r.stderr))
+        self.assertEqual(self.result(message="posted"), json.loads(r.stdout))
+        self.assertEqual(self.takeover_calls(*self.posted_calls()), timeless(self.discord.calls()))
+        self.assert_new_message()
+        self.assertEqual([False, True], [m["pinned"] for m in self.discord.messages.values()])
+
+    def test_a_second_run_after_a_takeover_writes_nothing(self):
+        self.of_another_bot()
+        self.describe()
+        self.discord.requests.clear()
+        self.assertEqual(self.result(), self.describe())
+        self.assertEqual([("GET", self.CH, None), ("GET", f"{self.POSTS}/{self.ID2}", None)], self.discord.calls())
+
+    def test_a_refused_post_after_a_message_of_another_bot_changes_no_pin(self):
+        self.of_another_bot()
+        stored = self.guide()
+        self.refuse("POST", self.POSTS)
+        error = "the message of widgets was not posted: 403"
+        self.part(error, self.result(message="failed", warnings=[error]))
+        self.assertEqual(["GET", "GET", "PATCH", "POST"], [method for method, _, _ in self.discord.calls()])
+        del stored["hash"]      # so that the next `update --tell` tries again
+        self.assertEqual((stored, None), (self.guide(), self.own()))
+
+    def test_each_answer_to_the_unpin_of_the_old_message(self):
+        for status, warnings in ((403, [f"{self.STAYS}: the bot needs the right Pin Messages"]),
+                                 (500, [f"{self.STAYS}: 500"]), (404, [])):
+            with self.subTest(status=status):
+                self.setUp()
+                self.of_another_bot()
+                self.refuse("DELETE", f"{self.POSTS}/pins/{self.ID}", status)
+                r = self.cli("discord", "describe", "--slug", "widgets")
+                self.assertEqual((0, ""), (r.returncode, r.stderr))
+                self.assertEqual(self.result(message="posted", warnings=warnings), json.loads(r.stdout))
+                self.assert_new_message()
+                self.assert_token_nowhere(r)
+
+    def test_an_own_message_that_is_gone_is_posted_again(self):
+        gone = "500000000000000009"
+        self.of_another_bot(channel=CHANNEL, message=gone)
+        self.assertEqual(self.result(message="posted"), self.describe())
+        self.assertEqual(self.takeover_calls(("GET", f"{self.POSTS}/{gone}", None), *self.posted_calls()),
+                         timeless(self.discord.calls()))
+        self.assert_new_message()
+
+    def test_an_own_message_of_another_channel_is_not_read(self):
+        self.of_another_bot(channel=CHANNEL2, message="500000000000000009")
+        self.assertEqual(self.result(message="posted"), self.describe())
+        self.assertEqual(self.takeover_calls(*self.posted_calls()), timeless(self.discord.calls()))
+        self.assert_new_message()
+
+    def test_an_own_message_that_cannot_be_read_gets_no_second_one(self):
+        for status in (403, 500):
+            with self.subTest(status=status):
+                self.setUp()
+                own = "500000000000000009"
+                self.of_another_bot(channel=CHANNEL, message=own)
+                self.refuse("GET", f"{self.POSTS}/{own}", status)
+                error = f"the message of widgets was not posted: {status}"
+                self.part(error, self.result(message="failed", warnings=[error]))
+                self.assertEqual(["GET", "GET", "PATCH", "GET"], [method for method, _, _ in self.discord.calls()])
+                self.assertEqual(self.ID, self.guide()["message"])
+
+    def test_a_message_without_the_key_of_an_older_version_is_edited_and_gets_none(self):
+        self.bound()
+        self.edit_entry(discordGuideOwn=None)
+        self.ok("settings", "set", "--key", "machineName", "--value", "other")
+        self.assertEqual(self.result(message="edited"), self.describe())
+        self.assertIsNone(self.own())
+
+    def test_another_channel_or_none_removes_the_own_message(self):
+        for value, own in ((CHANNEL2, {"channel": CHANNEL2, "message": self.ID2}), ("none", None)):
+            with self.subTest(value=value):
+                self.setUp()
+                self.bound()
+                self.assertEqual({"channel": CHANNEL, "message": self.ID}, self.own())
+                self.ok("set", "--slug", "widgets", "--discord-channel", value)
+                self.assertEqual(own, self.own())
+
+    # -- three gaps of the takeover (contract 12.199) --
+    def whole(self, error=None, **result):
+        """`describe`: the exit code, and the whole output."""
+        r = self.cli("discord", "describe", "--slug", "widgets")
+        self.assertEqual((1, f"projects.py: {error}\n") if error else (0, ""), (r.returncode, r.stderr))
+        self.assertEqual(self.result(**result), json.loads(r.stdout))
+        self.assert_token_nowhere(r)
+
+    def test_a_failed_pin_of_the_own_message_keeps_the_old_pin(self):
+        self.of_another_bot()
+        self.refuse("PUT", f"{self.POSTS}/pins/{self.ID2}")
+        error = self.NO_PIN_RIGHT
+        self.whole(error, message="posted", pinned=False, warnings=[error])
+        self.assertEqual(self.takeover_calls(*self.posted_calls()[:2]), timeless(self.discord.calls()))
+        self.assert_new_message()
+        self.assertEqual([True, False], [m["pinned"] for m in self.discord.messages.values()])
+
+    def own_and_stored(self):
+        """The stored message is ID2, of another bot. The own message of this machine is ID, and it is not pinned."""
+        self.bound()
+        self.discord.messages[self.ID]["pinned"] = False
+        content = self.discord.messages[self.ID]["content"]
+        self.discord.messages[self.ID2] = {"channel": CHANNEL, "content": content, "pinned": True}
+        self.discord.authors[self.ID2] = self.OTHER_BOT
+        self.edit_entry(discordGuide=self.stored(id_=self.ID2))
+        self.ok("settings", "set", "--key", "machineName", "--value", "other")
+
+    def test_a_stored_message_that_is_gone_gives_the_own_message(self):
+        self.own_and_stored()
+        del self.discord.messages[self.ID2]
+        self.whole(message="edited")
+        body = {"content": self.message(machine="other"), "allowed_mentions": {"parse": []}}
+        self.assertEqual([("GET", self.CH, None), ("GET", f"{self.POSTS}/{self.ID2}", None),
+                          ("GET", f"{self.POSTS}/{self.ID}", None), ("PATCH", f"{self.POSTS}/{self.ID}", body),
+                          ("PUT", f"{self.POSTS}/pins/{self.ID}", None)], timeless(self.discord.calls()))
+        self.assertEqual(self.stored(self.message(machine="other")), self.guide())
+        self.assertEqual({"channel": CHANNEL, "message": self.ID}, self.own())
+        self.assertEqual([self.ID], list(self.discord.messages))
+
+    def test_an_own_message_that_cannot_be_used_after_a_gone_one_changes_nothing(self):
+        for method, status in (("GET", 500), ("GET", 403), ("PATCH", 500)):
+            with self.subTest(method=method, status=status):
+                self.setUp()
+                self.own_and_stored()
+                del self.discord.messages[self.ID2]
+                self.refuse(method, f"{self.POSTS}/{self.ID}", status)
+                error = f"the message of widgets was not posted: {status}"
+                self.whole(error, message="failed", pinned=False, warnings=[error])
+                self.assertNotIn("POST", [sent for sent, _, _ in self.discord.calls()])
+                self.assertEqual([], [path for sent, path in self.writes() if sent == "PUT"])
+                self.assertEqual((self.ID2, {"channel": CHANNEL, "message": self.ID}),
+                                 (self.guide()["message"], self.own()))
+                self.discord.script.clear()
+                self.assertEqual(self.result(message="edited"), self.describe())     # the next run uses it
+
+    def new_bot_calls(self, *before_post, unpinned=()):
+        """The calls when the edit of the stored message ID2 and of the own message ID both get 403."""
+        body = {"content": self.message(machine="other"), "allowed_mentions": {"parse": []}}
+        third = "500000000000000003"
+        return [("GET", self.CH, None), ("GET", f"{self.POSTS}/{self.ID2}", None), *before_post,
+                ("GET", f"{self.POSTS}/{self.ID}", None), ("PATCH", f"{self.POSTS}/{self.ID}", body),
+                ("POST", self.POSTS, body), ("PUT", f"{self.POSTS}/pins/{third}", None),
+                *(("DELETE", f"{self.POSTS}/pins/{old}", None) for old in unpinned)]
+
+    def new_bot(self):
+        """The two messages of `own_and_stored` are of other bots, and the fake gives the third id next."""
+        self.own_and_stored()
+        self.discord.authors[self.ID] = "Bot the-first-bot-of-this-machine"
+        self.discord.counter = 500000000000000002          # the id of the next post ends with 3
+
+    def test_a_refused_edit_of_the_own_message_gives_a_new_message(self):
+        self.new_bot()
+        self.whole(message="posted")
+        body = {"content": self.message(machine="other"), "allowed_mentions": {"parse": []}}
+        edit = ("PATCH", f"{self.POSTS}/{self.ID2}", body)
+        self.assertEqual(self.new_bot_calls(edit, unpinned=[self.ID2]), timeless(self.discord.calls()))
+        third = "500000000000000003"
+        self.assertEqual(self.stored(self.message(machine="other"), third), self.guide())
+        self.assertEqual({"channel": CHANNEL, "message": third}, self.own())
+
+    def test_a_refused_edit_of_the_own_message_after_a_gone_one_gives_a_new_message(self):
+        """The own message is still pinned here, so its pin goes, as the pin of each message of another bot does."""
+        self.new_bot()
+        del self.discord.messages[self.ID2]
+        self.discord.messages[self.ID]["pinned"] = True
+        self.whole(message="posted")
+        self.assertEqual(self.new_bot_calls(unpinned=[self.ID]), timeless(self.discord.calls()))
+        third = "500000000000000003"
+        self.assertEqual(self.stored(self.message(machine="other"), third), self.guide())
+        self.assertEqual({"channel": CHANNEL, "message": third}, self.own())
+
+    def test_another_failure_of_the_edit_of_the_own_message_stays_a_failure(self):
+        self.new_bot()
+        self.discord.script[("PATCH", f"{self.POSTS}/{self.ID}")] = [(500, {}, {})]
+        error = "the message of widgets was not posted: 500"
+        self.whole(error, message="failed", warnings=[error])
+        self.assertNotIn("POST", [sent for sent, _, _ in self.discord.calls()])
+        self.assertEqual([], [sent for sent, _ in self.writes() if sent == "DELETE"])
+        self.assertEqual((self.ID2, {"channel": CHANNEL, "message": self.ID}), (self.guide()["message"], self.own()))
 
     # -- the channel is left --
     def leave_calls(self):
@@ -4829,7 +5911,8 @@ class NewChannel(DiscordBase):
         out = self.ok(*self.args)
         first = "500000000000000004"
         entry = self.entry(out, self.MADE, discordFirst=first,
-                           discordGuide=self.stored("500000000000000003"))
+                           discordGuide=self.stored("500000000000000003"),
+                           discordGuideOwn={"channel": self.MADE, "message": "500000000000000003"})
         made = self.created(board=True, channelPrompt=True, route=True, freeResponse=True, channel=True, category=True)
         self.assertEqual({"project": entry, "created": made, "gateway": self.gateway,
                           "handedOver": self.handed_over(self.RESTART, channel=self.MADE)}, out)
@@ -4854,7 +5937,8 @@ class NewChannel(DiscordBase):
         self.seed_channels()
         out = self.ok(*self.args)
         first = "500000000000000002"
-        entry = self.entry(out, CH_2, discordFirst=first, discordGuide=self.stored(self.CATEGORY))
+        entry = self.entry(out, CH_2, discordFirst=first, discordGuide=self.stored(self.CATEGORY),
+                           discordGuideOwn={"channel": CH_2, "message": self.CATEGORY})
         made = self.created(board=True, channelPrompt=True, route=True, freeResponse=True, channel=False, category=False)
         self.assertEqual({"project": entry, "created": made, "gateway": self.gateway,
                           "handedOver": self.handed_over(self.RESTART, channel=CH_2)}, out)
@@ -5085,8 +6169,9 @@ class NewChannel(DiscordBase):
                 with self.subTest(step=step, restart=restart):
                     self.setUp()
                     self.seed_channels()
-                    if not restart:         # the gateway has this route already
+                    if not restart:         # the gateway has this route already, and it says so (contract 12.199)
                         (self.home / "fake-config.json").write_text(json.dumps({"gateway.profile_routes": [route]}))
+                        self.fake_state(useRoutes={"applied": True, "routes": 1})
                     for name, text in files.items():
                         (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
                         (self.repo / name).write_text(text)
@@ -5123,8 +6208,9 @@ class NewChannel(DiscordBase):
                 self.setUp()
                 self.ok("settings", "set", "--key", "discord.freeResponse", "--value", "false")
                 self.seed_channels()
-                if not restart:         # the gateway has this route already
+                if not restart:         # the gateway has this route already, and it says so (contract 12.199)
                     (self.home / "fake-config.json").write_text(json.dumps({"gateway.profile_routes": [route]}))
+                    self.fake_state(useRoutes={"applied": True, "routes": 1})
                 out = self.ok(*self.args)
                 first = self.discord.messages[out["project"]["discordFirst"]]
                 self.assertEqual(head + "`Plan this project.`" + (self.LAST if restart else ""), first["content"])
@@ -6248,7 +7334,8 @@ class FileChats(OwnerBase):
         self.refuse_routes()
         self.make_db(dict(id="a"), dict(id="b", chat_id=CHANNEL2), dict(id="c", chat_id=CHANNEL2))
         new = {**entry, "hermesProject": "p_fake"}
-        self.assertEqual({"project": new, "warnings": [NO_TOKEN]},
+        # The same channel again asks, too, and this gateway refuses (contract 12.199).
+        self.assertEqual({"project": new, "gateway": self.GATEWAY, "warnings": [NO_TOKEN]},
                          self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL))
         filed = {"a": "p_fake", "b": None, "c": None}
         self.assertEqual(([new], filed), (self.entries(), self.projects()))
@@ -6256,7 +7343,7 @@ class FileChats(OwnerBase):
         self.assertEqual({"project": new, "gateway": self.GATEWAY, "warnings": [self.EARLIER.format(2), NO_TOKEN]},
                          self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL2))
         self.assertEqual(([new], filed), (self.entries(), self.projects()))
-        self.assertEqual({"project": new, "warnings": [NO_TOKEN]},
+        self.assertEqual({"project": new, "gateway": self.GATEWAY, "warnings": [NO_TOKEN]},
                          self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL2))
         self.assertEqual({"a": "p_fake", "b": "p_fake", "c": "p_fake"}, self.projects())
         # One chat, and none.
@@ -6371,6 +7458,16 @@ class WhoAnswers(DiscordBase):
         self.ok("settings", "set", "--key", "discord.guildId", "--value", GUILD, "--key", "machineName", "--value",
                 "box")
         self.repo = self.make_repo("w", remote="https://github.com/acme/widgets.git")
+
+    def test_a_held_project_has_its_line_after_the_version(self):
+        """Contract 12.189. The reason is plain text, so it pings nobody."""
+        self.bound()
+        self.ok("set", "--slug", "widgets", "--hold", "wait for @everyone")
+        held = self.message(hold="wait for @\u200beveryone")
+        self.assertEqual(held, timeless(self.discord.messages[self.ID]["content"]))
+        self.ok("set", "--slug", "widgets", "--release-hold")
+        self.assertEqual(self.message(), timeless(self.discord.messages[self.ID]["content"]))
+        self.assertEqual([self.ID], list(self.discord.messages))
 
     def release(self, version):
         """Commit `plugin.yaml` with this version into the tracked checkout. Returns the commit and its name."""
@@ -6755,13 +7852,55 @@ class UsedRoutes(Base):
                                   **({"gateway": gateway} if gateway else {})}, out)
                 self.asked_once_after_the_last_write()
 
+    def test_the_same_channel_again_asks_and_says_the_restart_both_times(self):
+        """Contract 12.199: the first run changed the route. The second one changes nothing, and it asks, too."""
+        before = self.add("widgets", "acme", self.repo)["project"]
+        self.refuse_routes()
+        entry = {**before, "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}
+        for run in ("first", "second"):
+            with self.subTest(run):
+                self.log.unlink()
+                out = self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL)
+                self.assertEqual({"project": entry, "gateway": self.note("the gateway answered config_unreadable"),
+                                  "warnings": [NO_TOKEN]}, out)
+                self.assertEqual(1, self.calls().count(USE_ROUTES))
+
+    def test_the_same_channel_again_has_no_gateway_when_the_routes_are_taken(self):
+        before = self.add("widgets", "acme", self.repo)["project"]
+        entry = {**before, "discordChannel": CHANNEL, "notifyTarget": f"discord:{CHANNEL}"}
+        for run in ("first", "second"):
+            with self.subTest(run):
+                self.log.unlink()
+                out = self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL)
+                self.assertEqual({"project": entry, "warnings": [NO_TOKEN]}, out)
+                self.assertEqual(1, self.calls().count(USE_ROUTES))
+
+    def test_add_asks_for_a_route_that_is_there_already(self):
+        """Contract 12.199: `add` asks because the project has a channel, not because the route changed."""
+        route = {"name": "issue-flow-widgets", "platform": "discord", "guild_id": GUILD, "chat_id": CHANNEL,
+                 "profile": "if-pm"}
+        (self.home / "fake-config.json").write_text(json.dumps({"gateway.profile_routes": [route]}))
+        self.refuse_routes()
+        out = self.add("widgets", "acme", self.repo, "--discord-channel", CHANNEL)
+        self.assertFalse(out["created"]["route"])
+        self.assertEqual(self.note("the gateway answered config_unreadable"), out["gateway"])
+
+    def test_the_note_for_the_routes_of_another_home(self):
+        self.add("widgets", "acme", self.repo)
+        self.fake_state(useRoutes={"applied": False, "reason": "other_home"})
+        out = self.ok("set", "--slug", "widgets", "--discord-channel", CHANNEL)
+        self.assertEqual({"restartNeeded": True,
+                          "reason": "the running gateway did not take the new routes: the gateway answered other_home; "
+                                    "they apply after `hermes -p default gateway restart`",
+                          "command": "hermes -p default gateway restart"}, out["gateway"])
+
     def test_a_change_without_a_route_asks_nothing(self):
         self.add("widgets", "acme", self.repo, "--discord-channel", CHANNEL)
         self.refuse_routes()
         store = self.home / "fake-config.json"
-        for label, args, gone in (("nothing", ("--discord-channel", CHANNEL), None),
+        for label, args, gone in (("the notify target", ("--notify-target", "x:1"), None),
                                   ("the prompt", ("--client", "globex"), None),
-                                  ("the free channels", ("--discord-channel", CHANNEL), "discord.free_response_channels")):
+                                  ("the free channels", ("--client", "acme"), "discord.free_response_channels")):
             with self.subTest(label):
                 if gone:
                     data = json.loads(store.read_text())
@@ -6985,6 +8124,29 @@ def hermes_for_a_new_home() -> str:
         raise AssertionError(f"No Python environment is recorded for the Hermes source {source}. "
                              "Run `hermes pm repair`.")
     return hermes
+
+
+def env_of_a_card_terminal(home, user) -> dict:
+    """Return the variables that the installed Hermes gives the terminal of a card (contract 12.191).
+
+    `home` and `user` are temporary folders. It raises AssertionError when Hermes has no `scrub_kanban_env` any more, and when
+    the result still has the id of the card: then the tests with these variables show nothing new.
+    """
+    worker = {"HERMES_KANBAN_TASK": "t_ab12", "HERMES_KANBAN_RUN_ID": "1", "HERMES_KANBAN_CLAIM_LOCK": "box:1",
+              "HERMES_KANBAN_BOARD": "if-widgets", "HERMES_KANBAN_WORKSPACE": str(user),
+              "HERMES_KANBAN_DB": str(home / "kanban" / "boards" / "if-widgets" / "kanban.db"),
+              "HERMES_KANBAN_WORKSPACES_ROOT": str(home / "kanban" / "boards" / "if-widgets" / "workspaces"),
+              "HERMES_PROFILE": "if-worker", "HERMES_SESSION_SOURCE": "kanban"}
+    asked = subprocess.run([str(Path(hermes_for_a_new_home()).with_name("python")), str(FIX / "card_terminal.py"), hermes_source()],
+                           input=json.dumps(worker), capture_output=True, text=True, cwd=user,
+                           env={"PATH": os.environ["PATH"], "HOME": str(user), "HERMES_HOME": str(home),
+                                "HERMES_DISABLE_LAZY_INSTALLS": "1", "PYTHONDONTWRITEBYTECODE": "1"})
+    if asked.returncode != 0:
+        raise AssertionError(f"Hermes did not give the environment of a card: {asked.stderr}")
+    env = json.loads(asked.stdout.splitlines()[-1])
+    if "HERMES_KANBAN_TASK" in env:
+        raise AssertionError("Hermes leaves HERMES_KANBAN_TASK in the terminal of a card. Read contract 12.191 again.")
+    return env
 
 
 @unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
@@ -8518,6 +9680,218 @@ class OwnerSpec(SpecBase, OwnerBase):
     def test_the_spec_can_still_be_read(self):
         self.assertEqual([c["id"] for c in self.show()["comments"]], [self.comment_id])
         self.assertEqual(self.page("spec.html")["path"], "spec.html")
+
+
+@unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
+class RealHermesHold(unittest.TestCase):
+    """The commands of the README on a card with a deadline, run by the REAL Hermes (contract 12.187).
+
+    The class follows the rules of `RealHermesConfig` (12.108). It passes no `HERMES_*` variable of the
+    caller on, so no command reaches a board outside its temporary home."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="projects-real-hold-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.hermes = hermes_for_a_new_home()
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("HERMES_")}
+        self.env.update(HOME=str(self.tmp), HERMES_HOME=str(self.tmp), HERMES_DISABLE_LAZY_INSTALLS="1",
+                        PYTHONDONTWRITEBYTECODE="1")
+        self.run_hermes("kanban", "boards", "create", "if-widgets")
+        self.assertTrue((self.tmp / "kanban" / "boards" / "if-widgets").is_dir())
+
+    def run_hermes(self, *args):
+        result = subprocess.run([self.hermes, *args], capture_output=True, text=True, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def kanban(self, *args):
+        return self.run_hermes("kanban", "--board", "if-widgets", *args)
+
+    def create(self, *args):
+        return json.loads(self.kanban("create", *args, "--json"))["id"]
+
+    def task(self, card):
+        return json.loads(self.kanban("show", card, "--json"))["task"]
+
+    def test_the_commands_take_the_deadline_away_and_the_card_is_never_ready(self):
+        card = self.create("deploy later")
+        deadline = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=365)
+        self.kanban("schedule", card, "wait", "--until", deadline.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        task = self.task(card)
+        self.assertEqual((task["status"], task["scheduled_until"] is None), ("scheduled", False))
+        hold, statuses = None, []
+        for line in README_HOLD:
+            words = shlex.split(line)
+            self.assertEqual(words[:4], ["hermes", "kanban", "--board", "<board>"])
+            args = [{"<card>": card, "<hold>": hold}.get(word, word) for word in words[4:]]
+            if args[0] == "create":
+                hold = self.create(*args[1:])
+            else:
+                self.kanban(*args)
+            statuses.append((args[0], self.task(card)["status"], self.task(hold)["status"]))
+        self.assertEqual(statuses, [
+            ("create", "scheduled", "blocked"), ("link", "scheduled", "blocked"), ("unblock", "todo", "blocked"),
+            ("schedule", "scheduled", "blocked"), ("unlink", "scheduled", "blocked"),
+            ("archive", "scheduled", "archived")])
+        task = self.task(card)
+        self.assertEqual((task["status"], task["scheduled_until"]), ("scheduled", None))
+
+    def test_block_takes_a_card_in_ready(self):
+        card = self.create("ready now")
+        self.assertEqual(self.task(card)["status"], "ready")
+        self.kanban("block", card, "held for the move")
+        self.assertEqual(self.task(card)["status"], "blocked")
+
+
+@unittest.skipUnless(shutil.which("hermes"), "the real `hermes` CLI is not on PATH")
+class RealHermesBoardMove(unittest.TestCase):
+    """A board that moves to another machine and back, with the REAL Hermes on both sides (contract 12.188).
+
+    The two machines are two temporary homes, and the fake `ssh` runs the other half. The class follows the rules of
+    `RealHermesConfig` (12.108). It passes no `HERMES_*` variable of the caller on."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="projects-real-board-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.hermes = hermes_for_a_new_home()
+        (FIX / "ssh").chmod(0o755)
+        self.here, self.box, user, path = (self.tmp / name for name in ("here", "box", "user", "bin"))
+        for folder in (user, path):
+            folder.mkdir()
+        (path / "python3").symlink_to(sys.executable)
+        for name in ("git", "realpath", "dirname"):         # the script `hermes` of an environment calls the last two
+            (path / name).symlink_to(shutil.which(name))
+        (user / ".gitconfig").write_text("[user]\n\tname = T\n\temail = t@example.com\n[init]\n\tdefaultBranch = main\n")
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith(("HERMES_", "_HERMES_", "DISCORD_", "GIT_", "XDG_"))}
+        self.env.update(HOME=str(user), HERMES_DISABLE_LAZY_INSTALLS="1", PYTHONDONTWRITEBYTECODE="1",
+                        ISSUE_FLOW_HERMES_BIN=self.hermes, ISSUE_FLOW_SSH_BIN=str(FIX / "ssh"),
+                        FAKE_SSH_LOG=str(self.tmp / "ssh.log"), FAKE_SSH_HOME=str(self.box), FAKE_SSH_PATH=str(path),
+                        FAKE_SSH_STATE="", FAKE_SSH_HERMES_LOG="")
+        self.env.pop("FAKE_SSH_MODE", None)
+        for home in (self.here, self.box):
+            (home / "issue-flow").mkdir(parents=True)
+            (home / "config.yaml").write_text("kanban:\n  review_dispatch: false\n  auto_decompose: false\n")
+            (home / "issue-flow" / "settings.json").write_text(json.dumps({"dataDir": str(self.tmp / f"{home.name}-src")}))
+            shutil.copy(SCRIPT, home / "issue-flow" / "projects.py")
+        (self.here / "gateway-connections.json").write_text(json.dumps({"version": 2, "connections": [
+            {"id": "box", "kind": "ssh", "label": "Box", "host": "box.example", "remoteHermesPath": self.hermes}]}))
+        seed, self.origin = self.tmp / "seed", self.tmp / "remotes" / "acme" / "widgets.git"
+        seed.mkdir()
+        (seed / ".issue-flow.json").write_text(json.dumps({"forge": {"type": "gitea"}}))
+        for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "init"]):
+            self.run_ok(["git", *args], cwd=seed)
+        self.run_ok(["git", "clone", "-q", "--bare", str(seed), str(self.origin)])
+
+    def run_ok(self, argv, cwd=None, home=None):
+        result = subprocess.run(argv, capture_output=True, text=True, cwd=str(cwd or self.tmp),
+                                env=self.env if home is None else dict(self.env, HERMES_HOME=str(home)))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def projects(self, *args):
+        return json.loads(self.run_ok([sys.executable, str(SCRIPT), "--hermes-home", str(self.here), *args]))
+
+    def kanban(self, home, *args):
+        return self.run_ok([self.hermes, "-p", "default", "kanban", *args], home=home)
+
+    def on_board(self, home, *args):
+        return self.kanban(home, "--board", "if-widgets", *args)
+
+    def create(self, *args):
+        return json.loads(self.on_board(self.here, "create", *args, "--json"))["id"]
+
+    def cards(self, home):
+        """What a person sees of each card of the board of one machine."""
+        out = {}
+        for row in json.loads(self.on_board(home, "list", "--archived", "--json")):
+            shown = json.loads(self.on_board(home, "show", row["id"], "--json"))
+            self.assertNotIn(row["id"], out)
+            folder = home / "kanban" / "boards" / "if-widgets" / "attachments" / row["id"]
+            out[row["id"]] = {
+                "title": row["title"], "body": row["body"], "status": row["status"], "assignee": row["assignee"],
+                "comments": [(c["author"], c["body"]) for c in shown["comments"]], "parents": shown["parents"],
+                "attachments": {file.name: file.read_text() for file in folder.glob("*")}}
+        return out
+
+    def boards(self, home):
+        """(the boards of this name that are not archived, the folders of the retired ones)."""
+        boards = json.loads(self.kanban(home, "boards", "list", "--all", "--json"))
+        return ([board["slug"] for board in boards if board["slug"].startswith("if-") and not board["archived"]],
+                [str(path) for path in (home / "kanban" / "boards" / "_archived").glob("*")])
+
+    def test_each_card_goes_there_and_back_and_no_card_starts(self):
+        self.projects("add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin), "--no-discord")
+        blocked = self.create("a blocked card", "--assignee", "if-worker", "--initial-status", "blocked", "--body", "the body")
+        self.on_board(self.here, "comment", blocked, "first comment", "--author", "someone")
+        (self.tmp / "note.txt").write_text("attached\n")
+        self.on_board(self.here, "attach", blocked, str(self.tmp / "note.txt"))
+        review = self.create("a card in review", "--assignee", "default", "--workspace", f"worktree:{self.tmp}/wt",
+                             "--branch", "issue/1-x")
+        self.on_board(self.here, "request-review", review, "--summary", "ready")
+        child = self.create("a child in todo", "--parent", blocked)
+        timer = self.create("scheduled without a deadline", "--assignee", "default")
+        self.on_board(self.here, "schedule", timer, "wait for a person")
+        done = self.create("a card that is done", "--assignee", "default")
+        self.on_board(self.here, "complete", done, "--summary", "done")
+        before = self.cards(self.here)
+        self.assertEqual({card: row["status"] for card, row in before.items()}, {
+            blocked: "blocked", review: "review", child: "todo", timer: "scheduled", done: "done"})
+        self.assertEqual(before[blocked], {
+            "title": "a blocked card", "body": "the body", "status": "blocked", "assignee": "if-worker",
+            "comments": [("someone", "first comment")], "parents": [], "attachments": {"note.txt": "attached\n"}})
+        self.assertEqual(before[child]["parents"], [blocked])
+
+        for args, source, target, retired in (
+                (["--to", "box"], self.here, self.box, [1, 0]), (["--from", "box", "--as", "here"], self.box, self.here, [1, 1])):
+            with self.subTest(args=args):
+                out = self.projects("transfer", "--slug", "widgets", *args)
+                self.assertEqual(self.cards(target), before)
+                (folder,) = self.boards(source)[1]
+                self.assertEqual(out["board"]["retired"], {"source": folder, "target": None})
+                self.assertEqual((out["board"]["cards"], out["board"]["leftOnOldBoard"], out["commented"]), (5, [], []))
+                self.assertEqual(sorted((row["id"], row["status"], row["lands"], row["assigneeHere"])
+                                        for row in out["board"]["open"]),
+                                 sorted([(blocked, "blocked", "blocked", False), (review, "review", "review", True),
+                                         (child, "todo", "todo", True), (timer, "scheduled", "scheduled", True)]))
+                # One pass of the dispatcher: it promotes nothing and starts nothing.
+                text = self.on_board(target, "dispatch", "--dry-run")
+                self.assertRegex(text, r"(?m)^Promoted:\s+0$")
+                self.assertRegex(text, r"(?m)^Spawned:\s+0$")
+                self.assertEqual(self.cards(target), before)
+                self.assertEqual((self.boards(source)[0], self.boards(target)[0]), ([], ["if-widgets"]))
+                self.assertEqual([len(self.boards(home)[1]) for home in (self.here, self.box)], retired)
+
+    def test_a_card_that_gave_up_is_refused_and_then_held_as_the_text_says(self):
+        """The folder of the card cannot be made, so no worker starts. With one try, Hermes gives up at once."""
+        self.projects("add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin), "--no-discord")
+        card = self.create("a card that failed", "--assignee", "default", "--max-retries", "1", "--workspace",
+                           "dir:/proc/no-such-folder")
+        self.on_board(self.here, "dispatch")
+        self.assertEqual(self.cards(self.here)[card]["status"], "blocked")
+        result = subprocess.run([sys.executable, str(SCRIPT), "--hermes-home", str(self.here), "transfer", "--slug", "widgets",
+                                 "--to", "box"], capture_output=True, text=True, cwd=str(self.tmp), env=self.env)
+        self.assertEqual((result.returncode, result.stderr), (1, (
+            "projects.py: Hermes can start cards of board if-widgets on the source machine. blocked after failed runs: "
+            f"{card} (hold each one with 'hermes kanban --board if-widgets schedule <card>', because the move resets the "
+            "count of its failed runs)\n")))
+        self.on_board(self.here, "schedule", card)
+        out = self.projects("transfer", "--slug", "widgets", "--to", "box")
+        self.assertEqual([(row["id"], row["status"], row["lands"]) for row in out["board"]["open"]],
+                         [(card, "scheduled", "triage")])
+        self.assertRegex(self.on_board(self.box, "dispatch", "--dry-run"), r"(?m)^Spawned:\s+0$")
+        self.assertEqual(self.cards(self.box)[card]["status"], "triage")
+
+    def test_an_old_board_of_the_target_is_retired_and_its_card_is_named(self):
+        self.projects("add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin), "--no-discord")
+        card = self.create("a card that moves", "--initial-status", "blocked")
+        self.kanban(self.box, "boards", "create", "if-widgets")
+        old = json.loads(self.on_board(self.box, "create", "an old card", "--initial-status", "blocked", "--json"))["id"]
+        out = self.projects("transfer", "--slug", "widgets", "--to", "box")
+        (folder,) = self.boards(self.box)[1]
+        self.assertEqual((out["board"]["leftOnOldBoard"], out["board"]["retired"]["target"]), ([old], folder))
+        self.assertTrue((Path(folder) / "kanban.db").is_file())
+        self.assertEqual((list(self.cards(self.box)), self.boards(self.box)[0]), ([card], ["if-widgets"]))
 
 
 class HermesVersionFloor(unittest.TestCase):

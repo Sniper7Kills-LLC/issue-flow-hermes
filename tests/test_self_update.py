@@ -33,7 +33,7 @@ FILES = {"skills/issue-flow-worker/SKILL.md": "profiles/if-worker/skills/issue-f
 RESTART = (" Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
            "a plugin of issue-flow still runs the old version.")
 # These installs have no enabled page plugin, so `hermes` has no command that loads the plugins again (12.181).
-ASKS = " The gateway did not load them again: hermes ended with code 64." + RESTART
+ASKS = " The gateway did not load the plugins again: hermes ended with code 64." + RESTART
 
 
 class FakeContext:
