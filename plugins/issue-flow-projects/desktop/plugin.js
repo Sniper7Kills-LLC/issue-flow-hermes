@@ -3591,6 +3591,7 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
     if (open) readSource(digest)
   }
   const report = remote ? board.answer : project.openCards && { cards: project.openCards }
+  const hold = remote && report ? report.hold : project.hold
   const parked = report ? report.cards.filter(card => card.parked) : []
   const work = report ? report.cards.filter(card => !card.parked) : []
   const questions = parked.filter(card => card.parked === 'WILL' && card.status === 'blocked').length
@@ -3638,21 +3639,21 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
       style: { ...S.plain, padding: '15px 10px', minHeight: 44, display: 'grid', alignItems: 'center', gap: '4px 12px',
         textAlign: 'left', overflowWrap: 'anywhere', cursor: 'pointer', border: 0, width: '100%' },
       'aria-label': slug + ', open project', ref: navigation.isReturn(project) ? navigation.row : null,
-      'aria-describedby': [part + 'machine', part + 'counts', project.hold && part + 'hold', questions && part + 'questions', line && part + 'notice'].filter(Boolean).join(' '),
+      'aria-describedby': [part + 'machine', part + 'counts', hold && part + 'hold', questions && part + 'questions', line && part + 'notice'].filter(Boolean).join(' '),
       onClick: () => navigation.open(project) },
       span({ ...S.title, textDecoration: 'underline' }, slug),
       h('span', { id: part + 'machine', style: S.quiet }, 'Runs on ' + machine),
       h('span', { id: part + 'counts' }, rowCounts(remote ? report?.counts : project.cards, remote ? board : navigation.list)),
-      project.hold ? h('span', { id: part + 'hold', style: S.chip }, 'On hold') : null,
+      hold ? h('span', { id: part + 'hold', style: S.chip }, 'On hold') : null,
       questions ? h('span', { id: part + 'questions', style: { ...S.title, textAlign: 'right', gridArea: 'questions' } }, questions === 1 ? '1 question' : questions + ' questions') : null,
       line ? h('strong', { id: part + 'notice', style: { gridColumn: '1 / -1' } }, line) : null),
     // Keep the forms mounted while the operator visits the list.
     div(navigation.current ? { ...S.panel, gap: '8px' } : { display: 'none' },
       div(S.row, span(S.chip, 'Runs on ' + machine),
-        project.hold ? span(S.chip, 'On hold') : null,
+        hold ? span(S.chip, 'On hold') : null,
         remote && !report ? null : h(CardCounts, { cards: remote ? report.counts : project.cards, loading }),
         h(ProjectRead, { source: remote ? board : navigation.list, name: 'Board' })),
-      project.hold ? div(null, `On hold: ${project.hold.reason}. Released by: ${project.hold.by}. Since ${project.hold.since}.`) : null,
+      hold ? div(null, `On hold: ${hold.reason}. Released by: ${hold.by}. Since ${hold.since}.`) : null,
       h(ProjectBody, { project, api, moves, view, content, isCurrent: navigation.current === project }),
       moving ? metadata : manage,
       moving ? says : null))

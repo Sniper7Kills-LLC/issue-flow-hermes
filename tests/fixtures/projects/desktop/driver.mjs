@@ -382,11 +382,14 @@ async function visitProject(slug, check) {
   assert.deepEqual(writes()[1], ['POST', path, { release: true }, 620000])
   await fail(h, path, new Error('409: {"detail":"projects.py: not the owner"}'))
   assert.ok(pageText().includes('projects.py: not the owner'))
-  await loaded([{ ...REGISTRY[0], owner: 'lab', hold }])
+  const remote = await loaded([{ ...REGISTRY[0], owner: 'lab', hold }])
   assert.ok(rowDescription(projectButton('widgets')).includes('On hold'))
   await openProject('widgets')
   assert.ok(pageText().includes(held))
   assert.ok(!findButtons(n => ['Release the hold', 'Hold the project'].includes(textOf(n))).length)
+  await reply(remote, '/projects/widgets/remote?digest=false', { ok: true, cards: [], counts: {}, hold: { ...hold, reason: 'Review' } })
+  assert.ok(pageText().includes('On hold: Review. Released by: Jo. Since noon.'))
+  assert.ok(!pageText().includes(held))
 }
 
 // The list asks origin only on request (12.192).
@@ -3142,6 +3145,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   await twice('Confirm'); await finish(back, none, { ...result, ...reverse })
   assert.deepEqual(posts(back), [true, false].map(dryRun => ['POST', path, { from: 'lab', dryRun }]))
   await success(back, 'lab', 'this machine', 'local')
+  // An older script has none of the four fields. Its report keeps both restart lines above.
+  assert.ok(!/On hold|Still to do|Moved from|Open cards that move|Move the cards/.test(pageText()))
   const todo = [{ machine: 'lab', who: 'operator', what: 'restart the gateway: restart' },
     { machine: 'desk', who: 'operator', what: 'copy files' }, { machine: 'desk', who: 'agent', what: 'check cards' }]
   const items = ['Still to do', 'lab, operator: restart the gateway: restart', 'desk, operator: copy files', 'desk, agent: check cards']

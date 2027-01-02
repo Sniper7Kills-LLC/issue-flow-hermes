@@ -23062,9 +23062,12 @@ the same controls. Both use the routes of the dashboard. The plugin stays at 0.1
    Only the owner has `Hold the project`. The draft has `Reason` (one line, 1 to 300 characters), `Hold`, `Cancel`
    and `The pinned message of the channel shows the reason.` Instead, `Release the hold` asks
    `Release the hold? The PM can start cards again.` with `Confirm` and `Cancel`. Each question takes focus.
-   A success refreshes the list. The web dashboard shows only the badge with the reason as its title.
+   A wrong reason gives `Give one line of 1 to 300 characters.` A success refreshes the list.
+   The answer of the remote board replaces the hold of the local entry. The web dashboard shows only the badge with the reason as its title.
 5. Only a project of another machine has `What is still here`. Only a click starts the request.
    `Reading. This can take a minute.` precedes the clone and its size, the worktrees and the old boards with card counts.
+   The lines are `Clone: <path> (<bytes> bytes)`, `Worktree: <path> (<branch>)` and `Old board: <path> (<n> cards)`.
+   A detached worktree omits the branch. An unreadable board gives `unknown` for the count. Each warning follows.
    `Only on this machine` lists `only`, or says `Nothing here would be lost.` Then `To remove it, run this on this machine:`
    precedes `python3 ~/.hermes/issue-flow/projects.py leftovers --slug <slug> --clear`. With no clone, worktree or board,
    the page says `Nothing of this project is left on this machine.` Neither page can clear anything.
