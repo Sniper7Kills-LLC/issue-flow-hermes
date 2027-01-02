@@ -3152,6 +3152,44 @@ class Update(OneRunBase):
         self.ok("--update")
         self.assertEqual((self.plugin / "plugin.yaml").read_bytes(), path.read_bytes())
 
+    def test_the_first_version_of_the_oversight_plugin_is_updated_without_a_person(self):
+        """Contract 12.197: the SDK wants the tools in another order. `config.yaml` has the setting of the operator."""
+        source = self.repo / "plugins" / "issue-flow-oversight"
+        new = content(source)
+        for name in ("__init__.py", "plugin.yaml"):
+            shutil.copy(ROOT / "tests" / "fixtures" / "oversight-0.1.0" / name, source / name)
+        self.commit()
+        self.ok("--update")
+        place = self.home / "plugins" / "issue-flow-oversight"
+        self.assertIn('version: "0.1.0"', (place / "plugin.yaml").read_text())
+        (self.home / "profiles" / "planner" / "plugins").mkdir(parents=True)
+        (self.home / "profiles" / "planner" / "plugins" / "issue-flow-oversight").symlink_to(place)
+        config = self.home / "profiles" / "planner" / "config.yaml"
+        config.write_text("plugins:\n  enabled: [issue-flow-oversight]\n  entries:\n    issue-flow-oversight:\n"
+                          "      settings:\n        profile: planner\n")
+        before = config.read_bytes()
+        self.git("checkout", "-q", self.sha, "--", "plugins")
+        self.sha = self.commit()
+        self.assertEqual(content(source), new)
+        self.assertEqual(self.last_line("--update"), self.done_line(self.sha, self.RESTART))
+        self.assertEqual(content(place), new)
+        self.assertEqual(config.read_bytes(), before)
+
+    def test_another_order_of_the_tools_declares_nothing_new_and_another_tool_does(self):
+        path = self.repo / "plugins" / "issue-flow-oversight" / "plugin.yaml"
+        text = path.read_text()
+        tools = "  - issue_flow_parked_show\n  - issue_flow_request\n"
+        self.assertIn(tools, text)
+        path.write_text(text.replace(tools, "  - issue_flow_request\n  - issue_flow_parked_show\n"))
+        self.commit()
+        self.ok("--update")
+        self.log.unlink()
+        for other in ("  - issue_flow_request\n", tools + "  - new_tool\n", tools.replace("request", "other")):
+            with self.subTest(other=other):
+                path.write_text(text.replace(tools, other))
+                self.commit()
+                self.assert_stops("plugins/issue-flow-oversight/plugin.yaml declares something new; run install.sh --all by hand")
+
     def test_a_plugin_that_is_not_installed_is_no_stop(self):
         shutil.rmtree(self.plugin)
         self.assertEqual(self.last_line("--update"), self.done_line(self.sha, self.RESTART))
