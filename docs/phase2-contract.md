@@ -22847,7 +22847,8 @@ workspace. This section is about the rest.
 
 - `clone` is null when nothing is at the path of the entry. Then `worktrees`, `branches` and `changed` are empty, and
   `stashes` is 0.
-- `worktrees` has the worktrees that `git worktree list` of the clone names and whose folder is there. `changed` counts
+- `worktrees` has the worktrees that `git worktree list` of the clone names and whose `.git` file names this clone.
+  `changed` counts
   the changed and untracked files. `branch` is null for a detached worktree.
 - `onOrigin` is true when a branch of `origin` has the commit, whatever its name. The command asks `origin` itself and
   downloads the commits of its branches. It uses `git fetch --dry-run origin`, as `transfer` does (section 12.23). So
@@ -22873,7 +22874,8 @@ workspace. This section is about the rest.
   ```
 
   The words stay the same for the number 1. `<ref>` is a tag or another ref that is no branch. A tag that `origin` has,
-  too, is not there. A workspace without a file is not there. `<size>` is `5 B`, `1.2 KB`, `72 MB` or `5.1 GB`, and
+  too, is not there. An annotated tag that `origin` does not have is there, also on a commit of `origin`, because its
+  text is only here. A workspace without a file is not there. `<size>` is `5 B`, `1.2 KB`, `72 MB` or `5.1 GB`, and
   1 KB is 1000 bytes.
 - `warnings` is there only when it has a text:
 
@@ -22890,7 +22892,8 @@ way back works. The order is:
 
 1. The list of point 1, and each refusal below.
 2. The backup.
-3. The list again. When it differs, nothing is removed. Then the entry is read again, with the lock of the registry.
+3. The list again. When it differs, nothing is removed. Then the entry is read again, with the lock of the registry, and
+   the SHA-256 of each file in the backup is compared with the file once more.
 4. The worktrees, with `git worktree remove` and without force. An inner worktree goes before the one that holds it.
 5. The clone.
 6. The boards, the oldest one first.
@@ -22945,6 +22948,7 @@ projects.py: nothing was removed: the board if-widgets is still at <path>; archi
 projects.py: nothing was removed: the board if-widgets is also the one of <slug>
 projects.py: nothing was removed: the worktree <path> is locked; unlock it first: git -C <clone> worktree unlock <path>
 projects.py: nothing was removed: <clone> has submodules, and their commits are not checked; remove the clone by hand
+projects.py: nothing was removed: <clone> has a rebase or a merge that is not finished; finish it first
 projects.py: nothing was removed: <folder> holds <what>: <path>
 projects.py: nothing was removed: the leftovers changed during the backup; run the same command again
 projects.py: nothing was removed: the entry of S changed; run the same command again
@@ -22979,7 +22983,8 @@ This section says more than the text of the issue, or something else, in these p
   is the case after a move with `--no-cards`.
 - `git fetch --dry-run` takes the place of `git fetch origin`. It gives the same answer, and it changes no ref.
 - The backup also has `kanban.db-wal`.
-- A locked worktree, a submodule, a shared board, and another folder inside the clone are refused, too.
+- A locked worktree, a submodule, a rebase or a merge that is not finished, a shared board, and another folder inside the
+  clone are refused, too. A rebase with `--autostash` keeps changed files in a commit that no list of git names.
 
 #### Named limits
 
@@ -23000,6 +23005,10 @@ This section says more than the text of the issue, or something else, in these p
 - A process that is killed while git deletes a worktree leaves a worktree with deleted files. They count as changed.
   `git -C <worktree> restore .` brings them back.
 - Nothing deletes an old backup. A run that goes on after a stop makes one more archive.
+- A folder whose parent cannot be written is seen only when its turn comes. The folders before it are removed then. Make
+  the parent writable, and run the same command again.
+- When the project comes back after a clear that stopped, the rest of a folder stays until the project moves away again,
+  or until a person deletes it. The error named it.
 - Hermes keeps its marker of the archived board. The next move to this machine deletes it (section 12.188).
 - The pages show nothing of this yet. Section 12.192 does that.
 - Not run: a clear on a real machine. What is there from an earlier move is a decision of the owner.
@@ -23009,7 +23018,8 @@ This section says more than the text of the issue, or something else, in these p
 No test uses a path outside of its temporary folder.
 
 - `tests/test_projects.py` `Leftovers`: the whole list, and that each file is the same before and after; a branch that
-  `origin` deleted; a tag and a detached worktree; ignored folders; 50 names; an active board; a card in the write-ahead
+  `origin` deleted; a tag and a detached worktree; a stash without its reflog; another clone in the folder of a worktree;
+  ignored folders; 50 names; an active board; a card in the write-ahead
   log; an `origin` that gives no answer; a project of this machine.
 - `tests/test_projects.py` `LeftoversClear`:
   - the whole output, the files in the backup, and the entry that stays;

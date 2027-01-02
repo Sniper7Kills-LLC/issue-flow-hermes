@@ -6816,9 +6816,20 @@ def clone_trees(path):
     return blocks[0], blocks[1:]
 
 
-def live_trees(trees):
-    """The worktrees whose folder is there. git calls one without its `.git` file `prunable`: its files are no worktree."""
-    return [tree for tree in trees if "prunable" not in tree and os.path.isdir(tree["worktree"])]
+def live_trees(path, trees):
+    """The worktrees whose folder is there and belongs to the clone at `path`.
+
+    git still names a worktree when another repository is in its folder now. So the `.git` file there must name the clone.
+    """
+    def belongs(folder):
+        try:
+            text = Path(folder, ".git").read_text(encoding="utf-8", errors="surrogateescape")
+        except OSError:         # no file, or the `.git` folder of another clone
+            return False
+        own = os.path.join(folder, text.removeprefix("gitdir: ").strip())
+        return os.path.realpath(os.path.dirname(own)) == os.path.realpath(os.path.join(path, ".git", "worktrees"))
+
+    return [tree for tree in trees if "prunable" not in tree and belongs(tree["worktree"])]
 
 
 def origin_state(path):
@@ -6885,7 +6896,7 @@ def look_at_clone(path, out, asides):
         return commit.strip("0") != "" and int(git_text(path, "rev-list", "--count", "--max-count=1", commit, "--not", *heads)) > 0
 
     main, trees = clone_trees(path)
-    live = live_trees(trees)
+    live = live_trees(path, trees)
     folders = {os.path.realpath(tree["worktree"]) for tree in (main, *live)}
     kept, other = [], []
     for line in git_text(path, "for-each-ref", "--format=%(objectname) %(refname)").splitlines():
@@ -6894,14 +6905,17 @@ def look_at_clone(path, out, asides):
             name, pushed = ref[len("refs/heads/"):], not only_here(commit)
             out["branches"].append({"name": name, "commit": commit, "onOrigin": pushed})
             kept += [] if pushed else [f"commits on branch {name}"]
-        elif not ref.startswith("refs/remotes/") and ref != "refs/stash" and commit not in known:
+        elif ref == "refs/stash":
+            out["stashes"] = 1      # its reflog can be away, and then `git stash list` is empty
+        elif not ref.startswith("refs/remotes/") and commit not in known:
             target = run([git_bin(), "-C", str(path), "rev-parse", "--verify", "--quiet", ref + "^{commit}"],
                          check=False).stdout.strip()
-            other += [f"commits on ref {ref}"] if not target or only_here(target) else []
+            # An annotated tag is an object with a text of its own, also on a commit that `origin` has.
+            other += [f"commits on ref {ref}"] if target != commit or only_here(target) else []
     kept += other
     kept += [f"commits of the detached worktree {tree['worktree']}" for tree in (main, *trees)
              if "detached" in tree and only_here(tree["HEAD"])]
-    out["stashes"] = len(git_text(path, "stash", "list").splitlines())
+    out["stashes"] = max(out["stashes"], len(git_text(path, "stash", "list").splitlines()))
     kept += [f"{out['stashes']} stashes"] if out["stashes"] else []
     loose = []
     for tree in (main, *live):
@@ -6965,6 +6979,13 @@ def look_at_leftovers(home, entry):
         bool(kept), silent
 
 
+def has_submodule(folder):
+    """True when a submodule of this worktree has a repository. An old one keeps it in its own `.git` folder."""
+    text = run([git_bin(), "-C", str(folder), "ls-files", "-s", "-z"], errors="surrogateescape").stdout
+    return any(is_there(os.path.join(folder, row.partition("\t")[2], ".git")) for row in text.split("\0")
+               if row.startswith("160000 "))
+
+
 def clear_targets(home, data, entry, out):
     """(the worktrees, the clone or None, the board folders) that a clear removes. Raises for a path that is not safe."""
     path, board = entry["path"], entry.get("board")
@@ -6989,8 +7010,13 @@ def clear_targets(home, data, entry, out):
                                     f"git -C {path} worktree unlock {tree['worktree']}")
         # The commits of a submodule are in a repository of its own, and nothing above looked at it.
         git = Path(path, ".git")
-        if any(place.is_dir() and any(place.iterdir()) for place in (git / "modules", *git.glob("worktrees/*/modules"))):
+        if (any(place.is_dir() and any(place.iterdir()) for place in (git / "modules", *git.glob("worktrees/*/modules")))
+                or any(has_submodule(folder) for folder in (path, *trees))):
             raise ProjectsError(f"{KEPT}{path} has submodules, and their commits are not checked; remove the clone by hand")
+        # A rebase or a merge with --autostash keeps the changed files in a commit that only a file of these names.
+        if any(is_there(place / name) for place in (git, *git.glob("worktrees/*"))
+               for name in ("rebase-merge", "rebase-apply", "MERGE_AUTOSTASH")):
+            raise ProjectsError(f"{KEPT}{path} has a rebase or a merge that is not finished; finish it first")
     # A clone can be a folder above other things, such as the home folder of a person who keeps it in git.
     inside = [(str(home), "the Hermes home"), (str(boards_folder(home)), "the boards of Hermes"),
               (str(Path.home()), "the home folder of this user"), *((path, "the clone") for _ in [0] if clone),
@@ -7025,6 +7051,10 @@ def file_mark(path):
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
+def file_marks(files):
+    return {name: file_mark(path) for name, path in files.items()}
+
+
 def write_archive(handle, files):
     with tarfile.open(fileobj=handle, mode="w:gz") as archive:
         for name, path in files.items():
@@ -7046,10 +7076,11 @@ def backup_path(home, slug):
 
 
 def write_backup(target, files):
-    """Write the archive and compare it with the files. After a failure, no archive is there."""
+    """Write the archive and compare it with the files. Returns their `file_marks`. After a failure, no archive is there."""
     part = target.with_name(target.name + ".part")
+    mine = part
     try:
-        before = {name: file_mark(path) for name, path in files.items()}
+        before = file_marks(files)
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         if is_there(target):
             raise ProjectsError(f"{target} is there already")
@@ -7066,14 +7097,16 @@ def write_backup(target, files):
             if before.get(name) != marks.get(name):
                 raise ProjectsError(f"{name} has another SHA-256 in the archive")
         os.rename(part, target)
+        mine = target
         folder = os.open(target.parent, os.O_RDONLY)
         try:
             os.fsync(folder)        # without it, a crash of the machine can lose the new name
         finally:
             os.close(folder)
+        return before
     except (ProjectsError, OSError) as error:
         with suppress(OSError):
-            part.unlink()
+            mine.unlink()
         # The name of the archive has the time, so a failure to write names only its folder.
         named = isinstance(error, OSError) and str(error.filename) == str(part)
         reason = f"{target.parent}: {error.strerror}" if named else os_reason(error) if isinstance(error, OSError) else error
@@ -7183,15 +7216,17 @@ def clear_leftovers(home, slug, accept_loss):
         raise ProjectsError(f"{KEPT}these things are only on this machine: {'; '.join(out['only'])}")
     files = backup_files(boards)
     backup = backup_path(home, slug) if files else None
-    if backup:
-        write_backup(backup, files)
+    marks = write_backup(backup, files) if backup else {}
+    changed = f"{KEPT}the leftovers changed during the backup; run the same command again"
     if not same_leftovers(out, look_at_leftovers(home, entry)[0]):      # a backup can need minutes
-        raise ProjectsError(f"{KEPT}the leftovers changed during the backup; run the same command again")
+        raise ProjectsError(changed)
     removed = []
     # With the lock of the registry, the other machine cannot make this one the owner between two removals.
     with registry_lock(home):
         if left_entry(load_registry(home), slug) != entry:
             raise ProjectsError(f"{KEPT}the entry of {slug} changed; run the same command again")
+        if file_marks(backup_files(boards)) != marks:       # a changed row can leave each size and each number the same
+            raise ProjectsError(changed)
         steps = [*((place, lambda place: remove_aside(home, slug, place)) for place in read_clear_note(home, slug)),
                  *((place, lambda place: remove_tree(home, slug, clone, place)) for place in trees),
                  *((place, lambda place: remove_folder(home, slug, place)) for place in ([clone] if clone else []) + boards)]

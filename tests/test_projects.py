@@ -1931,6 +1931,23 @@ class Leftovers(LeftoversBase):
         self.assertEqual(out["worktrees"], [{"path": str(tree), "branch": None, "changed": 0, "onOrigin": False}])
         self.git("push", "-q", "origin", "v1", cwd=self.repo)
         self.assertEqual(self.look()["only"], [f"commits of the detached worktree {tree}"])
+        self.git("tag", "-a", "-m", "the notes", "v2", "main", cwd=self.repo)     # its text is only here
+        self.assertEqual(self.look()["only"], ["commits on ref refs/tags/v2", f"commits of the detached worktree {tree}"])
+
+    def test_a_stash_without_its_reflog_counts(self):
+        (self.repo / "README.md").write_text("stashed\n")
+        self.git("stash", "-q", cwd=self.repo)
+        self.git("reflog", "expire", "--expire=now", "--all", cwd=self.repo)
+        self.assertEqual(self.git("stash", "list", cwd=self.repo), "")
+        out = self.look()
+        self.assertEqual((out["stashes"], out["only"]), (1, ["1 stashes"]))
+
+    def test_another_clone_in_the_folder_of_a_worktree_is_no_worktree(self):
+        tree = self.worktree()
+        shutil.rmtree(tree)
+        self.git("clone", "-q", str(self.origin), str(tree))
+        self.assertEqual(self.look()["worktrees"], [])
+        self.assertEqual(self.look()["only"], [f"1 ignored files in {self.repo}"])
 
     def test_ignored_folders_count_one_time_and_worktrees_do_not_count(self):
         tree = self.worktree()
@@ -2108,17 +2125,23 @@ class LeftoversClear(LeftoversBase):
                 self.assertEqual({path: after.get(path, "gone") for path in before}, before)
 
     def test_a_change_during_the_backup_stops_the_clear(self):
-        def late(module):
-            write = module.write_backup
+        note = self.retired / "attachments" / "t_1" / "note.txt"
+        for change in (lambda: (self.repo / "late.md").write_text("new\n"),
+                       lambda: note.write_text("A NOTE\n")):        # the same size as before
+            def late(module):
+                write = module.write_backup
 
-            def slow(target, files):
-                write(target, files)
-                (self.repo / "late.md").write_text("new\n")
-            return slow
+                def slow(target, files):
+                    marks = write(target, files)
+                    change()
+                    return marks
+                return slow
 
-        self.assertEqual(self.module_says(write_backup=late), (
-            1, f"{self.KEPT}the leftovers changed during the backup; run the same command again\n"))
-        self.assertTrue((self.repo / "late.md").exists() and self.retired.exists())
+            self.assertEqual(self.module_says(write_backup=late), (
+                1, f"{self.KEPT}the leftovers changed during the backup; run the same command again\n"))
+            self.assertTrue(self.repo.exists() and self.retired.exists())
+            (self.repo / "late.md").unlink(missing_ok=True)
+            time.sleep(1.1)
 
     def test_a_project_that_came_back_or_changed_during_the_backup_stays(self):
         def late(change):
@@ -2126,8 +2149,9 @@ class LeftoversClear(LeftoversBase):
                 write = module.write_backup
 
                 def slow(target, files):
-                    write(target, files)
+                    marks = write(target, files)
                     change()
+                    return marks
                 return slow
             return wrapped
 
@@ -2229,7 +2253,23 @@ class LeftoversClear(LeftoversBase):
             data["projects"].append({"slug": "gadgets", "client": "acme", "path": "/nowhere", "board": "if-gadgets", **values})
             self.registry.write_text(json.dumps(data))
 
+        def old_submodule():
+            """Its repository is in its own folder, and `git status` shows nothing."""
+            self.git("clone", "-q", str(self.origin), str(self.repo / "lib"))
+            self.git("-c", "advice.addEmbeddedRepo=false", "add", "lib", cwd=self.repo)
+            self.git("commit", "-q", "-m", "lib", cwd=self.repo)
+            self.git("push", "-q", "origin", "main", cwd=self.repo)
+
+        def paused_rebase():
+            """`--autostash` keeps the change in a commit that no ref names."""
+            (self.repo / "README.md").write_text("changed\n")
+            self.env["GIT_SEQUENCE_EDITOR"] = "echo break >"
+            self.git("rebase", "-q", "-i", "--autostash", "main", cwd=self.repo)
+            self.assertEqual(self.git("status", "--porcelain", cwd=self.repo), "")
+
         cases = [
+            (old_submodule, "{repo} has submodules, and their commits are not checked; remove the clone by hand"),
+            (paused_rebase, "{repo} has a rebase or a merge that is not finished; finish it first"),
             (lambda: make_board_file(active / "kanban.db", []),
              "the board if-widgets is still at {active}; archive it first: hermes kanban boards rm if-widgets"),
             (lock, "the worktree {repo}/.worktrees/five is locked; unlock it first: "
