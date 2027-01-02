@@ -216,7 +216,7 @@ PARKED = ("WILL", "AIBOX", "OPS")                      # `<prefix>:` starts the 
 CARD_ID = re.compile(r"t_[0-9a-f]{4,32}")
 ANSWER_HEADER = "Answer from the operator:\n\n"
 ANSWER_RESULT = "answered by the operator; see the last comment"
-ANSWER_MAX = 2000            # with the header it stays below the 2048 characters that Hermes keeps of a comment
+ANSWER_MAX = 2000            # with the header it stays below the 2048 characters that Hermes keeps in a large context
 ANSWER_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\ufeff]")   # all but tab and newline
 SSH_SECONDS = 25             # one SSH call, the connection included
 GH_SECONDS = 25
@@ -9657,9 +9657,24 @@ CARD_STARTED = "The card {} on the board {} started during the update; look at i
 NEED_RESTART = ("Restart the gateway of this machine, and `hermes serve` or `hermes dashboard` when one runs: "
                 "a plugin of issue-flow still runs the old version.")
 INSTALL_OPEN = "OPEN: "         # a line on stdout for each point that needs a person (contract 12.71)
+# What Hermes writes into its error log when it refuses an update of this plugin, and the reason in it (contract
+# 12.196). The two values of the reason come from a plugin.yaml of `main`, so only the characters of a version pass.
+REFUSED_UPDATE = f"auto-apply of {PLUGIN} not applied: "
+NEEDS_HERMES = re.compile(r"requires hermes ([<>=!]{0,2}[0-9][0-9A-Za-z.,<>=! ]{0,40}), "
+                          r"running ([0-9][0-9A-Za-z.+?]{0,30}) ")
+WAITS_FOR_HERMES = "The update waits for a newer Hermes: it needs {}, and Hermes was {} at the last try."
 RELOAD_PLUGINS = "issue-flow-reload-plugins"    # a command of the plugin issue-flow-projects (contract 12.181)
 RELOAD_SECONDS = 90          # it asks the gateway to load the plugins of each home, one after the other
 OVERSIGHT = "issue-flow-oversight"
+# What a plugin cannot do in a process of its own (contract 12.198). The plugin writes the same sentence into the log.
+PROJECTS_PLUGIN = "issue-flow-projects"
+HOST_MODE = {
+    PROJECTS_PLUGIN: ("issue-flow-projects gives a running gateway no new routes and no new plugin code while "
+                      "plugins.isolation is host: run `hermes -p {} config set plugins.isolation in_process` and restart "
+                      "the gateway."),
+    CHANNELS_PLUGIN: ("issue-flow-channels makes no thread and files no chat while plugins.isolation is host: run "
+                      "`hermes -p {} config set plugins.isolation in_process` and restart the gateway."),
+}
 NOT_LOADED = "The gateway did not load the plugins again: {}."
 BOARD_GONE = "the board {} of the project {} is not there"
 UNINSTALLED = ("issue-flow was uninstalled on this machine, and nothing is updated. "
@@ -10329,6 +10344,60 @@ def main_state(home, record, commit):
     return None, None
 
 
+def names_isolation(home):
+    """Whether config.yaml of this home or of the administrator has the word `isolation`. It starts no process."""
+    for folder in (home, Path(os.environ.get("HERMES_MANAGED_DIR", "").strip() or "/etc/hermes")):
+        try:
+            if "isolation" in config_file(folder).read_text(encoding="utf-8", errors="replace"):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def host_sentences(home):
+    """One sentence for each plugin that Hermes runs in a process of its own and that does not work there (12.198).
+
+    A configuration that cannot be read gives no sentence: `version` must still answer.
+    """
+    found = []
+    try:
+        places = {PROJECTS_PLUGIN: home, CHANNELS_PLUGIN: pm_profile_home(home, load_settings(home)[1])}
+    except ProjectsError:
+        places = {PROJECTS_PLUGIN: home}
+    for plugin, place in places.items():
+        if not names_isolation(place):      # the default is in_process, and most answers need no call of `hermes`
+            continue
+        try:
+            plugins = config_get_json(place, "plugins")[1]
+        except ProjectsError:
+            continue
+        if isinstance(plugins, dict) and str(plugins.get("isolation")).strip().lower() == "host" \
+                and plugin in (plugins.get("enabled") or []):
+            found.append(HOST_MODE[plugin].format("default" if place == home else place.name))
+    return found
+
+
+def waits_for_hermes(home, latest):
+    """The sentence for an update to `latest` that Hermes refused because it is too old, else None (contract 12.196).
+
+    Hermes keeps the refused commit in `auto-apply.json` and the reason only in its error log. Both are read, and
+    nothing is asked of Hermes or of the network."""
+    told = read_quiet(home / "plugin-update-checks" / "auto-apply.json").get(PLUGIN)
+    if told != ["failed", latest]:
+        return None
+    for name in ("errors.log", "errors.log.1"):          # the newer file first: Hermes rotates the log
+        try:
+            lines = (home / "logs" / name).read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in reversed(lines):
+            if REFUSED_UPDATE in line:                   # the last refusal of this plugin decides
+                found = NEEDS_HERMES.search(line)
+                return WAITS_FOR_HERMES.format(found[1], found[2]) if found else None
+    return None
+
+
 def cmd_version(home, args):
     applied, commit = applied_commit(home), checkout_commit(home)
     pinned = ahead = latest = None
@@ -10350,9 +10419,12 @@ def cmd_version(home, args):
             message.append("Hermes has not looked at main for this version yet.")
         else:
             message.append(f"main is ahead: {commit_name(home, latest)}." if ahead else "main is not ahead.")
+            waits = waits_for_hermes(home, latest) if ahead else None
+            if waits:
+                message.append(waits)
     return {"applied": applied, "checkout": commit, "pinned": pinned, "mainAhead": ahead, "latest": latest,
-            "message": " ".join(message), "update": read_quiet(home / "issue-flow" / "update.json") or None,
-            "restartDue": restart_due(home)}
+            "message": " ".join([*message, *host_sentences(home)]),
+            "update": read_quiet(home / "issue-flow" / "update.json") or None, "restartDue": restart_due(home)}
 
 
 class Parser(argparse.ArgumentParser):

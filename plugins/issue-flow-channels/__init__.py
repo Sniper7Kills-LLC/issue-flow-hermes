@@ -32,6 +32,8 @@ TRIES = 5               # another change of the chat can come between the look a
 CODE = re.compile(r"[a-z][a-z_]{0,79}")
 MARKUP = re.compile(r"<(@[!&]?|#)(\d+)>|<a?(:\w+:)\d+>|<(/[^:<>]+):\d+>")
 LINK = re.compile(r"<?https?://(?:\w+\.)?discord(?:app)?\.com/channels/[\w@/]+>?")     # a channel or a message, by its ids
+HOST_MODE = ("issue-flow-channels makes no thread and files no chat while plugins.isolation is host: run "
+             "`hermes -p %s config set plugins.isolation in_process` and restart the gateway.")
 
 log = logging.getLogger(__name__)       # Hermes loads a plugin below `hermes_plugins`, which gateway.log takes
 
@@ -300,7 +302,24 @@ def file_chat_command(args):
     print(json.dumps({"project": project, "filed": filed}))
 
 
+def warn_of_host():
+    """One warning when Hermes runs the plugins in a process of their own (contract 12.198).
+
+    The hook then gets no live gateway and no message of Discord, and Hermes takes no command of the plugin. A mention
+    would fail without a word. `projects.py version` has the same sentence.
+    """
+    try:
+        from hermes_cli.config import load_config_readonly
+        mode = load_config_readonly()["plugins"]["isolation"]
+    except Exception:           # a Hermes without the setting loads each plugin into itself
+        return
+    if str(mode).strip().lower() == "host":
+        home = own_home()
+        log.warning(HOST_MODE, home.name if home.parent.name == "profiles" else "default")
+
+
 def register(ctx):
+    warn_of_host()
     hook, command = getattr(ctx, "register_hook", None), getattr(ctx, "register_cli_command", None)
     if callable(hook):
         hook("pre_gateway_dispatch", mention_starts_a_thread)
