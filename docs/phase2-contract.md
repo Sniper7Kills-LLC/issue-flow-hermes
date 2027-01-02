@@ -23133,7 +23133,8 @@ cards.py: tier step: card <id> was moved to <provider> for a quota, so it has no
 - For a card in `triage`, `rework` names `answer` (12.122).
 
 `merge` uses the message of 12.110: `both providers wrote this member, so it needs the second check`. A project without
-`secondCheck` has one check, as before.
+`secondCheck` has one check, as before. Each comment `quota switch: ` counts here, also the one of a move that stopped before
+step 8.
 
 #### Texts
 
