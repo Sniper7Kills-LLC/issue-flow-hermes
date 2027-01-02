@@ -12314,6 +12314,7 @@ It shows the state of each step in words. It marks the failed step and shows the
 |---|---|---|
 | `inspect` | `Check both machines` | `This run changed nothing.` |
 | `push` | `Push the branches` | `The project still runs on <from>. Some branches can be on GitHub already.` |
+| `board` | `Move the cards` (12.192) | The text of `take` or `push` (12.188, point 14). |
 | `take` | `Set up on the new machine` | `The project still runs on <from>. <to> can have a part of it.` |
 | `release` | `Hand over` | `Both machines count as owner now. Continue soon, so that only one PM works.` |
 
@@ -12333,7 +12334,7 @@ A refusal can hold the word `aborted`, for example in the name of a branch. A te
 Beside it the row offers `Move to another machine` or `Bring to this machine`, unless the table says "no usual control".
 
 On success the row names the new machine without a reload. The panel says `<slug> runs on <machine> now.` and shows each warning.
-For each non-null `gateway` it says `Restart the gateway of <machine>.` The old machine comes first.
+Without `todo` (12.192), each non-null `gateway` gives `Restart the gateway of <machine>.` The old machine comes first.
 The result stays until `Close`, also when the move ended while the page was closed (12.96, point 2).
 
 **Two owners.** On entry to the tab and on `Refresh`, the page asks `GET /machines/{machine}/projects` once per saved machine, and again after an end.
@@ -14616,7 +14617,7 @@ Row 18 of 12.96 is now two rows. Row 18 is for a machine `<M>` that counts as ow
 
 Row 18a is for a machine `<M>` that does not count as owner. The report has only these parts, for `inspect`, `push` and `take`:
 
-- the four steps with their states
+- the steps with their states (four or five, section 12.192)
 - `Message` with the whole message of the move (12.100)
 - `Close`
 
@@ -23075,7 +23076,10 @@ the same controls. Both use the routes of the dashboard. The plugin stays at 0.1
 
 `test_projects_plugin` checks both transports, the arguments and refusals. The desktop driver checks the card texts,
 each step, a failure, old answers, both reports, focus, the hold requests and the three lists after a click.
-The dashboard driver checks the badge and its title.
+The dashboard driver checks the badge and its title. Two older route lists now include the routes of point 6:
+`test_every_route_is_mounted_under_the_plugin_prefix` and `test_every_rest_path_is_a_route_of_the_backend`.
+In `test_stub_sdk_run`, the move table and the refusal test expect `Move the cards` instead of the line of `take`.
+`checkBoard` and the test of a replacement project now expect `What is still here` in the whole row.
 
 ### 12.193 The guards cover the tools that Hermes has now
 

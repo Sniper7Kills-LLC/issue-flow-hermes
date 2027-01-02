@@ -126,6 +126,7 @@ async function main() {
     lines: findAll([card], 'p').map(textOf)
   }))
   const out = { tables, text: textOf({ children: tree }), loads }
+  out.holds = findAll(tree, 'Badge').filter(n => textOf(n) === 'On hold').map(n => [textOf(n), n.props.title])
   if (usage) {
     for (const button of findAll(tree, 'Button').filter(n => textOf(n) === 'Usage')) button.props.onClick()
     out.usage = findAll(await settle(), 'div').filter(n => n.props.className === 'ifp-panel' && !n.props.role)

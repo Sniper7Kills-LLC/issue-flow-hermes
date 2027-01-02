@@ -876,6 +876,10 @@ python3 $P discord channels
 
 ### A project on hold
 
+On the machine that owns the project, open it in **Projects** in the desktop app or Webapp.
+Select **Hold the project**. Give the reason and select **Hold**. To let the PM start cards again,
+select **Release the hold**, then **Confirm**. The web dashboard shows **On hold** without these actions.
+
 A hold says that no work may start on a project for now. It is a field of the registry, so the PM, `cards.py` and a
 move know it:
 
@@ -1083,8 +1087,9 @@ worktree that has changes or commits that are not pushed.
    python3 $P transfer --slug widgets --from thebeast
    ```
 
-**Clear the old machine.** After a move, the old machine still has the clone, its worktrees and the retired board. Run
-these commands there:
+**Clear the old machine.** After a move, the old machine still has the clone, its worktrees and the retired board.
+Open the project there. Select **What is still here** to see the list. The page removes nothing.
+Run these commands on the old machine:
 
 ```bash
 P=~/.hermes/issue-flow/projects.py

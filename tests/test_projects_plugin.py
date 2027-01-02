@@ -2389,6 +2389,12 @@ class DashboardOwner(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
         return json.loads(r.stdout)
 
+    def test_a_hold_has_a_badge_but_no_action(self):
+        hold = {"reason": "Check the board", "by": "Jo", "since": "noon"}
+        out = self.show(self.row("widgets", hold=hold), self.row("tools", owner="lab", hold=hold))
+        self.assertEqual(out["holds"], [["On hold", "Check the board"]] * 2)
+        self.assertEqual([r["buttons"] for r in out["tables"][0]["rows"]], [self.BUTTONS, []])
+
     def test_the_row_shows_the_warnings_of_a_change_of_the_channel_until_its_next_action(self):
         """Contract 12.174."""
         def change(*warnings):
