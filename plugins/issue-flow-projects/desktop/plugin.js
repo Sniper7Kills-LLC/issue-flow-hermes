@@ -2550,15 +2550,18 @@ function MoveReport({ report, move, repeat, close }) {
     div(S.title, `The project runs on ${to}. The report of the move was lost.`), restart(from), restart(to),
     div(S.row, sbtn('Close', close)))
   if (report.kind === 'done') {
-    // The script lists every required restart in todo (12.190).
-    const gateway = result.todo?.length ? {} : result.gateway || {}
+    // The result has no list. The status read after the command can still name an older record.
+    const last = move.run && move.last?.run === move.run ? move.last : null
+    const todo = last?.state === 'done' ? last.todo : null
+    const gateway = todo?.length ? {} : result.gateway || {}
     return div(moveStyle,
       div(S.title, `${slug} runs on ${to} now.`),
       at ? div(S.quiet, `Finished at ${at}.`) : null,
       ...(result.warnings || []).map((text, i) => h('div', { key: i }, text)),
-      openPoints(result.todo),
+      openPoints(todo),
       gateway.source ? restart(from) : null,
       gateway.target ? restart(to) : null,
+      last?.state === 'running' ? div(null, 'The record of this move was not finished.') : null,
       // Without `at` the page could not remember that the report is closed.
       at ? div(S.row, sbtn('Close', close)) : null)
   }
@@ -3021,7 +3024,7 @@ function ProjectBody({ project, api, moves, view, content, isCurrent }) {
   const last = view.record
   return h('div', { ref: focus.row, tabIndex: -1, style: { ...S.panel, gap: '8px' } },
     last && !shown ? div(moveStyle,
-      div(S.title, `Moved from ${last.from} to ${last.to} at ${last.at}.`),
+      div(S.title, `Moved${last.from ? ` from ${last.from}` : ''}${last.to ? ` to ${last.to}` : ''} at ${last.at}.`),
       last.state === 'running' ? div(null, 'The record of this move was not finished.') : openPoints(last.todo),
       div(S.row, sbtn('Close', () => moves.hide(slug, true)))) : null,
     view.report && !shown ? h(MoveReport, { report: view.report, move, repeat, close: () => { setNotice(''); moves.hide(slug, true) } }) : null,

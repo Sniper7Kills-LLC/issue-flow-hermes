@@ -23057,8 +23057,12 @@ the same controls. Both use the routes of the dashboard. The plugin stays at 0.1
 2. `Move the cards` goes between `Push the branches` and `Set up on the new machine`. The state of `board`
    goes on that line, also on failure. With `noCards` true or an older file without the step, four lines remain.
 3. The report shows `Still to do` and `<machine>, <who>: <what>` for each item of `todo`.
+   The command gives no list. The page reads `transfer-status` again directly after the command.
+   For `done`, only `last` with the same `run` gives the list. Otherwise the restart instructions stay.
    A restart in the list replaces the separate restart instruction. On the other machine `last` gives the same list
-   below `Moved from <from> to <to> at <time>.` For `running` it says `The record of this move was not finished.`
+   below `Moved from <from> to <to> at <time>.` Omit each unknown machine and its preposition.
+   For example, without the source the line is `Moved to <to> at <time>.`
+   A `running` record says `The record of this move was not finished.` This also applies below a finished report.
    `Close` hides this report also after a new start. The record cannot start or continue a move.
 4. The row and the project view show `On hold`. The view says `On hold: <reason>. Released by: <by>. Since <time>.`
    Only the owner has `Hold the project`. The draft has `Reason` (one line, 1 to 300 characters), `Hold`, `Cancel`
@@ -23086,6 +23090,8 @@ the same controls. Both use the routes of the dashboard. The plugin stays at 0.1
 `test_projects_plugin` checks both transports, the arguments and refusals. The desktop driver checks the card texts,
 each step, a failure, old answers, both reports, focus, the hold requests and the lists after a click.
 It checks all four size units and the warnings after a clear stops.
+`MoveOverRpc.test_desktop_move_answers_match_the_commands` compares the keys of the desktop examples with real answers
+for the preview, `board.open`, the hold, `transfer`, `transfer-status` and `leftovers`.
 The dashboard driver checks the badge and its title. Two older route lists now include the routes of point 6:
 `test_every_route_is_mounted_under_the_plugin_prefix` and `test_every_rest_path_is_a_route_of_the_backend`.
 In `test_stub_sdk_run`, the move table and the refusal test expect `Move the cards` instead of the line of `take`.

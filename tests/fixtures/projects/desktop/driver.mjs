@@ -2,7 +2,8 @@
 // Imports the plugin against stub SDK modules, calls register() with a stub ctx that records every
 // member the plugin touches, mounts the registered pages in a tiny renderer (hooks, effects, state;
 // no DOM) and drives them through the scenarios below. Prints one JSON object on stdout.
-//   node driver.mjs <path of plugin.mjs>
+//   node driver.mjs <path of plugin.mjs> <version answers> <move answers>
+const moveAnswers = JSON.parse(process.argv[4])
 
 const rt = { cur: null, store: new Map(), effects: [], dirty: false, seen: new Set() }
 globalThis.__rt = rt
@@ -354,7 +355,7 @@ async function visitProject(slug, check) {
 {
   const h = await loaded([REGISTRY[0]])
   const path = '/projects/widgets/hold', id = 'ifp-hold-widgets'
-  const hold = { reason: 'Wait for Jo', by: 'Jo', since: 'noon' }
+  const { hold } = moveAnswers.hold.project
   await openProject('widgets')
   await click('Hold the project')
   assert.equal(focused(), byId(id))
@@ -369,7 +370,7 @@ async function visitProject(slug, check) {
   await click('Hold')
   const writes = () => summary(h).filter(c => c[1] === path)
   assert.deepEqual(writes(), [['POST', path, { reason: hold.reason }, 620000]])
-  await reply(h, path, { project: { ...REGISTRY[0], hold } })
+  await reply(h, path, moveAnswers.hold)
   await reply(h, '/projects?cards=true&open=true', { projects: [{ ...REGISTRY[0], hold }] })
   const held = 'On hold: Wait for Jo. Released by: Jo. Since noon.'
   assert.ok(pageText().includes(held))
@@ -399,7 +400,7 @@ async function visitProject(slug, check) {
   await openProject('widgets')
   const requests = () => summary(h).filter(c => c[1].includes('leftovers'))
   assert.deepEqual(requests(), [])
-  const empty = { clone: null, worktrees: [], boards: [], only: [] }
+  const empty = { ...moveAnswers.leftovers, clone: null, worktrees: [], boards: [], branches: [] }
   const warnings = ['an earlier clear stopped, and the rest of a folder is at /one',
     'an earlier clear stopped, and the rest of a folder is at /two']
   const command = ' To remove it, run this on this machine: python3 ~/.hermes/issue-flow/projects.py leftovers --slug widgets --clear'
@@ -414,7 +415,7 @@ async function visitProject(slug, check) {
   await checkList({ ...empty, warnings }, warnings.join(' ') + ' Only on this machine Nothing here would be lost.' + command)
   for (const [bytes, size] of [[5, '5 B'], [1200, '1.2 KB'], [72000000, '72 MB'], [5100000000, '5.1 GB']]) {
     const only = bytes === 5 ? ['a stash'] : []
-    await checkList({ clone: { path: '/src', bytes }, worktrees: [{ path: '/tree', branch: 'dev' }], boards: [{ path: '/old', cards: 2 }], only },
+    await checkList({ ...moveAnswers.leftovers, clone: { path: '/src', bytes }, only },
       `Clone: /src (${size}) Worktree: /tree (dev) Old board: /old (2 cards) Only on this machine `
       + (only[0] || 'Nothing here would be lost.') + command)
   }
@@ -2971,12 +2972,11 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const empty = { slug: 'widgets', from: 'local', to: 'lab', dryRun: true, pushed: [], warnings: [],
     left: { dirty: [], detached: [], cards: [] } }
   const note = 'The new machine gets a new board, or it keeps the board that it has. A file such as .env is not copied.'
-  const cards = [{ id: 'a', title: 'First', lands: 'review', assigneeHere: true },
-    { id: 'b', title: 'Second', lands: 'triage', assigneeHere: false, assignee: 'ops' }]
-  for (const board of [null, { open: [] }, { open: cards, leftOnOldBoard: ['c'] }]) {
+  const { preview: plan, status } = moveAnswers
+  for (const board of [null, { ...plan.board, open: [] }, { ...plan.board, leftOnOldBoard: ['c'] }]) {
     const host = await row()
     await click(move); await type('ifp-move-widgets', 'lab'); await click(show)
-    await reply(host, path, { ...empty, board })
+    await reply(host, path, { ...plan, board })
     const end = !board ? [note] : ['The board moves with its cards. A file such as .env is not copied.',
       ...(!board.open.length ? ['No open card moves.'] : ['Open cards that move: 2', 'First', 'review on lab',
         'Second', 'triage on lab', 'lab has no profile ops. The card waits there.'])]
@@ -3156,17 +3156,24 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   await success(back, 'lab', 'this machine', 'local')
   // An older script has none of the four fields. Its report keeps both restart lines above.
   assert.ok(!/On hold|Still to do|Moved from|Open cards that move|Move the cards/.test(pageText()))
-  const todo = [{ machine: 'lab', who: 'operator', what: 'restart the gateway: restart' },
-    { machine: 'desk', who: 'operator', what: 'copy files' }, { machine: 'desk', who: 'agent', what: 'check cards' }]
-  const items = ['Still to do', 'lab, operator: restart the gateway: restart', 'desk, operator: copy files', 'desk, agent: check cards']
-  const caller = await row('lab')
-  await click(bring); await click(show); await reply(caller, path, { ...empty, ...reverse })
+  const items = ['Still to do', 'desk, operator: restart the gateway: hermes -p default gateway restart',
+    'lab, operator: restart the gateway: hermes -p default gateway restart',
+    'desk, operator: copy the files that git does not hold, such as .env']
+  const caller = await row()
+  await click(move); await type('ifp-move-widgets', 'lab'); await click(show); await reply(caller, path, plan)
   await click(ask); await click('Confirm')
-  await finish(caller, none, { ...result, ...reverse, gateway: { source: {} }, todo })
-  await reload(caller, 'local', { ...owned, projects: [] })
+  await reply(caller, path, { ...none, last: null }); await reply(caller, path, status.result)
+  await reply(caller, path, status)
+  await reload(caller, 'lab', { ...owned, projects: [] })
   assert.deepEqual(lines().filter(t => items.includes(t) || t.startsWith('Restart the gateway')), items)
   await click('Close'); assert.ok(!pageText().includes('Still to do'))
-  const received = { ...none, last: { from: 'lab', to: 'desk', at: 'noon', state: 'done', todo } }
+  const unfinished = 'The record of this move was not finished.'
+  for (const last of [null, { ...status.last, run: '0000000000000000' }, { ...status.last, state: 'running', todo: [] }]) {
+    await row('lab', machines, written({ ...status, last }))
+    assert.deepEqual(lines().filter(t => t.startsWith('Restart the gateway') || items.includes(t) || t === unfinished),
+      ['Restart the gateway of this machine.', 'Restart the gateway of lab.', ...(last?.state === 'running' ? [unfinished] : [])])
+  }
+  const received = { ...none, last: { ...status.last, from: 'lab', to: 'desk' } }
   const store = new Map()
   const arrive = async status => {
     const host = makeCtx('pending', { store }); mountRoot(host)
@@ -3178,6 +3185,8 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   assert.deepEqual(lines().filter(t => record.includes(t)), record)
   await click('Close'); assert.ok(!pageText().includes('Still to do'))
   await arrive(received); assert.deepEqual(lines().filter(t => record.includes(t)), [])
+  await arrive({ ...none, last: { ...received.last, from: null, at: 'one' } }); line('Moved to desk at one.')
+  await arrive({ ...none, last: { ...received.last, to: null, at: 'two' } }); line('Moved from lab at two.')
   await arrive({ ...none, last: { ...received.last, at: 'tomorrow', state: 'running', todo: [] } })
   line('The record of this move was not finished.')
   const reopened = await row('local', machines, running)

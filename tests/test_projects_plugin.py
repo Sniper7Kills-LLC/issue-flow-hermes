@@ -32,10 +32,10 @@ from unittest import mock
 try:
     from tests.test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase, key_of, \
         RemoteBase
-    from tests.test_transfer import BoardBase
+    from tests.test_transfer import BoardBase, REFUSED
 except ImportError:      # `unittest discover -s tests` imports the modules by their bare names
     from test_projects import Base, CHANNEL, CHANNEL2, FIX, SCRIPT, FakeDiscord, TOKEN, GUILD, SpecBase, RemoteBase, key_of
-    from test_transfer import BoardBase
+    from test_transfer import BoardBase, REFUSED
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugins" / "issue-flow-projects"
@@ -2201,6 +2201,43 @@ class MoveOverRpc(PluginBase, BoardBase):
         if self.api.router is None:
             self.skipTest("fastapi is not importable in this interpreter")
 
+    def test_desktop_move_answers_match_the_commands(self):
+        self.begin("to")
+
+        def call(route, body=None):
+            status, answer = self.api.dispatch("GET" if body is None else "POST", "/projects/widgets/" + route, body)
+            self.assertEqual(status, 200, answer)
+            return answer
+
+        hold = call("hold", {"reason": "Wait for Jo"})
+        call("hold", {"release": True})
+        self.edit_state(self.source, useRoutes=REFUSED)
+        self.edit_state(self.target, useRoutes=REFUSED)
+        preview = call("transfer", {"to": "thebeast"})
+        result = call("transfer", {"to": "thebeast", "dryRun": False})
+        state = call("transfer")
+        left = call("leftovers")
+        examples = json.loads((DESKTOP_FIX / "move.json").read_text())
+
+        def compare_keys(example, actual, path):
+            if isinstance(example, dict):
+                self.assertEqual(example.keys(), actual.keys(), path)
+                for key, value in example.items():
+                    compare_keys(value, actual[key], f"{path}.{key}")
+            elif isinstance(example, list) and actual:
+                for item in example:
+                    compare_keys(item, actual[0], path + "[]")
+
+        self.assertEqual(state["result"], result)
+        self.assertEqual(state["last"]["run"], state["run"])
+        self.assertEqual(len(state["last"]["todo"]), 3)
+        self.assertTrue(preview["board"]["open"])
+        self.assertTrue(left["boards"])
+        # The test clone has no linked worktree. Check that row against look_at_clone (12.191).
+        self.assertEqual(examples["leftovers"]["worktrees"], [
+            {"path": "/tree", "branch": "dev", "changed": 0, "onOrigin": True}])
+        compare_keys(examples, dict(hold=hold, preview=preview, status=state, leftovers=left), "desktop")
+
     def test_the_move_goes_on_when_the_page_goes_away(self):
         self.begin("to")
         call = {"method": "POST", "path": "/projects/widgets/transfer", "body": {"to": "thebeast"}, "wait": 20}
@@ -2802,7 +2839,8 @@ class DesktopHalf(unittest.TestCase):
             (module / "package.json").write_text(json.dumps({"name": name, "type": "module", "exports": exports}))
         shutil.copy2(DESKTOP, tmp / "plugin.mjs")
         shutil.copy2(DESKTOP_FIX / "driver.mjs", tmp / "driver.mjs")
-        r = subprocess.run([NODE, str(tmp / "driver.mjs"), str(tmp / "plugin.mjs"), json.dumps(VERSION_ANSWERS)],
+        r = subprocess.run([NODE, str(tmp / "driver.mjs"), str(tmp / "plugin.mjs"), json.dumps(VERSION_ANSWERS),
+                            (DESKTOP_FIX / "move.json").read_text()],
                            capture_output=True, text=True,
                            cwd=str(tmp), timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr[-9000:])  # the driver names each case that fails
