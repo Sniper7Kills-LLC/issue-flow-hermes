@@ -23,7 +23,7 @@
   "status": {
     "version":1, "slug":"widgets", "from":"local", "to":"lab", "state":"done", "step":"release", "side":"source",
     "startedAt":"morning", "at":"noon", "message":null, "key":"fa9ce76cc0b3547d", "dest":null, "as":null,
-    "noCards":false, "run":"d05fc022c8b0bb0f",
+    "noCards":false, "carriesBoard":true, "run":"d05fc022c8b0bb0f",
     "result":{
       "slug":"widgets", "from":"local", "to":"lab", "pushed":[],
       "target":{"path":"/src", "board":"if-widgets", "created":{"clone":true, "board":false, "channelPrompt":true,

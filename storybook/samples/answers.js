@@ -107,7 +107,7 @@ export const MOVE_PREVIEW_WITH_CARDS = {
   left: { dirty: [], detached: [], cards: [] }, replaces: [], hold: null, warnings: []
 }
 export const MOVE_FAILED_AT_BOARD = {
-  ...MOVE_FAILED, step: 'board', noCards: false,
+  ...MOVE_FAILED, step: 'board', noCards: false, carriesBoard: true,
   message: 'step board failed on the target machine: the board could not be written; run the same command again to continue'
 }
 
@@ -124,7 +124,7 @@ const record = (slug, from, to) => ({
 // A finished move of `gadgets` from this machine, as the source reads it.
 export const MOVE_DONE = {
   version: 1, slug: 'gadgets', from: 'local', to: LAB, state: 'done', step: 'release', side: 'source', run: 'run-2', key: 'key-gadgets',
-  startedAt: 'morning', at: 'noon', dest: null, as: null, noCards: false, message: null,
+  startedAt: 'morning', at: 'noon', dest: null, as: null, noCards: false, carriesBoard: true, message: null,
   result: {
     slug: 'gadgets', from: 'local', to: LAB, pushed: [], warnings: [], replaces: [], hold: null,
     left: { dirty: [], detached: [], cards: [] }

@@ -3779,7 +3779,8 @@ that must not have the copy gets no new one, and the run removes the one that is
 note about the gateway restart is a warning.
 
 A failure stops the run at that entry and keeps what is done. The command prints the output on stdout and
-exits 1. The next run goes on. The line on stderr counts the entries of this run:
+exits 1. The next run goes on. A project of another machine that has no clone here does not stop the run (12.205).
+The line on stderr counts the entries of this run:
 
 ```
 inventory-web: <reason>; 2 of 3 repositories are done; run the same command again to continue
@@ -4091,10 +4092,11 @@ move of the project runs, the reason is `a transfer of project 'inventory-web' r
 
 The copy of the main plan is committed as in 12.32, from the clone that is here, after `git fetch`.
 The refusal of 12.20 does not apply, because the commit goes to the forge and not into the state of
-the project. The run needs no `--machine` for this. Without a clone here, the entry fails:
+the project. The run needs no `--machine` for this. Without a clone here, the run leaves this entry out and goes on
+with the next ones. Section 12.205 has the key `leftOut` and the text:
 
 ```
-inventory-web: the project runs on 'thebeast' and has no clone here; 1 of 3 repositories are done; run the same command again to continue
+inventory-web: the project runs on 'thebeast' and has no clone here; make one with: git clone https://github.com/acme/inventory-web.git <path>; 2 of 3 repositories are done; run the same command again to continue
 ```
 
 #### When a plan counts as handed off
@@ -12086,10 +12088,11 @@ Issue #200, the first part of #192. The page itself is section 12.92. This secti
 {"version": 1, "slug": "widgets", "from": "local", "to": "thebeast", "state": "running",
  "step": "push", "side": "source", "startedAt": "2026-12-27T01:02:03Z", "at": "2026-12-27T01:02:09Z",
  "message": null, "result": null, "key": "3871802dcb404b62", "dest": null, "as": null, "noCards": false,
- "run": "9f86d081884c7d65"}
+ "carriesBoard": true, "run": "9f86d081884c7d65"}
 ```
 
-- `key`, `dest`, `as` and `run` are of section 12.106. `noCards` is true for a move with `--no-cards` (section 12.188). `remove` deletes the file. So do the steps `take` and `release` of a later move that the other
+- `key`, `dest`, `as` and `run` are of section 12.106. `noCards` is true for a move with `--no-cards` (section 12.188). `carriesBoard` is true for a move that
+  carries the board, from the step `push` on (section 12.205). `remove` deletes the file. So do the steps `take` and `release` of a later move that the other
   machine calls (section 12.109).
 - The move writes the file before each step and at its end, with a temporary file and a rename. `inspect` runs on both sides, so it
   has two writes: first with the side `source`, then with the side `target`.
@@ -22156,7 +22159,7 @@ refusal. `--dry-run` runs the look of step 1, so it gives the same text before a
 | `triage` | when `kanban.auto_decompose` of the source is not `false` | set it to false |
 | `review` | when `kanban.review_dispatch` of the source is not `false` | set it to false |
 | `todo` | always. Since section 12.188, not when the board moves and a parent of the card is open | archive it |
-| `blocked`, and only the count of its failed runs holds it | when the board moves (section 12.188) | hold it with `hermes kanban --board <board> schedule <card>` |
+| `blocked`, and only the count of its failed runs holds it | when the board moves (section 12.188), so not with an older target (section 12.205) | hold it with `hermes kanban --board <board> schedule <card>` |
 | `blocked` for another reason | no | |
 
 The settings are those of the default profile of the source (section 12.44). A setting is read only when a card needs
@@ -22249,7 +22252,8 @@ moved by hand, and lost their ids, their events and their runs. The owner decide
 
 **1. When.** A move carries the board when both sides can do it and `--no-cards` is not given. Each side says so in its
 answer to `inspect`: `"carriesBoard": true`. When one side is older, the cards stay as before this section, with this
-warning. Its first word is the older side:
+warning. A refusal of the source counts only when the target can take a board (section 12.205). The first word of the
+warning is the older side:
 
 ```
 source: the cards stay on the source machine: the projects.py there is too old to carry them
@@ -22306,12 +22310,16 @@ of the file is `<temporary file>`, and a token is `***`.
    the folder <folder> on the target holds more than the marker of an archived board; nothing was deleted, so look at it and move it away
    ```
 
+   Before all of this, it looks for work of the new owner on that board. Section 12.205 has the rule and the refusal.
+
 5. It imports with `--as <board>`. Then it checks that the answer names this board and the same number of cards:
 
    ```
    Hermes imported board 'if-widgets' as 'if-widgets-2' with 6 of 6 cards; the old board of the target is in <folder>
    Hermes imported board 'if-widgets' as 'if-widgets' with 6 of 7 cards; the target had no old board
    ```
+
+   When a clear deleted the old board, the text says where it is now (section 12.205).
 
 The file `<Hermes home>/issue-flow/retired-board-<slug>.json` of the target holds the folder and the open cards of each
 board that this move retired there. It is written before and after `boards rm`. So a run that was killed in between loses
@@ -22379,6 +22387,8 @@ there is the status on the target:
   target: these open cards were only on the old board of the target: t_x. That board is in <folder>
   ```
 
+  After a clear of that folder, `retired.target` is null, and the warning names the backup (section 12.205).
+
 - `commented` and `left.cards` are `[]` when the board moved.
 
 **10. `--dry-run`** has the same key `board`. `retired` is null for both sides in each dry run, also when a run that
@@ -22438,8 +22448,9 @@ This section says more than the text of the issue, or something else, in these p
 - After a run that stopped behind `board-in`, both machines have the cards. The source is still the owner. No card of
   the target can start while the settings of point 5 stay `false`.
 - Each run that is repeated after `board-in` leaves one more retired board on the target. What somebody did on the target
-  to a card of the first run is then only in that retired board. `leftOnOldBoard` compares ids, so it does not name
-  such a card. Do not work on the target before the move is `done`.
+  before the step `take` to a card of the first run is then only in that retired board. `leftOnOldBoard` compares ids, so
+  it does not name such a card. Work after `take` stops the next run (section 12.205). Do not work on the target before
+  the move is `done`.
 - `--no-cards` after a move with the board finds the marker of the retired board on the target. Then `take` stops with
   `the board ... on the target is archived; restore or delete it there first`. `hermes kanban boards rm --delete <board>`
   there deletes the marker. A run without `--no-cards` needs no such step.
@@ -22567,8 +22578,9 @@ A hold is lost in no run that fails:
 - `take` removes the hold of the target for a null only when the entry there was away. An entry that runs on the target
   already keeps its hold. It can be newer: a run failed after `take`, and then someone set a hold there.
 - The caller sends the hold that `inspect` saw with `release`. The move lock is on the calling machine only, so the
-  source can set or release its hold during the move. Then `release` changes nothing, and the next run takes the new
-  value:
+  source can set or release its hold during the move. Then `release` stops, and the next run takes the new value. It
+  looks three times: at its start, before it ignores the channel, and before it writes the owner. Only at the third look
+  the channel is ignored and the board is retired already (section 12.205):
 
   ```
   projects.py: step release failed on the source machine: the hold of the project changed during the move; run the same command again to continue
@@ -22699,7 +22711,8 @@ the record of the move cannot be written: <reason of the system>
 |---|---|---|
 | each side that `gateway` names, the source first | `operator` | `restart the gateway: hermes -p default gateway restart` |
 | the source, always | `operator` | `copy the files that git does not hold, such as .env` |
-| the target, when `leftOnOldBoard` is not empty | `agent` | `look at the old board: <n> cards are not on the new one` |
+| the target, when `leftOnOldBoard` is not empty and the old board is in its folder | `agent` | `look at the old board: <n> cards are not on the new one` |
+| the target, when a clear deleted that folder and a backup has the board (section 12.205) | `agent` | `look at the backup of the old board: <n> cards are not on the new one` |
 
 The command in the first row is the `command` of the `gateway` object.
 
@@ -22741,7 +22754,8 @@ The warnings have these sources:
 - **A step that ran on this machine.** Its text comes from Hermes, Discord, git or the system on this machine. So a path
   in it is of this machine. A step opens no SSH connection.
 - **The caller, with a fixed text.** These are the two warnings about an older version, and the one that names open cards
-  of an old board. The last one has the ids of the cards and the folder that the target gave. Only the target gets it.
+  of an old board. The last one has the ids of the cards and the folder or the backup that the target gave. Only the
+  target gets it.
 - **The caller, with a reason.** Only the warning of a step `back` that failed has one. Its reason can be an error of SSH,
   and that can name a file of the caller. So the record has the sentence without the reason:
 
@@ -23037,8 +23051,9 @@ This section says more than the text of the issue, or something else, in these p
 - The other machine can call a move back during a clear. Its step `take` can then see the old clone, and the clear removes
   it after that. `take` ends well, and so does the move. The new owner has no clone until the same `transfer` command runs
   again. That run clones.
-- After a clear, the hand-off of an amended plan stops at this project, because it commits the copy of the plan from the
-  clone that is here (section 12.35). Its error says `the project runs on '<owner>' and has no clone here`.
+- After a clear, the hand-off of an amended plan leaves this project out, because it commits the copy of the plan from
+  the clone that is here (section 12.35). Its error names the command that makes the clone again (section 12.205).
+- The list and the clear do not name the `verdictFile` of an auditor or explorer card. `transfer` does (section 12.205).
 - A process keeps the variables of the terminal that started it. So a server of the pages that a card or a child started
   can refuse a release of a hold, too. Start it again from a normal shell.
 - A process that is killed while git deletes a worktree leaves a worktree with deleted files. They count as changed.
@@ -23100,7 +23115,8 @@ the same controls. Both use the routes of the dashboard. The plugin stays at 0.1
    `<machine> has no profile <assignee>. The card waits there.` Only the warning names `leftOnOldBoard`.
    A null board keeps the old text.
 2. `Move the cards` goes between `Push the branches` and `Set up on the new machine`. The state of `board`
-   goes on that line, also on failure. With `noCards` true or an older file without the step, four lines remain.
+   goes on that line, also on failure. Without `carriesBoard` true, four lines remain. For a file without this key, `noCards` decides as
+   before (12.205).
 3. The report shows `Still to do` and `<machine>, <who>: <what>` for each item of `todo`.
    The command gives no list. The page reads `transfer-status` again directly after the command.
    For `done`, only `last` with the same `run` gives the list. Otherwise the restart instructions stay.
@@ -24777,3 +24793,212 @@ Older tests that changed:
   `assertNotIn("--workspace", ...)` is gone, and the asserted call has `--workspace scratch`.
 - The fake Hermes `tests/fixtures/cards/hermes` stores no path for `--workspace scratch`. No assertion changed with
   this.
+
+### 12.205 Seven gaps of a move
+
+Issue #528, batch #531. It changes sections 12.35, 12.91 and 12.187 to 12.192. Each place names it. It changes
+`scripts/projects.py`, the desktop page of `issue-flow-projects` and `README.md`. The release is `0.5.0` because
+`0.4.0` has a tag already. The page change raises `issue-flow-projects` to `0.20.0` in both plugin files.
+`Manifest.test_the_version_is_the_same_in_both_files` checks these versions in place of `0.4.0` and `0.19.0`.
+
+**Readers:** the PM and the operator on both machines; must not see: a path of the other machine in a record, an
+address or a token.
+
+#### Cause
+
+The audit of the epic #481 found seven gaps. None of them loses a card without a copy. Each one needs two things at the
+same time or a rare state.
+
+1. Two machines can each call a move of one project. The lock of a move is on the calling machine only. After the first
+   move was done, the later `board-in` replaced the board on which the new owner worked. No warning said so.
+2. `release` compared the hold once, at its start. A hold that came after this look was only in the entry of the source.
+   Both commands ended with exit code 0.
+3. The hand-off of an amended plan stopped at a project whose clone was cleared. The projects after it got no copy.
+4. The `verdictFile` of an auditor or explorer card stayed on the old machine, and no text named it.
+5. A move that went on named a retired board that a clear had deleted.
+6. The page said `Move the cards: done` when the cards stayed, because it read `noCards` only.
+7. The source refused a card for a board that moves, before the target could say that it is too old for a board.
+
+#### Behaviour
+
+**1. A board with new work is not replaced.** The rows of the board decide it, as in `release` (section 12.188, point 7).
+
+- `<Hermes home>/issue-flow/board-rows-<slug>.json` on the target holds the numbers of rows that the board had when a
+  move brought the project:
+
+  ```
+  {"version": 1, "rows": {"tasks": 6, "task_links": 1, "task_comments": 1, "task_events": 13, "task_runs": 0, "task_attachments": 1}}
+  ```
+
+- `board-in` writes it after the import, from the answer of Hermes. When no such file is there, `take` writes it at its
+  end. That is the case after a move with `--no-cards`. `take` then counts with `boards export --no-attachments`.
+- The file goes away when the project gets another owner, and with `remove`. Before the import, `board-in` writes the
+  counts from the manifest. It adds one event per card for the import. So a kill after the import leaves the counts.
+- A delayed export can have fewer rows than the board that arrived first. The same refusal applies in that case.
+  A new export with more rows on the source can still replace an unchanged copy.
+- Before it retires a board, `board-in` looks at three things: this machine owns the project, the board is active, and
+  the file is there. When all three are true, it counts the rows. When a number differs, it refuses. A number that only
+  one of the two has does not count. Nothing is changed:
+
+  ```
+  projects.py: step board failed on the target machine: the board 'if-widgets' on the target got new rows after a move gave the project to that machine, so it was not replaced. If the source machine still owns the project, add --no-cards to keep that board; run the same command again to continue
+  ```
+
+- `board-in` holds the lock of the registry from this look to the end of the import. So no `take` of the other move
+  makes this machine the owner in between.
+- After the other move was done, the same command ends well. It finds a complete move and carries no board.
+- After a move that stopped behind `take`, both machines count as owner. `--no-cards` keeps the board of the target. To
+  take the board of the source instead, archive the one of the target first: `hermes kanban boards rm if-widgets`.
+- A run that was killed and runs again finds the rows that its first run left, or no file. Both let it go on.
+- When `take` cannot write the file, the move goes on with this warning:
+
+  ```
+  target: the rows of board if-widgets were not noted, so a second move does not see new work on it: <reason>
+  ```
+
+**2. A hold is not lost.** `release` compares the hold three times: at its start, with the lock of the registry before it
+ignores the channel, and with the same lock directly before it writes the owner. `set --hold` needs this lock, too. After
+the owner is written, `set --hold` on the source is refused (section 12.20). So a hold that is set at any time before
+`release` ends is on the target after the move, or the move stops with the text of section 12.189.
+
+`take` also compares the hold of a local owner with the one that `inspect` saw on the target. If the hold changed
+and is not the incoming hold, a delayed `take` stops before it writes the entry:
+
+```
+projects.py: step take failed on the target machine: the hold of the project changed during the move; run the same command again to continue
+```
+
+At the third look of `release`, the channel is ignored and the board is retired already. The next run asks the target for the board
+(section 12.188, point 7) and gives it the hold.
+
+**3. The hand-off goes on.** When another machine owns a project and its clone is not here, the run leaves this entry
+out. It goes on with the next one. Only when a project was left out, the output has one more key. It is a list with one
+item for each such project:
+
+```
+"leftOut": [{"name": "inventory-web", "reason": "the project runs on 'thebeast' and has no clone here; make one with: git clone https://github.com/acme/inventory-web.git <path>"}]
+```
+
+`<path>` is the path of the entry on this machine. Quotes keep repeated spaces in it. `failed` stays null, unless another entry stops the run. The command
+ends with exit code 1, because a project has no copy. The line on stderr names each project that was left out, and then
+the one that failed:
+
+```
+projects.py: inventory-api: <reason>; inventory-web: <reason>; 1 of 3 repositories are done; run the same command again to continue
+```
+
+The idea does not count as handed off while an entry of the layout has no copy (section 12.35).
+
+**4. The full reports are named.** `inspect` of the source looks at each card of `if-auditor` and `if-explorer` when the
+caller asks for the cards. It reads the `verdictFile` of the last run, as `cards.py` does. Each one that is a file of
+this machine is in one warning of the move and of the dry run. Nothing is copied:
+
+```
+source: the full reports of these cards stay on the source machine: t_a (<file>), t_b (<file>). Hermes deletes such a file when nobody used it for 24 hours. Copy each one that you still need
+```
+
+The record of the source has the warning, and the record of the target does not (section 12.190). The output is for the
+caller, so it has the path also when the target calls.
+
+**5. A cleared board.** The file `retired-board-<slug>.json` can name a folder that `leftovers --clear` deleted. Then
+`retired.target` is null. The newest archive in `issue-flow/backups/` that has the board takes its place in the warning
+and in the error of an import. Without such an archive, the text names no place:
+
+```
+target: these open cards were only on the old board of the target: t_x. That board is in the backup <file>
+target: these open cards were only on the old board of the target: t_x. That board is not there any more
+Hermes imported board 'if-widgets' as 'if-widgets-2' with 6 of 6 cards; the old board of the target is in the backup <file>
+Hermes imported board 'if-widgets' as 'if-widgets-2' with 6 of 6 cards; the old board of the target is not there any more
+```
+
+`todo` is in the records of both machines, so its item has no path:
+
+```
+look at the backup of the old board: 1 cards are not on the new one
+```
+
+Without the folder and without a backup, `todo` has no item, because nobody can look at the board. `leftOnOldBoard` still
+has the ids. When only a backup has the missing cards, `retired.target` never names another folder. Before a clear,
+the command finishes a note that a kill left without a folder after retirement. Both records hide an address in a
+retired path as they do in a warning.
+
+**6. The page reads whether the board moves.** The state file has the key `carriesBoard`. It is false in the step
+`inspect`. From `push` on, it is true when this run sends the board, or when an earlier run of the move sent it and the
+source retired its board. It is false with `--no-cards`, with an older machine, and for a second run of a complete move.
+The page shows the line `Move the cards` when the key is true or the step is `board`. A state file of an older version has
+no such key. Then the page shows the lines as before: `noCards` false gives the line.
+
+**7. An older target.** When the source refuses, the caller asks the target whether it can take a board, before the
+refusal counts. When the target is too old, the caller asks the source again as with `--no-cards`. So only the cards of
+such a move can stop it, and the output has the warning of section 12.188, point 1, with `target`. When the target gives
+no answer or can take a board, the refusal of the source stays.
+
+#### Rulings
+
+- **Point 1 uses the rows and not the run.** A run that stopped and runs again has another `run`, too. So a rule on the
+  run would stop a good run. The record `received` decides nothing (section 12.190), and a side that could not write it
+  has none. The rows need no key of the caller, so they also decide for a caller of an older version, which sends no
+  `run`.
+- **Point 1 does not stop a board without a new row.** The import then replaces a copy with the same copy.
+- **Point 3 keeps exit code 1.** The plan is not in each repository, and a caller that reads only the exit code must see
+  that.
+- **Point 7 asks the target only after a refusal.** A move that the source allows has no further call of the other
+  machine.
+
+#### Named limits
+
+- `board-in` compares numbers of rows. A change that adds no row is not seen. A write between the count and `boards rm` is
+  only in the retired folder.
+- A move of an older version left no file with the rows. The next run of a complete move writes one.
+- What somebody does on the target during the step `take` counts as there before. Do not work on the target before the
+  move is `done`.
+- `--no-cards` refuses a card in `todo` also when its parent is open (section 12.188, point 6).
+- During the import, another write of the registry on the target waits.
+- A caller of an older version sends no `hold` to `release`. Then there is nothing to compare.
+- A hold that is released on the source between `take` and the end of `release` stops the move, too. The target keeps its
+  hold then. Release it on the target (section 12.189).
+- A run that goes on after the source retired its board does not name the full reports again. Hermes does not read a
+  retired board.
+- A clone that is made again by hand has no `.issue-flow.hermes.local.json`. So `cards.py` does not know there that
+  another machine owns the project. `projects.py set --slug <slug> --owner <owner>` writes the file.
+- Two machines have no common lock.
+- Not run: two moves between two real machines.
+
+#### Tests
+
+- `tests/test_transfer.py`:
+  - `TwoMovesFromBothMachines`: in both directions, a whole move of the other machine between `board-out` and `board-in`,
+    with new work and without it; a caller without a `run`; a move with `--no-cards` before it; work after a move that
+    stopped; six places of a kill, each one two times; a delayed export; a kill before the answer of the import;
+    the whole file with the rows; the warning.
+  - `HoldDuringAMove`: a hold before each step and inside `release`, in both directions, and the next run.
+    A delayed `take` cannot put an older hold back.
+  - `ReportsThatStay`: the whole warning in the dry run, the move and the record of the source.
+  - `OldBoardThatWasCleared`: the whole warning, `retired.target`, `todo` and both records, with a backup and without
+    one; the error of an import.
+  - `OlderTarget`: a card that only its failed runs hold, a card that can start, a target that gives no answer, and
+    `carriesBoard` after each kind of move.
+- `tests/test_projects.py` `RealHermesBoardMove`: the file with the rows has the numbers that the real Hermes gives for an
+  export of the same board.
+- `tests/test_handoff.py` `NewCommitOfThePlan`: the whole output and the whole line on stderr for one project without a
+  clone, and the command of the text. Two such projects, also before a failure.
+- `tests/fixtures/projects/desktop/driver.mjs`: the lines of a move without the board in `inspect`, `take` and `release`,
+  and with it. `MoveOverRpc.test_desktop_move_answers_match_the_commands` compares the keys of `move.json` with the state
+  file of a real command.
+- `tests/test_cards.py` `QuotaSwitchTest`: the refusal `card <id> has no run that a quota ended` of section 12.202. It had
+  no test.
+
+**Older tests that changed:**
+
+- `tests/test_transfer.py` `MoveBase.moving` and `state_of`: the state file has the key `carriesBoard`. No assertion was
+  removed.
+- `tests/test_handoff.py`: `test_a_project_of_another_machine_without_a_clone_fails` is now
+  `test_a_project_of_another_machine_without_a_clone_is_left_out_and_the_others_get_the_copy`. It asserted that the run
+  stops there and that only the first project is updated. Point 3 changes both. The project without a clone still gets
+  no commit.
+- `tests/test_transfer.py` `TransferTo.test_the_other_half_runs_the_installed_script_through_ssh` checks one more key
+  in the request of `take`: `targetHold` is the hold that `inspect` saw on the target, or null (point 2).
+- `tests/test_projects.py` `RealHermesRequires.test_version_says_that_an_unattended_update_waits` checks `v0.5.0`
+  in the message because the test copies the top `plugin.yaml`.
+- `tests/fixtures/projects/hermes`: `show` gives the `runs` of a card. The manifest includes the row counts (point 1).
+- `storybook/samples/answers.js`: two state files have the key `carriesBoard`.
