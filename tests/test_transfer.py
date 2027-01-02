@@ -3406,10 +3406,16 @@ class BoardBase(TransferBase):
         self.cards(self.source, t_a="blocked")
         self.old_board(t_other="blocked")
         hook = MoveBase.hook(self, "pre-receive", "exit 1\n")
-        self.assertIn("projects.py: step push failed on the ", self.fails(*self.args, "--no-cards"))
+        self.assertIn("projects.py: step push failed on the ", self.fails(*self.args))
         hook.unlink()
         path = MoveBase.move_file(self)
         stored = json.loads(path.read_text())
+        self.assertIs(stored["noCards"], False)
+        carry = self.transfer("--dry-run")
+        self.assertEqual(carry["board"]["cards"], 1)
+        self.assertEqual(self.transfer("--continue", "--dry-run"), carry)
+        self.assertEqual(self.transfer("--continue", "--no-cards", "--dry-run"),
+                         self.transfer("--no-cards", "--dry-run"))
         del stored["noCards"], stored["carriesBoard"]
         stored["state"] = state
         path.write_text(json.dumps(stored))
