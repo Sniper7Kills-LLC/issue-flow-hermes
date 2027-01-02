@@ -35,7 +35,7 @@ wrong by hand. Run them as `python3 ${HERMES_SKILL_DIR}/scripts/<name>`:
   with `forge.py sublink <epic> <child>` (GitHub only).
 - `cards.py`: `launch` (and `launch --fix`), `check`, `check-verdict`, `rework`,
   `checkpoint`, `escalate`, `step-up`, `answer`, `block-reason`, `verify`,
-  `verify-verdict`, `merge`, `finish`, `sweep`, `requeue`. Each command makes the Kanban change and its forge trace (label and comment)
+  `verify-verdict`, `merge`, `finish`, `sweep`, `requeue`, `quota-switch`. Each command makes the Kanban change and its forge trace (label and comment)
   together (`requeue` has no forge trace). It reads the board slug from `--board`, from `ISSUE_FLOW_BOARD`, or from
   `board` in `.issue-flow.hermes.local.json`.
 - `trusted_text.py`: the only way to read the text of an issue or a pull request (Stage A0
@@ -1060,6 +1060,22 @@ the session (verified in the exit test of 2026-12-01). `cards.py wait` is the on
   hour, name the card and the time in the digest, and go on with other work. The model of the
   card stays. A second check that waits for a quota stays a missing check. Never drop it, and
   never run it on the provider of the first check.
+- **The one exception for a quota: `cards.py quota-switch`.** It works only when
+  `.issue-flow.hermes.json` has `quotaSwitch: true`. Only the owner of the project turns this
+  on. Never set it yourself, and do not ask for it in the setup. Without it, the card waits.
+  With it, do this for a worker card with `rate_limit_cooldown` whose wait is long. Long means
+  that `heldUntil` is more than one hour away. Without `heldUntil`, it means that the last run
+  ended more than one hour ago.
+
+  ```bash
+  python3 ${HERMES_SKILL_DIR}/scripts/cards.py quota-switch --card <id>
+  ```
+
+  It posts one comment `quota switch: ...` on the issue, and the card goes to the other
+  provider of *Repair rounds* (Stage C1 step 1c). Then wait again without `--held` for it. Name
+  the move in the digest. It is no repair round and no escalation. A card moves only once. A
+  check never moves. When the command refuses, the card waits as above. When it fails after the
+  comment, run the same command again.
 - With an operator at the keyboard: run it in the background,
   `terminal(background=true, notify=true)`, and end your turn. Its exit notice starts your
   next turn. Start it again after each exit while cards are open.
@@ -1211,7 +1227,7 @@ of its branch took over, go on with that card. The old card then holds no slot, 
      - When the two verdicts disagree on a criterion, do not pick one. Unless a new check of the same commit is enough, the findings state both. The worker then answers the stricter one with evidence. See *What a failed check leads to*.
      - No verdict JSON from one of the two: archive that card and run that check once more. If it fails again, do not merge on one verdict. Keep the member `status:in-review` and name it in the next digest.
      - When the provider of the second check cannot run, look at the card first. A card that Hermes holds for a quota stays in `ready`. Take the step of the table for its `heldReason`: wait with `--held`, and do not archive it or start another one. When the card ended without a verdict, for example after a rejected login, the same rule applies as in the point above. Never drop the second check to keep the batch moving.
-     The re-check after a repair round runs the same checks again, on the new head. For a change of texts only, that is the one check (below). After round 3, it is always both checks.
+     The re-check after a repair round runs the same checks again, on the new head. For a change of texts only, that is the one check (below). After round 3, it is always both checks. After a quota switch, it is both checks, too.
 
      **Repair rounds.** `cards.py rework` starts the next repair round of an issue, counts it, and gives it its model. The count is on the issue, in the comments `repair round <k> of <max>: <model>`. A tier step and an escalation of the issue count as a round, too. Never write such a comment by hand. Only a session of a card does it, because it cannot run the command ([headless-card.md](references/headless-card.md#send-a-worker-back)), and you do it for a card in `triage` (the point on it below).
 
@@ -1223,6 +1239,7 @@ of its branch took over, go on with that card. The old card then holds no slot, 
 
      - **The other provider** is the one of `designWorker` for a worker of the main provider. For a design worker, it is the main provider with `modelStrong`. When the configuration names no other provider, round 2 is the last one.
      - **After round 3, go on with the new card.** The command prints its id as `card`. The old card is archived.
+     - **A card that `cards.py quota-switch` moved keeps its model in rounds 1 and 2.** Round 3 goes to the provider that the card does not have now. That is its first provider, with the strong model there.
      - **When the command fails, repair the cause and run the same command again.** The round counts once, whatever step failed. Another command would start the card without the model of the round. Exit 2 with `is ready` or `is running` means that the round started already.
      - **Each return through `cards.py rework` counts as a round. A return only for a merge conflict does not count:** use `cards.py rework --conflict` for it. Use it also when the member must only take in the new base.
      - **A return without a fault is no round.** Examples are a verdict that is missing and an issue text that changed. Use `cards.py checkpoint` for it, and `cards.py answer` for a `blocked` card. Never use one of the two, or `--conflict`, for a criterion that failed. There are two exceptions: a card in `triage` and a further round that the operator allowed (the next two points).
@@ -1235,6 +1252,7 @@ of its branch took over, go on with that card. The old card then holds no slot, 
      - Give the id of that card to `cards.py merge` as `--check`, and leave out `--check2`. The command reads the changed files itself. When it refuses, run the other check, too.
      - A standalone pull request always gets both checks, because no command reads its files.
      - After round 3, both providers wrote the change. Then the member needs both checks.
+     - After a `quota switch: ` comment on the issue, both providers can have written the change. Then the member needs both checks, too, and `cards.py merge` refuses one check.
 
      **What a failed check leads to.** These rules hold for one check and for two. They come before a repair round. A criterion that was not exact needs a new check of the same commit, and no repair round. So does one that the checker could not run. When you cannot run it either, the point on that case below holds.
 
@@ -1333,13 +1351,17 @@ of its branch took over, go on with that card. The old card then holds no slot, 
 
   **A card on `strong` or on another provider has nothing to escalate to.** `cards.py escalate` refuses a card on another provider. When the trigger fires on such a card and a repair round is left, treat it as a failed strong attempt: `forge.issue.status.set <n> status:blocked`, comment with the findings or the `blocker`, free the slot, and name the issue in the next digest for the operator.
 
+  **A card that `cards.py quota-switch` moved is the exception.** It has no other tier, also when it runs on the main provider now. This holds after an escalation, too. When the trigger fires on it, and a repair round is left, post the `blocker` on the issue. Then send it with `cards.py rework`. That counts as a repair round. `cards.py escalate` and `cards.py step-up` refuse such a card and name this step.
+  - When `cards.py rework` exits 1 with `has no open pull request`, round 3 cannot start. Then set `status:blocked` and name the issue in the digest, as for a card on `strong`.
+  - For a card in `triage`, post the comment of the round yourself, as *Repair rounds* says. Then run `cards.py answer` with the `blocker`. Leave out `--status`, because the label of a technical `blocked` did not change.
+
   To escalate:
   - **Count first.** A member gets at most one escalation, and so does each fix worker. `cards.py escalate` counts the issue's comments that start `escalated: ` or `escalated to Opus: ` (the upstream plugin writes the second form; both count). For a fix worker, it counts only the comments with the line `branch: <its branch>`, so each fix worker has one escalation of its own. When the escalation of that comment stopped before its end, the same `cards.py escalate` command goes on, and it exits 3 only for a finished one. For a finished one it changes nothing: the attempt that just failed was the strong attempt. **Exit 3 has two messages, and each has its own next step:**
     - `issue <n> was already escalated`: `forge.issue.status.set <n> status:blocked`, comment with the findings or the `blocker`, free the slot, and name the issue in the next digest for the operator.
     - `#<n> has had <k> of <max> repair rounds`: `forge.issue.status.set <n> status:needs-feedback`, and ask the operator (step 1c). Do not set `status:blocked`.
   - **Run `python3 ${HERMES_SKILL_DIR}/scripts/cards.py escalate --issue <n> --card <id> --reason "<reason>" --findings-file <file>`.** Its first write is the comment `escalated: <reason>` on the issue, for example `escalated: the tests of the parser cannot pass (blocked)`. This comment is the tracker trace of the escalation (Core invariant 6), and the count above reads it. Then it sets the card's model to `modelStrong`, adds a card comment that starts `escalation:` with the findings file — the `blocker` quoted, 2048 characters at most — and queues the card again from `review` or `blocked`. Do not change the status label, and do not free the slot: the issue is still in flight. Exit 1 on a missing `modelStrong` → ask the operator to set it in `.issue-flow.hermes.json`.
   - **The same card runs again**, in the same worktree and on the same branch, with the same PR. In a session of a card, a new card runs there instead ([headless-card.md](references/headless-card.md#send-a-worker-back)). Nothing is removed or re-pointed.
-  - **Gate the strong verdict like any other**, the criteria check included (`cards.py check`, at least `standard`). When a new check of the same commit is enough (step 1c), run that check first. When its check fails, the next repair round starts, if one is left (step 1c). When it returns `blocked` for a technical reason again, there is no second escalation. Set `status:blocked` when a repair round is left, and `status:needs-feedback` when none is left. A `checkpoint` of the strong worker is the same attempt, not a new one: `cards.py checkpoint` keeps the card's model, and you post no second `escalated:` comment.
+  - **Gate the strong verdict like any other**, the criteria check included (`cards.py check`, at least `standard`). When a new check of the same commit is enough (step 1c), run that check first. When its check fails, the next repair round starts, if one is left (step 1c). When it returns `blocked` for a technical reason again, there is no second escalation. Set `status:blocked` when a repair round is left, and `status:needs-feedback` when none is left. A card that `cards.py quota-switch` moved goes on with `cards.py rework` instead, when a round is left (above). A `checkpoint` of the strong worker is the same attempt, not a new one: `cards.py checkpoint` keeps the card's model, and you post no second `escalated:` comment.
 
 ### C2 — Batch gate (when a batch completes)
 
@@ -1891,11 +1913,16 @@ truncate silently). In the channel, the final digest is a state (`discord status
 (repeatable) and `--since <ISO date>` narrow it. `--format json`, the default, prints the
 same numbers as one JSON object. `--hermes-home <dir>` names the Hermes home when it is not
 `$HERMES_HOME` or `~/.hermes`. `--board-db <path>` reads a board database directly, read
-only. The script is read only. It reads the board's cards and runs and the session of each
-run, and reports requests, tokens and cost per card, per role and per model. The cost is
-Hermes's own estimate; there is no price table. A run that you completed by hand has no
-session: it is listed as `missing` and counts as zero. Only the session of the run counts. The
-`delegate_task` children of the run and its auxiliary calls are not in the numbers.
+only. The script is read only. It reads the board's cards and runs, and in the state database the
+session of each run, the sessions of its `delegate_task` children (also children of children) and
+the usage rows of its auxiliary calls. It reports requests, tokens and cost per card, per role and
+per model. The cost is Hermes's own estimate; there is no price table. The numbers of a run are
+those of its own session. The children and the auxiliary calls stand apart: the rows `+children`
+and `+auxiliary` of the text, and the keys `children` and `auxiliary` of the JSON object. The row
+`ALL` (`total.all`) has all three. A last line (`note`) says when the database has no such rows or
+has another form. Not counted: a child that runs under another profile, a call that Hermes books
+on no session, and a second session that an older compression made. A run that you completed by
+hand has no session: it is listed as `missing` and counts as zero.
 `--jobs N` sets how many card reads run at the same time. The command can still take a
 minute or more on a large board. Run it with a `terminal` timeout of at least 300 seconds,
 or in the background.
