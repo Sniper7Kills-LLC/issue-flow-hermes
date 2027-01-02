@@ -3119,6 +3119,30 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   await twice('Confirm'); await finish(back, none, { ...result, ...reverse })
   assert.deepEqual(posts(back), [true, false].map(dryRun => ['POST', path, { from: 'lab', dryRun }]))
   await success(back, 'lab', 'this machine', 'local')
+  const todo = [{ machine: 'lab', who: 'operator', what: 'restart the gateway: restart' },
+    { machine: 'desk', who: 'operator', what: 'copy files' }, { machine: 'desk', who: 'agent', what: 'check cards' }]
+  const items = ['Still to do', 'lab, operator: restart the gateway: restart', 'desk, operator: copy files', 'desk, agent: check cards']
+  const caller = await row('lab')
+  await click(bring); await click(show); await reply(caller, path, { ...empty, ...reverse })
+  await click(ask); await click('Confirm')
+  await finish(caller, none, { ...result, ...reverse, gateway: { source: {} }, todo })
+  await reload(caller, 'local', { ...owned, projects: [] })
+  assert.deepEqual(lines().filter(t => items.includes(t) || t.startsWith('Restart the gateway')), items)
+  await click('Close'); assert.ok(!pageText().includes('Still to do'))
+  const received = { ...none, last: { from: 'lab', to: 'desk', at: 'noon', state: 'done', todo } }
+  const store = new Map()
+  const arrive = async status => {
+    const host = makeCtx('pending', { store }); mountRoot(host)
+    await reply(host, '/projects?cards=true&open=true', { projects: [w('widgets', 'acme', { owner: 'local' })] })
+    await reply(host, '/machines', { machines }); await reply(host, path, status); await openProject('widgets')
+  }
+  await arrive(received)
+  const record = ['Moved from lab to desk at noon.', ...items]
+  assert.deepEqual(lines().filter(t => record.includes(t)), record)
+  await click('Close'); assert.ok(!pageText().includes('Still to do'))
+  await arrive(received); assert.deepEqual(lines().filter(t => record.includes(t)), [])
+  await arrive({ ...none, last: { ...received.last, at: 'tomorrow', state: 'running', todo: [] } })
+  line('The record of this move was not finished.')
   const reopened = await row('local', machines, running)
   await poll(reopened, written({ ...running, state: 'done', step: 'release', result }))
   await success(reopened, 'this machine', 'lab', 'lab')

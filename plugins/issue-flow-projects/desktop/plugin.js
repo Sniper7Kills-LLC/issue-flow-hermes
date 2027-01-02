@@ -2398,6 +2398,7 @@ function moveView({ slug, owner, move, hidden, released, answers, machines, noti
   const say = (text, controls) => { view.says.push({ text, ...controls }) }
   const unreachable = !local && machines && !saved(owner)
   const { state, step, from, to } = move || {}
+  if (state === 'none' && !hidden) view.record = move.last
   if (state === 'running') {
     view.moveState = move.lost ? 'disconnected' : 'running'
     view.report = { kind: 'running' }
@@ -2536,6 +2537,11 @@ function MovePreview({ answer }) {
         card.assigneeHere === false ? div(null, `${target} has no profile ${card.assignee}. The card waits there.`) : null))) : null)
 }
 
+function openPoints(items) {
+  return items?.length ? div(S.group, div(S.title, 'Still to do'),
+    ...items.map(({ machine, who, what }, i) => h('div', { key: i }, `${machine}, ${who}: ${what}`))) : null
+}
+
 function MoveReport({ report, move, repeat, close }) {
   const { slug, step, state, message, result, at, lost, starting } = move
   const from = machineName(move.from), to = machineName(move.to)
@@ -2544,11 +2550,13 @@ function MoveReport({ report, move, repeat, close }) {
     div(S.title, `The project runs on ${to}. The report of the move was lost.`), restart(from), restart(to),
     div(S.row, sbtn('Close', close)))
   if (report.kind === 'done') {
-    const gateway = result.gateway || {}
+    // The script lists every required restart in todo (12.190).
+    const gateway = result.todo?.length ? {} : result.gateway || {}
     return div(moveStyle,
       div(S.title, `${slug} runs on ${to} now.`),
       at ? div(S.quiet, `Finished at ${at}.`) : null,
       ...(result.warnings || []).map((text, i) => h('div', { key: i }, text)),
+      openPoints(result.todo),
       gateway.source ? restart(from) : null,
       gateway.target ? restart(to) : null,
       // Without `at` the page could not remember that the report is closed.
@@ -2588,7 +2596,8 @@ function stepOf(refusal, last) {
 const START_READS = 3 // so many answers in a row with the state from before a lost request mean that the move did not start
 // Two states of the file are the same state of one run when this is equal. An older version wrote no `run`, and `startedAt`
 // has whole seconds only (contract 12.106).
-const fileKey = file => [file.state, file.step, file.run ?? file.startedAt, file.at, file.message].join('|')
+const reportTime = file => file.state === 'none' ? file.last?.at : file.at
+const fileKey = file => [file.state, file.step, file.run ?? file.startedAt, reportTime(file), file.message].join('|')
 // The page asks for the state every three seconds: a move that runs, and a success whose time is not known yet.
 const isOpen = move => !!move && (move.state === 'running' || (move.state === 'done' && !move.at))
 
@@ -2787,13 +2796,14 @@ function useMoves(api, load, alive, registry, machines, kept) {
         states.set(slug, misses === START_READS
           ? { ...before, misses: undefined, lost: false, state: 'failed', step: 'inspect', message: 'The move did not start.' }
           : { ...before, misses, lost: false, message: null })
-      } else if (before.at) closed.set(slug, api.closedMoves.has(slug, before.at)) // another window can have closed it
+      } else if (reportTime(before)) closed.set(slug, api.closedMoves.has(slug, reportTime(before)))
       return
     }
     if (file.state === 'none') {
       // The project was removed, and another one can have its slug now. Or the other machine moved it later (contract 12.109).
       // Nothing of the last move counts any more.
       if (before?.at) forget(s => s === slug)
+      closed.set(slug, !!file.last && api.closedMoves.has(slug, file.last.at))
       states.set(slug, { ...file, key, since })
       return
     }
@@ -2876,7 +2886,7 @@ function useMoves(api, load, alive, registry, machines, kept) {
   // `Close` and `Show it` change only this. A read that runs still counts.
   function hide(slug, hidden) {
     closed.set(slug, hidden)
-    const { at } = states.get(slug)
+    const at = reportTime(states.get(slug))
     if (at) api.closedMoves.set(slug, at, hidden)
   }
 
@@ -3008,7 +3018,12 @@ function ProjectBody({ project, api, moves, view, content, isCurrent }) {
     : open.kind === 'name' ? (view.says.some(s => s.on === open.machine) ? open : null)
       : open.kind === 'move' ? (view.usual ? open : null) : open
   const focus = useQuestionFocus(shown ? shown.kind + ':' + shown.machine : '')
+  const last = view.record
   return h('div', { ref: focus.row, tabIndex: -1, style: { ...S.panel, gap: '8px' } },
+    last && !shown ? div(moveStyle,
+      div(S.title, `Moved from ${last.from} to ${last.to} at ${last.at}.`),
+      last.state === 'running' ? div(null, 'The record of this move was not finished.') : openPoints(last.todo),
+      div(S.row, sbtn('Close', () => moves.hide(slug, true)))) : null,
     view.report && !shown ? h(MoveReport, { report: view.report, move, repeat, close: () => { setNotice(''); moves.hide(slug, true) } }) : null,
     ...view.says.map(({ text, on, here }) => h('div', { key: text, style: on || here ? moveStyle : plainStyle },
       div(on || here ? S.title : null, text),
