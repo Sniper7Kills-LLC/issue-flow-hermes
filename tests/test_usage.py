@@ -19,7 +19,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "skills" / "issue-flow-pm" / "scripts" / "usage.py"
 FAKE_HERMES = ROOT / "tests" / "fixtures" / "usage" / "hermes"
+SCHEMA = ROOT / "tests" / "fixtures" / "usage" / "hermes-state-1.1.2.sql"
 T0 = 1796171000
+
+
+def usage(requests=0, inp=0, out=0, cache_read=0, cache_write=0, cost=0.0):
+    return {"requests": requests, "inputTokens": inp, "outputTokens": out,
+            "cacheReadTokens": cache_read, "cacheWriteTokens": cache_write, "costUsd": cost}
 
 
 def make_state_db(path, sessions):
@@ -122,7 +128,8 @@ class UsageTest(unittest.TestCase):
         self.assertEqual(runs[0], {"run": 1, "startedAt": T0, "model": "model-a", "requests": 9,
                                    "inputTokens": 20, "outputTokens": 2000,
                                    "cacheReadTokens": 200000, "cacheWriteTokens": 30000,
-                                   "costUsd": 0.125, "session": "w1", "missing": False})
+                                   "costUsd": 0.125, "session": "w1", "missing": False,
+                                   "children": usage(), "auxiliary": usage()})
         self.assertEqual(rep["board"], "b")
 
     def test_roles_from_assignees(self):
@@ -356,6 +363,271 @@ class UsageTest(unittest.TestCase):
         self.assertEqual(rep["cards"][0]["issue"], 13)
         self.assertEqual(path.read_bytes(), before)
         self.assertFalse(self.log.exists())  # the fake hermes was not called
+
+
+# The numbers of one session: (model, requests, input, output, cache read, cache write, cost).
+RUN = ("model-a", 10, 100, 1000, 10000, 500, 1.0)
+CHILD = ("model-b", 4, 40, 400, 4000, 200, 0.5)
+GRANDCHILD = ("model-b", 2, 20, 200, 2000, 100, 0.25)
+AUX = ("model-c", 1, 5, 50, 500, 0, 0.125)
+
+NO_ROWS = "Children and auxiliary calls are not counted: the state database has no rows for them."
+OTHER_FORM = "The state database has another form: {} of {} run(s) are not counted."
+FOOTER = "Board b. Cost is Hermes's own estimate (estimated_cost_usd)."
+
+
+def line(first, issue, role, model, numbers, width=9):
+    """One line of the table. `width` is that of the first column: its widest cell, here mostly `+children`."""
+    return f"{first:<{width}} {issue:<5} {role:<8} {model:<8} {numbers}"
+
+
+HEAD = line("card", "issue", "role", "model", "reqs input output cache_rd cache_wr cost_usd")
+RUN_TEXT = "  10   100   1000    10000      500   1.0000"
+CHILD_TEXT = "   4    40    400     4000      200   0.5000"
+BOTH_CHILDREN_TEXT = "   6    60    600     6000      300   0.7500"
+AUX_TEXT = "   1     5     50      500        0   0.1250"
+NOTHING_TEXT = "   0     0      0        0        0   0.0000"
+
+
+def sub(kind, numbers):
+    return line(kind, "", "", "", numbers)
+
+
+class UsageChildrenTest(unittest.TestCase):
+    """The children and the auxiliary calls of a run (contract 12.203)."""
+
+    def setUp(self):
+        self.work = Path(tempfile.mkdtemp(prefix="usage-children-test-"))
+        self.addCleanup(shutil.rmtree, self.work)
+        self.db = self.work / "state.db"
+        self.state = self.work / "board.json"
+        self.env = dict(os.environ, ISSUE_FLOW_HERMES_BIN=str(FAKE_HERMES), FAKE_HERMES_USAGE=str(self.state),
+                        FAKE_HERMES_LOG=str(self.work / "hermes.log"), HERMES_HOME=str(self.work))
+        self.cards = {"t_1": card("t_1", "#13 clamp", "if-worker", "if-issue:13", [(1, T0)],
+                                  [event(1, self.db, "s")])}
+        db = sqlite3.connect(self.db)
+        db.executescript(SCHEMA.read_text())
+        db.close()
+        self.session("s", RUN)
+
+    def sql(self, statement, values=()):
+        db = sqlite3.connect(self.db)
+        db.execute(statement, values)
+        db.commit()
+        db.close()
+
+    def session(self, sid, numbers, parent=None, marker=None, end_reason=None):
+        """One session as Hermes writes it: the row of `sessions` and its main-loop row of usage."""
+        config = json.dumps({"_delegate_from": marker or parent, "api_key": "SECRET-KEY"}) if parent else None
+        model, calls, inp, out, cread, cwrite, cost = numbers
+        self.sql("INSERT INTO sessions (id, source, model, model_config, system_prompt, title, parent_session_id, "
+                 "started_at, end_reason, api_call_count, input_tokens, output_tokens, cache_read_tokens, "
+                 "cache_write_tokens, estimated_cost_usd) "
+                 "VALUES (?, ?, ?, ?, 'SECRET-PROMPT', ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)",
+                 (sid, "subagent" if parent else "cli", model, config, f"SECRET-{sid}", parent, end_reason,
+                  calls, inp, out, cread, cwrite, cost))
+        self.usage_row(sid, "", numbers)
+
+    def usage_row(self, sid, task, numbers):
+        model, calls, inp, out, cread, cwrite, cost = numbers
+        self.sql("INSERT INTO session_model_usage (session_id, model, task, api_call_count, input_tokens, "
+                 "output_tokens, cache_read_tokens, cache_write_tokens, estimated_cost_usd) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (sid, model, task, calls, inp, out, cread, cwrite, cost))
+
+    def outputs(self):
+        """The JSON report and the lines of the text report. Both runs leave the database as it was."""
+        self.state.write_text(json.dumps({"cards": self.cards}))
+        before = self.db.read_bytes()
+        found = []
+        for fmt in ("json", "text"):
+            done = subprocess.run([sys.executable, str(SCRIPT), "--board", "b", "--format", fmt],
+                                  capture_output=True, text=True, env=self.env, cwd=self.work)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertNotIn("SECRET", done.stdout)
+            found.append(done.stdout)
+        self.assertEqual(self.db.read_bytes(), before)
+        return json.loads(found[0]), found[1].splitlines()
+
+    def expected(self, children, auxiliary, all_, models, note=None):
+        """The whole report of the one run `s`. `models` has the entries of `byModel` beside `model-a`."""
+        run = dict(run=1, startedAt=T0, model="model-a", **usage(*RUN[1:]), session="s", missing=False,
+                   children=children, auxiliary=auxiliary)
+        summed = dict(runs=1, missing=0, **usage(*RUN[1:]), children=children, auxiliary=auxiliary)
+        by_model = {"model-a": dict(summed, children=usage(), auxiliary=usage())}
+        for model, (kind, numbers) in models.items():
+            by_model[model] = dict(runs=0, missing=0, **usage(), children=usage(), auxiliary=usage())
+            by_model[model][kind] = numbers
+        return {"board": "b",
+                "cards": [{"card": "t_1", "title": "#13 clamp", "issue": 13, "role": "worker", "runs": [run],
+                           "children": children, "auxiliary": auxiliary}],
+                "byRole": {"worker": summed}, "byModel": by_model, "total": dict(summed, all=all_), "note": note}
+
+    def test_one_child(self):
+        self.session("c", CHILD, parent="s")
+        report, text = self.outputs()
+        self.assertEqual(report, self.expected(usage(*CHILD[1:]), usage(), usage(14, 140, 1400, 14000, 700, 1.5),
+                                               {"model-b": ("children", usage(*CHILD[1:]))}))
+        self.assertEqual(text, [
+            HEAD,
+            line("t_1", "#13", "worker", "model-a", RUN_TEXT),
+            sub("+children", CHILD_TEXT),
+            "",
+            line("role", "", "worker", "1 run(s)", RUN_TEXT),
+            sub("+children", CHILD_TEXT),
+            line("model", "", "1 run(s)", "model-a", RUN_TEXT),
+            line("model", "", "0 run(s)", "model-b", NOTHING_TEXT),
+            sub("+children", CHILD_TEXT),
+            line("TOTAL", "", "", "1 run(s)", RUN_TEXT),
+            sub("+children", CHILD_TEXT),
+            sub("ALL", "  14   140   1400    14000      700   1.5000"),
+            "",
+            FOOTER])
+
+    def test_a_child_of_a_child(self):
+        self.session("c", CHILD, parent="s")
+        self.session("g", GRANDCHILD, parent="c")
+        report, text = self.outputs()
+        both = usage(6, 60, 600, 6000, 300, 0.75)
+        self.assertEqual(report, self.expected(both, usage(), usage(16, 160, 1600, 16000, 800, 1.75),
+                                               {"model-b": ("children", both)}))
+        self.assertEqual(text, [
+            HEAD,
+            line("t_1", "#13", "worker", "model-a", RUN_TEXT),
+            sub("+children", BOTH_CHILDREN_TEXT),
+            "",
+            line("role", "", "worker", "1 run(s)", RUN_TEXT),
+            sub("+children", BOTH_CHILDREN_TEXT),
+            line("model", "", "1 run(s)", "model-a", RUN_TEXT),
+            line("model", "", "0 run(s)", "model-b", NOTHING_TEXT),
+            sub("+children", BOTH_CHILDREN_TEXT),
+            line("TOTAL", "", "", "1 run(s)", RUN_TEXT),
+            sub("+children", BOTH_CHILDREN_TEXT),
+            sub("ALL", "  16   160   1600    16000      800   1.7500"),
+            "",
+            FOOTER])
+
+    def test_a_child_a_child_of_a_child_and_an_auxiliary_call(self):
+        self.session("c", CHILD, parent="s")
+        self.session("g", GRANDCHILD, parent="c")
+        self.usage_row("s", "compression", AUX)
+        report, text = self.outputs()
+        both = usage(6, 60, 600, 6000, 300, 0.75)
+        self.assertEqual(report, self.expected(both, usage(*AUX[1:]), usage(17, 165, 1650, 16500, 800, 1.875),
+                                               {"model-b": ("children", both),
+                                                "model-c": ("auxiliary", usage(*AUX[1:]))}))
+        def row(first, issue, role, model, numbers):
+            return line(first, issue, role, model, numbers, width=10)
+
+        def under(kind, numbers):
+            return row(kind, "", "", "", numbers)
+
+        self.assertEqual(text, [
+            row("card", "issue", "role", "model", "reqs input output cache_rd cache_wr cost_usd"),
+            row("t_1", "#13", "worker", "model-a", RUN_TEXT),
+            under("+children", BOTH_CHILDREN_TEXT),
+            under("+auxiliary", AUX_TEXT),
+            "",
+            row("role", "", "worker", "1 run(s)", RUN_TEXT),
+            under("+children", BOTH_CHILDREN_TEXT),
+            under("+auxiliary", AUX_TEXT),
+            row("model", "", "1 run(s)", "model-a", RUN_TEXT),
+            row("model", "", "0 run(s)", "model-b", NOTHING_TEXT),
+            under("+children", BOTH_CHILDREN_TEXT),
+            row("model", "", "0 run(s)", "model-c", NOTHING_TEXT),
+            under("+auxiliary", AUX_TEXT),
+            row("TOTAL", "", "", "1 run(s)", RUN_TEXT),
+            under("+children", BOTH_CHILDREN_TEXT),
+            under("+auxiliary", AUX_TEXT),
+            under("ALL", "  17   165   1650    16500      800   1.8750"),
+            "",
+            FOOTER])
+
+    def test_the_auxiliary_call_of_a_child_counts_as_auxiliary(self):
+        self.session("c", CHILD, parent="s")
+        self.usage_row("c", "compression", AUX)
+        report, _ = self.outputs()
+        self.assertEqual(report["total"]["auxiliary"], usage(*AUX[1:]))
+        self.assertEqual(report["total"]["children"], usage(*CHILD[1:]))
+
+    def test_a_voice_turn_and_a_cache_keep_alive_are_in_the_run_already(self):
+        self.usage_row("s", "voice_chat", AUX)
+        self.usage_row("s", "cache_warm", AUX)
+        report, _ = self.outputs()
+        self.assertEqual(report, self.expected(usage(), usage(), usage(*RUN[1:]), {}, NO_ROWS))
+
+    def test_a_session_of_another_run_counts_only_at_its_run(self):
+        self.session("c", CHILD, parent="s")
+        self.session("g", GRANDCHILD, parent="c")
+        self.cards["t_2"] = card("t_2", "#14 next", "if-worker", "if-issue:14", [(2, T0)], [event(2, self.db, "c")])
+        report, _ = self.outputs()
+        self.assertEqual([(c["card"], c["children"]) for c in report["cards"]],
+                         [("t_1", usage()), ("t_2", usage(*GRANDCHILD[1:]))])
+        self.assertEqual(report["total"], dict(runs=2, missing=0, **usage(14, 140, 1400, 14000, 700, 1.5),
+                                               children=usage(*GRANDCHILD[1:]), auxiliary=usage(),
+                                               all=usage(16, 160, 1600, 16000, 800, 1.75)))
+
+    def test_a_loop_of_parents_counts_each_session_once(self):
+        self.session("c", CHILD, parent="s", marker="g")  # found through its parent; its marker closes a loop
+        self.session("g", GRANDCHILD, parent="c")
+        report, _ = self.outputs()
+        self.assertEqual(report["total"]["children"], usage(6, 60, 600, 6000, 300, 0.75))
+
+    def test_only_delegated_rows_and_their_continuations_are_children(self):
+        self.session("c", CHILD, parent="s", end_reason="compression")
+        self.session("c2", GRANDCHILD, parent="c", marker="s")  # a continuation keeps the marker of its child
+        self.sql("INSERT INTO sessions (id, source, parent_session_id, started_at, input_tokens, model_config) "
+                 "VALUES ('branch', 'cli', 's', 0, 999, '{\"_branched_from\": \"s\"}')")
+        self.sql("INSERT INTO sessions (id, source, parent_session_id, started_at, input_tokens, model_config) "
+                 "VALUES ('odd', 'cli', 's', 0, 999, 'not JSON')")
+        report, _ = self.outputs()
+        self.assertEqual(report["total"]["children"], usage(6, 60, 600, 6000, 300, 0.75))
+
+    def test_a_database_with_no_rows_for_them_gives_the_present_numbers_and_one_line(self):
+        report, text = self.outputs()
+        self.assertEqual(report, self.expected(usage(), usage(), usage(*RUN[1:]), {}, NO_ROWS))
+
+        def row(first, issue, role, model, numbers):
+            return line(first, issue, role, model, numbers, width=5)  # no row `+children`: "model" is the widest
+
+        self.assertEqual(text, [
+            row("card", "issue", "role", "model", "reqs input output cache_rd cache_wr cost_usd"),
+            row("t_1", "#13", "worker", "model-a", RUN_TEXT),
+            "",
+            row("role", "", "worker", "1 run(s)", RUN_TEXT),
+            row("model", "", "1 run(s)", "model-a", RUN_TEXT),
+            row("TOTAL", "", "", "1 run(s)", RUN_TEXT),
+            "",
+            FOOTER,
+            NO_ROWS])
+
+    def test_a_database_without_the_tables_and_columns_gives_the_present_numbers_and_one_line(self):
+        self.db.unlink()
+        make_state_db(self.db, {"s": (RUN[0], *RUN[1:], None)})
+        note = OTHER_FORM.format("children and auxiliary calls", 1)
+        report, text = self.outputs()
+        self.assertEqual(report, self.expected(usage(), usage(), usage(*RUN[1:]), {}, note))
+        self.assertEqual(text[-2:], [FOOTER, note])
+        self.assertEqual(text[1], line("t_1", "#13", "worker", "model-a", RUN_TEXT, width=5))
+
+    def test_a_database_without_the_usage_table_still_counts_the_children(self):
+        self.session("c", CHILD, parent="s")
+        self.sql("DROP TABLE session_model_usage")
+        report, _ = self.outputs()
+        self.assertEqual(report["note"], OTHER_FORM.format("auxiliary calls", 1))
+        self.assertEqual(report["total"]["children"], usage(*CHILD[1:]))
+
+    def test_a_database_without_the_parent_column_still_counts_the_auxiliary_calls(self):
+        self.usage_row("s", "compression", AUX)
+        self.sql("ALTER TABLE sessions RENAME COLUMN model_config TO config")
+        report, _ = self.outputs()
+        self.assertEqual(report["note"], OTHER_FORM.format("children", 1))
+        self.assertEqual(report["total"]["auxiliary"], usage(*AUX[1:]))
+
+    def test_no_line_when_no_run_has_a_readable_session(self):
+        self.cards["t_1"]["events"] = []
+        report, _ = self.outputs()
+        self.assertIsNone(report["note"])
+        self.assertEqual(report["total"]["all"], usage())
 
 
 if __name__ == "__main__":

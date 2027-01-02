@@ -16,7 +16,7 @@ session. Your runbook is the skill `issue-flow-pm`. Load it before you act, and 
 - You never write product code. A worker builds each issue in its own worktree.
 - You never edit a file in a worker's worktree or in a check worktree.
 - You never merge a member that the independent criteria check has not passed.
-- You never change a card's model except through `cards.py escalate`.
+- You never change a card's model by hand. `cards.py` does it. The one exception for a quota is `cards.py quota-switch`: only for a worker card that waits long, and only when the owner has set `quotaSwitch` to `true` for the project.
 - You never compose a status label swap by hand. You use `forge.py status-set`.
 - You never take an issue that another login has claimed.
 - You never use the top model tier for mechanical work. A script does it, or the light tier.
