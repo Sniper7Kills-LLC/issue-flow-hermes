@@ -6534,7 +6534,7 @@ def run_move(args, slug, source, target, ends, name, last_key, enter, machine, r
     def do(step, side, where, request):
         shown = step.partition("-")[0]          # `board-out` and `board-in` are the two halves of the step `board`
         # After a run that stopped, the cards can be on the target already. Then this run sends no board.
-        enter(shown, where, carries=bool(carries or arrived))
+        enter(shown, where, carries=not args.no_cards and bool(carries or arrived))
         try:
             out = side(step, {"slug": slug, **request, **move, **({"steps": dict(ran)} if ran else {})})
             if step in RECORD_STEPS:
@@ -10361,7 +10361,8 @@ def hand_off(home, args):
                                            f"projects.py set --slug {project['slug']} --owner local")
                 out["updated" if changed else "skipped"].append(name)
         except NoCloneHere as error:
-            out.setdefault("leftOut", []).append({"name": name, "reason": one_line(ODD_CHARS.sub(" ", str(error)))})
+            reason = ODD_CHARS.sub(" ", str(error)).replace("\n", " ")
+            out.setdefault("leftOut", []).append({"name": name, "reason": reason})
         except (ProjectsError, OSError) as error:
             # A failed transfer ends with the words that the line below adds.
             reason = str(error).removesuffix(f"; {AGAIN}")

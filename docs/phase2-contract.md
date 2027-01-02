@@ -24878,7 +24878,7 @@ item for each such project:
 "leftOut": [{"name": "inventory-web", "reason": "the project runs on 'thebeast' and has no clone here; make one with: git clone https://github.com/acme/inventory-web.git <path>"}]
 ```
 
-`<path>` is the path of the entry on this machine. `failed` stays null, unless another entry stops the run. The command
+`<path>` is the path of the entry on this machine. Quotes keep repeated spaces in it. `failed` stays null, unless another entry stops the run. The command
 ends with exit code 1, because a project has no copy. The line on stderr names each project that was left out, and then
 the one that failed:
 

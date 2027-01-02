@@ -4987,6 +4987,14 @@ class OlderTarget(GapBase):
                 self.transfer("--no-cards")
                 self.assertEqual(state(), done(noCards=True, carriesBoard=False))
 
+    def test_no_cards_hides_the_line_after_the_source_retired_its_board(self):
+        self.begin("to")
+        self.cards(self.source, t_a="blocked")
+        BoardGoesOn.killed(self, self.source, "boards rm if-widgets", f"'{FIX / 'hermes'}' \"$@\" > /dev/null; ")
+        self.transfer("--no-cards")
+        state = self.ok("transfer-status", "--slug", "widgets")
+        self.assertEqual((state["state"], state["noCards"], state["carriesBoard"]), ("done", True, False))
+
     def test_a_run_that_goes_on_after_the_source_retired_its_board_carries_it(self):
         self.begin("to")
         self.cards(self.source, t_a="blocked")

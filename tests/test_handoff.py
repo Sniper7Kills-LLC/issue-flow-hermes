@@ -1294,6 +1294,14 @@ class NewCommitOfThePlan(WriteBase):
         subprocess.run([self.env["ISSUE_FLOW_GIT_BIN"], *command], check=True, capture_output=True, env=self.env)
         self.assertEqual(self.ok(*self.RUN), self.output(updated=NAMES[1:2], skipped=[NAMES[0], NAMES[2]]))
 
+    def test_the_clone_command_keeps_two_spaces_in_the_path(self):
+        web = self.without_clone(1)
+        path = self.tmp / "two  spaces"
+        self.edit_registry(lambda data: data["projects"][1].update(path=str(path)))
+        web["reason"] = web["reason"].replace(str(self.clone(1)), f"'{path}'")
+        self.leaves_out(f"{web['name']}: {web['reason']}; 2 of 3 repositories are done", leftOut=[web],
+                        updated=[NAMES[0], NAMES[2]])
+
     def test_each_project_without_a_clone_is_named_also_before_a_failure(self):
         api, web = self.without_clone(0), self.without_clone(1)
         self.leaves_out("; ".join(f"{one['name']}: {one['reason']}" for one in (api, web))
