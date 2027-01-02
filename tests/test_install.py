@@ -37,16 +37,15 @@ ROLE_SKILLS = {r: [s] for r, s in ROLES.items()}
 ROLE_SKILLS["if-pm"] = PM_SKILLS
 PLANNING = ("if-product", "if-architect", "if-ux", "if-qa")        # contract 12.4: SOUL.md, guard, no skill
 INTERVIEWER = "if-interviewer"                                      # contract 12.10: interview guard, clarify on
-ARCHITECT2 = "if-architect-2"                                       # contract 12.10: own provider and model
-CHALLENGER = "if-challenger"                                        # contract 12.14: as if-architect-2, own env variables
+ARCHITECT = "if-architect"
+CHALLENGER = "if-challenger"                                        # contract 12.14: own provider and model
 MODELS = json.loads((ROOT / "models.json").read_text(encoding="utf-8"))["defaults"]   # contract 12.39
-A2_MODEL, A2_PROVIDER = MODELS["architect2"]["model"], MODELS["architect2"]["provider"]
 CH_MODEL, CH_PROVIDER = MODELS["challenger"]["model"], MODELS["challenger"]["provider"]
-A2_ID, CH_ID = "%s/%s" % (A2_PROVIDER, A2_MODEL), "%s/%s" % (CH_PROVIDER, CH_MODEL)
-ALL_ROLES = tuple(ROLES) + PLANNING + (INTERVIEWER, ARCHITECT2, CHALLENGER)     # install.sh's ROLES, in its order
-GUARDED = ("if-checker", "if-verifier", "if-auditor", "if-explorer") + PLANNING + (ARCHITECT2, CHALLENGER)
-GATEWAY_ROLES = ("if-pm",) + PLANNING + (INTERVIEWER, ARCHITECT2, CHALLENGER)   # contract 12.75: a gateway serves these
-NO_SKILL = PLANNING + (INTERVIEWER, ARCHITECT2, CHALLENGER)                     # roles with a SOUL.md and no skill
+CH_ID = "%s/%s" % (CH_PROVIDER, CH_MODEL)
+ALL_ROLES = tuple(ROLES) + PLANNING + (INTERVIEWER, CHALLENGER)     # install.sh's ROLES, in its order
+GUARDED = ("if-checker", "if-verifier", "if-auditor", "if-explorer") + PLANNING + (CHALLENGER,)
+GATEWAY_ROLES = ("if-pm",) + PLANNING + (INTERVIEWER, CHALLENGER)   # contract 12.75: a gateway serves these
+NO_SKILL = PLANNING + (INTERVIEWER, CHALLENGER)                     # roles with a SOUL.md and no skill
 PM = "if-pm"                                                        # contract 12.6: the planning guard
 CHANNELS = "issue-flow-channels"                                    # contract 12.85: the plugin of the PM profile
 READERS = (PM, "if-worker")                                          # contract 12.104: the tracker-read guard
@@ -59,7 +58,7 @@ PLANNING_MATCHER = (READONLY_MATCHER + "|kanban_create|kanban_unblock|kanban_lin
                     "kanban_request_review|kanban_request_changes|kanban_attach|kanban_attach_url|kanban_schedule|kanban_heartbeat")
 OLD_READONLY_MATCHER = "terminal|write_file|patch|execute_code|skill_manage"                          # before contract 12.193
 OLD_PLANNING_MATCHER = OLD_READONLY_MATCHER + "|delegate_task|cronjob"
-CARD_ROLES = tuple(r for r in ALL_ROLES if r not in ("if-pm", ARCHITECT2, CHALLENGER))   # get ISSUE_FLOW_MODEL_STANDARD on creation
+CARD_ROLES = tuple(r for r in ALL_ROLES if r not in ("if-pm", CHALLENGER))   # get ISSUE_FLOW_MODEL_STANDARD on creation
 SKILL_CARD_ROLES = tuple(r for r in ROLES if r != "if-pm")         # card roles that carry one skill
 NEW_ROLES = ("if-auditor", "if-explorer", "if-scribe")
 SHARED = ["forge.md", "ste.md", "external-apis.md", "finding-policy.md"]
@@ -103,7 +102,7 @@ def build_repo(dest):
             (dest / "profiles" / role / "SOUL.md").write_text("placeholder %s soul\n" % role)
     # the planning roles have a SOUL.md and no skill; a SOUL.md not written yet gets a placeholder in
     # this copy only (TestPlanningSources checks the real repository)
-    for role in PLANNING + (INTERVIEWER, ARCHITECT2, CHALLENGER):
+    for role in PLANNING + (INTERVIEWER, CHALLENGER):
         if not (dest / "profiles" / role / "SOUL.md").is_file():
             (dest / "profiles" / role).mkdir(parents=True, exist_ok=True)
             (dest / "profiles" / role / "SOUL.md").write_text("placeholder %s soul\n" % role)
@@ -928,8 +927,8 @@ class Profiles(InstallBase):
         r = self.run_install("--create-profiles")
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         creates = [c for c in self.calls() if " profile create " in c]
-        self.assertEqual(len(creates), 12, creates)  # all but if-worker and if-checker were missing
-        for c, role in zip(creates, ("if-pm", "if-verifier", "if-auditor", "if-explorer", "if-scribe") + PLANNING + (INTERVIEWER, ARCHITECT2, CHALLENGER)):
+        self.assertEqual(len(creates), 11, creates)  # all but if-worker and if-checker were missing
+        for c, role in zip(creates, ("if-pm", "if-verifier", "if-auditor", "if-explorer", "if-scribe") + PLANNING + (INTERVIEWER, CHALLENGER)):
             self.assertIn("profile create %s " % role, c)
         for c in creates:
             self.assertIn("--no-alias", c)
@@ -1081,7 +1080,7 @@ class Uninstall(InstallBase):
 
 
 class AllRoles(InstallBase):
-    def test_eleven_roles_installed_with_the_guard_on_eight(self):
+    def test_all_roles_get_their_expected_guards(self):
         self.make_profiles()
         r = self.run_install()
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
@@ -1552,7 +1551,7 @@ class NewRoles(InstallBase):
         self.assertEqual(r.returncode, 0, r.stderr)
         have = sorted(role for role in ALL_ROLES if (self.profile(role) / "hooks" / "readonly-guard.py").exists()
                       and role not in (PM, INTERVIEWER))     # those two have the file as the planning guard's engine
-        self.assertEqual(have, sorted(["if-checker", "if-verifier", "if-auditor", "if-explorer", *PLANNING, ARCHITECT2, CHALLENGER]))
+        self.assertEqual(have, sorted(["if-checker", "if-verifier", "if-auditor", "if-explorer", *PLANNING, CHALLENGER]))
         sets = [c for c in self.calls() if " config set " in c and "readonly-guard.py" in c]
         self.assertEqual(sorted(Path(c.split()[0].split("=", 1)[1]).name for c in sets), have)
         for role in ("if-scribe",):
@@ -1581,7 +1580,7 @@ class NewRoles(InstallBase):
         for role in UNGUARDED:
             self.assertNotIn("HERMES_HOME=%s %s config set hooks_auto_accept" % (self.profile(role), FAKE), r.stdout)
 
-    def test_second_run_is_idempotent_for_all_eleven_roles(self):
+    def test_second_run_is_idempotent_for_all_roles(self):
         self.make_profiles()
         self.assertEqual(self.run_install().returncode, 0)
         before = snapshot(self.home)
@@ -1634,7 +1633,7 @@ class ModelStep(InstallBase):
         r = self.run_install("--create-profiles", env={"ISSUE_FLOW_MODEL_STANDARD": "m1"})
         self.assertEqual(r.returncode, 0, r.stderr)
         got = sorted(Path(c.split()[0].split("=", 1)[1]).name for c in self.model_calls())
-        self.assertEqual(got, sorted(["if-auditor", "if-explorer", "if-scribe", "if-verifier", *PLANNING, INTERVIEWER]))   # not if-architect-2, if-challenger: their model is model.default/provider
+        self.assertEqual(got, sorted(["if-auditor", "if-explorer", "if-scribe", "if-verifier", *PLANNING, INTERVIEWER]))   # Only the challenger sets model.default and model.provider.
         for role in ("if-worker", "if-checker"):
             self.assertIn("model=-", [l for l in r.stdout.splitlines() if l.startswith("SUMMARY %s:" % role)][0])
         # without the variable: ACTION lines only for the created ones
@@ -2105,13 +2104,36 @@ class PlanningGuardInstall(InstallBase):
         self.assertEqual(sorted(p.name for p in self.hooks().iterdir()), ["planning-guard.py", "readonly-guard.py", READ_GUARD])
 
 
-class InterviewerAndArchitect2(InstallBase):
-    """Contract 12.10: if-interviewer (interview guard, clarify on) and if-architect-2 (own provider/model)."""
+class ArchitectUpgrade(InstallBase):
+    def test_fresh_install_creates_one_architect(self):
+        env = {"ISSUE_FLOW_MODEL_STANDARD": "std-m", "ISSUE_FLOW_ARCHITECT_2_PROVIDER": "prov-x",
+               "ISSUE_FLOW_ARCHITECT_2_MODEL": "mod-y"}
+        r = self.run_install("--create-profiles", env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([p.name for p in (self.home / "profiles").glob("if-architect*")], ["if-architect"])
+        self.assertNotIn("if-architect-2", r.stdout)
+        self.assertFalse(any("prov-x" in c or "mod-y" in c for c in self.all_calls()))
 
-    NEW = (INTERVIEWER, ARCHITECT2)
+    def test_upgrade_leaves_the_old_architect_alone(self):
+        old = self.profile("if-architect-2")
+        (old / "hooks").mkdir(parents=True)
+        for name in ("config.yaml", "SOUL.md", "hooks/readonly-guard.py"):
+            (old / name).write_text("original\n")
+        before = snapshot(old)
+        r = self.run_install("--create-profiles", "--force-soul")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(snapshot(old), before)
+        self.assertFalse(any(old.name in c for c in self.all_calls()))
+        self.assertNotIn(old.name, r.stdout)
+
+
+class InterviewerAndArchitect(InstallBase):
+    """The interviewer uses the interview guard. The architect stays read-only."""
+
+    NEW = (INTERVIEWER, ARCHITECT)
     DESCRIPTIONS = {
         INTERVIEWER: "issue-flow interviewer: talks an idea through with the operator before the planning room and writes idea.md; writes nothing else.",
-        ARCHITECT2: "issue-flow second architect: an independent view of the architecture from another model in a planning room; read-only.",
+        ARCHITECT: "issue-flow architect: stack, data model, interfaces and repository layout in a planning room; read-only.",
     }
 
     def hooks(self, role=INTERVIEWER):
@@ -2196,11 +2218,11 @@ class InterviewerAndArchitect2(InstallBase):
         self.assertEqual(self.tool_state(INTERVIEWER)["web"], "enabled")
         self.assertEqual(self.tool_state(INTERVIEWER)["browser"], "disabled")
 
-    def test_architect_2_has_the_toolsets_of_if_architect(self):
+    def test_architect_has_the_toolsets_of_if_checker(self):
         self.make_profiles()
         self.assertEqual(self.run_install().returncode, 0)
-        self.assertEqual(self.tool_state(ARCHITECT2), self.tool_state("if-architect"))
-        self.assertEqual(self.tool_state(ARCHITECT2)["clarify"], "disabled")
+        self.assertEqual(self.tool_state(ARCHITECT), self.tool_state("if-checker"))
+        self.assertEqual(self.tool_state(ARCHITECT)["clarify"], "disabled")
 
     # ---- guards
     def test_interviewer_gets_the_guard_files_and_one_entry_with_the_flag(self):
@@ -2219,16 +2241,16 @@ class InterviewerAndArchitect2(InstallBase):
         self.assertIn("guard=interview:installed,registered", self.summary(r, INTERVIEWER))
         self.assertNotIn("readonly-guard", (self.profile(INTERVIEWER) / "config.yaml").read_text())
 
-    def test_the_pm_command_has_no_flag_and_architect_2_has_the_read_only_guard(self):
+    def test_the_pm_command_has_no_flag_and_architect_has_the_read_only_guard(self):
         self.make_profiles()
         r = self.run_install()
         self.assertEqual(self.listed(PM)[0]["command"], "python3 %s" % (self.profile(PM) / "hooks" / "planning-guard.py"))
-        cfg = (self.profile(ARCHITECT2) / "config.yaml").read_text()
+        cfg = (self.profile(ARCHITECT) / "config.yaml").read_text()
         self.assertIn("readonly-guard.py", cfg)
         self.assertNotIn("planning-guard", cfg)
-        self.assertFalse((self.hooks(ARCHITECT2) / "planning-guard.py").exists())
-        self.assertTrue((self.hooks(ARCHITECT2) / "readonly-guard.py").is_file())
-        self.assertIn("guard=installed,registered", self.summary(r, ARCHITECT2))
+        self.assertFalse((self.hooks(ARCHITECT) / "planning-guard.py").exists())
+        self.assertTrue((self.hooks(ARCHITECT) / "readonly-guard.py").is_file())
+        self.assertIn("guard=installed,registered", self.summary(r, ARCHITECT))
 
     def test_other_entries_of_the_interviewer_are_kept_and_an_entry_without_the_flag_is_replaced(self):
         self.make_profiles()
@@ -2263,32 +2285,11 @@ class InterviewerAndArchitect2(InstallBase):
         self.assertEqual(sorted(p.name for p in self.hooks().iterdir()), ["planning-guard.py", "readonly-guard.py"])
 
     # ---- model and provider
-    def test_architect_2_gets_two_config_set_calls_with_the_defaults(self):
+    def test_architect_gets_only_the_standard_model(self):
         r = self.run_install("--create-profiles", env={"ISSUE_FLOW_MODEL_STANDARD": "std-m"})
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        home = self.profile(ARCHITECT2)
-        self.assertEqual(self.model_calls(ARCHITECT2), ["HERMES_HOME=%s config set model.default %s" % (home, A2_MODEL),
-                                                        "HERMES_HOME=%s config set model.provider %s" % (home, A2_PROVIDER)])
-        cfg = (home / "config.yaml").read_text()
-        self.assertIn("model.default: " + A2_MODEL, cfg)
-        self.assertIn("model.provider: " + A2_PROVIDER, cfg)
-        self.assertNotIn("std-m", cfg)
-        self.assertIn("model=" + A2_ID, self.summary(r, ARCHITECT2))
-        self.assertFalse([c for c in self.calls() if " config set model " in c and str(home) in c])
-
-    def test_architect_2_values_come_from_the_environment(self):
-        env = {"ISSUE_FLOW_ARCHITECT_2_PROVIDER": "prov-x", "ISSUE_FLOW_ARCHITECT_2_MODEL": "mod-y"}
-        r = self.run_install("--create-profiles", env=env)    # no ISSUE_FLOW_MODEL_STANDARD: still set
-        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        home = self.profile(ARCHITECT2)
-        self.assertEqual(self.model_calls(ARCHITECT2), ["HERMES_HOME=%s config set model.default mod-y" % home,
-                                                        "HERMES_HOME=%s config set model.provider prov-x" % home])
-        self.assertIn("model=prov-x/mod-y", self.summary(r, ARCHITECT2))
-        self.assertNotIn("%s: ACTION NEEDED: new profile" % ARCHITECT2, r.stdout)
-
-    def test_an_empty_variable_means_the_default(self):
-        r = self.run_install("--create-profiles", env={"ISSUE_FLOW_ARCHITECT_2_PROVIDER": "", "ISSUE_FLOW_ARCHITECT_2_MODEL": ""})
-        self.assertIn("model=" + A2_ID, self.summary(r, ARCHITECT2))
+        self.assertEqual(self.model_calls(ARCHITECT), ["HERMES_HOME=%s config set model std-m" % self.profile(ARCHITECT)])
+        self.assertIn("model=set", self.summary(r, ARCHITECT))
 
     def test_interviewer_gets_the_standard_model_like_a_card_role(self):
         r = self.run_install("--create-profiles", env={"ISSUE_FLOW_MODEL_STANDARD": "std-m"})
@@ -2308,13 +2309,12 @@ class InterviewerAndArchitect2(InstallBase):
             self.assertEqual(self.model_calls(role), [], role)
             self.assertIn("model=-", self.summary(r, role))
 
-    def test_a_failing_config_set_is_reported_with_both_commands(self):
-        r = self.run_install("--create-profiles", env={"FAKE_CONFIG_FAIL": "1"})
+    def test_a_failed_architect_model_change_shows_the_retry_command(self):
+        r = self.run_install("--create-profiles", env={"FAKE_CONFIG_FAIL": "1", "ISSUE_FLOW_MODEL_STANDARD": "std-m"})
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        self.assertIn("model=FAILED:" + A2_ID, self.summary(r, ARCHITECT2))
-        self.assertIn("%s: ACTION NEEDED: setting the model failed" % ARCHITECT2, r.stdout)
-        self.assertIn("config set model.default " + A2_MODEL, r.stdout)
-        self.assertIn("config set model.provider " + A2_PROVIDER, r.stdout)
+        self.assertIn("model=FAILED", self.summary(r, ARCHITECT))
+        self.assertIn("if-architect: ACTION NEEDED: 'hermes config set model' failed", r.stdout)
+        self.assertIn("-p if-architect config set model std-m", r.stdout)
 
     # ---- idempotency, dry run, uninstall, texts
     def test_a_second_run_changes_nothing_and_sets_nothing(self):
@@ -2326,8 +2326,8 @@ class InterviewerAndArchitect2(InstallBase):
         self.assertEqual(snapshot(self.home), before)
         self.assertEqual([c for c in self.other_calls()[n:] if " config " in c], [])
         self.assertIn("guard=interview:unchanged,registered", self.summary(r, INTERVIEWER))
-        self.assertIn("guard=unchanged,registered", self.summary(r, ARCHITECT2))
-        self.assertIn("model=-", self.summary(r, ARCHITECT2))
+        self.assertIn("guard=unchanged,registered", self.summary(r, ARCHITECT))
+        self.assertIn("model=-", self.summary(r, ARCHITECT))
         self.assertIn("tools=unchanged", self.summary(r, INTERVIEWER))
 
     def test_dry_run_changes_nothing_and_reports_both_steps(self):
@@ -2341,10 +2341,9 @@ class InterviewerAndArchitect2(InstallBase):
         self.assertIn("[dry-run] if-interviewer: register interview guard", r.stdout)
         self.assertIn("--interview", [l for l in r.stdout.splitlines() if "register interview guard" in l][0])
         self.assertIn("guard=interview:installed,would-register", self.summary(r, INTERVIEWER))
-        self.assertIn("[dry-run] if-architect-2: set model: HERMES_HOME=%s %s config set model.default %s;"
-                      % (self.profile(ARCHITECT2), FAKE, A2_MODEL), r.stdout)
-        self.assertIn("config set model.provider " + A2_PROVIDER, r.stdout)
-        self.assertIn("model=would-set:" + A2_ID, self.summary(r, ARCHITECT2))
+        self.assertIn("[dry-run] if-architect: set model: HERMES_HOME=%s %s config set model std-m"
+                      % (self.profile(ARCHITECT), FAKE), r.stdout)
+        self.assertIn("model=would-set", self.summary(r, ARCHITECT))
         self.make_profiles()
         before = snapshot(self.home)
         self.assertEqual(self.run_install("--dry-run").returncode, 0)
@@ -2362,8 +2361,8 @@ class InterviewerAndArchitect2(InstallBase):
         self.assertEqual(list(self.hooks().iterdir()), [])
         self.assertTrue((self.profile(INTERVIEWER) / "SOUL.md").is_file())
         self.assertIn("guard=interview:removed,unregistered", self.summary(r, INTERVIEWER))
-        self.assertFalse((self.hooks(ARCHITECT2) / "readonly-guard.py").exists())
-        self.assertIn("guard=removed,config-entry-remains", self.summary(r, ARCHITECT2))
+        self.assertFalse((self.hooks(ARCHITECT) / "readonly-guard.py").exists())
+        self.assertIn("guard=removed,config-entry-remains", self.summary(r, ARCHITECT))
         before = snapshot(self.home)
         r = self.run_install("--uninstall")
         self.assertEqual(snapshot(self.home), before)
@@ -2383,8 +2382,8 @@ class InterviewerAndArchitect2(InstallBase):
 
     def test_help_and_closing_notes_name_both_roles(self):
         out = self.run_install("--help").stdout
-        for text in (INTERVIEWER, ARCHITECT2, "ISSUE_FLOW_ARCHITECT_2_PROVIDER", "ISSUE_FLOW_ARCHITECT_2_MODEL",
-                     "--interview", "fourteen"):
+        self.assertNotIn("ISSUE_FLOW_ARCHITECT_2_", out)
+        for text in (INTERVIEWER, ARCHITECT, "--interview", "thirteen"):
             self.assertIn(text, out)
         self.assertIn("the hermes CLI only for --create-profiles", out)
         self.assertNotIn("set -euo", out)
@@ -2393,12 +2392,12 @@ class InterviewerAndArchitect2(InstallBase):
         for role in self.NEW:
             for cmd in ("config set hooks_auto_accept true", "hooks doctor"):
                 self.assertIn("HERMES_HOME=%s %s %s" % (self.profile(role), FAKE, cmd), r.stdout, (role, cmd))
-        self.assertIn("if-architect-2", r.stdout.split("A running gateway")[1])
+        self.assertIn(ARCHITECT, r.stdout.split("A running gateway")[1])
         self.assertIn("interview", r.stdout.split("A running gateway")[1])
 
 
 class Challenger(InstallBase):
-    """Contract 12.14.2: if-challenger as if-architect-2, with its own two variables."""
+    """Contract 12.14.2: if-challenger has its own model and provider."""
 
     NEW = (CHALLENGER,)
     DESCRIPTIONS = {
@@ -2441,10 +2440,10 @@ class Challenger(InstallBase):
         self.assertEqual(snapshot(self.home), before)
         self.assertEqual(self.calls(), [])
 
-    def test_challenger_has_the_toolsets_of_if_architect_2(self):
+    def test_challenger_has_the_toolsets_of_if_architect(self):
         self.make_profiles()
         self.assertEqual(self.run_install().returncode, 0)
-        self.assertEqual(self.tool_state(CHALLENGER), self.tool_state(ARCHITECT2))
+        self.assertEqual(self.tool_state(CHALLENGER), self.tool_state(ARCHITECT))
         self.assertEqual(self.tool_state(CHALLENGER)["clarify"], "disabled")
 
     def test_challenger_has_the_read_only_guard_and_not_the_planning_guard(self):
@@ -2479,15 +2478,13 @@ class Challenger(InstallBase):
         self.assertEqual(self.model_calls(CHALLENGER), ["HERMES_HOME=%s config set model.default mod-y" % home,
                                                         "HERMES_HOME=%s config set model.provider prov-x" % home])
         self.assertIn("model=prov-x/mod-y", self.summary(r, CHALLENGER))
-        home2 = self.profile(ARCHITECT2)     # the output for the existing role does not change
-        self.assertEqual(self.model_calls(ARCHITECT2), ["HERMES_HOME=%s config set model.default mod-a" % home2,
-                                                        "HERMES_HOME=%s config set model.provider prov-a" % home2])
-        self.assertIn("model=prov-a/mod-a", self.summary(r, ARCHITECT2))
+        self.assertEqual(self.model_calls(ARCHITECT), [])
+        self.assertIn("model=action-needed", self.summary(r, ARCHITECT))
 
-    def test_the_architect_2_variables_do_not_reach_the_challenger_and_the_reverse(self):
+    def test_the_challenger_model_does_not_reach_the_architect(self):
         r = self.run_install("--create-profiles", env={"ISSUE_FLOW_CHALLENGER_MODEL": "mod-y"})
         self.assertIn("model=%s/mod-y" % CH_PROVIDER, self.summary(r, CHALLENGER))
-        self.assertIn("model=" + A2_ID, self.summary(r, ARCHITECT2))
+        self.assertEqual(self.model_calls(ARCHITECT), [])
 
     def test_an_empty_variable_means_the_default(self):
         r = self.run_install("--create-profiles", env={"ISSUE_FLOW_CHALLENGER_PROVIDER": "", "ISSUE_FLOW_CHALLENGER_MODEL": ""})
@@ -2548,10 +2545,9 @@ class Challenger(InstallBase):
 
 
 class DefaultModels(InstallBase):
-    """Contract 12.39: the default provider and model of the two roles come from models.json."""
+    """The installer needs only the challenger defaults from models.json."""
 
-    INVENTED = {"architect2": {"model": "file-model-a", "provider": "file-prov-a"},
-                "challenger": {"model": "file-model-c", "provider": "file-prov-c"}}
+    INVENTED = {"challenger": {"model": "file-model-c", "provider": "file-prov-c"}}
 
     def write_models(self, defaults):
         (self.repo / "models.json").write_text(json.dumps({"version": 1, "defaults": defaults}))
@@ -2568,7 +2564,7 @@ class DefaultModels(InstallBase):
         self.write_models(self.INVENTED)
         r = self.run_install("--create-profiles")
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        self.assertEqual(self.model_calls(ARCHITECT2), self.two_calls(ARCHITECT2, "file-prov-a", "file-model-a"))
+        self.assertEqual(self.model_calls(ARCHITECT), [])
         self.assertEqual(self.model_calls(CHALLENGER), self.two_calls(CHALLENGER, "file-prov-c", "file-model-c"))
 
     def test_the_environment_variables_win_over_models_json(self):
@@ -2577,8 +2573,7 @@ class DefaultModels(InstallBase):
                for role in ("ARCHITECT_2", "CHALLENGER") for what in ("PROVIDER", "MODEL")}
         r = self.run_install("--create-profiles", env=env)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        self.assertEqual(self.model_calls(ARCHITECT2),
-                         self.two_calls(ARCHITECT2, "env-ARCHITECT_2-PROVIDER", "env-ARCHITECT_2-MODEL"))
+        self.assertEqual(self.model_calls(ARCHITECT), [])
         self.assertEqual(self.model_calls(CHALLENGER),
                          self.two_calls(CHALLENGER, "env-CHALLENGER-PROVIDER", "env-CHALLENGER-MODEL"))
 
@@ -2618,11 +2613,11 @@ class DefaultModels(InstallBase):
             r = self.run_install(*args)
             self.assertEqual((r.returncode, r.stderr), (0, ""), args)
 
-    def test_help_names_the_two_keys(self):
+    def test_help_names_only_the_challenger_key(self):
         out = self.run_install("--help").stdout
-        for key in ("architect2", "challenger"):
-            self.assertIn("default: the model of key %s of models.json" % key, out)
-            self.assertIn("default: the provider of key %s of models.json" % key, out)
+        self.assertNotIn("architect2", out)
+        self.assertIn("default: the model of key challenger of models.json", out)
+        self.assertIn("default: the provider of key challenger of models.json", out)
 
 
 class ChecksUnderLoad(InstallBase):
@@ -4891,9 +4886,9 @@ class GuardThatIsNotApproved(RecordBase):
             self.allowlist(role).unlink()
         want = [self.line(role) for role in ALL_ROLES if role in GATEWAY_ROLES]
         want.insert(1, self.READ)
-        self.assertEqual(len(want), 9)
+        self.assertEqual(len(want), 8)
         out = self.ok("--update").splitlines()
-        self.assertEqual(out[-10:], want + [self.installed_line()])
+        self.assertEqual(out[-9:], want + [self.installed_line()])
         self.assertEqual(self.open_lines("\n".join(out)), want)
         for args in (("--all",), ("--update", "--dry-run"), ("--all", "--dry-run")):
             self.assertEqual(self.open_lines(self.ok(*args)), want, args)
@@ -5035,7 +5030,7 @@ class ChangedGuardEntry(RecordBase):
 
     def test_a_new_version_with_another_timeout_or_fail_closed(self):
         some = [self.line(role) for role in self.GUARDS]
-        self.assertEqual((len(some), len(self.lines())), (12, 14))
+        self.assertEqual((len(some), len(self.lines())), (11, 13))
         for old, new, want in (('"timeout": 10,', '"timeout": 20,', self.lines()),
                                # The tracker-read guard has no fail_closed.
                                (';; *) echo true ;; esac; } # key', ';; *) echo false ;; esac; } # key', some)):

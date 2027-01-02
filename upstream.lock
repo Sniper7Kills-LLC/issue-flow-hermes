@@ -864,7 +864,7 @@ upstream_sha256 = ""
 notes = "Port-only file."
 
 [[file]]
-path = "profiles/if-architect-2/SOUL.md"
+path = "docs/upgrade-history/if-architect-2.md"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."

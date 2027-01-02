@@ -24777,3 +24777,30 @@ Older tests that changed:
   `assertNotIn("--workspace", ...)` is gone, and the asserted call has `--workspace scratch`.
 - The fake Hermes `tests/fixtures/cards/hermes` stores no path for `--workspace scratch`. No assertion changed with
   this.
+
+### 12.206 Two architecture views from one profile (#517)
+
+A second model needs no copy of the profile. Copies let the instructions and guards drift.
+Install only `if-architect`. Keep its read-only guard and tool limits. New rooms omit the second seat.
+Keep the old handle for upgrades. Do not change an existing room or remove a live profile.
+
+Only the operator runs `python3 scripts/architect_views.py SLUG ROOM REQUEST.json` from the checkout.
+The file holds only `question` and `plan`, a reviewed snapshot without credentials. No request makes no cards.
+Use the registered planning room. Freeze the request and the models on first use. Use `modelStandard` and
+`architect2` from `models.json`. Nonempty `ISSUE_FLOW_ARCHITECT_2_MODEL` and `ISSUE_FLOW_ARCHITECT_2_PROVIDER`
+override the second at request time. Refuse before dispatch: `Choose different models and providers.`
+
+Use a board per room. Start two scratch cards for `if-architect` with the same snapshot. Each forms its own
+view first. Use one key per room, request, exchange and view. Repeat the command after interruption.
+Wait for two distinct completed cards. Send neither answer alone. For a failed or empty view report
+`View N failed. Repair and retry card ID. Do not draw a joint conclusion.`
+Check the registered room, request and both cards on each relay. Refuse a mismatch with
+`The room, request or card does not match.` Deliver both answers to the PM in the room once.
+The PM records agreement and differences. Only after its relay message can the operator request the next
+pair with `--exchange 1` or `--exchange 2`. The room keeps each pair. Stop after two exchanges.
+The planning team and operator share one machine account. This separates delivery, not read access.
+Section 12.201 still applies. A room cannot start cards.
+
+`tests/test_architect_views.py` checks the full briefs, messages, results, retries, failures, model overrides,
+room and card mismatches and the exchange limit. The install, ideas, guard and Projects tests check the one
+profile, old rooms and the role list.

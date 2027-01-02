@@ -1177,7 +1177,7 @@ class FailClosed(GuardCase):
 
 
 BROWSER_ROLES = ("if-verifier", "if-explorer")
-OTHER_READ_ONLY_ROLES = ("if-checker", "if-auditor", "if-product", "if-architect", "if-ux", "if-qa", "if-architect-2", "if-challenger")
+OTHER_READ_ONLY_ROLES = ("if-checker", "if-auditor", "if-product", "if-architect", "if-ux", "if-qa", "if-challenger")
 NEW_BLOCKED_TOOLS = {   # contract 12.193
     "cronjob_manage": "cronjob_manage is blocked on a read-only role: cronjob_manage schedules work outside the card",
     "cronjob": "cronjob is blocked on a read-only role: cronjob schedules work outside the card",
