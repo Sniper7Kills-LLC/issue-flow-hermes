@@ -1,0 +1,12 @@
+name: issue-flow-oversight
+version: "0.1.0"
+description: "Four issue-flow tools for one named profile: see every project, hand over a request, read and answer a parked card."
+provides_tools:
+  - issue_flow_overview
+  - issue_flow_parked_show
+  - issue_flow_request
+  - issue_flow_parked_answer
+config_schema:
+  profile:
+    type: str
+    description: "The one profile that may use the tools. Without it every call is refused."
