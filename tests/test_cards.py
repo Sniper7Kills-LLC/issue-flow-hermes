@@ -7022,6 +7022,16 @@ class AfterQuotaSwitchTest(QuotaSwitchCase):
         self.came_back(card, "blocked")
         self.assertEqual(self.ok(*self.argv(card))["round"], 1)
 
+    def test_escalate_names_the_status_of_a_moved_card_that_did_not_end(self):
+        for status in ("ready", "running"):
+            with self.subTest(status=status):
+                self.set_hermes(cards={}, keys={})
+                self.comments()
+                card = self.moved()
+                self.set_task(card, status=status)
+                self.assert_refused(["escalate", "--issue", "19", "--card", card, "--reason", "x"],
+                                    f"show: card {card} is {status}; expected review or blocked or triage", 2)
+
     def test_escalate_and_step_up_after_the_last_round_ask_the_operator(self):
         for command, step in (("escalate", "escalation"), ("step-up", "tier step")):
             with self.subTest(command=command):

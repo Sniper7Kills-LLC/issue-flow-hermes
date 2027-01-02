@@ -118,8 +118,13 @@ class QuotaSwitchTextTest(TextCase):
             "After a `quota switch: ` comment on the issue, both providers can have written the change. Then the "
             "member needs both checks, too, and `cards.py merge` refuses one check.",
             "**A card that `cards.py quota-switch` moved is the exception.** It has no other tier, also when it runs "
-            "on the main provider now. When the trigger fires on it, and a repair round is left, post the `blocker` "
-            "on the issue. Then send it with `cards.py rework`.",
+            "on the main provider now. This holds after an escalation, too. When the trigger fires on it, and a repair "
+            "round is left, post the `blocker` on the issue. Then send it with `cards.py rework`.",
+            "When `cards.py rework` exits 1 with `has no open pull request`, round 3 cannot start. Then set "
+            "`status:blocked`",
+            "Leave out `--status`, because the label of a technical `blocked` did not change.",
+            "A card that `cards.py quota-switch` moved goes on with `cards.py rework` instead, when a round is left "
+            "(above).",
         ])
         self.assert_rules(read("issue-flow-pm/references/issue-worker.md"), [
             "A card that `cards.py quota-switch` moved goes on with `cards.py rework` instead."])

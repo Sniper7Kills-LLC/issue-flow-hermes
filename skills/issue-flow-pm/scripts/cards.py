@@ -872,6 +872,9 @@ def refuse_moved_card(ctx, step, issue, data, rounds):
     card, too, so the message on the rounds comes first.
     """
     task = data["task"]
+    # A card that did not end its run has no findings. The command names its status instead.
+    if task["status"] not in ("review", "blocked", "triage"):
+        return
     provider, branch = task.get("provider_override"), card_branch(task)
     # A card from `answer` goes on for the card that the comment names. A switch that stopped
     # before `set-model` moved nothing, so the card must be on the provider of the comment.

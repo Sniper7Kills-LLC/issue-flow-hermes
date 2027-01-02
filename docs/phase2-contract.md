@@ -23129,8 +23129,9 @@ cards.py: tier step: card <id> was moved to <provider> for a quota, so it has no
 - They know a moved card by a comment that names this card, or a card in a line `previousCard: ` of its brief, and the provider
   that the card has now. So a move that stopped before step 8 stops no escalation.
 - After the last round, the message on the rounds comes first (12.110), because `rework` would refuse the card, too.
-- This message comes before `was already escalated`.
-- For a card in `triage`, `rework` names `answer` (12.122).
+- This message comes before `was already escalated`. A card in `ready` or `running` has the message on its status instead.
+- For a card in `triage`, `rework` names `answer` (12.122). The PM posts the comment of the round first, and gives no `--status`.
+- Round 3 needs an open pull request (12.110). Without one, `rework` refuses it, and the PM sets `status:blocked`.
 
 `merge` uses the message of 12.110: `both providers wrote this member, so it needs the second check`. A project without
 `secondCheck` has one check, as before. Each comment `quota switch: ` counts here, also the one of a move that stopped before
