@@ -3043,6 +3043,20 @@ class OneLaunchTest(TextCase):
             "the same `cards.py launch` again with the same brief. The brief is the body of the card.",
         ])
 
+    def test_recovery_checks_work_before_archive_and_requires_a_fresh_verdict(self):
+        recovery = between(self.skill, "12. **State recovery.**", "   - `git branch -r` entries")
+        self.assert_rules(recovery, [
+            "Keep a worker that waits for an answer parked until the answer arrives.",
+            "Check the original base, source worktree, commits and PR before you archive this card.",
+            "Run `python3 ${HERMES_SKILL_DIR}/scripts/worktree.py create --project . --task <task> "
+            "--branch <branch> --remote <remote> --base <remote>/<branch>` before archive.",
+            "Add `--before-first-commit <remote>/<original-base>` only in this case.",
+            "Even for a `ready-to-merge` verdict in `review`, use the fresh worker and the same PR.",
+            "Run Stage C1 only on the new card with its own verdict and checks on the current head.",
+        ])
+        self.assertNotIn("needs no new worker", recovery)
+        self.assertLess(recovery.index("--before-first-commit"), recovery.index("Archive the card"))
+
     def test_a_worker_card_that_came_with_a_move_gets_a_new_card(self):
         """Contract 12.188: a board moves without the workspaces of its cards."""
         recovery = between(self.skill, "12. **State recovery.**", "13. ")

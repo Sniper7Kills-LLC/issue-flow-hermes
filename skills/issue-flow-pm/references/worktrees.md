@@ -73,7 +73,9 @@ Checked with Hermes v1.1.2 and the port's spike:
 
 - `worktree.py create` fetches `<remote>`, resolves the base, and runs
   `git worktree add -b issue/<n>-<slug> .worktrees/worker_<n> <base sha>`. When the local
-  branch already exists, it checks that branch out instead and does not move it.
+  branch already exists, it checks that branch out instead. With the matching remote worker branch as
+  the base, it advances a clean branch only by fast-forward. It also checks a retained tree.
+  For a card that came with a move, use Phase 0 step 12 before archive, not the normal relaunch below.
 - It copies each file that `.worktreeinclude` names and git ignores from the main checkout
   into the new tree, so a tracked file is never overwritten.
 - When no ignore rule covers `.worktrees/`, it adds the line to the local git exclude file,

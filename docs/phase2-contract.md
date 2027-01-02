@@ -204,7 +204,7 @@ the worker limit is reached (12.49).
 
 ## 6. `skills/issue-flow-pm/scripts/worktree.py`
 
-Copied from the Codex port (`scripts/worktree.py`), unchanged. Task names are
+The worker recovery rules are in 12.207. Task names include
 `worker_<n>` and `check_<n>`.
 
 ## 7. Verdicts on a card
@@ -14222,6 +14222,7 @@ projects.py transfer --slug S (--to M | --from M) [--dest DIR] [--as NAME] [--no
 ```
 
 Since section 12.188, `--continue` takes the stored `noCards` under the same conditions as `dest` and `as`.
+A matching record without that key means `--no-cards` (12.207).
 
 `dest` and `as` of the state file are the values of `--dest` and `--as` as they were given, or null. There is one exception. With `--from`, a relative
 `--dest` is a folder of this machine, and `Continue` runs in another folder than the shell. So it is stored with its whole path.
@@ -16651,11 +16652,8 @@ that has its work.`
 
 - The branch of the card is `fix/<n>-<slug>`, from `--issue` and `--slug` (`cards.py:595`). So the same slug gives the old
   branch.
-- The command makes the worktree with `ensure_worktree` (`cards.py:624`). A worktree that is still there on this branch is
-  used as it is, and the base only has to name a commit (`cards.py:218-229`).
-- Without the worktree, `worktree.py` fetches the remote and reads the base (`worktree.py:67-68`). A local branch of this
-  name is used as it is (`worktree.py:83-84`). Without one, the branch starts at the base (`worktree.py:86`).
-- The output `baseSha` is then the head of the old branch, not a commit of the integration branch.
+- For `--base <remote>/fix/<n>-<slug>`, 12.207 checks the local branch and tree against the fetched tip.
+  A clean branch behind that tip advances to it. The output `baseSha` is the checked out commit.
 
 **3. An escalation that stopped before its end.** **Exact text** of SKILL.md, "Count first": `When the escalation of that
 comment stopped before its end, the same `cards.py escalate` command goes on, and it exits 3 only for a finished one. For a
@@ -16664,9 +16662,7 @@ not change (12.110).
 
 **Limits.**
 
-- When the worker pushed nothing, the remote has no `fix/<n>-<slug>`. Then `launch --fix` exits 1 at the base
-  (`worktree.py:68`, or `cards.py:229` with a worktree). The integration branch as `--base` works then, because a local branch
-  is used as it is. The skill text does not name this case. The launch of an issue worker has the same limit.
+- When the worker pushed nothing, do not guess a base. For a moved worker use 12.207 before archive.
 - Not run live at the time of writing: a `launch --fix` with the old branch as its base, on a real board.
 
 **Tests.** `tests/test_skill_texts.py`:
@@ -22407,9 +22403,8 @@ it (section 12.23, limits). The open cards of the source get `Moved:` comments. 
 
 **12. The hand-off** with `--machine` uses the same function. It carries the new, empty board.
 
-**13. A worker card that moved** has no worktree. Phase 0 step 12 of `skills/issue-flow-pm/SKILL.md` has the step: the PM
-archives the card on the new machine. It launches the issue again with `--base <remote>/issue/<n>-<slug>` and the
-findings. The pull request and the branch stay.
+**13. A worker card that moved** has no worktree. Phase 0 step 12 of `skills/issue-flow-pm/SKILL.md` now requires
+proof of the work and a safe tree before archive (12.207). The PM relaunches even a review worker.
 
 **14. The page.** Its own texts for a move with a board are section 12.192. Here only what would be wrong changes:
 
@@ -24579,7 +24574,7 @@ step 8.
   from 5 minutes to 6 hours (12.195), so the fifth hold is the first one that is long enough.
 - The command does not test the quota of the other provider. When it is empty, too, the card waits there.
 - `cards.py` does not know the name of the main provider. When `designWorker` names that one, the move changes only the model.
-- A project on hold (#473) does not stop the move, because the card is open already.
+- A project on hold (#473) stops `quota-switch`, even for an open card.
 
 #### Tests
 
@@ -25002,3 +24997,40 @@ no answer or can take a board, the refusal of the source stays.
   in the message because the test copies the top `plugin.yaml`.
 - `tests/fixtures/projects/hermes`: `show` gives the `runs` of a card. The manifest includes the row counts (point 1).
 - `storybook/samples/answers.js`: two state files have the key `carriesBoard`.
+
+### 12.207 Recover a move after an update (#536)
+
+Before 12.188 a move left both boards in place. The new reader took a missing `noCards` for false.
+Thus Continue could retire a board. For a matching failed or stopped move, the preview and the move now
+use `--no-cards` when the key is absent or true. False keeps the carry rules. An explicit `--no-cards`
+wins. A new move still carries the board by default. The run, project and direction checks stay.
+`CardsStay` and `MoveOverRpc` check both directions with different cards on the two boards.
+
+A move drops the workspace and branch fields. C1 cannot merge that card. Phase 0 keeps an unanswered card
+parked. Before archive, check the verdict, brief, source work, PR and remote heads. Prepare the tree first.
+Use the same issue or fix branch and PR. Only a worker that made no commit and has no PR or remote branch
+can start from the verified original base. If the evidence is missing, say `Check the original base, source
+worktree, commits and PR before you archive this card.` A fresh worker must give its own verdict before C1.
+
+A retained tree bypassed fetch. A local branch could stay at A while launch reported B. With the matching
+remote worker branch as base, check the live ref after fetch. Accept only a clean tree and an equal or older
+local tip. Fast-forward to the fetched commit. Report HEAD in `base_sha` and `baseSha`. Never reset or push.
+`WorktreeTest`, `test_cards` and `test_skill_texts` check these paths and refusals.
+
+For a move, run `worktree.py create` with `--base <remote>/<branch>` before archive. Only for the case
+before the first commit, add `--before-first-commit <remote>/<original-base>`. This requires no live or
+tracking worker ref. The original base must match its live ref. Any local worker tip must equal that base.
+The PM checks the PR and the source evidence, not the Git helper. For this case launch with `--base <base_sha>`.
+Otherwise launch with the matching remote branch. Keep the integration base in the brief. The merge checks stay.
+`MergeTest.test_recovery_relaunches_a_moved_review_before_c1` checks the refusal and the same PR on a new card.
+`LaunchTest` checks the first launch for both branch types and the dirty fix tree.
+
+Recovery errors exit 1. `cards.py` adds `cards.py: worktree: ` to the line from the helper.
+Git failures keep the existing `worktree.py: git <command> failed: <detail>` form.
+
+```text
+worktree.py: check the remote branch, original base and prior work of <branch> before archive
+worktree.py: <tree> has changes; save them before recovery
+worktree.py: <branch> has local commits; reconcile it with <remote>/<branch> first
+worktree.py: <branch> changed; check its commits before recovery
+```

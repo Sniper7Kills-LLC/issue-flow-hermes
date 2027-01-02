@@ -435,6 +435,41 @@ class LaunchTest(CardsTest):
                       "--brief-file", str(self.brief), "--model", "custom")
         self.assertEqual(out["model"], "custom")
 
+    def test_recovery_launches_from_the_verified_start_without_a_worker_ref(self):
+        for branch, task, flags in ((BRANCH, "worker_19", []), ("fix/19-demo", "fix_19_demo", ["--fix"])):
+            with self.subTest(branch=branch):
+                self.setUp()
+                tree = self.project / ".worktrees" / task
+                head = git(self.project, "rev-parse", "origin/main")
+                prep = subprocess.run([sys.executable, str(SCRIPT.parent / "worktree.py"), "create", "--project",
+                                       str(self.project), "--task", task, "--branch", branch, "--base", "origin/" + branch,
+                                       "--before-first-commit", "origin/main"], capture_output=True, text=True)
+                self.assertEqual(prep.returncode, 0, prep.stderr)
+                self.assertEqual(json.loads(prep.stdout), {"path": str(tree), "branch": branch, "base_sha": head})
+                out = self.ok("launch", *flags, "--issue", "19", "--slug", "demo", "--base", head,
+                              "--brief-file", str(self.brief), "--tier", "standard")
+                self.assertEqual(out, {"card": "t_00000001", "issue": 19, "branch": branch, "worktree": str(tree),
+                                       "baseSha": head, "model": "m-std"})
+                self.assertEqual(git(tree, "rev-parse", "HEAD"), head)
+
+    def test_recovery_keeps_a_dirty_fix_tree_then_advances_the_clean_tree(self):
+        branch = "fix/19-demo"
+        tree = self.project / ".worktrees" / "fix_19_demo"
+        git(self.project, "worktree", "add", "-b", branch, str(tree))
+        git(self.project, "commit", "--allow-empty", "-m", "published")
+        git(self.project, "push", "origin", "HEAD:refs/heads/" + branch)
+        args = ("--fix", "--base", "origin/" + branch, "--tier", "standard")
+        (tree / "note").write_text("keep")
+        result = self.launch(*args)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "",
+            f"cards.py: worktree: worktree.py: {tree} has changes; save them before recovery\n"))
+        self.assertEqual((self.hermes_writes(), (tree / "note").read_text()), ([], "keep"))
+        (tree / "note").rename(self.work / "saved")
+        head = git(self.project, "rev-parse", "HEAD")
+        self.assertEqual(json.loads(self.launch(*args).stdout), {"card": "t_00000001", "issue": 19,
+                         "branch": branch, "worktree": str(tree), "baseSha": head, "model": "m-std"})
+        self.assertEqual(git(tree, "rev-parse", "HEAD"), head)
+
     def test_reuses_a_worktree_already_on_the_branch(self):
         subprocess.run([sys.executable, str(SCRIPT.parent / "worktree.py"), "create", "--project",
                         str(self.project), "--task", "worker_19", "--branch", BRANCH,
@@ -2498,6 +2533,36 @@ class MemberCase(CardExtras, CardsTest):
 
 class MergeTest(MemberCase):
     ready = ["pr", "ready"]
+
+    def test_recovery_relaunches_a_moved_review_before_c1(self):
+        self.set_task("t_w", branch_name=None, workspace_path=None, body=f"branch: {BRANCH}\n")
+        verdict = {"outcome": "ready-to-merge", "prNumber": 34, "branch": BRANCH}
+        self.patch_card("t_w", runs=[{"metadata": verdict}])
+        self.assert_refused("card t_w has the branch none, not a branch of issue #19")
+        tree = self.project / ".worktrees" / "worker_19"
+        git(self.project, "worktree", "add", str(tree), BRANCH)
+        self.assertEqual(self.gh()["prs"]["34"]["headSha"], self.head)
+        prep = subprocess.run([sys.executable, str(SCRIPT.parent / "worktree.py"), "create", "--project",
+                               str(self.project), "--task", "worker_19", "--branch", BRANCH, "--base", "origin/" + BRANCH],
+                              capture_output=True, text=True)
+        self.assertEqual(prep.returncode, 0, prep.stderr)
+        self.assertEqual(json.loads(prep.stdout), {"path": str(tree), "branch": BRANCH, "base_sha": self.head})
+        self.set_task("t_w", status="archived")
+        self.brief.write_text(f"branch: {BRANCH}\nbase: origin/{self.BASE}\nAdopt PR #34. Verify the work again.\n")
+        out = self.ok("launch", "--issue", "19", "--slug", "demo", "--base", "origin/" + BRANCH,
+                      "--brief-file", str(self.brief), "--model", "m-std", "--title", "#19 demo")
+        self.assertEqual(out, {"card": "t_00000004", "issue": 19, "branch": BRANCH, "worktree": str(tree),
+                               "baseSha": self.head, "model": "m-std"})
+        self.assertEqual(git(tree, "rev-parse", "HEAD"), self.head)
+        self.set_task(out["card"], status="review")
+        self.patch_card(out["card"], runs=[{"metadata": verdict}])
+        for check in ("t_a", "t_b"):
+            self.verdict(check, *["met"] * 5)
+        self.assertEqual(self.ok(
+            "merge", "--issue", "19", "--card", out["card"], "--pr", "34", "--check", "t_a", "--check2", "t_b",
+            "--title", "Add the demo"), self.output(card=out["card"], worktreeRemoved=False,
+                                                   branchDeleted=False, remoteBranchDeleted=False))
+        self.assertEqual(self.hermes()["cards"][out["card"]]["task"]["status"], "done")
 
     def test_merges_a_member_with_two_green_checks(self):
         self.assertEqual(self.merged(), self.output())

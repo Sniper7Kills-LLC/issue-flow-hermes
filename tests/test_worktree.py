@@ -219,6 +219,72 @@ class WorktreeTest(unittest.TestCase):
         self.assertEqual(len(result.stderr.splitlines()), 1)
         self.assertTrue(self.tree.exists())
 
+    def recover(self, *extra, branch=BRANCH):
+        return run_script("create", "--project", str(self.project), "--task", "worker_19",
+                          "--branch", branch, "--base", "origin/" + branch, *extra)
+
+    def test_recovery_advances_a_branch_or_tree_and_reports_head(self):
+        for retained in (False, True):
+            with self.subTest(retained=retained):
+                if not retained:
+                    git(self.project, "branch", BRANCH)
+                git(self.project, "commit", "--allow-empty", "-m", str(retained))
+                git(self.project, "push", "origin", "HEAD:refs/heads/" + BRANCH)
+                head = git(self.project, "rev-parse", "HEAD")
+                result = self.recover()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), {"path": str(self.tree), "branch": BRANCH, "base_sha": head})
+                self.assertEqual(git(self.tree, "rev-parse", "HEAD"), head)
+
+    def test_recovery_preserves_local_commits(self):
+        for retained in (False, True):
+            for diverged in (False, True):
+                with self.subTest(retained=retained, diverged=diverged):
+                    self.setUp()
+                    git(self.project, "commit", "--allow-empty", "-m", "local")
+                    local = git(self.project, "rev-parse", "HEAD")
+                    git(self.project, "branch", BRANCH)
+                    if retained:
+                        self.assertEqual(self.create().returncode, 0)
+                    git(self.project, "switch", "--detach", "origin/main")
+                    if diverged:
+                        git(self.project, "commit", "--allow-empty", "-m", "remote")
+                    git(self.project, "push", "origin", "HEAD:refs/heads/" + BRANCH)
+                    result = self.recover()
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "",
+                        f"worktree.py: {BRANCH} has local commits; reconcile it with origin/{BRANCH} first\n"))
+                    self.assertEqual(git(self.project, "rev-parse", BRANCH), local)
+                    self.assertEqual(self.tree.exists(), retained)
+
+    def test_recovery_rejects_a_deleted_remote_branch_and_its_stale_ref(self):
+        git(self.project, "push", "origin", "HEAD:refs/heads/" + BRANCH)
+        git(self.work / "origin.git", "branch", "-d", BRANCH)
+        git(self.project, "config", "fetch.prune", "true")
+        for extra in ([], ["--before-first-commit", "origin/main"]):
+            result = self.recover(*extra)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "",
+                f"worktree.py: check the remote branch, original base and prior work of {BRANCH} before archive\n"))
+            self.assertFalse(self.tree.exists())
+
+    def test_recovery_checks_the_original_base_only_before_the_first_commit(self):
+        for branch in (BRANCH, "fix/19-demo"):
+            with self.subTest(branch=branch):
+                self.setUp()
+                for extra in ([], ["--before-first-commit", "origin/gone"]):
+                    result = self.recover(*extra, branch=branch)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "",
+                        f"worktree.py: check the remote branch, original base and prior work of {branch} before archive\n"))
+                    self.assertFalse(self.tree.exists())
+                result = self.recover("--before-first-commit", "origin/main", branch=branch)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                head = git(self.project, "rev-parse", "origin/main")
+                self.assertEqual(json.loads(result.stdout), {"path": str(self.tree), "branch": branch, "base_sha": head})
+                self.assertEqual(git(self.tree, "rev-parse", "HEAD"), head)
+                git(self.project, "push", "origin", "HEAD:refs/heads/" + branch)
+                result = self.recover("--before-first-commit", "origin/main", branch=branch)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "",
+                    f"worktree.py: check the remote branch, original base and prior work of {branch} before archive\n"))
+
     def test_reuses_an_existing_branch_that_has_no_worktree(self):
         git(self.project, "branch", BRANCH, "origin/main")
         result = self.create()

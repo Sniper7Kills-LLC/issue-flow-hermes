@@ -59,16 +59,60 @@ def included_ignored_files(project):
     return [name for name in ignored.stdout.split("\0") if name]
 
 
+def recovery_tip(project, tree, args, has_branch):
+    """Check the live branch as well as the fetched ref. A deleted branch can leave a tracking ref."""
+    branch, remote = args.branch, args.remote
+    stop = WorktreeError(f"check the remote branch, original base and prior work of {branch} before archive")
+    if not branch or not branch.startswith(("issue/", "fix/")) or args.base != f"{remote}/{branch}":
+        raise stop
+    name = branch
+    if args.before_first_commit is not None:
+        name = args.before_first_commit.removeprefix(f"{remote}/")
+        if (not name or name == args.before_first_commit or git(project, "ls-remote", remote, f"refs/heads/{branch}")
+                or git(project, "for-each-ref", "--format=%(objectname)", f"refs/remotes/{remote}/{branch}")):
+            raise stop
+    ref = f"refs/heads/{name}"
+    live = git(project, "ls-remote", remote, ref)
+    tip = git(project, "for-each-ref", "--format=%(objectname)", f"refs/remotes/{remote}/{name}")
+    if not tip or live != f"{tip}\t{ref}":
+        raise stop
+    if tree.exists():
+        if (tree.is_symlink() or not (tree / ".git").is_file()
+                or git(tree, "branch", "--show-current") != branch
+                or git(tree, "rev-parse", "--path-format=absolute", "--git-common-dir") !=
+                git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")):
+            raise stop
+        if git(tree, "status", "--porcelain", "--untracked-files=all"):
+            raise WorktreeError(f"{tree} has changes; save them before recovery")
+    if has_branch:
+        local = git(project, "rev-parse", "--verify", f"refs/heads/{branch}")
+        if args.before_first_commit is not None and local != tip:
+            raise stop
+        if git(project, "rev-list", "--count", f"{tip}..{local}") != "0":
+            raise WorktreeError(f"{branch} has local commits; reconcile it with {args.base} first")
+    return tip
+
+
 def cmd_create(args):
     project = Path(args.project).resolve()
     tree = project / ".worktrees" / args.task
     if args.detach and tree.exists():
         raise WorktreeError(f"{tree} exists")
-    git(project, "fetch", args.remote)
-    base_sha = git(project, "rev-parse", "--verify", f"{args.detach or args.base}^{{commit}}")
+    recover = args.before_first_commit is not None or (
+        args.branch and args.branch.startswith(("issue/", "fix/")) and args.base == f"{args.remote}/{args.branch}")
+    retained = recover and tree.exists()
+    if recover:
+        # A stale tracking ref is evidence of prior work, even with fetch.prune enabled.
+        git(project, "fetch", "--no-prune", args.remote)
+    else:
+        git(project, "fetch", args.remote)
     has_branch = not args.detach and subprocess.run(
         ["git", "-C", str(project), "show-ref", "--verify", "--quiet",
          f"refs/heads/{args.branch}"]).returncode == 0
+    if recover:
+        base_sha = recovery_tip(project, tree, args, has_branch)
+    else:
+        base_sha = git(project, "rev-parse", "--verify", f"{args.detach or args.base}^{{commit}}")
     # A project set up at the user level has no `.worktrees/` line in `.gitignore`.
     # The local exclude file hides the worktrees from `git status` without a tracked change.
     if subprocess.run(["git", "-C", str(project), "check-ignore", "-q", f".worktrees/{args.task}"]
@@ -81,10 +125,16 @@ def cmd_create(args):
     if args.detach:
         git(project, "worktree", "add", "--detach", str(tree), base_sha)
     elif has_branch:
-        git(project, "worktree", "add", str(tree), args.branch)
+        if not retained:
+            git(project, "worktree", "add", str(tree), args.branch)
     else:
         git(project, "worktree", "add", "-b", args.branch, str(tree), base_sha)
-    for name in included_ignored_files(project):
+    if recover:
+        if has_branch:
+            git(tree, "merge", "--ff-only", "--no-overwrite-ignore", "--no-autostash", base_sha)
+        if git(tree, "rev-parse", "HEAD") != base_sha:
+            raise WorktreeError(f"{args.branch} changed; check its commits before recovery")
+    for name in [] if retained else included_ignored_files(project):
         target = tree / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes((project / name).read_bytes())
@@ -117,6 +167,8 @@ def main():
     create.add_argument("--task", required=True)
     create.add_argument("--branch")
     create.add_argument("--base")
+    create.add_argument("--before-first-commit", metavar="REMOTE/BASE",
+                        help="check the original base of a moved worker that has no branch on the remote")
     create.add_argument("--detach", metavar="SHA")
     create.add_argument("--remote", default="origin")
     remove = sub.add_parser("remove")
