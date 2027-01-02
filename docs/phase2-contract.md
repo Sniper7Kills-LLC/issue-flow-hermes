@@ -244,7 +244,7 @@ Facts verified against the real CLI on 2026-12-01 (Hermes v0.23.5):
 | `answer --issue N --card ID --text-file F [--status status:in-progress\|status:in-review] [--remote origin]` | For a card the worker blocked with `needs-feedback` or `blocked`. 1. Refuse a text with a full PR URL (12.27). 2. Card status must be `blocked` or `triage`, else exit 2. For `triage`, a new card takes the place of the steps 4 and 5 (12.122). Refuse a card that nothing can be assigned to (12.27). 3. Refuse text over 2048 characters. Another open worker card of the issue: exit 2, no change (12.121). 4. Card comment: the text, below a line `answer:` when it looks like a mark (12.122). 5. `unblock ID --reason answered`; with a PR URL in a comment, `assign` first (12.27). 6. With `--status`: `status-set N <status>`. | `{"card", "issue", "requeued": true, "status"}` |
 | `block-reason --card ID` | Read only. Card status must be `blocked` or `triage` (12.122), else exit 2. Prints the block reason; when it parses as a JSON object, also as `verdict`. | `{"card", "reason", "verdict": <object or null>}` |
 | `launch ... --fix` | A fix worker on the integration branch (PM skill Stage C2 step 3). Same as `launch`, with: `--issue` is the tracking issue; an open card counts only on the same branch or in the same worktree (12.113); branch `fix/<N>-<S>`; worktree task `fix_<N>_<S>`; idempotency key `if-fix:<N>:<S>`; title default `fix #<N> <S>`; no `status-set`; issue comment `fix worker launched: <card id>`, once. | as `launch` |
-| `verify --issue T --sha SHA --url URL --brief-file F [--tier standard\|strong \| --model M]` | The deploy verifier card. 1. Refuse a brief over 8192 characters, an empty or unfilled one (12.27) and tier `light`. 2. Create the card: assignee `if-verifier`, no `--workspace` flag (Hermes gives it a scratch directory), `--skill issue-flow-verifier`, `--idempotency-key if-verify:<T>:<SHA>`, title `verify #<T> @<first 7 of SHA>`. The URL is passed only inside the brief; the script checks that the brief contains it. No forge write. | `{"card", "issue", "sha", "url", "model"}` |
+| `verify --issue T --sha SHA --url URL --brief-file F [--tier standard\|strong \| --model M]` | The deploy verifier card. 1. Refuse a brief over 8192 characters, an empty or unfilled one (12.27) and tier `light`. 2. Create the card: assignee `if-verifier`, `--workspace scratch` (12.204: without the flag, a board that is bound to a project gives the card a worktree), `--skill issue-flow-verifier`, `--idempotency-key if-verify:<T>:<SHA>`, title `verify #<T> @<first 7 of SHA>`. The URL is passed only inside the brief; the script checks that the brief contains it. No forge write. | `{"card", "issue", "sha", "url", "model"}` |
 | `verify-verdict --card ID` | Status not `done`: exit 2. Prints the `metadata` of the last run. Removes the scratch directory of the card (12.43), unless it holds the `verdictFile` of the verdict (12.46). | `{"card", "verdict", "summary", "scratchRemoved": bool}`, and `warnings` when the removal fails (12.43) |
 | `sweep [--dry-run]` | Remove the scratch directories of cards of this board that are `done` or `archived`. A `done` card whose verdict names a file in its directory keeps it (12.51). See 12.43. | `{"removed", "kept", "unknown", "freedBytes", "dryRun"}`, and `warnings` when a removal fails |
 
@@ -22484,7 +22484,7 @@ A larger change is not part of this section. Two are left:
 
 - `usage.py` must read the rows of the children and of the auxiliary calls to count them. Section 12.203 does this.
 - `cards.py` creates the verify card without `--workspace`. On a board that the dashboard bound to a project, Hermes
-  gives it a project worktree. This was read in the source and not run.
+  gives it a project worktree. This was read in the source and not run. Section 12.204 ran it and corrects it.
 
 #### Looked at and not taken over
 
@@ -23119,4 +23119,77 @@ Older tests that changed: `test_two_runs_on_different_models` asserts the whole 
 
 ### 12.204 A verify card names its workspace
 
-Reserved for issue #506.
+Issue #506.
+
+#### Cause
+
+`cards.py verify` created its card without `--workspace`. On a board that is bound to a project, Hermes v1.1.2 gives
+such a card a worktree of that project. The dashboard makes this binding: `plugins/kanban/dashboard/plugin_api.py`
+writes `project_id` into the `board.json` of the board.
+
+The lines of Hermes v1.1.2 (`d8778557d325`):
+
+| Source | What it does |
+|---|---|
+| `hermes_cli/kanban.py`, `_parse_workspace_flag` | A missing flag gives no kind. So Hermes can tell it from an explicit `scratch` |
+| `hermes_cli/kanban_db.py`, `create_task` | `if project_id is None and workspace_kind != "scratch"`: the card takes the project of the board. The missing kind becomes `scratch` after this test |
+| `hermes_cli/kanban_db.py`, `_resolve_project_link` | A card with a project and the kind `scratch` gets the kind `worktree` |
+| `hermes_cli/kanban_db.py`, `create_task` | The path is `<repo>/.worktrees/<card id>`, and the branch is `<project slug>/<card id>-<title slug>` |
+| `hermes_cli/kanban_db_dispatch.py` and `kanban_db_workspace.py`, `_resolve_worktree_workspace` | The dispatcher runs `git worktree add` before it starts the worker. A failure is a failed start of the card |
+
+The verifier needs no tree of the repository. With one, a verify card left a worktree and a branch in the clone, and
+a red start of the worktree stopped the check of a deploy.
+
+The fault was run with the real Hermes in a temporary home. On a bound board, the card of the old `verify` had the
+kind `worktree`, and the dispatcher made the tree and the branch in the clone.
+
+#### Behaviour
+
+- **`cards.py verify` passes `--workspace scratch`.** An explicit `scratch` takes no project, on each board. The card
+  runs in `<board folder>/workspaces/<card id>/`, and the clone gets no worktree and no branch.
+- **Each `create` of `cards.py` names its workspace.** `create_card` has no default for it and always passes the flag.
+- The idempotency key `if-verify:<T>:<SHA>`, the title and the output of `verify` do not change. No message text
+  changes. So a second run finds the card that an older version made, with its worktree. To get a card without one,
+  archive that card and run `verify` again.
+- Hermes removes a scratch workspace when its card is done (`_cleanup_workspace` in `kanban_db_workspace.py`).
+  `cards.py sweep` does not remove it. `sweep` removes the scratch directory below `cache/scratch` of the profile,
+  as before.
+- The runbook of the verifier does not change. On a board with no project, the card has the same workspace as before.
+- The version numbers of the plugins do not change. No plugin changes.
+
+#### Each `create` of `cards.py`
+
+| Command | Card | `--workspace` |
+|---|---|---|
+| `launch` | `if-worker` | `worktree:<project>/.worktrees/worker_<n>`, with `--branch` |
+| `launch --fix` | `if-worker` | `worktree:<project>/.worktrees/fix_<n>_<slug>`, with `--branch` |
+| `rework` (round 3), and `answer`, `step-up` or `escalate` for a card in `triage`: a new card | `if-worker` | `worktree:<the tree of the card before it>`, with `--branch` |
+| `check` | `if-checker` | `dir:<tree check_<n>>` |
+| `check --second` | `if-checker` | `dir:<tree check2_<n>>` |
+| `verify` | `if-verifier` | `scratch` (new) |
+| `review-card --role scribe` | `if-scribe` | `worktree:<tree scribe_<run id>>`, with `--branch` |
+| `review-card --role auditor` or `explorer` | `if-auditor`, `if-explorer` | `dir:<project>` |
+
+Only `verify` changes. A card with `dir:` or `worktree:<path>` keeps that workspace on a bound board. This was read
+in `_resolve_project_link`: it changes only the kind `scratch`.
+
+Not in this table: a session of a card makes its cards with the tool `kanban_create`, with the kind `dir`
+(`references/headless-card.md`). It makes no verify card.
+
+#### Tests
+
+- `VerifyCardWorkspace` (`tests/test_projects.py`, with `tests/fixtures/cards/bound_board.py`): the real Hermes in a
+  temporary home, a board that is bound to a project with a git repository, and `cards.py verify`. One tick of the
+  dispatcher gets a start function that starts no process. A dry run of the dispatcher makes no workspace, so it
+  cannot show the tree. The card has the kind `scratch`, no branch and no project, and the clone has no new tree and
+  no new branch. The test fails on the code before this section.
+- A second test of the class is the control: on the same board, a card without the flag gets a worktree and a branch.
+- `VerifyTest` (`tests/test_cards.py`) asserts the whole `create` call of `verify`. No other command changed.
+
+Older tests that changed:
+
+- `test_happy_path_has_no_workspace_flag_and_no_forge_write` is now
+  `test_happy_path_names_a_scratch_workspace_and_writes_nothing_on_the_forge`. It asserted the old call. Its line
+  `assertNotIn("--workspace", ...)` is gone, and the asserted call has `--workspace scratch`.
+- The fake Hermes `tests/fixtures/cards/hermes` stores no path for `--workspace scratch`. No assertion changed with
+  this.
