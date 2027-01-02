@@ -1050,6 +1050,30 @@ upstream_sha256 = ""
 notes = "Port-only file."
 
 [[file]]
+path = "spikes/project-channels/fast-housekeeping/sitecustomize.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/hermes_names.json"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/hermes_names.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/test_hermes_names.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
 path = "plugins/issue-flow-channels/__init__.py"
 mode = "new"
 upstream_sha256 = ""
@@ -1267,6 +1291,48 @@ notes = "Port-only file."
 
 [[file]]
 path = "tests/fixtures/cards/login_card.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/oversight-0.1.0/__init__.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/oversight-0.1.0/plugin.yaml"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/oversight_callers.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/oversight_host.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/sdk-facts/__init__.py"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/fixtures/sdk-facts/plugin.yaml"
+mode = "new"
+upstream_sha256 = ""
+notes = "Port-only file."
+
+[[file]]
+path = "tests/test_oversight_hermes.py"
 mode = "new"
 upstream_sha256 = ""
 notes = "Port-only file."

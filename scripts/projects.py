@@ -8790,6 +8790,15 @@ WAITS_FOR_HERMES = "The update waits for a newer Hermes: it needs {}, and Hermes
 RELOAD_PLUGINS = "issue-flow-reload-plugins"    # a command of the plugin issue-flow-projects (contract 12.181)
 RELOAD_SECONDS = 90          # it asks the gateway to load the plugins of each home, one after the other
 OVERSIGHT = "issue-flow-oversight"
+# What a plugin cannot do in a process of its own (contract 12.198). The plugin writes the same sentence into the log.
+PROJECTS_PLUGIN = "issue-flow-projects"
+HOST_MODE = {
+    PROJECTS_PLUGIN: ("issue-flow-projects gives a running gateway no new routes and no new plugin code while "
+                      "plugins.isolation is host: run `hermes -p {} config set plugins.isolation in_process` and restart "
+                      "the gateway."),
+    CHANNELS_PLUGIN: ("issue-flow-channels makes no thread and files no chat while plugins.isolation is host: run "
+                      "`hermes -p {} config set plugins.isolation in_process` and restart the gateway."),
+}
 NOT_LOADED = "The gateway did not load them again: {}."
 BOARD_GONE = "the board {} of the project {} is not there"
 UNINSTALLED = ("issue-flow was uninstalled on this machine, and nothing is updated. "
@@ -9459,6 +9468,40 @@ def main_state(home, record, commit):
     return None, None
 
 
+def names_isolation(home):
+    """Whether config.yaml of this home or of the administrator has the word `isolation`. It starts no process."""
+    for folder in (home, Path(os.environ.get("HERMES_MANAGED_DIR", "").strip() or "/etc/hermes")):
+        try:
+            if "isolation" in config_file(folder).read_text(encoding="utf-8", errors="replace"):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def host_sentences(home):
+    """One sentence for each plugin that Hermes runs in a process of its own and that does not work there (12.198).
+
+    A configuration that cannot be read gives no sentence: `version` must still answer.
+    """
+    found = []
+    try:
+        places = {PROJECTS_PLUGIN: home, CHANNELS_PLUGIN: pm_profile_home(home, load_settings(home)[1])}
+    except ProjectsError:
+        places = {PROJECTS_PLUGIN: home}
+    for plugin, place in places.items():
+        if not names_isolation(place):      # the default is in_process, and most answers need no call of `hermes`
+            continue
+        try:
+            plugins = config_get_json(place, "plugins")[1]
+        except ProjectsError:
+            continue
+        if isinstance(plugins, dict) and str(plugins.get("isolation")).strip().lower() == "host" \
+                and plugin in (plugins.get("enabled") or []):
+            found.append(HOST_MODE[plugin].format("default" if place == home else place.name))
+    return found
+
+
 def waits_for_hermes(home, latest):
     """The sentence for an update to `latest` that Hermes refused because it is too old, else None (contract 12.196).
 
@@ -9504,8 +9547,8 @@ def cmd_version(home, args):
             if waits:
                 message.append(waits)
     return {"applied": applied, "checkout": commit, "pinned": pinned, "mainAhead": ahead, "latest": latest,
-            "message": " ".join(message), "update": read_quiet(home / "issue-flow" / "update.json") or None,
-            "restartDue": restart_due(home)}
+            "message": " ".join([*message, *host_sentences(home)]),
+            "update": read_quiet(home / "issue-flow" / "update.json") or None, "restartDue": restart_due(home)}
 
 
 class Parser(argparse.ArgumentParser):

@@ -206,11 +206,36 @@ class Registration(Base):
 
     def test_names_its_version_and_its_hooks(self):
         self.assertEqual(
-            'name: issue-flow-channels\nversion: "0.3.0"\n'
+            'name: issue-flow-channels\nversion: "0.4.0"\n'
             'description: "In a Discord channel of an issue-flow project, a message that names the bot starts a thread, '
             'and each new chat is filed under the Hermes project. It belongs in the PM profile."\n'
             'provides_hooks:\n  - pre_gateway_dispatch\n  - on_session_start\n',
             (PLUGIN / "plugin.yaml").read_text(encoding="utf-8"))
+
+
+class HostMode(Base):
+    """Contract 12.198: one warning when Hermes runs the plugins in a process of their own."""
+
+    def lines_with(self, config, home=None):
+        plugin = self.load(home) if home else self.plugin
+        loaded = Fake(load_config_readonly=lambda: config)
+        with mock.patch.dict(sys.modules, {"hermes_cli": Fake(config=loaded), "hermes_cli.config": loaded}), \
+                self.assertLogs(plugin.log, "WARNING") as logged:
+            plugin.log.warning("first")
+            self.assertIsNone(plugin.register(object()))
+        return [record.getMessage() for record in logged.records[1:]]
+
+    def test_the_warning_names_the_profile_and_what_to_set(self):
+        for mode, home, profile in (("host", None, "someone"), (" Host", self.tmp / "other", "default")):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.lines_with({"plugins": {"isolation": mode}}, home), [
+                    "issue-flow-channels makes no thread and files no chat while plugins.isolation is host: run "
+                    f"`hermes -p {profile} config set plugins.isolation in_process` and restart the gateway."])
+
+    def test_no_warning_in_the_other_cases(self):
+        for config in ({"plugins": {"isolation": "in_process"}}, {"plugins": {"isolation": None}}, {"plugins": {}}, {}, None):
+            with self.subTest(config=config):
+                self.assertEqual(self.lines_with(config), [])
 
 
 class AMention(Base):
@@ -791,7 +816,8 @@ class Source(unittest.TestCase):
         text = (PLUGIN / "__init__.py").read_text(encoding="utf-8")
         self.assertEqual(["asyncio", "contextlib", "contextvars", "dataclasses", "json", "logging", "re", "sqlite3",
                           "threading", "urllib", "uuid", "pathlib"], re.findall(r"^(?:import|from) (\w+)", text, re.M))
-        self.assertEqual(["hermes_cli.gateway_client", "hermes_cli.gateway_runtime", "gateway.session_context"],
+        self.assertEqual(["hermes_cli.gateway_client", "hermes_cli.gateway_runtime", "gateway.session_context",
+                          "hermes_cli.config"],
                          re.findall(r"^ +(?:import|from) ([\w.]+)", text, re.M))
 
     def test_reads_the_database_and_never_writes_it(self):

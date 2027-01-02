@@ -259,6 +259,7 @@ Facts verified against the real CLI on 2026-12-01 (Hermes v0.23.5):
   outside the scratch roots is blocked.
 - `install.sh` installs it for `if-checker` and `if-verifier`.
 - Section 12.193 has the tools that it blocks, and the rule for a program that comes from stdin.
+- Section 12.200 has the rules for a shell that reads its commands from stdin.
 
 ### 8.3 The verifier
 
@@ -991,7 +992,8 @@ on stdout and exit 2). Standard library only.
      other work outside a room is not this guard's business.
    - The database cannot be read after 3 tries 0.3 seconds apart: block, and say so.
 2. **Tools.** `execute_code`, `skill_manage`, `delegate_task`, `cronjob_manage`, `browser_exec` and
-   `browser_cdp` are blocked. So is `process_manage` with the action `write` or `submit`. Section 12.193
+   `browser_cdp` are blocked. So is `process_manage` with the action `write` or `submit`. Section 12.201 blocks the
+   board tools that change something, and `manage_connections` with another action than `status`. Section 12.193
    has the table of all tools. Tools the hook is not registered for are not checked.
 3. **Planning folders.** The `path` of each entry of `ideas` in
    `<Hermes home>/issue-flow/projects.json` (the Hermes home is two levels above a profile
@@ -4698,7 +4700,8 @@ That agent is a Hermes profile. Its board tools reach only the boards of its own
 in a sandbox without the `hermes` CLI. After a transfer it cannot tell which machine to ask. So the
 operator repeated to a PM what the planning had already decided.
 
-**The plugin.** `plugins/issue-flow-oversight/` is a Hermes plugin of its own, version `0.1.0`. It gives
+**The plugin.** `plugins/issue-flow-oversight/` is a Hermes plugin of its own. This section is its version `0.1.0`, and section
+12.197 has the changes of version `0.2.0`, which uses the plugin SDK of Hermes. It gives
 four agent tools. They run in the Hermes process on the host, not in the sandbox of the agent.
 
 | Tool | Arguments | `projects.py` command | Writes |
@@ -4743,10 +4746,10 @@ before any call of `projects.py`:
 1. No profile is named, or the settings cannot be read.
 2. The caller is a `delegate_task` child, or a process that a child started. An answer of Hermes other
    than "no" counts as a child.
-3. The caller is a Kanban worker: `HERMES_KANBAN_TASK` is set. Hermes pins such a process to the board of its
+3. The caller is a Kanban worker, by the role of its process or by its card (12.197). Hermes pins such a process to the board of its
    card, so each board would show the cards of that one.
 4. The calling profile is not the named one. The name is `unknown` when Hermes gives an error, no name,
-   or `custom`, its name for a home that is not a profile. `unknown` is always refused.
+   or `custom`, its name for a home that is not a profile. `unknown` is always refused. Section 12.197 has the one limit.
 
 ```
 issue-flow-oversight: no profile is named in the settings
@@ -4762,7 +4765,8 @@ The rule has a limit. An agent in a normal chat that can run commands on the hos
 named profile. Hermes does not mark that process, and the plugin cannot see who started it. Such an agent can
 also run `projects.py` itself.
 
-Hermes gives the facts. The source is Hermes commit `064c0c9df2`:
+Hermes gives the facts. This table is for version `0.1.0` and Hermes commit `064c0c9df2`. Section 12.197 has the facts of
+the SDK:
 
 | Fact | Source |
 |---|---|
@@ -4781,7 +4785,8 @@ The access rule was checked with the real plugin manager and tool registry of th
 Hermes home: the named profile, another profile, a child and a missing setting.
 
 **Log.** Each call of `issue_flow_request` and `issue_flow_parked_answer`, allowed or refused, adds one JSON
-line to `logs/issue-flow-oversight.jsonl` of the calling profile. The mode of the file is 0600.
+line to `logs/issue-flow-oversight.jsonl` of the calling profile. The mode of the file is 0600. A call with wrong
+arguments does not reach the tool, and adds none (12.197).
 
 ```
 {"time": "<UTC time>", "tool": "issue_flow_request", "slug", "issue": n or null, "result"}
@@ -4800,8 +4805,6 @@ line to `logs/issue-flow-oversight.jsonl` of the calling profile. The mode of th
 **Other texts of the plugin:**
 
 ```
-issue-flow-oversight: <argument> must be a string
-issue-flow-oversight: the text is not valid Unicode
 issue-flow-oversight: projects.py is not installed; run install.sh --dashboard-plugin
 issue-flow-oversight: projects.py could not start with these values
 issue-flow-oversight: projects.py did not finish in 180 seconds
@@ -7513,7 +7516,8 @@ For the PM and the interviewer, this holds only for a list that must not be writ
 **"Something new"** is one of two things:
 
 - `plugin.yaml` differs from the installed one in anything but the values of the top-level keys `version` and
-  `description`. A comment counts too, and so does an installed `plugin.yaml` that cannot be read.
+  `description` and the order of the names in `provides_tools` (12.197). A comment counts too, and so does an installed
+  `plugin.yaml` that cannot be read.
 - The plugin has a `desktop/plugin.js`, and the installed one has none.
 
 A plugin that is not installed yet is no stop.
@@ -7890,9 +7894,11 @@ Hermes has not looked at main for this version yet.
 The update waits for a newer Hermes: it needs <spec>, and Hermes was <version> at the last try.
 The install is pinned.
 There is no tracked install.
+<the sentence of 12.198 for a plugin that does not work with plugins.isolation: host>
 ```
 
-The first two exclude each other. Without a checkout, only one of them and the last sentence are there. The third one is
+The first two exclude each other. Without a checkout, only one of them, the sentence on the tracked install and the ones of
+12.198 are there. The third one is
 also there when `applied` is null. The sixth one is also there when the look of Hermes failed. A pinned install has none
 of the three sentences on `main`. Section 12.196 says when the sentence on a newer Hermes is there. It comes after
 `main is ahead`.
@@ -8879,7 +8885,7 @@ if-pm: config.yaml already has other pre_tool_call hooks; not replacing them.
 if-pm: ACTION NEEDED: add the planning guard to hooks.pre_tool_call in <profile>/config.yaml, keeping the other entries:
     hooks:
       pre_tool_call:
-        - matcher: "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process"
+        - matcher: "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process|manage_connections|kanban_create|kanban_unblock|kanban_link|kanban_complete|kanban_block|kanban_comment|kanban_request_review|kanban_request_changes|kanban_attach|kanban_attach_url|kanban_schedule|kanban_heartbeat"
           command: "python3 <profile>/hooks/planning-guard.py"
           timeout: 10
           fail_closed: true
@@ -8979,14 +8985,14 @@ The text search is gone. When the `config.yaml` of the profile has the text `pre
 A `config.yaml` without the text `pre_tool_call` gets no such call. The run does not write the list of hermes back, so a
 `${VARIABLE}` or a masked value cannot damage a hook.
 
-**Other hooks.** The texts do not change, but for the matcher of section 12.193:
+**Other hooks.** The texts do not change, but for the matcher of sections 12.193 and 12.201:
 
 ```
 if-checker: config.yaml already has other pre_tool_call hooks; not replacing them.
 if-checker: ACTION NEEDED: register the read-only guard in <profile>/config.yaml:
     hooks:
       pre_tool_call:
-        - matcher: "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process"
+        - matcher: "terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process|manage_connections"
           command: "python3 <profile>/hooks/readonly-guard.py"
           timeout: 10
           fail_closed: true
@@ -9220,7 +9226,7 @@ hook of a plugin in the home of the PM profile gives them. A second hook files e
 #### How it was run
 
 ```
-TMPDIR=<folder outside /home/hermes> bash spikes/project-channels/run.sh [settings] [plugin] [project]
+TMPDIR=<folder outside /home/hermes> bash spikes/project-channels/run.sh [settings] [plugin] [project] [routes] [reload] [isolation]
 ```
 
 The run of 2026-12-26 used Hermes 1.1.0 (`install-stamp.json`), commit `064c0c9df2`. It starts the real gateway
@@ -9873,7 +9879,8 @@ The plugin version does not change.
 
 ### 12.79 In a project channel, a mention starts a thread: the plugin
 
-Issue #165, the first part of #149. The facts are in section 12.76, and the design there was the start for this one.
+Issue #165, the first part of #149. The facts are in section 12.76, and the design there was the start for this one. With
+`plugins.isolation: host`, the plugin makes no thread (12.198).
 
 **Cause.** In the Discord channel of a project, Hermes answers a mention of the bot in the conversation of the channel.
 The owner wants a conversation of its own in a thread for it. A message without a mention must stay in the channel. No
@@ -10540,7 +10547,8 @@ The plugin version does not change.
 
 ### 12.83 The chats of a project's Discord channel are filed under its Hermes project
 
-Issue #172. It builds #146. The facts and the design are in section 12.76, questions 5 to 9.
+Issue #172. It builds #146. The facts and the design are in section 12.76, questions 5 to 9. With
+`plugins.isolation: host`, the plugin files no chat (12.198).
 
 **Cause.** The chats of a project's Discord channel are in the list of all chats of the PM profile, and not under the Hermes
 project of that project. Hermes accepts the project for such a chat (12.76, question 5), and nobody sets it.
@@ -21371,7 +21379,8 @@ Two older tests changed for the new order of the warnings.
 
 ### 12.180 A channel change is in use without a restart of the gateway
 
-Issue #454, part of #453. It changes sections 11.3, 12.23 and 12.88, and the limit of 12.168 on a new channel.
+Issue #454, part of #453. It changes sections 11.3, 12.23 and 12.88, and the limit of 12.168 on a new channel. With
+`plugins.isolation: host`, a new route still needs a restart (12.198).
 
 #### Cause
 
@@ -21519,7 +21528,8 @@ The plugin `issue-flow-projects` is `0.17.0`. The top `plugin.yaml` is `0.4.0`.
 
 ### 12.181 New plugin code is in use without a restart of the gateway
 
-Issue #455, part of #453. It changes sections 12.63, 12.67, 12.68 and 12.72. It uses the parts of section 12.180.
+Issue #455, part of #453. It changes sections 12.63, 12.67, 12.68 and 12.72. It uses the parts of section 12.180. With
+`plugins.isolation: host`, new plugin code still needs a restart (12.198).
 
 #### Cause
 
@@ -22030,7 +22040,8 @@ So `process_manage` was a way around for a read-only role. This section closes i
 
 #### Behaviour
 
-1. **Both matchers are one list.** `GUARD_MATCHER` and `PLANNING_MATCHER` of `install.sh` have this value:
+1. **Both matchers are one list.** `GUARD_MATCHER` and `PLANNING_MATCHER` of `install.sh` have this value. Section 12.201
+   adds names to each, so the two are not the same any more:
 
    ```
    terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process
@@ -22117,9 +22128,9 @@ roles in `GUARDED_ROLES`.
 | `memory` | harmless | harmless | It writes only the notes of its own profile. It is off for the read-only roles in a card |
 | `image_generate` | harmless | harmless | It writes a picture into the cache of Hermes. It is off for each role on the platform `cli` |
 | `kanban_*` in a card | no such case | harmless | A read-only role reports with them (8.2) |
-| `kanban_*` in a room | open, issue #493 | no such case | Only `if-pm` has the toolset `kanban` outside a card |
-| `manage_connections` | open, issue #493 | open, issue #493 | It can connect an account and install an MCP server, each only with the consent of the user |
-| `connectors__*`, `mcp__*` | open, issue #493 | open, issue #493 | The names come from the accounts and the servers that an operator adds |
+| `kanban_*` in a room | blocked, but for `kanban_list`, `kanban_show` and `kanban_attachments` (12.201) | no such case | Only `if-pm` has the toolset `kanban` outside a card. A change of a board can start a worker |
+| `manage_connections` | blocked, but for `status` (12.201) | blocked, but for `status` (12.201) | It can connect an account and install an MCP server, each only with the consent of the user |
+| `connectors__*`, `mcp__*` | not checked, a named limit of 12.201 | not checked, a named limit of 12.201 | The names come from the accounts and the servers that an operator adds |
 | `shared_*`, `mobile_*`, `a2a_*` and other tools of a plugin | not checked | not checked | An operator adds the plugin, so the guards do not know its names |
 
 `computer_use`, `text_to_speech`, `video_analyze`, `video_generate` and `x_search` are off for each of these roles on `cli`, and a room
@@ -22144,10 +22155,12 @@ on another machine does not have them.
 - **`browser_exec` stays open for `if-verifier` and `if-explorer`.** Their runbooks work with it, so a block would stop their work. It runs
   Python, and no guard sees what that code does. In these two roles, it can write a file or start a program.
 - The guards stay best effort, and no sandbox. They do not see what a file does that an interpreter runs. A program outside the list of
-  point 4 can also read commands from stdin, for example `bun` or a test that asks for input. For such a program that is running,
-  the block of `write` and `submit` holds.
+  point 4 can also read commands from stdin, for example a test that asks for input. For such a program that is running,
+  the block of `write` and `submit` holds. Section 12.200 has the rules for the shells, `source`, `xargs`, `bun`, `deno` and the
+  options that name a file.
 - `python3 $NAME` passes. The guard does not look whether the variable is empty or has the name of stdin.
-- A new tool of Hermes is not seen by a test. A rename of a tool that a guard knows is.
+- A new tool of Hermes is not seen by a test. A rename of a tool that a guard knows is. Section 12.201 has one
+  exception: a test with the real Hermes sees a new board tool whose name starts with `kanban_`.
 
 #### Tests
 
@@ -22405,7 +22418,7 @@ The sources are `hermes_cli/plugins_manifest.py` (`version_satisfies`, `requires
   `hermes update` ran.
 - **The three `plugin.yaml` below `plugins/` have no field.** `install.sh` copies them without a look at it, so a copy
   could arrive on an older Hermes, and the next start would skip the plugin. Also, a new key in one of these files
-  stops `install.sh --update` on each machine (12.65, `declares something new`). `install.sh` does not change.
+  stops `install.sh --update` on each machine (12.65, `declares something new`). `install.sh` does not change here.
 - **Two cases stay where the start skips the top plugin:** Hermes goes back below 1.1.2 after the install, or a person
   moves the checkout with `git`. The plugin has only the idle task `apply` (12.69). So the files in the profiles stay
   in use, and no update comes into use by itself until Hermes is 1.1.2 or newer.
@@ -22479,7 +22492,7 @@ A larger change is not part of this section. Two are left:
 - `gateway.detached_workers`: it helps only when a gateway is stopped by force. A restart already waits for cards.
 - `approvals.tools`: it holds for a whole profile and cannot know a room turn.
 - Webhooks with `--batch-window`: the machine needs an address that GitHub can reach.
-- `hermes_sdk` with `TestHost`: beta.
+- `hermes_sdk` with `TestHost`: beta. Section 12.197 uses it for `issue-flow-oversight` only.
 - `hermes kanban swarm`: it has no criteria check and no repair rounds.
 
 #### Tests
@@ -22497,12 +22510,636 @@ A larger change is not part of this section. Two are left:
 
 ### 12.197 `issue-flow-oversight` uses the plugin SDK of Hermes
 
-Reserved for issue #489.
+Issue #489, part of #503. It changes sections 12.42, 12.65 and 12.198. `issue-flow-oversight` gets the version 0.2.0.
+
+**Cause.** Hermes calls `register(ctx)` deprecated for new Python plugins. It names no date for a removal, and it promises
+two minor releases and one month of notice at least. So there is no hurry. But one of our plugins fits the SDK as it is
+today. The SDK replaces a private import of this plugin and its own checks of the arguments. And version 0.1.0 has a hole
+with `plugins.isolation: host`: it allows a Kanban worker. The SDK closes it.
+
+**The other plugins stay on `register(ctx)`,** because the SDK does not offer what they need:
+
+| Plugin | What the SDK does not have |
+|---|---|
+| `issue-flow-channels` | To start a thread in Discord, to ask the gateway whether an author is permitted, and to file a chat under a project |
+| `issue-flow-projects` | To put changed routes into a running gateway and to load changed plugins there (12.180, 12.181) |
+| the plugin `issue-flow` itself | Nothing is missing (`idle_task`), but it is the updater. A fault there stops each later update. It moves last, or never |
+
+#### Behaviour
+
+- `plugins/issue-flow-oversight/__init__.py` exports `plugin = Plugin()` and has no `register`. The ID, the setting
+  `profile`, the toolset, the names and the texts of the four tools, their parameters and the log file are as before.
+- The tools check the caller in the order of section 12.42, before they read a file or a board:
+
+  1. `services.settings.get("profile")` names no profile, or cannot be read.
+  2. `session.in_delegated_child(include_subprocesses=True)` is not `False`.
+  3. `services.process_role` is `worker` or no text, or `session.kanban_task_id` is there.
+  4. `services.profile` is not the named profile. The name is `unknown` when Hermes gives an error, no name or `custom`.
+     It is also `unknown` when Hermes says `default` and `services.profile_home` is directly below a folder `profiles`.
+     The real path counts. A `profile_home` that is missing or cannot be read gives `unknown`, too.
+
+- An error of one of these reads is a refusal. The texts of the refusals are the four of section 12.42.
+- The log is in `logs/` of `services.profile_home`. That is the same folder as before.
+- **Hermes checks the arguments.** The tool does not run for wrong ones, so such a call has no line in the log. These texts
+  of 12.42 are gone: `<argument> must be a string` and `the text is not valid Unicode`. The model gets one of these, with
+  `"error_type": "invalid_arguments"`:
+
+```
+issue_flow_parked_show: invalid arguments. card: Input should be a valid string (The id of the parked card, for example t_ab12cd34.); got int 5. The tool was NOT invoked.
+issue_flow_request: invalid arguments. slug: Field required (The slug of the project, from issue_flow_overview.). The tool was NOT invoked.
+slug: not a parameter of issue_flow_overview. The tool was NOT invoked. Valid parameters: none.
+```
+
+- The model gets one new key, `"additionalProperties": false` in the parameters of each tool. An argument that a tool does
+  not have was ignored before, and is refused now.
+- The plugin imports `hermes_sdk` and `pydantic`. Hermes needs `pydantic` itself, and its guide of the SDK uses it.
+
+#### What the SDK says on a caller
+
+Run with Hermes 1.1.2 (`d8778557d325`) in new homes, by `RealHermesCallers` in `tests/test_oversight_hermes.py`. The
+plugin `sdk-facts` of the tests reads the facts. The SDK gives the same facts with `plugins.isolation` `in_process` and
+`host`. The setting names the profile of the caller, except where the row says another one.
+
+| Caller | Profile | Child | Card | Role | 0.1.0, `in_process` | 0.1.0, `host` | 0.2.0, `in_process` | 0.2.0, `host` |
+|---|---|---|---|---|---|---|---|---|
+| The named profile | `planner` | no | none | `cli` | allowed | allowed | allowed | allowed |
+| A `delegate_task` child | `planner` | yes | none | `cli` | refused | refused | refused | refused |
+| A process that a child started | `planner` | yes | none | `cli` | refused | refused | refused | refused |
+| A Kanban worker | `planner` | no | `t_ab12` | `worker` | refused | **allowed** | refused | refused |
+| A child of a Kanban worker | `planner` | yes | none | `worker` | refused | refused | refused | refused |
+| A scheduled job that a Kanban worker runs | `planner` | no | none | `worker` | refused | **allowed** | refused | refused |
+| The profile `planner`, and Hermes cannot name it | `default` | no | none | `cli` | refused | allowed | refused | refused |
+| The same, and the setting names `default` | `default` | no | none | `cli` | refused | refused | refused | refused |
+| The default profile, and Hermes cannot name it | `default` | no | none | `cli` | refused | allowed | **allowed** | **allowed** |
+| A home that is no profile, Hermes cannot name it, and the setting names `default` | `default` | no | none | `cli` | refused | refused | **allowed** | **allowed** |
+| A home that is no profile | `custom` | no | none | `cli` | refused | refused | refused | refused |
+
+- **Fixed: with `host`, version 0.1.0 allows a Kanban worker of the named profile, and a job in it.** It reads
+  `HERMES_KANBAN_TASK`, and the process of the plugins does not get that variable. The SDK asks the Hermes process.
+- **The role counts beside the card.** `session.kanban_task_id` is none for a scheduled job in a worker.
+- **In the four rows where Hermes cannot name the profile, the test makes the error.** No real cause of it is known. The
+  error is made in the Hermes process, and with `host` version 0.1.0 asks in its own process. So these rows say nothing on
+  0.1.0 with `host`.
+
+**The limit.** After an error, `services.profile` is `default`, and Hermes raises nothing. So one call is allowed that
+version 0.1.0 refuses. It needs three things at once:
+
+1. The setting names `default`.
+2. Hermes cannot name the profile.
+3. The call comes from the default home, or from a home that is no profile.
+
+The default home is the default profile, so that call is the right one. To refuse each `default` would take the tools away
+from an operator who named the default profile. And `hermes plugins validate --require-sdk` allows no import of Hermes
+beside the SDK, so the plugin cannot ask the older function.
+
+#### The update from version 0.1.0
+
+- Nobody has to do anything, with one exception: with `plugins.isolation: host`, restart the gateway. The setting
+  `profile`, `plugins.enabled` and the link of a profile stay as they are. Hermes asks for no new consent.
+- **The order of `provides_tools` in `plugin.yaml` changed.** `hermes plugins manifest --check` accepts only the order of the
+  alphabet. `install.sh --update` stopped at each other line of `plugin.yaml` than `version` and `description` (12.65).
+  Now another order of the names in `provides_tools` is nothing new. A name more, a name less and another name still stop it.
+- The `plugin.yaml` of this plugin has no `requires_hermes` (12.196). The top `plugin.yaml` has `>=1.1.2`, and the page of
+  the SDK says `Requires Hermes Agent v1.1.0 or later`. So a machine with an older Hermes gets no new version of
+  issue-flow, and it keeps version 0.1.0 of this plugin.
+- A running gateway loads the new files as before (12.181), and a new chat uses them. With `plugins.isolation: host`,
+  the new code of the plugin needs a restart of the gateway (12.180, 12.198).
+
+#### What the plugin relies on
+
+The SDK has the version `0.1.0-beta`, so Hermes can still change it. The table of 12.198 has each name that this plugin
+uses, with `is public, beta`. `tests.test_hermes_names` finds a name that is gone and another answer. It also fails when
+the SDK is no beta any more, and then the table gets the new value.
+
+#### Tests
+
+- `tests/test_oversight_hermes.py` needs the real Hermes. Each process has a new home.
+  - `Package`: `hermes plugins validate --require-sdk` passes, and it refuses version 0.1.0. `hermes plugins manifest --check`
+    finds no difference, and it finds a missing tool. The Hermes that issue-flow needs has the SDK.
+  - `WithTestHost`: the `TestHost` of the SDK, with `FakeServices`. The four tools, each refusal for each tool, an error of
+    each fact, the lines of the log, and wrong arguments.
+  - `RealHermesCallers`: the table above, for both versions and both values of `plugins.isolation`.
+  - `RealHermesTools`: the four tools with the real `projects.py`, and wrong arguments, each with `in_process` and `host`.
+    An update in a running process: the setting stays, and the model gets the same tools.
+- `tests/fixtures/oversight-0.1.0/` has the two files of version 0.1.0, unchanged.
+- `tests/test_install.py`, `Update`: `install.sh --update` brings 0.1.0 to this version and does not touch `config.yaml`.
+  Another order of the tools is no stop, and three other changes of `provides_tools` are one.
+- `tests/test_oversight.py` has a small stand-in for the SDK, so it still needs no Hermes. 32 of its 33 older tests have
+  their names. These changed, and the others did not:
+
+| Older test | What changed, and why |
+|---|---|
+| `test_registers_exactly_the_four_tools_in_one_toolset` | It reads the functions, because the SDK makes the schema. `test_an_update_keeps_the_setting_and_the_tools` compares the whole schema with the one of 0.1.0 |
+| `test_the_answer_tool_says_whose_words_it_takes` | It reads the docstring, which the SDK gives to the model |
+| `test_the_manifest_names_the_tools_and_the_version` | The version 0.2.0, and the order of the alphabet |
+| `test_a_kanban_worker_of_the_named_profile_is_refused` | The role and the card in place of `HERMES_KANBAN_TASK`, in six forms |
+| `test_a_value_that_is_no_text_is_refused_without_a_call` | It is in `WithTestHost` now, with the texts of Hermes. Its part on the Unicode text is `test_a_text_that_is_not_valid_unicode_is_refused_without_a_call` there. Its part on a NUL is `test_a_value_that_no_process_takes_is_refused_without_a_call` in `tests/test_oversight.py` |
+
+- `tests/test_projects.py` has one helper `hermes_source` for the folder of the Hermes source. It replaces four copies there and
+  one in another test file.
 
 ### 12.198 A new Hermes is checked for the private functions that our plugins use
 
-Reserved for issue #490.
+Issue #490, part of #503. It changes sections 12.68 and 12.76, and it adds a limit to sections 12.79, 12.83, 12.180 and
+12.181. `issue-flow-channels` gets the version 0.4.0, and `issue-flow-projects` the version 0.19.0.
+
+**Cause.** Our plugins use functions that Hermes does not publish. Hermes can rename one in any version, and a machine
+takes a new Hermes when the operator runs an update. Then threads, moves without a restart and updates of the plugins
+stop, and the operator sees it first. And nobody had tried our plugins with `plugins.isolation: host`, where Hermes runs
+them in a process of their own. `hermes plugins validate` says for each of them
+`Isolation — runs in the plugin host (plugins.isolation: host)`. For two of them that is not the whole truth.
+
+#### The names
+
+A name is **public** when the page `apps/docs/content/en/developer-guide/plugins/public-api.md` of the checkout of Hermes
+lists it. It is **beta** too when it is from `hermes_sdk` and the version of that SDK says `beta` (12.197). The table has each
+name of Hermes that the code uses, in the order of the alphabet. It also has each member that
+the code uses of an object that Hermes gives to a plugin:
+
+- `ctx` of `register`, and its `state`
+- the gateway and the message that a hook gets, and the place of the message (`SessionSource`)
+- the connection to Discord, and the client of the gateway
+- `services`, `session` and `settings` of the plugin SDK, and the object `Plugin` of a plugin (12.197)
+
+The members of an answer have no row. They are in the row of the function that gives it: `state` and `endpoint` of
+`discover_gateway_endpoint`, and `unknown_method` of `GatewayRPCError`. `raw_message` is an object of `discord.py`, and its
+members are no names of Hermes.
+
+| Name | Used by | What for | Public replacement | What stops when it is gone |
+|---|---|---|---|---|
+| `gateway.code_skew.detect_code_skew` | issue-flow-projects | Sees that Hermes was updated after the start of the gateway | none | New plugin code needs a restart of the gateway |
+| `gateway.config.GatewayConfig.loaded_from_home` | issue-flow-projects | Sees that the gateway runs with another configuration file | is public | A new route needs a restart of the gateway |
+| `gateway.config.GatewayConfig.profile_routes` | issue-flow-projects | Takes the new routes | is public | A new route needs a restart of the gateway |
+| `gateway.config.load_gateway_config` | issue-flow-projects | Reads the routes from `config.yaml` | is public | A new route needs a restart of the gateway |
+| `gateway.control_socket.reload_gateway_plugins` | issue-flow-projects | Asks the gateway to load the plugins again | none | New plugin code needs a restart of the gateway |
+| `gateway.platforms.base.BasePlatformAdapter.build_source` | issue-flow-channels | Names the thread as the place of a message | is public | A mention starts no thread |
+| `gateway.platforms.base.BasePlatformAdapter.handle_message` | issue-flow-channels | Gives the message to the thread | is public | A mention starts no thread |
+| `gateway.platforms.event.MessageEvent._gateway_accepted` | issue-flow-channels | Sees that the gateway took the message | none | A message that the gateway refused gets no answer |
+| `gateway.platforms.event.MessageEvent.get_command` | issue-flow-channels | Leaves a command to Hermes | is public | A mention starts no thread |
+| `gateway.platforms.event.MessageEvent.raw_message` | issue-flow-channels | The message of Discord, which makes the thread | is public | A mention starts no thread |
+| `gateway.platforms.event.MessageEvent.source` | issue-flow-channels | The place and the person of a message | is public | A mention starts no thread |
+| `gateway.run` | issue-flow-projects | The module that knows the running gateway | none | A new route needs a restart of the gateway |
+| `gateway.run.GatewayRunner._authorize_source_prepared` | issue-flow-channels | Asks Hermes whether the person may use the bot | none | A mention starts no thread |
+| `gateway.run.GatewayRunner.adapters` | issue-flow-channels | Finds the connection to Discord | none | A mention starts no thread |
+| `gateway.run.GatewayRunner.config` | issue-flow-projects | The configuration of the running gateway | none | A new route needs a restart of the gateway |
+| `gateway.run._gateway_runner_ref` | issue-flow-projects | Gives the running gateway | none | A new route needs a restart of the gateway |
+| `gateway.session.SessionSource.chat_id` | issue-flow-channels | Finds the project of the channel | none | A mention starts no thread |
+| `gateway.session.SessionSource.chat_name` | issue-flow-channels | Names the thread after its channel | none | A mention starts no thread |
+| `gateway.session.SessionSource.chat_topic` | issue-flow-channels | Gives the topic of the channel to the thread | none | A mention starts no thread |
+| `gateway.session.SessionSource.chat_type` | issue-flow-channels | Sees that the message is in a channel | none | A mention starts no thread |
+| `gateway.session.SessionSource.guild_id` | issue-flow-channels | Gives the Discord server to the thread | none | A mention starts no thread |
+| `gateway.session.SessionSource.is_bot` | issue-flow-channels | Leaves out the message of a bot | none | A mention starts no thread |
+| `gateway.session.SessionSource.message_id` | issue-flow-channels | Gives the id of the message to the thread | none | A mention starts no thread |
+| `gateway.session.SessionSource.platform` | issue-flow-channels | Sees that the message is from Discord | none | A mention starts no thread |
+| `gateway.session.SessionSource.role_authorized` | issue-flow-channels | Gives the right of a role to the thread | none | A mention starts no thread |
+| `gateway.session.SessionSource.thread_id` | issue-flow-channels | Leaves out a message in a thread | none | A mention starts no thread |
+| `gateway.session.SessionSource.user_id` | issue-flow-channels | Gives the person to the thread | none | A mention starts no thread |
+| `gateway.session.SessionSource.user_name` | issue-flow-channels | Gives the name of the person to the thread | none | A mention starts no thread |
+| `gateway.session_context.get_session_env` | issue-flow-channels | The channel of a new chat | is public | A new chat is not filed |
+| `hermes_cli.config.load_config_readonly` | issue-flow-channels, issue-flow-projects | Reads `plugins.isolation` | is public | The log does not have the sentence on `host` |
+| `hermes_cli.gateway_client.GatewayClient.rpc` | issue-flow-channels, issue-flow-projects | Calls a method of the running gateway | none | No chat is filed; a new route and new plugin code need a restart |
+| `hermes_cli.gateway_client.GatewayRPCError` | issue-flow-channels, issue-flow-projects | The code of a refused call | none | A line of the log or of a command has the class of an error and not its code; an older plugin in the gateway is not recognized |
+| `hermes_cli.gateway_client.connect_gateway` | issue-flow-channels, issue-flow-projects | Connects to the running gateway | none | No chat is filed; a new route and new plugin code need a restart |
+| `hermes_cli.gateway_runtime.attachable` | issue-flow-channels, issue-flow-projects | Sees that the gateway takes calls, so that no call starts one | none | No chat is filed; a new route and new plugin code need a restart |
+| `hermes_cli.gateway_runtime.discover_gateway_endpoint` | issue-flow-channels, issue-flow-projects | Finds the running gateway | none | No chat is filed; a new route and new plugin code need a restart |
+| `hermes_cli.plugins.PluginContext.register_cli_command` | issue-flow-channels, issue-flow-projects | Adds the commands of `hermes` that `projects.py` runs | is public | No older chat is filed; a new route and new plugin code need a restart |
+| `hermes_cli.plugins.PluginContext.register_hook` | issue-flow-channels | Adds the two hooks | is public | A mention starts no thread, and a new chat is not filed |
+| `hermes_cli.plugins.PluginContext.register_idle_task` | issue-flow | Adds the task that updates issue-flow | is public | Issue-flow does not update itself |
+| `hermes_cli.plugins.PluginContext.register_rpc` | issue-flow-projects | Adds the methods of the gateway | is public | The desktop page uses HTTP; a new route and new plugin code need a restart |
+| `hermes_cli.plugins.PluginContext.state` | issue-flow | Has the home of the profile | is public | Issue-flow does not update itself |
+| `hermes_cli.plugins_state.PluginState.profile_home` | issue-flow | The home that is updated | is public | Issue-flow does not update itself |
+| `hermes_cli.web_server_plugin_remount.remount_updated_plugin_apis` | issue-flow-projects | Loads the HTTP routes of a changed page | none | New plugin code needs a restart of the gateway |
+| `hermes_constants.get_hermes_home` | issue-flow-projects | The home of the running process | is public | A new route and new plugin code need a restart |
+| `hermes_sdk.Plugin` | issue-flow-oversight | Declares the plugin | is public, beta | The plugin does not load |
+| `hermes_sdk.Plugin.tool` | issue-flow-oversight | Adds the four tools | is public, beta | The plugin does not load |
+| `hermes_sdk.Services.process_role` | issue-flow-oversight | Sees that a Kanban worker calls | is public, beta | Each tool refuses each call |
+| `hermes_sdk.Services.profile` | issue-flow-oversight | The name of the calling profile | is public, beta | Each tool refuses each call |
+| `hermes_sdk.Services.profile_home` | issue-flow-oversight | The home of the calling profile: its log, and a check of the name `default` | is public, beta | The tools that write do nothing, and the default profile is refused |
+| `hermes_sdk.Services.settings` | issue-flow-oversight | The settings of the plugin | is public, beta | Each tool refuses each call |
+| `hermes_sdk.SessionService.in_delegated_child` | issue-flow-oversight | Sees that a delegated agent calls | is public, beta | Each tool refuses each call |
+| `hermes_sdk.SessionService.kanban_task_id` | issue-flow-oversight | Sees that a Kanban worker calls | is public, beta | Each tool refuses each call |
+| `hermes_sdk.ToolCall` | issue-flow-oversight | Marks the parameter that Hermes fills | is public, beta | The plugin does not load |
+| `hermes_sdk.ToolCall.services` | issue-flow-oversight | The facts on the profile | is public, beta | Each tool ends with an error and does nothing |
+| `hermes_sdk.ToolCall.session` | issue-flow-oversight | The facts on the chat | is public, beta | Each tool ends with an error and does nothing |
+| `hermes_sdk.services.SettingsService.get` | issue-flow-oversight | The profile that may use the tools | is public, beta | Each tool refuses each call |
+
+**No private name can be replaced now.** The public list of 1.1.2 and the methods of `ctx` have no call of a method of the
+gateway from another process, no check of a person, no way to file a chat and no way to load routes or plugins again.
+`reconcile_running_gateway_platforms` of `hermes_cli.gateway_platform_live` is public, but it does not read the routes.
+`load_gateway_config` is in the list now, so it is no private name any more. The class `SessionSource` is not in the list,
+but each public event has an object of it. The one private name with a public way was `get_active_profile_name`, and 12.197
+removed it.
+
+#### The test
+
+`tests/fixtures/hermes_names.json` has one line for each name: who uses it, whether it is public, how our code calls it,
+the arguments and the kind of the answer. A new name needs one line there and one row in the table above.
+
+**`HermesNames`** of `tests/test_hermes_names.py` needs no Hermes. It reads the Python files of `plugins/`, `scripts/`,
+`hooks/` and `skills/` and the top `__init__.py`. Each of these is a name of Hermes:
+
+- an import of a module that is no part of Python, of this repository, of `fastapi` or of `pydantic`, also inside a function
+- a name that the code reads from such a module
+- an argument of `import_module` or `__import__`
+- an attribute that starts with one `_`, of any object but `self` and `cls`
+- in a plugin, each attribute of an object with the name `ctx`, `event`, `source`, `gateway`, `adapter`, `client`, `plugin`,
+  `services`, `session` or `settings`
+
+A name that the JSON file does not have for this plugin fails the test:
+
+```
+<file>:<line> uses <name>, and tests/fixtures/hermes_names.json does not have it. Add one line there and one row to the table of contract 12.198.
+```
+
+The test cannot see a public member of an object with another name, such as `profile_home` of `ctx.state`. Such a line is
+written by hand.
+
+`HermesNames` also compares each call in our code with the JSON file: awaited, directly or in a thread, the number of the
+arguments and the names of the others. `directly` is a call without `await`, and `in a thread` is a call by
+`asyncio.to_thread`. Our code never makes a `GatewayRPCError`, so its line has `by Hermes`.
+
+**`RealHermesNames`** looks at each name in the real Hermes. It imports the name, gives it our arguments, calls it as our
+code does and compares the answer. Each form of a call has its own arguments and its own answer. `True` is not equal to `1`
+here, because our code compares with `is True`. A name that must be awaited in another way than our code does it gives one of
+these reasons:
+
+```
+our code awaits the answer, and Hermes gives it without a wait
+our code does not await the answer, and Hermes gives one that must be awaited
+```
+
+The test uses a new home, starts no gateway and writes nothing into the checkout. It makes these objects of Hermes in its
+own process:
+
+- The object of the gateway, which is not started. With it, `_authorize_source_prepared` answers `True` for a person in
+  `DISCORD_ALLOWED_USERS` and `False` for the same person without that setting.
+- The control socket of that object, in the new home. `reload_gateway_plugins` gets its answer over it: a dict with
+  `reloaded`, which is `True`. Without the socket, the answer is `None`.
+- A client of the gateway with a connection that gives each request back. `rpc` sends `session.mutate` with its parameters,
+  and the two methods of `issue-flow-projects` with the method only. When the connection refuses, `rpc` raises a
+  `GatewayRPCError` with the code as its text, and with `unknown_method` for a method that is not there.
+- An adapter without a network. `build_source` gives a `SessionSource` with each of our values.
+- A `ctx` with a manager of plugins that loads none. Each method `register_*` takes our arguments and gives a
+  `PluginRegistration`.
+- What a tool of the SDK gets: `services` and `session`, bound to that `ctx` as Hermes does it.
+
+It also changes the new home and its environment. So a broken `config.yaml` gives an error with `strict`, `host` is read as
+`plugins.isolation`, a delegated agent and a Kanban worker are seen, and `services.profile` gives `default`, the name of a
+profile and
+`custom`.
+
+By default, the test takes the installed Hermes. This command takes another checkout:
+
+```bash
+HERMES_SOURCE=<checkout of Hermes> python3 -m unittest tests.test_hermes_names
+```
+
+`HERMES_PYTHON` names another Python with the packages of Hermes. A name that does not fit gives its reason, for example
+`hermes_cli.gateway_runtime has no attachable` or `it does not take the arguments: missing a required argument: 'endpoint'`.
+`test_the_table_says_which_names_are_public` fails also when a private name became public, and
+`test_the_table_says_which_names_are_beta` when the SDK is no beta any more. Then the plugin can use it, and
+the table gets the new value.
+
+**What the test does not see.** For these names it compares less than a running gateway shows:
+
+- `GatewayClient.rpc`: the request is compared, and that the answer or the refusal of the gateway comes back. What the
+  gateway answers to `session.mutate`, and when it refuses with `revision_conflict`, is not.
+- `connect_gateway`: the argument is compared, and that the answer is an asynchronous context. The endpoint of a running
+  gateway is not, and not that the context gives a `GatewayClient`.
+- `discover_gateway_endpoint`: the answer without a gateway is compared. The `state` and the `endpoint` of a running gateway
+  are not. `attachable` gets two objects of the test with these members, and not an answer of Hermes.
+- `BasePlatformAdapter.build_source`: the call is made without a gateway, so the profile of the place is not compared.
+- `BasePlatformAdapter.handle_message`: the adapter has no gateway and drops the message. That a message that is taken has
+  `_gateway_accepted` is not compared. Our code does not use the answer.
+- The fields of `MessageEvent` and `SessionSource`: the name and the type are compared, and that a copy of the message can
+  have another `source`. The value that the gateway gives is not, for example `group` as the `chat_type` of a channel.
+- `GatewayRunner.adapters`: that it is a dict is compared, and the annotation, `Platform` and adapter. The adapter of Discord
+  is not.
+- `GatewayConfig.profile_routes`: that our code can set it is compared. That the gateway then uses the new routes is not.
+  Also, `loaded_from_home` is compared only for the configuration of the home, and not for `gateway run --config <file>`.
+- `detect_code_skew`: the answer `None` and the annotation, a tuple or `None`, are compared. The answer after an update of
+  Hermes is not. Our code looks only whether it is `None`.
+- `remount_updated_plugin_apis`: an empty list `failed` is compared. The names in a full one are not.
+- `in_delegated_child`: the agent itself is compared. A process that a delegated agent started is in the test of 12.197.
+- The methods `register_*` of `PluginContext`: that they take our arguments is compared. That Hermes then uses the hook, the
+  command, the RPC method or the task is not, and not the arguments that it then gives to our functions. The tools of the SDK
+  are called in the tests of 12.197.
+- `PluginState.profile_home`: the test reads it outside of an idle task.
+
+The names of hooks, of RPC methods and of the arguments of a hook are texts, and no test here looks at them. The part
+`isolation` of `spikes/project-channels/run.sh` uses them with a running gateway.
+
+#### `plugins.isolation: host`
+
+`spikes/project-channels/run.sh isolation` runs the real gateway with the four plugins, once with each value. It printed
+this on 2027-01-01 with Hermes 1.1.2 and version 0.1.0 of `issue-flow-oversight` (without the lines on the model):
+
+```
+== isolation: each plugin with plugins.isolation: in_process
+-- issue-flow-channels
+no mention: #project -> #project; new threads: 0
+a mention: #project -> thread of #project; new threads: 1
+   chats of if-pm: 2
+     S1: #project, project p_e3af7653, cwd None, end None
+     S2: thread of #project, project p_e3af7653, cwd None, end None
+$ hermes -p if-pm issue-flow-file-chat ...: {"project": "p_e3af7653", "filed": false} [exit 0]
+-- issue-flow-projects
+$ hermes -p default issue-flow-use-routes ...: {"applied": true, "routes": 1} [exit 0]
+$ hermes -p default issue-flow-reload-plugins ...: {"reloaded": true, "gateway": "running"} [exit 0]
+an RPC call of the page: 400 owner 'local' is not valid: name another machine
+an HTTP request of the page: 400 owner 'local' is not valid: name another machine
+-- issue-flow-oversight
+   the tool answered: {"projects": [{"slug": "demo", "client": null, "owner": "local", "cards": null, "parked": [], "error": "the project has no board"}]}
+-- issue-flow
+   the idle task: ok; projects.py: there is no tracked install: the commit of <spike>/isolation-in_process/home/.hermes/plugins/issue-flow cannot be read
+
+== isolation: each plugin with plugins.isolation: host
+-- issue-flow-channels
+no mention: #project -> #project; new threads: 0
+a mention: #project -> #project; new threads: 0
+   chats of if-pm: 1
+     S1: #project, project None, cwd None, end None
+$ hermes -p if-pm issue-flow-file-chat ...: Run `hermes --help` to see all commands. [exit 2]
+-- issue-flow-projects
+$ hermes -p default issue-flow-use-routes ...: Run `hermes --help` to see all commands. [exit 2]
+$ hermes -p default issue-flow-reload-plugins ...: Run `hermes --help` to see all commands. [exit 2]
+an RPC call of the page: 400 owner 'local' is not valid: name another machine
+an HTTP request of the page: 400 owner 'local' is not valid: name another machine
+-- issue-flow-oversight
+   the tool answered: {"projects": [{"slug": "demo", "client": null, "owner": "local", "cards": null, "parked": [], "error": "the project has no board"}]}
+-- issue-flow
+   the idle task: ok; projects.py: there is no tracked install: the commit of <spike>/isolation-host/home/.hermes/plugins/issue-flow cannot be read
+```
+
+| Plugin | With `host` |
+|---|---|
+| `issue-flow-channels` | Does not work. A mention starts no thread, no chat is filed, and the command is not there |
+| `issue-flow-projects` | The page works, over the RPC and over HTTP. The two commands are not there, so a new route and new plugin code need a restart |
+| `issue-flow-oversight` | Version 0.1.0 gives its answers, but it also allows a Kanban worker of the named profile, and a scheduled job in one. Since version 0.2.0 it works, and it refuses them (12.197) |
+| `issue-flow` | Works: the idle task runs and starts `projects.py`. The rig has no Git checkout, so both runs end with the same error of `projects.py` |
+
+The reason is in Hermes. It gives a hook in another process a placeholder for the gateway and for the message of Discord, it
+gives the hook no context of the chat, and it skips `ctx.register_cli_command`. The gateway polls the idle tasks one hour
+after its start. In the rig, `fast-housekeeping/` shortens that hour to one minute and changes nothing else.
+
+Each of the two plugins that do not work writes one warning at each load. `projects.py version` has the same sentence at the
+end of its `message`. The page shows it, because it takes that `message`. `<profile>` is the profile that has the plugin:
+
+```
+issue-flow-channels makes no thread and files no chat while plugins.isolation is host: run `hermes -p <profile> config set plugins.isolation in_process` and restart the gateway.
+issue-flow-projects gives a running gateway no new routes and no new plugin code while plugins.isolation is host: run `hermes -p <profile> config set plugins.isolation in_process` and restart the gateway.
+```
+
+- Hermes writes a warning of a plugin in another process into `agent.log` of the home, and not into `gateway.log`.
+- `version` names a plugin only when it is enabled: `issue-flow-projects` in the default home, and `issue-flow-channels` in
+  the PM profile. It asks `hermes config get --json plugins`, and only when the `config.yaml` of the home or of the
+  administrator (`$HERMES_MANAGED_DIR`, else `/etc/hermes`) has the word `isolation`. So on most machines it still makes no
+  call of `hermes`.
+- When the setting cannot be read, `version` and the plugin say nothing on it.
+- A setting of the administrator wins, and `hermes config set` then refuses the change. That refusal says so.
+- No plugin is built again for `host`. The default is `in_process`.
+
+#### The gate of a batch
+
+`hermes plugins validate` runs for each of the four plugins, and its result goes into the pull request. `docs/HANDOFF.md`,
+*Before each batch goes into `dev`*, has the commands. The top plugin is checked in an export of the commit, because the
+checkout has the worktrees of the cards below it, and the scan then does not end in three minutes.
+
+#### Tests
+
+- `tests/test_hermes_names.py`: the code, the JSON file and the table above have the same names. An added private import,
+  a new name of a known module, a private attribute, a new member of an object of Hermes and a name of another plugin are
+  found, each with the whole sentence. With the real Hermes: each name fits. A folder with links to Hermes and one changed
+  file shows that each renamed name is found. In the same way, another form is found for `attachable`, for
+  `GatewayClient.rpc` with a method only, for the answer of `reload_gateway_plugins` and for the answer of
+  `_authorize_source_prepared`. Each awaited name is turned into a plain function, and each plain one into a coroutine
+  function, and each is found with its whole reason. `SettingsService.get` is left out there, because the SDK only describes
+  this object of Hermes. `_gateway_runner_ref` is left out, too, because the gateway sets
+  that name again when it is made. A call in our code that differs from the JSON file is found, too.
+- `tests/test_channels_plugin.py` and `tests/test_projects_plugin.py`: the warning, and no warning with `in_process`, with no
+  setting and without Hermes.
+- `tests/test_update_command.py`, `HostMode`: the message of `version` with both sentences, with one, and with none.
+- `tests/test_project_channels_spike.py`: the part `isolation` uses the four plugins of the product.
+- Section 12.197 adds the answers of the SDK, each with another form that is found, and the names that are beta.
+
+Three older tests changed, each for a new value and none for less. In `tests/test_projects_plugin.py`,
+`test_the_version_is_the_same_in_both_files` has the version 0.19.0. In `tests/test_channels_plugin.py`,
+`test_names_its_version_and_its_hooks` has the version 0.4.0, and
+`test_uses_only_the_standard_library_outside_of_a_call` has the import of `hermes_cli.config`, which reads the setting.
 
 ### 12.199 What the review of v0.4.0 found
 
 Reserved for issue #491.
+
+### 12.200 A shell that reads its commands from stdin, in each form
+
+Issue #496, part of #503. This section extends 8.2, 12.6, 12.10 and 12.193. It changes `hooks/readonly-guard.py`. The planning guard
+uses the same engine and gets the same rules. `hooks/planning-guard.py` and `install.sh` do not change, and no plugin version changes.
+
+#### Cause
+
+The guard blocked `bash`, `bash -i` and `cat x | sh`. It looked for one thing: a shell with no word that is not an option. So
+these forms of the same thing passed, and the guard did not read the text that came through stdin:
+
+- A word after `-s` looked like a script.
+- `-` and `/dev/stdin` looked like a script.
+- The value of `--rcfile`, `-O` or `+o` looked like a script.
+- `source` and `.` had no rule.
+- `sh -c` got its code from `xargs`.
+- `bun`, `deno` and `php -f` had no rule for stdin.
+
+The options of `xargs` were read in part, too. The guard took `sh` for the value of `-i`, and `1` of `--max-args 1` for the command.
+
+#### Behaviour
+
+A shell is one of `sh`, `bash`, `zsh`, `dash`, `ksh`, `ash` and `fish`. "Stdin as a file" is one of the names of stdin of 12.193.
+
+1. **The words of a shell.** The options come first. `-` or `--` ends them. Letters can stand together, as in `-es`. `+c` and `+s` count
+   as `-c` and `-s`. `bash` and `sh` take a long option also with one dash, as in `-rcfile`. `-o` takes the next
+   word, and so does `-O` of `bash` and `sh`. In `zsh`, the name of the option can stand in the word of `-o`. `--rcfile` and
+   `--init-file` take the next word. The first word after the options is the script, or the code with `-c`.
+2. **A shell reads its commands from stdin** when one of these is true. Then it is blocked:
+   - It has `-s` and no `-c`.
+   - It has no script and no code.
+   - Its script is stdin as a file.
+   - `--rcfile` or `--init-file` names stdin as a file.
+
+   A here-document or a here-string of stdin passes when the guard finds nothing in its text. The guard checks that text as a script.
+   A text for another file descriptor, such as `3<<<`, is not stdin.
+3. **`source` and `.`** with stdin as a file are the same case. The guard checks the text of a here-document or a here-string as the text
+   of `eval`.
+4. **`xargs`.** A shell with `-c` under `xargs` is blocked when the word of the code has the replacement text of `-I`, `-i` or
+   `--replace`. It is also blocked when there is no word of code, because `xargs` then appends the words that become the code.
+   The guard reads each option of `xargs`, also in a group such as `-0I{}`. `-i`, `-e` and `-l` take only the rest of their own word.
+   This rule for the options holds for each command under `xargs`, so `xargs -i rm {}` is blocked. The other way round,
+   `xargs -i {} rm y` passes now: its command is `{}`, not `rm`. The guard took `{}` for the value of `-i` before.
+5. **An option that names a file** is checked with the names of stdin: `-f`, `-F`, `--file` and `--process-file` of `php`, `-r`,
+   `--require`, `--import`, `--loader` and `--experimental-loader` of `node`, `-r` of `ruby`, and `-r`, `--preload`, `--require` and
+   `--import` of `bun`.
+6. **`bun` and `deno`** are blocked when one of these is true:
+   - The command has no file, no subcommand, no code (`bun -e`, `-p`) and no option such as `--version`.
+   - The subcommand is `repl`.
+   - The file is stdin, directly or after `run`.
+
+   A here-document or a here-string passes when the check of inline code finds nothing in it. Under `xargs`, the rule does not hold,
+   as for the interpreters of 12.193. The planning guard blocks `bun` and `deno` whatever their arguments (12.6).
+
+| Form | Examples | Before | With this section |
+|---|---|---|---|
+| `-s` and a word | `bash -s x`, `bash -s -- x`, `zsh -s x`, `env bash -s x`, `cat x \| bash -s x` | passes | blocked |
+| Stdin as the script | `bash /dev/stdin`, `bash /dev/fd/0`, `sh -`, `cat x \| bash /dev/stdin` | passes | blocked |
+| `source` and `.` | `source /dev/stdin`, `. /dev/stdin` | passes | blocked |
+| A file that is read first | `bash --rcfile x` | passes | blocked |
+| Code from `xargs` | `cat x \| xargs -I{} sh -c '{}'` | passes | blocked |
+| Code from `xargs`, no word of code | `cat x \| xargs sh -c` | blocked, with the text of stdin | blocked, with the text of `xargs` |
+| No program | `bun`, `deno`, `bun repl`, `deno repl` | passes | blocked |
+| An option that names stdin | `php -f /dev/stdin` | passes | blocked |
+| No command from stdin | `bash file.sh`, `bash -c 'ls'`, `xargs -I{} sh -c 'echo "$1"' _ {}`, `bun test`, `deno test` | passes | passes |
+| A text that the guard checks | `bash -s x <<<'ls'`, `source /dev/stdin <<<'ls'` | passes | passes, and the text is checked |
+
+The code after `-c` is now the first word after the options. So `bash --rcfile x -c 'rm y'`, `bash -O extglob -c 'rm y'` and
+`bash +x -c 'rm y'` are blocked for the `rm`. They passed before.
+
+#### Texts
+
+`<program>` is `bun`, `deno`, `node`, `php` or `ruby`, as in the command. The read-only guard puts the reason in its own message, and
+the planning guard in the message of 12.6 or 12.10.
+
+```
+a shell reading commands from stdin cannot be inspected
+a shell that gets its commands from xargs cannot be inspected
+<program> reading its program from stdin cannot be inspected
+```
+
+#### Named limits
+
+The guards stay best effort, and no sandbox.
+
+- A script or code from a variable or from a process substitution passes, for example `bash "$x"` and `bash <(cat x)`.
+- A variable that names a file to read first passes, for example `BASH_ENV=/dev/stdin bash x.sh`.
+- The guard does not follow code that runs its own words or a file, for example `bash -c 'eval "$1"' _ "$x"`.
+- Under `xargs`, a script or a program name that comes from stdin passes, for example `xargs -I{} bash {}` and `xargs -I{} {}`.
+- A here-document of a shell counts also when a later `<` replaces stdin.
+- A file descriptor counts only for the shells, `source` and `.`. The interpreters, `bun` and `deno` take a here-string of each
+  descriptor for stdin.
+- A `file:` URL of stdin passes, for example `node --import file:///dev/stdin x.js`.
+- `bun` and `deno` can have an option with a value that the guard does not know. The guard then takes the value for the file, and the
+  command passes. It knows `--cwd` of `bun`, and `-L` and `--log-level` of `deno`.
+- `bash --version` and `bash --help` are blocked, as before.
+
+#### Tests
+
+- `tests/test_readonly_guard.py`, `ShellFromStdin`: the whole text of each form, in the foreground, and without a pipe also with
+  `background` and `pty`. It has the commands that pass, the checked texts, and the commands of the runbooks of the checker, the
+  verifier, the auditor and the explorer.
+- `tests/test_planning_guard.py`, `ShellFromStdin`: `bash -s x`, `source /dev/stdin`, `sh -c` under `xargs` and `php -f /dev/stdin`,
+  in a room turn and with `--interview`.
+
+No older test changed. No assertion of an older test was removed or changed.
+
+### 12.201 A planning room changes no board and no account
+
+Issue #493, part of #503. This section extends 8.2, 12.6, 12.10 and 12.193. It changes `hooks/planning-guard.py`,
+`hooks/readonly-guard.py` and the two matchers of `install.sh`. No plugin version changes.
+
+**Cause.** The table of 12.193 left two groups of tools open.
+
+- **The board tools.** `if-pm` has the toolset `kanban`. In a room turn, `kanban_create` could make a card, and the dispatcher then
+  starts a worker. `kanban_unblock`, `kanban_link` and `kanban_complete` could start one too. The planning guard blocked the same
+  step in a terminal command (`hermes kanban create`, `cards.py`), but not these tools.
+- **`manage_connections`.** It can connect an account and install an MCP server. Hermes asks the user first.
+
+#### The ruling
+
+The PM run of 2027-01-01 decided it. The operator can reverse each point.
+
+- **The board tools are blocked in a planning room, except the ones that only read.** A planning room never builds (12.6).
+- **`manage_connections` is blocked, except `status`.** A new account or a new server changes the machine, and a room writes the plan
+  only.
+- **`connectors__*` and `mcp__*` stay open.** An operator added each of them on purpose, for example to read a design. The guard cannot
+  know which tool of a foreign server writes. It is a named limit.
+
+#### Behaviour
+
+1. **The planning guard**, in a room turn and with `--interview`, blocks these board tools: `kanban_create`, `kanban_unblock`,
+   `kanban_link`, `kanban_complete`, `kanban_block`, `kanban_comment`, `kanban_request_review`, `kanban_request_changes`,
+   `kanban_attach`, `kanban_attach_url`, `kanban_schedule` and `kanban_heartbeat`. `kanban_list`, `kanban_show` and
+   `kanban_attachments` pass. The two lists are the 15 board tools of Hermes 1.1.2.
+2. **`manage_connections`** passes with the action `status` or without an action. Each other action is blocked, by the planning guard
+   and by the read-only guard. The guards read the action as Hermes does: they take a missing or empty action as `status`, and they
+   ignore case and spaces around it.
+3. **A card is no room turn.** The read-only roles report with `kanban_complete`, `kanban_block` and `kanban_comment`, so the
+   read-only guard does not block a board tool.
+4. **Outside of a room turn, nothing changes for `if-pm`.**
+5. **The matchers of `install.sh`** get the new names. The two lists are not the same any more. `GUARD_MATCHER`:
+
+   ```
+   terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process|manage_connections
+   ```
+
+   `PLANNING_MATCHER`:
+
+   ```
+   terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process|manage_connections|kanban_create|kanban_unblock|kanban_link|kanban_complete|kanban_block|kanban_comment|kanban_request_review|kanban_request_changes|kanban_attach|kanban_attach_url|kanban_schedule|kanban_heartbeat
+   ```
+
+6. **An update** brings the new matchers into an install with the matchers of 12.193, as the part *An update* of 12.193 says.
+   `--update` and `--all` replace the entry. A run without `--all` keeps it and prints the line `ACTION NEEDED: ` of that part.
+   No new approval is needed.
+
+#### Texts
+
+The planning guard puts the reason into the message of 12.6, point 7, and with `--interview` into the message of 12.10. The read-only
+guard puts the second reason into its own message.
+
+```
+<tool> changes a board, and a planning room starts no work
+manage_connections <action> changes the accounts or servers of this machine
+```
+
+#### No room role needs a board tool
+
+- **The interviewer.** Its runbook is `profiles/if-interviewer/SOUL.md`. It reads and writes `idea.md`, asks with `clarify` and
+  commits with `git`. It names no board tool.
+- **The lead of a room.** The section *Team mode* of `project-planner` names no board tool. `spec-to-issues`, `project-inherit` and
+  `profiles/if-pm/SOUL.md` name no `kanban_*` tool.
+
+#### The facts of Hermes 1.1.2 (`d8778557d325`)
+
+| Fact | Source |
+|---|---|
+| The board tools are 15 names that start with `kanban_` | `tools/kanban_tools.py`, `_TOOLS` |
+| `manage_connections` without an action means `status` | `tools/connectors/tool.py`, `manage_connections`: `str(args.get("action") or "status").strip().lower()` |
+| The other actions are `connect`, `reconnect`, `display`, `rename`, `install`, `enable`, `disable`, `remove` and `authorize` | The description of the tool in the same file |
+
+#### Named limits
+
+- **`connectors__*` and `mcp__*` are in no matcher.** A tool of such an app or server can write in a planning room and on a
+  read-only role.
+- **`kanban_list` is not a pure read.** Before it lists, Hermes makes each card ready whose parents are done
+  (`recompute_ready` in `tools/kanban_tools.py`). The dispatcher does the same at each tick, so the call starts no other work.
+- A new board tool of Hermes is open until a test with the real Hermes runs. That test then fails.
+
+#### Tests
+
+- `tests/test_planning_guard.py`, `Tools`: the whole reason of each blocked board tool and of each blocked action, in a room turn and
+  with `--interview`; the three reading tools and `status`; each name outside of a room turn. `Wire`: the whole message on stdout.
+- `tests/test_readonly_guard.py`, `ToolsOfHermes112`: for each of the ten roles, the three reporting tools pass, and each action of
+  `manage_connections` but `status` gives its whole reason. One test compares the whole message of the installed script.
+- `tests/test_install.py`, `GuardEntries`: an install with the matchers of 12.193, with `--update`, with `--all` and without an
+  option. The constants `READONLY_MATCHER` and `PLANNING_MATCHER` have the new values.
+- `tests/test_projects.py`, `RealHermesTools`, with the real Hermes: a registered name that starts with `kanban_` and is in neither
+  list fails the test. `hermes hooks test` runs each guard for the new names.
+
+**Older tests.** Three changed, because the guards know more tools:
+
+- `test_the_matcher_of_each_guard_has_each_tool_that_the_guard_knows` compares `PLANNING_MATCHER` with the board tools too.
+- `test_each_name_in_a_matcher_and_in_a_guard_is_a_tool_of_hermes` looks at the two board lists too.
+- In `tests/test_install.py`, the two matcher constants changed. `old_entries` takes the matchers as parameters, with the old values
+  as the default.
+
+No assertion of an older test was removed.
+
+### 12.202 A setting lets a worker card change the provider for a quota
+
+Reserved for issue #501.

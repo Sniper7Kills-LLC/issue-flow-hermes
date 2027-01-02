@@ -116,13 +116,13 @@ HERMES_ROOT="${HERMES_HOME:-$HOME/.hermes}"
 HERMES_BIN="${ISSUE_FLOW_HERMES_BIN:-hermes}"
 SHARED_REFS=(forge.md ste.md external-apis.md finding-policy.md)
 GUARD_NAME=readonly-guard.py
-# The names of the tools that the guards know (contract 12.193). Hermes compares the whole name.
-GUARD_MATCHER='terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process'
+# The names of the tools that the guards know (contracts 12.193 and 12.201). Hermes compares the whole name.
+GUARD_MATCHER='terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process|manage_connections'
 PM_ROLE=if-pm                     # the lead of a planning room: gets the planning guard
 READ_GUARD_NAME=tracker-read-guard.py   # refuses a direct read of tracker text (contract 12.104)
 READ_ROLES=(if-pm if-worker)      # they get it. if-pm has two guards, so the key of this one is <profile>+read
 PLANNING_GUARD_NAME=planning-guard.py
-PLANNING_MATCHER='terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process'
+PLANNING_MATCHER='terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|process_manage|process|manage_connections|kanban_create|kanban_unblock|kanban_link|kanban_complete|kanban_block|kanban_comment|kanban_request_review|kanban_request_changes|kanban_attach|kanban_attach_url|kanban_schedule|kanban_heartbeat'
 INTERVIEW_ROLE=if-interviewer     # the interview before a planning room: gets the planning guard in interview mode
 INTERVIEW_FLAG=--interview
 ARCHITECT2_ROLE=if-architect-2    # another model family: provider and model of its own
@@ -2141,7 +2141,8 @@ PY
 }
 
 # Does the built plugin declare something that the installed one does not? A plugin.yaml that cannot
-# be read counts as new. Only the values of the top-level keys version and description may differ.
+# be read counts as new. Only the values of the top-level keys version and description may differ, and the
+# order of the names in provides_tools.
 declares_new() { # plugin name, its place
   local built="$BUILD/plugin.$1" there="$2"
   [ -e "$there" ] || [ -L "$there" ] || return 1
@@ -2161,6 +2162,11 @@ def declared(path):
             else:
                 out.append(line)
                 in_value = False
+    # Hermes wants the names of the tools in the order of the alphabet. Another order declares nothing new.
+    start = end = out.index("provides_tools:") + 1 if "provides_tools:" in out else 0
+    while start and end < len(out) and re.match(r" *- ", out[end]):
+        end += 1
+    out[start:end] = sorted(out[start:end])
     return out
 sys.exit(0 if declared(sys.argv[1]) == declared(sys.argv[2]) else 1)
 PY

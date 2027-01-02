@@ -1007,6 +1007,11 @@ class WaitsForHermes(VersionedCheckout, UpdateBase):
         self.results(ahead=False)
         self.assert_message(ahead=False)
 
+    def test_the_sentence_stands_before_the_ones_on_host(self):
+        HostMode.setting(self, self.home, "host", "issue-flow-projects")
+        HostMode.setting(self, self.home / "profiles" / "if-pm", "host", "issue-flow-channels")
+        self.assert_message(" ".join([self.SENTENCE, HostMode.PROJECTS, HostMode.CHANNELS.format("if-pm")]))
+
 
 class TellBase(UpdateCommandBase):
     A, B, C = "111111111111111111", "222222222222222222", "333333333333333333"
@@ -2300,6 +2305,64 @@ class Version(UpdateBase):
         self.env["ISSUE_FLOW_GIT_BIN"] = os.path.join(str(self.tmp), "no-git")
         self.shows(f"issue-flow {OLD[:7]} is in use. There is no tracked install.", applied=OLD, checkout=None,
                    pinned=None)
+
+
+class HostMode(UpdateBase):
+    """Contract 12.198: `version` names each plugin that does not work with `plugins.isolation: host`."""
+
+    PROJECTS = ("issue-flow-projects gives a running gateway no new routes and no new plugin code while plugins.isolation "
+                "is host: run `hermes -p default config set plugins.isolation in_process` and restart the gateway.")
+    CHANNELS = ("issue-flow-channels makes no thread and files no chat while plugins.isolation is host: run "
+                "`hermes -p {} config set plugins.isolation in_process` and restart the gateway.")
+
+    def setting(self, home, isolation, *enabled):
+        home.mkdir(parents=True, exist_ok=True)
+        (home / "config.yaml").write_text(f"plugins:\n  isolation: {isolation}\n")
+        (home / "fake-config.json").write_text(json.dumps({"plugins": {"isolation": isolation, "enabled": list(enabled)}}))
+
+    def assert_message(self, *sentences):
+        self.assertEqual(self.ok("version")["message"],
+                         " ".join(["The commit in use is not known. There is no tracked install.", *sentences]))
+
+    def test_one_sentence_for_each_plugin_at_the_end(self):
+        self.setting(self.home, "host", "issue-flow", "issue-flow-projects")
+        self.assert_message(self.PROJECTS)
+        self.setting(self.home / "profiles" / "if-pm", " Host ", "issue-flow-channels")
+        self.assert_message(self.PROJECTS, self.CHANNELS.format("if-pm"))
+        self.setting(self.home, "in_process", "issue-flow-projects")
+        self.assert_message(self.CHANNELS.format("if-pm"))
+        self.assertEqual(self.calls()[-2:], [["config", "get", "--json", "plugins"],
+                                             ["config", "get", "--json", "plugins"]])
+
+    def test_the_sentence_names_the_pm_profile_of_the_settings(self):
+        self.ok("settings", "set", "--key", "pmProfile", "--value", "lead")
+        self.setting(self.home / "profiles" / "lead", "host", "issue-flow-channels")
+        self.assert_message(self.CHANNELS.format("lead"))
+
+    def test_no_sentence_for_a_plugin_that_is_not_enabled_or_that_works(self):
+        self.setting(self.home, "host", "issue-flow", "issue-flow-channels")
+        self.setting(self.home / "profiles" / "if-pm", "host", "issue-flow-oversight", "issue-flow-projects")
+        self.assert_message()
+
+    def test_without_the_word_hermes_is_not_asked(self):
+        self.setting(self.home, "host", "issue-flow-projects")
+        (self.home / "config.yaml").write_text("plugins:\n  enabled: [issue-flow-projects]\n")
+        self.assert_message()
+        self.assertEqual(self.calls(), [])
+
+    def test_the_setting_of_the_administrator_counts(self):
+        self.setting(self.home, "host", "issue-flow-projects")
+        (self.home / "config.yaml").unlink()
+        managed = self.tmp / "managed"
+        managed.mkdir()
+        (managed / "config.yaml").write_text("plugins:\n  isolation: host\n")
+        self.env["HERMES_MANAGED_DIR"] = str(managed)
+        self.assert_message(self.PROJECTS)
+
+    def test_a_setting_that_cannot_be_read_gives_no_sentence(self):
+        self.setting(self.home, "host", "issue-flow-projects")
+        self.env["ISSUE_FLOW_HERMES_BIN"] = str(self.tmp / "no-hermes")
+        self.assert_message()
 
 
 if __name__ == "__main__":

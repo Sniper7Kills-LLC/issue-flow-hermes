@@ -13,7 +13,8 @@ hooks/readonly-guard.py:
    and every other call exits 0 at once (the PM's normal work is not this guard's business). A
    database that cannot be read after 3 tries blocks.
 2. In a room turn: execute_code, skill_manage, delegate_task, cronjob_manage, browser_exec and browser_cdp are
-   blocked, and process_manage with the action write or submit (contract 12.193).
+   blocked, and process_manage with the action write or submit (contract 12.193). So are the board
+   tools that change something, and manage_connections with another action than status (contract 12.201).
 3. Writes (write_file, patch, and every write the engine finds in a terminal command) must land
    in a planning folder (the `ideas` of <Hermes home>/issue-flow/projects.json that are not
    handed off) at idea.md, open-questions.md, docs/specs/**.{md,json,html,css,svg,png,jpg,jpeg,
@@ -66,7 +67,15 @@ BLOCKED_TOOLS = {
     "browser_cdp": "browser_cdp sends browser commands this guard cannot inspect",
 }
 PROCESS_TOOLS = {"process_manage", "process"}   # `process` is the old name
-CHECKED_TOOLS = {"terminal", "write_file", "patch"} | PROCESS_TOOLS
+CONNECTION_TOOL = "manage_connections"
+CHECKED_TOOLS = {"terminal", "write_file", "patch", CONNECTION_TOOL} | PROCESS_TOOLS
+# Contract 12.201. Each `kanban_*` tool of Hermes is in one of these two sets. A test with the real Hermes checks it.
+BOARD_TOOLS = {   # blocked: they change a board, and a change can start a worker
+    "kanban_create", "kanban_unblock", "kanban_link", "kanban_complete", "kanban_block", "kanban_comment",
+    "kanban_request_review", "kanban_request_changes", "kanban_attach", "kanban_attach_url", "kanban_schedule",
+    "kanban_heartbeat",
+}
+BOARD_READ_TOOLS = {"kanban_list", "kanban_show", "kanban_attachments"}
 
 PLAN_FILES = {"idea.md", "open-questions.md", "questions.json", "docs/specs/render-spec.py", "docs/specs/assets/mermaid.min.js"}
 SPEC_SUFFIXES = {".md", ".json", ".html", ".css", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp"}
@@ -738,6 +747,8 @@ def room_rules(payload, environ, roots, profile_home, interview=False):
         return "hook input has no tool_name"
     if tool in BLOCKED_TOOLS:
         return "%s is blocked in a planning room: %s" % (tool, BLOCKED_TOOLS[tool])
+    if tool in BOARD_TOOLS:
+        return "%s changes a board, and a planning room starts no work" % tool
     if tool not in CHECKED_TOOLS:
         return None
     args = payload.get("tool_input")
@@ -748,6 +759,8 @@ def room_rules(payload, environ, roots, profile_home, interview=False):
         return "the guard engine %s is missing beside planning-guard.py" % ENGINE_FILE
     if tool in PROCESS_TOOLS:
         return E.process_input(tool, args)
+    if tool == CONNECTION_TOOL:
+        return E.connection_change(args)
     folders = planning_folders(hermes_home_of(profile_home))
     cwd = payload.get("cwd")
     cwd = E.real(cwd) if isinstance(cwd, str) and cwd.startswith("/") else None

@@ -52,9 +52,11 @@ CHANNELS = "issue-flow-channels"                                    # contract 1
 READERS = (PM, "if-worker")                                          # contract 12.104: the tracker-read guard
 READ_GUARD = "tracker-read-guard.py"
 UNGUARDED = tuple(r for r in ALL_ROLES if r not in GUARDED + READERS + (INTERVIEWER,))
-READONLY_MATCHER = ("terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|"
-                    "process_manage|process")
-PLANNING_MATCHER = READONLY_MATCHER
+MATCHER_12_193 = ("terminal|write_file|patch|execute_code|skill_manage|delegate_task|cronjob_manage|cronjob|browser_exec|browser_cdp|"
+                  "process_manage|process")                                                                    # both guards
+READONLY_MATCHER = MATCHER_12_193 + "|manage_connections"                                                      # contract 12.201
+PLANNING_MATCHER = (READONLY_MATCHER + "|kanban_create|kanban_unblock|kanban_link|kanban_complete|kanban_block|kanban_comment|"
+                    "kanban_request_review|kanban_request_changes|kanban_attach|kanban_attach_url|kanban_schedule|kanban_heartbeat")
 OLD_READONLY_MATCHER = "terminal|write_file|patch|execute_code|skill_manage"                          # before contract 12.193
 OLD_PLANNING_MATCHER = OLD_READONLY_MATCHER + "|delegate_task|cronjob"
 CARD_ROLES = tuple(r for r in ALL_ROLES if r not in ("if-pm", ARCHITECT2, CHALLENGER))   # get ISSUE_FLOW_MODEL_STANDARD on creation
@@ -3150,6 +3152,44 @@ class Update(OneRunBase):
         self.ok("--update")
         self.assertEqual((self.plugin / "plugin.yaml").read_bytes(), path.read_bytes())
 
+    def test_the_first_version_of_the_oversight_plugin_is_updated_without_a_person(self):
+        """Contract 12.197: the SDK wants the tools in another order. `config.yaml` has the setting of the operator."""
+        source = self.repo / "plugins" / "issue-flow-oversight"
+        new = content(source)
+        for name in ("__init__.py", "plugin.yaml"):
+            shutil.copy(ROOT / "tests" / "fixtures" / "oversight-0.1.0" / name, source / name)
+        self.commit()
+        self.ok("--update")
+        place = self.home / "plugins" / "issue-flow-oversight"
+        self.assertIn('version: "0.1.0"', (place / "plugin.yaml").read_text())
+        (self.home / "profiles" / "planner" / "plugins").mkdir(parents=True)
+        (self.home / "profiles" / "planner" / "plugins" / "issue-flow-oversight").symlink_to(place)
+        config = self.home / "profiles" / "planner" / "config.yaml"
+        config.write_text("plugins:\n  enabled: [issue-flow-oversight]\n  entries:\n    issue-flow-oversight:\n"
+                          "      settings:\n        profile: planner\n")
+        before = config.read_bytes()
+        self.git("checkout", "-q", self.sha, "--", "plugins")
+        self.sha = self.commit()
+        self.assertEqual(content(source), new)
+        self.assertEqual(self.last_line("--update"), self.done_line(self.sha, self.RESTART))
+        self.assertEqual(content(place), new)
+        self.assertEqual(config.read_bytes(), before)
+
+    def test_another_order_of_the_tools_declares_nothing_new_and_another_tool_does(self):
+        path = self.repo / "plugins" / "issue-flow-oversight" / "plugin.yaml"
+        text = path.read_text()
+        tools = "  - issue_flow_parked_show\n  - issue_flow_request\n"
+        self.assertIn(tools, text)
+        path.write_text(text.replace(tools, "  - issue_flow_request\n  - issue_flow_parked_show\n"))
+        self.commit()
+        self.ok("--update")
+        self.log.unlink()
+        for other in ("  - issue_flow_request\n", tools + "  - new_tool\n", tools.replace("request", "other")):
+            with self.subTest(other=other):
+                path.write_text(text.replace(tools, other))
+                self.commit()
+                self.assert_stops("plugins/issue-flow-oversight/plugin.yaml declares something new; run install.sh --all by hand")
+
     def test_a_plugin_that_is_not_installed_is_no_stop(self):
         shutil.rmtree(self.plugin)
         self.assertEqual(self.last_line("--update"), self.done_line(self.sha, self.RESTART))
@@ -3748,9 +3788,10 @@ class GuardEntries(RecordBase):
         self.assertEqual(sorted(set(sets)), ["hooks.pre_tool_call.0", "hooks.pre_tool_call.1"])
         self.assertEqual(len(sets), len(GUARDED) + 2, "no list is written back")
 
-    def old_entries(self):
-        """An install from before contract 12.193: each guard has the older matcher, and the record knows its entry."""
-        old = {role: dict(self.guard_entry(role), matcher=OLD_READONLY_MATCHER if role in GUARDED else OLD_PLANNING_MATCHER)
+    def old_entries(self, readonly=OLD_READONLY_MATCHER, planning=OLD_PLANNING_MATCHER):
+        """An older install, by default from before contract 12.193: each guard has the older matcher, and the record
+        knows its entry."""
+        old = {role: dict(self.guard_entry(role), matcher=readonly if role in GUARDED else planning)
                for role in GUARDED + (PM, INTERVIEWER)}
         for role, entry in old.items():
             self.set_hooks(role, [OTHER_HOOK, entry])
@@ -3767,6 +3808,27 @@ class GuardEntries(RecordBase):
                 # Hermes approves a hook by its command, so the approval of the older entry still counts.
                 self.assertEqual(self.open_lines(out), [])
                 self.assertEqual(self.record(), self.finished(self.sha))
+
+    def test_an_update_brings_the_matcher_of_12_201_to_an_install_of_12_193(self):
+        for option in ("--update", "--all"):
+            with self.subTest(option):
+                self.old_entries(MATCHER_12_193, MATCHER_12_193)
+                out = self.ok(option)
+                for role in GUARDED + (PM, INTERVIEWER):
+                    self.assertEqual(self.hooks(role), [OTHER_HOOK, self.guard_entry(role)], role)
+                self.assertEqual(self.open_lines(out), [])
+                self.assertEqual(self.record(), self.finished(self.sha))
+
+    def test_a_run_without_all_says_that_an_entry_has_the_matcher_of_12_193(self):
+        old = self.old_entries(MATCHER_12_193, MATCHER_12_193)
+        out = self.ok().splitlines()
+        labels = dict({role: "guard" for role in GUARDED}, **self.LABELS)
+        for role in GUARDED + (PM, INTERVIEWER):
+            self.assertEqual(self.hooks(role), [OTHER_HOOK, old[role]], role)
+        self.assertEqual([l for l in out if l.startswith("ACTION NEEDED: the ")], [
+            "ACTION NEEDED: the %s entry of %s in config.yaml does not have the tools of this version, so the guard does not "
+            "run for all of them. Run install.sh --all to replace it." % (labels[role], role)
+            for role in ALL_ROLES if role in labels])
 
     def test_a_run_without_all_says_that_an_entry_has_the_older_matcher(self):
         old = self.old_entries()

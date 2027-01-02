@@ -6954,6 +6954,17 @@ print(venv_bin_dir(venv) / "hermes" if venv else "")
 """
 
 
+def hermes_source() -> str:
+    """Return the source folder that the `hermes` on the PATH names. It raises AssertionError when it names none."""
+    found = shutil.which("hermes")
+    asked = subprocess.run([found, "--print-runtime-command"], capture_output=True, text=True)
+    source = re.search(r"sys\.path\.insert\(0, '([^']+)'\)", asked.stdout)
+    if source is None:
+        raise AssertionError(f"The `hermes` at {found} does not name its source folder. "
+                             "This class needs the launcher of an installed Hermes.")
+    return source[1]
+
+
 def hermes_for_a_new_home() -> str:
     """Return the path of a `hermes` that runs in a new, empty Hermes home (contract 12.108).
 
@@ -6965,17 +6976,13 @@ def hermes_for_a_new_home() -> str:
     found = shutil.which("hermes")
     if (Path(found).resolve().parents[1] / "pyvenv.cfg").is_file():
         return found
-    asked = subprocess.run([found, "--print-runtime-command"], capture_output=True, text=True)
-    source = re.search(r"sys\.path\.insert\(0, '([^']+)'\)", asked.stdout)
-    if source is None:
-        raise AssertionError(f"The `hermes` at {found} does not name its source folder. "
-                             "This class needs the launcher of an installed Hermes.")
+    source = hermes_source()
     # -B: the run writes no bytecode into the installed Hermes.
-    looked = subprocess.run([sys.executable, "-I", "-B", "-c", FIND_HERMES_OF_THE_ENVIRONMENT, source[1]],
+    looked = subprocess.run([sys.executable, "-I", "-B", "-c", FIND_HERMES_OF_THE_ENVIRONMENT, source],
                             capture_output=True, text=True)
     hermes = looked.stdout.strip()
     if looked.returncode != 0 or not hermes:
-        raise AssertionError(f"No Python environment is recorded for the Hermes source {source[1]}. "
+        raise AssertionError(f"No Python environment is recorded for the Hermes source {source}. "
                              "Run `hermes pm repair`.")
     return hermes
 
@@ -7520,12 +7527,34 @@ class RealHermesTools(unittest.TestCase):
                 ("GUARD_MATCHER", self.matcher("GUARD_MATCHER").split("|")),
                 ("PLANNING_MATCHER", self.matcher("PLANNING_MATCHER").split("|")),
                 ("readonly-guard.py", readonly.GUARDED_TOOLS),
-                ("planning-guard.py", planning.CHECKED_TOOLS | set(planning.BLOCKED_TOOLS))):
+                ("planning-guard.py", planning.CHECKED_TOOLS | set(planning.BLOCKED_TOOLS) | planning.BOARD_TOOLS
+                 | planning.BOARD_READ_TOOLS)):
             with self.subTest(where):
                 self.assertEqual(sorted(set(names) - set(OLD_TOOL_NAMES) - set(hermes["names"])), [])
         for old, new in OLD_TOOL_NAMES.items():
             self.assertEqual(hermes["old"].get(old), new)
             self.assertNotIn(old, hermes["names"])
+
+    def test_each_board_tool_of_hermes_is_in_one_of_the_two_lists_of_the_planning_guard(self):
+        """Contract 12.201: a new `kanban_*` tool of Hermes fails here until somebody decides what it does."""
+        board = {name for name in self.python(TOOLS_OF_HERMES, str(self.tmp / "home"))["names"] if name.startswith("kanban_")}
+        planning = self.guard("planning-guard.py")
+        self.assertEqual(sorted(board - planning.BOARD_TOOLS - planning.BOARD_READ_TOOLS), [])
+        self.assertEqual(sorted(planning.BOARD_TOOLS & planning.BOARD_READ_TOOLS), [])
+
+    def test_the_guards_fire_for_the_board_and_account_tools(self):
+        home = self.profile("if-pm", "planning-guard.py", self.matcher("PLANNING_MATCHER"))
+        connection = "manage_connections install changes the accounts or servers of this machine"
+        for tool, args, reason in (
+                ("kanban_create", None, "kanban_create changes a board, and a planning room starts no work"),
+                ("manage_connections", {"action": "install"}, connection)):
+            with self.subTest(tool):
+                self.assertEqual(self.hooks_test(home, tool, args), {"action": "block", "message": self.PLANNING % reason})
+        self.assertIsNone(self.hooks_test(home, "kanban_show"))
+        home = self.profile("if-qa", "readonly-guard.py", self.matcher("GUARD_MATCHER"))
+        self.assertEqual(self.hooks_test(home, "manage_connections", {"action": "install"}),
+                         {"action": "block", "message": self.READ_ONLY % connection})
+        self.assertIsNone(self.hooks_test(home, "kanban_complete"))
 
     def test_the_planning_guard_fires_for_the_tools_of_hermes_1_1_2(self):
         home = self.profile("if-pm", "planning-guard.py", self.matcher("PLANNING_MATCHER"))
@@ -7583,10 +7612,8 @@ class CardNotice(unittest.TestCase):
                     "HERMES_DISABLE_LAZY_INSTALLS": "1", "PYTHONDONTWRITEBYTECODE": "1"}
 
     def create(self, **session):
-        asked = subprocess.run([shutil.which("hermes"), "--print-runtime-command"], capture_output=True, text=True)
-        source = re.search(r"sys\.path\.insert\(0, '([^']+)'\)", asked.stdout)[1]
-        r = subprocess.run([str(self.hermes.with_name("python")), str(FIX / "card_notice.py"), source], capture_output=True,
-                           text=True, env={**self.env, **session}, cwd=self.tmp)
+        r = subprocess.run([str(self.hermes.with_name("python")), str(FIX / "card_notice.py"), hermes_source()],
+                           capture_output=True, text=True, env={**self.env, **session}, cwd=self.tmp)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout.splitlines()[-1])
 
@@ -7640,10 +7667,8 @@ class CardHold(unittest.TestCase):
 
     def fixture(self, name, *args):
         """Run a script of `tests/fixtures/cards` with the Python and the source of Hermes."""
-        asked = subprocess.run([shutil.which("hermes"), "--print-runtime-command"], capture_output=True, text=True)
-        source = re.search(r"sys\.path\.insert\(0, '([^']+)'\)", asked.stdout)[1]
         return self.run_json(str(self.hermes.with_name("python")), str(ROOT / "tests" / "fixtures" / "cards" / name),
-                             source, "quota", *args)
+                             hermes_source(), "quota", *args)
 
     def cards(self, *args):
         return [sys.executable, str(ROOT / "skills" / "issue-flow-pm" / "scripts" / "cards.py"), "--project", str(self.tmp), "--board", "quota", *args]
@@ -8442,8 +8467,7 @@ class RealHermesRequires(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="requires-real-hermes-")).resolve()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.python = Path(hermes_for_a_new_home()).parent / "python"
-        asked = subprocess.run([shutil.which("hermes"), "--print-runtime-command"], capture_output=True, text=True)
-        self.source = re.search(r"sys\.path\.insert\(0, '([^']+)'\)", asked.stdout)[1]
+        self.source = hermes_source()
         self.home, self.origin, user = self.tmp / "home", self.tmp / "origin", self.tmp / "user"
         for folder in (self.home, self.origin, user):
             folder.mkdir()
