@@ -1,11 +1,12 @@
 """Tests for plugins/issue-flow-oversight (contract section 12.42).
 
 The plugin is copied into a temporary Hermes home, beside the real scripts/projects.py, as install.sh does it. `hermes`,
-`ssh` and `gh` are the fakes of tests/fixtures/projects/. The two Hermes modules that the plugin imports are small
-stand-ins, so no test needs a Hermes installation.
+`ssh` and `gh` are the fakes of tests/fixtures/projects/. The SDK of Hermes is a small stand-in here, so no test needs a
+Hermes installation. tests/test_oversight_hermes.py has the same plugin with the real SDK (contract section 12.197).
 """
 
 import importlib.util
+import inspect
 import json
 import os
 import re
@@ -37,26 +38,49 @@ def other_profile(name):
     return {"error": f"issue-flow-oversight: profile {name!r} may not use this tool"}
 
 
+class SdkPlugin:
+    """The part of `hermes_sdk.Plugin` that the plugin uses."""
+
+    def __init__(self):
+        self.tools = {}
+
+    def tool(self, *, toolset):
+        def declare(function):
+            self.tools[function.__name__] = {"toolset": toolset, "function": function}
+            return function
+        return declare
+
+
+class Facts:
+    """`services` or `session` of a call. A fact that is an error is raised, and one that is not given is not there."""
+
+    def __init__(self, **facts):
+        self._facts = facts
+
+    def __getattr__(self, name):
+        if name not in self._facts:
+            raise AttributeError(name)
+        if isinstance(self._facts[name], Exception):
+            raise self._facts[name]
+        return self._facts[name]
+
+
 class Context:
-    """The parts of the Hermes PluginContext that the plugin uses."""
+    """The caller, as a test sets it."""
 
     def __init__(self):
         self.settings = {"profile": "planner"}
-        self.child = False
-        self.tools = {}
+        self.child, self.role, self.card = False, "cli", None
 
-    def get_config(self, key, default=None):
+    def get(self, key):
         if isinstance(self.settings, Exception):
             raise self.settings
-        return self.settings.get(key, default)
+        return self.settings.get(key)
 
     def in_delegated_child(self, *, include_subprocesses=False):
         if isinstance(self.child, Exception):
             raise self.child
         return self.child if include_subprocesses else False
-
-    def register_tool(self, name, toolset, schema, handler, description=""):
-        self.tools[name] = {"toolset": toolset, "schema": schema, "handler": handler, "description": description}
 
 
 class OversightBase(RemoteBase):
@@ -68,40 +92,41 @@ class OversightBase(RemoteBase):
         self.env["FAKE_GH_STATE"] = str(self.forge)
         self.env.pop("FAKE_SSH_DEAD", None)
         self.env.pop("HERMES_KANBAN_TASK", None)        # the tests can run in a Kanban worker
-        self.profile = "planner"
+        self.profile, self.profile_home = "planner", None
+        for name in ("planner", "if-worker"):
+            (self.home / "profiles" / name).mkdir()
         self.logs = self.home / "profiles" / "planner" / "logs" / "issue-flow-oversight.jsonl"
         shutil.copy(SCRIPT, self.home / "issue-flow" / "projects.py")
         folder = self.home / "plugins" / "issue-flow-oversight"
         shutil.copytree(PLUGIN, folder, ignore=shutil.ignore_patterns("__pycache__"))
         self.module = self.load(folder)
+        self.tools = self.module.plugin.tools
         self.context = Context()
-        self.module.register(self.context)
         self.log.unlink()
 
     def load(self, folder):
         spec = importlib.util.spec_from_file_location("issue_flow_oversight_under_test", folder / "__init__.py")
         module = importlib.util.module_from_spec(spec)
-        with mock.patch.object(sys, "dont_write_bytecode", True):
+        # `Field` gives its description here, so a test can read it in the annotation of a parameter.
+        sdk = {"hermes_sdk": types.SimpleNamespace(Plugin=SdkPlugin, ToolCall=object),
+               "pydantic": types.SimpleNamespace(Field=lambda description: description)}
+        with mock.patch.object(sys, "dont_write_bytecode", True), mock.patch.dict(sys.modules, sdk):
             spec.loader.exec_module(module)
         return module
 
-    def hermes(self):
-        """The two Hermes modules, for the calling profile `self.profile`."""
-        def name():
-            if isinstance(self.profile, Exception):
-                raise self.profile
-            return self.profile
+    def caller(self):
+        """`services` and `session` for the calling profile `self.profile`, with its home or `self.profile_home`."""
         home = self.home / "profiles" / (self.profile if self.profile == "if-worker" else "planner")
-        home.mkdir(exist_ok=True)
-        profiles = types.SimpleNamespace(get_active_profile_name=name)
-        return {"hermes_cli": types.SimpleNamespace(profiles=profiles), "hermes_cli.profiles": profiles,
-                "hermes_constants": types.SimpleNamespace(get_hermes_home=lambda: home)}
+        return types.SimpleNamespace(
+            services=Facts(settings=self.context, profile=self.profile, process_role=self.context.role,
+                           profile_home=home if self.profile_home is None else self.profile_home),
+            session=Facts(kanban_task_id=self.context.card, in_delegated_child=self.context.in_delegated_child))
 
     def call(self, tool, **changes):
-        with mock.patch.dict(sys.modules, self.hermes()), mock.patch.dict(os.environ, self.env, clear=True):
-            text = self.context.tools[tool]["handler"](dict(ARGS[tool], **changes), task_id="t")
-        self.assertIsInstance(text, str)
-        return json.loads(text)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            out = self.tools[tool]["function"](self.caller(), **dict(ARGS[tool], **changes))
+        self.assertIsInstance(out, dict)
+        return json.loads(json.dumps(out, allow_nan=False))         # as the SDK does it
 
     def gh_calls(self):
         return [json.loads(l) for l in self.gh_log.read_text().splitlines()] if self.gh_log.exists() else []
@@ -119,22 +144,25 @@ class OversightBase(RemoteBase):
 
 class Registration(OversightBase):
     def test_registers_exactly_the_four_tools_in_one_toolset(self):
-        self.assertEqual(list(self.context.tools), NAMES)
-        self.assertEqual({t["toolset"] for t in self.context.tools.values()}, {"issue-flow-oversight"})
-        for name, tool in self.context.tools.items():
-            self.assertEqual(tool["schema"]["name"], name)
-            self.assertEqual(tool["schema"]["description"], tool["description"])
-            self.assertEqual(tool["schema"]["parameters"]["required"], list(ARGS[name]))
-            self.assertEqual(list(tool["schema"]["parameters"]["properties"]), list(ARGS[name]))
+        """tests/test_oversight_hermes.py compares what the model gets, with the real SDK."""
+        self.assertEqual(list(self.tools), NAMES)
+        self.assertEqual({t["toolset"] for t in self.tools.values()}, {"issue-flow-oversight"})
+        for name, tool in self.tools.items():
+            context, *fields = inspect.signature(tool["function"]).parameters.values()
+            self.assertEqual((context.name, context.annotation), ("ctx", object))
+            self.assertEqual([field.name for field in fields], list(ARGS[name]))
+            for field in fields:
+                self.assertEqual((field.annotation.__origin__, field.default), (str, inspect.Parameter.empty))
+                self.assertRegex(field.annotation.__metadata__[0], r"^The .+\.$")
 
     def test_the_answer_tool_says_whose_words_it_takes(self):
         self.assertIn("Call it only after the operator has answered this card, and pass the operator's words.",
-                      self.context.tools["issue_flow_parked_answer"]["description"])
+                      self.tools["issue_flow_parked_answer"]["function"].__doc__)
 
     def test_the_manifest_names_the_tools_and_the_version(self):
         text = (PLUGIN / "plugin.yaml").read_text()
-        self.assertIn('name: issue-flow-oversight\nversion: "0.1.0"\n', text)
-        self.assertEqual(re.findall(r"^  - (\w+)$", text, re.M), NAMES)
+        self.assertIn('name: issue-flow-oversight\nversion: "0.2.0"\n', text)
+        self.assertEqual(re.findall(r"^  - (\w+)$", text, re.M), sorted(NAMES))
 
     def test_the_plugin_has_no_ssh_board_or_forge_call_and_no_owner_lookup(self):
         text = (PLUGIN / "__init__.py").read_text()
@@ -161,8 +189,11 @@ class Access(OversightBase):
         self.refused(CHILD)
 
     def test_a_kanban_worker_of_the_named_profile_is_refused(self):
-        self.env["HERMES_KANBAN_TASK"] = "t_ab12"
-        self.refused({"error": "issue-flow-oversight: a Kanban worker may not use this tool"})
+        error = RuntimeError("x")
+        # A scheduled job in a worker has the role and no card. A Hermes that gives no role is not trusted.
+        for role, card in (("worker", "t_ab12"), ("worker", None), ("cli", "t_ab12"), (error, None), ("cli", error), (None, None)):
+            self.context.role, self.context.card = role, card
+            self.refused({"error": "issue-flow-oversight: a Kanban worker may not use this tool"})
 
     def test_without_a_named_profile_every_call_is_refused(self):
         for settings in ({}, {"profile": ""}, {"profile": " "}, {"profile": ["planner"]}, RuntimeError("no config")):
@@ -175,6 +206,18 @@ class Access(OversightBase):
             for named in ("planner", "unknown", "custom", "default"):
                 self.context.settings = {"profile": named}
                 self.refused(other_profile("unknown"))
+
+    def test_the_name_default_from_the_home_of_another_profile_is_refused(self):
+        """Hermes says `default` after an error, too (contract 12.197)."""
+        self.profile, self.context.settings = "default", {"profile": "default"}
+        link = self.tmp / "link"
+        link.symlink_to(self.home / "profiles" / "planner")
+        for home in (self.home / "profiles" / "planner", link, self.home / "no-home", RuntimeError("x"), 5):
+            with self.subTest(home=home):
+                self.profile_home = home
+                self.refused(other_profile("unknown"))
+        self.profile_home = self.home
+        self.assertEqual(self.call("issue_flow_overview")["projects"][0]["slug"], "widgets")
 
     def test_a_caller_that_may_be_a_child_is_refused(self):
         for child in (RuntimeError("x"), None, "no"):
@@ -309,13 +352,8 @@ class ParkedTools(OversightBase):
         self.assertEqual(self.call("issue_flow_parked_show"), error)
         self.assertEqual(self.call("issue_flow_parked_answer"), error)
 
-    def test_a_value_that_is_no_text_is_refused_without_a_call(self):
-        self.assertEqual(self.call("issue_flow_parked_show", card=5),
-                         {"error": "issue-flow-oversight: card must be a string"})
-        self.assertEqual(self.call("issue_flow_parked_answer", text=None),
-                         {"error": "issue-flow-oversight: text must be a string"})
-        self.assertEqual(self.call("issue_flow_parked_answer", text="\ud800"),
-                         {"error": "issue-flow-oversight: the text is not valid Unicode"})
+    def test_a_value_that_no_process_takes_is_refused_without_a_call(self):
+        """The SDK refuses a value that is no text: see tests/test_oversight_hermes.py."""
         self.assertEqual(self.call("issue_flow_parked_show", slug="a\x00"),
                          {"error": "issue-flow-oversight: projects.py could not start with these values"})
         self.no_call()
