@@ -22636,7 +22636,7 @@ the SDK is no beta any more, and then the table gets the new value.
 | `test_a_value_that_is_no_text_is_refused_without_a_call` | It is in `WithTestHost` now, with the texts of Hermes. Its part on the Unicode text is `test_a_text_that_is_not_valid_unicode_is_refused_without_a_call` there. Its part on a NUL is `test_a_value_that_no_process_takes_is_refused_without_a_call` in `tests/test_oversight.py` |
 
 - `tests/test_projects.py` has one helper `hermes_source` for the folder of the Hermes source. It replaces four copies there and
-  two in other test files.
+  one in another test file.
 
 ### 12.198 A new Hermes is checked for the private functions that our plugins use
 
