@@ -22159,7 +22159,8 @@ on another machine does not have them.
   the block of `write` and `submit` holds. Section 12.200 has the rules for the shells, `source`, `xargs`, `bun`, `deno` and the
   options that name a file.
 - `python3 $NAME` passes. The guard does not look whether the variable is empty or has the name of stdin.
-- A new tool of Hermes is not seen by a test. A rename of a tool that a guard knows is.
+- A new tool of Hermes is not seen by a test. A rename of a tool that a guard knows is. Section 12.201 has one
+  exception: a test with the real Hermes sees a new board tool whose name starts with `kanban_`.
 
 #### Tests
 
@@ -22593,15 +22594,16 @@ beside the SDK, so the plugin cannot ask the older function.
 
 #### The update from version 0.1.0
 
-- Nobody has to do anything. The setting `profile`, `plugins.enabled` and the link of a profile stay as they are. Hermes
-  asks for no new consent.
+- Nobody has to do anything, with one exception: with `plugins.isolation: host`, restart the gateway. The setting
+  `profile`, `plugins.enabled` and the link of a profile stay as they are. Hermes asks for no new consent.
 - **The order of `provides_tools` in `plugin.yaml` changed.** `hermes plugins manifest --check` accepts only the order of the
   alphabet. `install.sh --update` stopped at each other line of `plugin.yaml` than `version` and `description` (12.65).
   Now another order of the names in `provides_tools` is nothing new. A name more, a name less and another name still stop it.
 - The `plugin.yaml` of this plugin has no `requires_hermes` (12.196). The top `plugin.yaml` has `>=1.1.2`, and the page of
   the SDK says `Requires Hermes Agent v1.1.0 or later`. So a machine with an older Hermes gets no new version of
   issue-flow, and it keeps version 0.1.0 of this plugin.
-- A running gateway loads the new files as before (12.181), and a new chat uses them.
+- A running gateway loads the new files as before (12.181), and a new chat uses them. With `plugins.isolation: host`,
+  the new code of the plugin needs a restart of the gateway (12.180, 12.198).
 
 #### What the plugin relies on
 

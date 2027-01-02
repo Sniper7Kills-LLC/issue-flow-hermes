@@ -1037,7 +1037,8 @@ The default profile needs no link. Leave out the first two commands, and write `
 Every other profile, every agent that `delegate_task` starts and every Kanban worker is refused.
 Each call of the two writing tools, also a refused one, is one line in
 `logs/issue-flow-oversight.jsonl` of the profile that called, here
-`~/.hermes/profiles/planner/logs/`. The agent must pass your own words to a parked card. A tool
+`~/.hermes/profiles/planner/logs/`. A call with wrong arguments adds no line, because Hermes
+refuses it before the tool runs. The agent must pass your own words to a parked card. A tool
 cannot check that, so look at the log and the card.
 
 To stop it, run `hermes -p planner plugins disable issue-flow-oversight`, remove the link and restart the

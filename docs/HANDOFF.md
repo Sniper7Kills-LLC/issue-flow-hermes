@@ -8,8 +8,9 @@ working session, read `design.md` first.
 ## Before each batch goes into `dev`
 
 Run these commands at the commit of the batch, and put the last lines of each into the pull request
-(contract section 12.198). `hermes plugins validate` must end with `Validation passed.` Its warning
-`private core imports` stays: the first command checks these names.
+(contract section 12.198). `hermes plugins validate` must end with `Validation passed.` The plugin
+`issue-flow-oversight` 0.2.0 has no warning `private core imports` (12.197). Where the warning stays,
+the first command checks these names.
 
 ```bash
 python3 -m unittest tests.test_hermes_names
@@ -28,6 +29,14 @@ HERMES_SOURCE=<checkout of Hermes> HERMES_PYTHON=<python> python3 -m unittest te
 ```
 
 Each name that it prints is in the table of section 12.198, with what stops when it is gone.
+
+`tests.test_oversight_hermes` tests `issue-flow-oversight` with the plugin SDK of Hermes (12.197). It
+sees only the installed Hermes, and it does not read `HERMES_SOURCE`. So run it after the update of a
+test machine, and not before it:
+
+```bash
+python3 -m unittest tests.test_oversight_hermes
+```
 
 ## Before each promotion into `main`
 
