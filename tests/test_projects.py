@@ -7689,6 +7689,38 @@ class CardHold(unittest.TestCase):
     def test_wait_names_a_quota_without_a_time(self):
         self.check("", {})
 
+    def check_switch(self, old, new):
+        """Contract 12.202. `old` and `new` are (model, provider). The forge is the fake `gh` of the tests."""
+        forge, state = ROOT / "tests" / "fixtures" / "forge", self.tmp / "gh.json"
+        self.env.update(ISSUE_FLOW_GH_BIN=str(forge / "gh"), FAKE_STATE=str(state), FAKE_LOG=str(self.tmp / "gh.log"))
+        (self.tmp / ".issue-flow.json").write_text('{"forge": {"type": "github"}}')
+        (self.tmp / ".issue-flow.hermes.json").write_text(json.dumps({
+            "modelStrong": "m-strong", "designWorker": {"model": "g-design", "provider": "g-vendor"}, "quotaSwitch": True}))
+        state.write_text('{"labels": [], "comments": []}')
+        resets = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 7200))
+        card = self.fixture("quota_card.py", resets, json.dumps({
+            "body": "branch: issue/19-demo", "model_override": old[0], "provider_override": old[1]}))
+        self.assertEqual(json.loads(self.fixture("login_card.py", "look")),
+                         {"held": [[card, "rate_limit_cooldown"]], "would_start": []})
+        self.assertEqual(json.loads(self.run_json(*self.cards("quota-switch", "--card", card))), {
+            "card": card, "issue": 19, "model": new[0], "provider": new[1],
+            "previousModel": old[0], "previousProvider": old[1]})
+        here, there = old[1] or "the main provider", new[1] or "the main provider"
+        self.assertEqual([c["body"] for c in json.loads(state.read_text())["comments"]], [
+            f"quota switch: from {old[0]} on {here} to {new[0]} on {there}; the quota of {here} is empty until "
+            f"{resets}\n\ncard: {card}\nbranch: issue/19-demo\nruns: 1\nprovider: {there}"])
+        self.assertEqual(json.loads(self.fixture("login_card.py", "look")), {"held": [], "would_start": [card]})
+        shown = subprocess.run([str(self.hermes), "kanban", "--board", "quota", "show", card, "--json"],
+                               capture_output=True, text=True, env=self.env, cwd=self.tmp)
+        task = json.loads(shown.stdout)["task"]
+        self.assertEqual((task["status"], task["model_override"], task["provider_override"]), ("ready", *new))
+
+    def test_quota_switch_to_the_design_model_ends_the_hold(self):
+        self.check_switch(("m-std", None), ("g-design", "g-vendor"))
+
+    def test_quota_switch_to_the_main_provider_ends_the_hold(self):
+        self.check_switch(("g-design", "g-vendor"), ("m-strong", None))
+
     def test_requeue_lifts_a_failed_login(self):
         card = self.fixture("login_card.py", "make")
         out = json.loads(self.run_json(*self.cards("wait", "--card", card, "--timeout", "0")))
