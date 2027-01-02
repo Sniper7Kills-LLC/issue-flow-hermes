@@ -43,6 +43,8 @@ IGNORES = {**HELD, "discord.ignored_channels": CHANNEL}      # after a machine g
 AGAIN = "; run the same command again to continue\n"
 UNSAVED = "source: no saved SSH machine 'laptop' on this host; its status cannot be read here"
 OPEN = ["t_a", "t_b", "t_c"]
+# The last warning of a move whose source is the calling machine (contract 12.191).
+LEFT_HERE = "source: the clone and the old board are still here; projects.py leftovers --slug widgets lists them"
 TODO = "todo: {} (archive them)"
 
 
@@ -245,6 +247,8 @@ class TransferBase(Base):
             warnings = out["warnings"]
             place = next((n for n, text in enumerate(warnings) if text.startswith("source: no saved")), len(warnings))
             out["warnings"] = [*warnings[:place], f"target: {NO_TOKEN}", *warnings[place:]]
+        if self.way == "to":
+            out["warnings"] = [*out["warnings"], LEFT_HERE]
         return out
 
     def assert_moved(self, *others):
@@ -4370,6 +4374,53 @@ class RecordsOfABoard(BoardBase):
                 items = [todo(source, RESTART), todo(target, RESTART), todo(source, COPY), old_cards_left(target, 2)]
                 self.assertEqual(self.stored(self.source, "given")["todo"], items)
                 self.assertEqual(self.stored(self.target, "received")["todo"], items)
+
+
+class LeftoversOfAMove(BoardBase):
+    """What a move with its board leaves on the source, a clear of it, and the way back (contract 12.191)."""
+
+    def setUp(self):
+        super().setUp()
+        self.maxDiff = None
+
+    def left(self, side, *options):
+        return self.on(side, "leftovers", "--slug", "widgets", *options)
+
+    def test_the_line_ends_the_warnings_of_a_move_to_another_machine_only(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.assertNotIn(LEFT_HERE, self.transfer("--dry-run")["warnings"])
+                warnings = self.transfer()["warnings"]
+                self.assertEqual(warnings, [f"target: {NO_TOKEN}", LEFT_HERE if way == "to" else UNSAVED])
+                last = self.on(self.here, "transfer-status", "--slug", "widgets")
+                self.assertEqual(last["result"]["warnings"], warnings)
+                self.assertNotIn(LEFT_HERE, last["last"]["warnings"])
+
+    def test_a_clear_and_then_the_way_back(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                work = Path(self.source.home) / "kanban" / "boards" / "if-widgets" / "workspaces" / "t_a"
+                work.mkdir(parents=True)
+                (work / "report.md").write_text("12345")
+                self.transfer()
+                (folder,) = self.retired(self.source)
+                out = self.left(self.source)
+                self.assertEqual((out["owner"], out["clone"]["path"], out["only"]), (
+                    self.name, str(self.repo), ["the workspace of card t_a (5 B)"]))
+                self.assertEqual([(board["path"], board["workspaces"]) for board in out["boards"]],
+                                 [(folder, [{"card": "t_a", "bytes": 5}])])
+                out = self.left(self.source, "--clear", "--accept-loss")
+                self.assertEqual(out["removed"], [str(self.repo), folder])
+                self.assertFalse(self.repo.exists() or Path(folder).exists())
+                back = ["--from", "thebeast", "--as", "laptop"] if way == "to" else ["--to", "thebeast"]
+                out = self.ok("transfer", "--slug", "widgets", *back)
+                self.assertEqual(out["target"], {"path": str(self.repo), "board": "if-widgets",
+                                                 "created": {"clone": True, "board": False}})
+                self.assertEqual(self.ok("transfer-status", "--slug", "widgets")["state"], "done")
+                self.assertEqual(self.entry(self.source)["owner"], "local")
+                self.assertEqual(self.git("remote", "get-url", "origin", cwd=self.repo).strip(), str(self.origin))
+                self.assertEqual([card["id"] for card in self.on_board(self.source)], list(self.SENT))
+                self.assertFalse(self.board(self.source)["archived"])
 
 
 class HeldProjectWithItsBoard(BoardBase):

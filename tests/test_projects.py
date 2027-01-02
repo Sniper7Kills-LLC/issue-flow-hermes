@@ -12,6 +12,7 @@ import ast
 import base64
 import contextlib
 import datetime
+import fcntl
 import hashlib
 import html
 import importlib.util
@@ -28,6 +29,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
@@ -1751,6 +1753,571 @@ class LaterMoveOfTheOtherMachine(Base):
         self.assertEqual((out["from"], out["to"]), ("local", "thebeast"))
         self.assertEqual(self.owners(), ["thebeast", "local"])
         self.assertEqual(self.status("laptop")["state"], "done")
+
+
+class LeftoversBase(OwnerBase):
+    """A project that `thebeast` owns, with its clone and one retired board on this machine (contract 12.191)."""
+
+    KEPT = "projects.py: nothing was removed: "
+    ONLY = KEPT + "these things are only on this machine: {}\n"
+    AGAIN = "; run the same command again to continue\n"
+    DONE = {"slug": "widgets", "owner": "thebeast", "clone": None, "worktrees": [], "branches": [], "stashes": 0,
+            "changed": [], "boards": [], "only": []}
+
+    def setUp(self):
+        super().setUp()
+        self.maxDiff = None
+        self.origin = self.make_bare()
+        self.repo = self.tmp / "src" / "widgets"
+        self.ok("add", "--slug", "widgets", "--client", "acme", "--clone", str(self.origin), "--dest", str(self.repo),
+                "--no-discord")
+        self.give_away(self.repo)
+        with open(self.repo / ".git" / "info" / "exclude", "a") as handle:
+            handle.write(".env\n.worktrees/\nbuild/\n")
+        self.boards = self.home / "kanban" / "boards"
+        self.retired = self.retire("if-widgets-1700000000", [card(1, "done", 10), card(2, "blocked", 20)])
+        (self.boards / "if-widgets").mkdir()
+        (self.boards / "if-widgets" / "board.json").write_text('{"slug": "if-widgets", "archived": true}')
+        self.backups = self.home / "issue-flow" / "backups"
+
+    def retire(self, name, cards):
+        """A retired board of this name with one attachment."""
+        folder = self.boards / "_archived" / name
+        make_board_file(folder / "kanban.db", cards)
+        (folder / "board.json").write_text('{"slug": "if-widgets", "archived": false}')
+        (folder / "attachments" / "t_1").mkdir(parents=True)
+        (folder / "attachments" / "t_1" / "note.txt").write_text("a note\n")
+        return folder
+
+    def workspace(self, number="t_2", text="12345"):
+        folder = self.retired / "workspaces" / number
+        folder.mkdir(parents=True)
+        (folder / "report.md").write_text(text)
+        return folder
+
+    def commit(self, text, cwd=None):
+        self.git("commit", "-q", "--allow-empty", "-m", text, cwd=cwd or self.repo)
+        return self.git("rev-parse", "HEAD", cwd=cwd or self.repo).strip()
+
+    def branch(self, name):
+        """A branch with one commit that `origin` lacks. `main` stays checked out."""
+        self.git("switch", "-q", "-c", name, "main", cwd=self.repo)
+        commit = self.commit(f"work on {name}")
+        self.git("switch", "-q", "main", cwd=self.repo)
+        return commit
+
+    def worktree(self, name="five", *options):
+        tree = self.repo / ".worktrees" / name
+        self.git("worktree", "add", "-q", *(options or ("-b", f"issue/{name}")), str(tree), "main", cwd=self.repo)
+        return tree
+
+    def files(self):
+        """Each path of both homes, the clone and `origin`: the bytes of a file, the target of a link."""
+        out = {}
+        for root in (self.tmp / "src", self.home, self.origin, self.user):
+            for path in root.rglob("*"):
+                out[str(path)] = os.readlink(path) if path.is_symlink() else path.read_bytes() if path.is_file() else None
+        return out
+
+    def size(self, folder):
+        return sum(path.lstat().st_size for path in folder.rglob("*") if path.is_symlink() or not path.is_dir())
+
+    def board_row(self, folder=None, cards=2, workspaces=()):
+        folder = folder or self.retired
+        return {"path": str(folder), "bytes": self.size(folder), "cards": cards, "workspaces": list(workspaces)}
+
+    def main_row(self):
+        return {"name": "main", "commit": self.git("rev-parse", "main", cwd=self.repo).strip(), "onOrigin": True}
+
+    def look(self, **kw):
+        """`leftovers`, which changes no file."""
+        before = self.files()
+        out = self.ok("leftovers", "--slug", "widgets", **kw)
+        self.assertEqual(self.files(), before)
+        return out
+
+    def refused(self, text, *options, **kw):
+        """`--clear` ends with exit code 1 and the whole `text`, and no file changes. The lock file of a move may be new."""
+        before = self.files()
+        r = self.cli("leftovers", "--slug", "widgets", "--clear", *options, **kw)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", text))
+        after = self.files()
+        for state in (before, after):
+            state.pop(str(self.home / "issue-flow" / "transfer-widgets.lock"), None)
+        self.assertEqual(after, before)
+
+    def clear(self, *options, **kw):
+        return self.ok("leftovers", "--slug", "widgets", "--clear", *options, **kw)
+
+    def archive(self):
+        """The one backup, as {name: bytes}."""
+        (file,) = self.backups.iterdir()
+        with tarfile.open(file) as archive:
+            return file, {member.name: archive.extractfile(member).read() for member in archive}
+
+    def assert_cleared(self):
+        self.assertFalse(self.repo.exists())
+        self.assertEqual([path.name for path in self.repo.parent.iterdir()], [])
+        self.assertEqual(list((self.boards / "_archived").iterdir()), [])
+        self.assertEqual([path.name for path in (self.boards / "if-widgets").iterdir()], ["board.json"])
+        self.assertFalse((self.home / "issue-flow" / "clearing-widgets.json").exists())
+
+    def module_says(self, *options, **changes):
+        """Run `--clear` in this process with `changes` in the module. Gives (exit code, stderr)."""
+        module, err, code = load_module(), io.StringIO(), 0
+        with mock.patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stderr(err), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.ExitStack() as stack:
+            for name, value in changes.items():
+                stack.enter_context(mock.patch.object(module, name, value(module)))
+            try:
+                module.main(["--hermes-home", str(self.home), "leftovers", "--slug", "widgets", "--clear", *options])
+            except SystemExit as stop:
+                code = stop.code
+        return code, err.getvalue()
+
+
+class Leftovers(LeftoversBase):
+    """`leftovers` only reads."""
+
+    def test_the_whole_list(self):
+        tree = self.worktree()
+        (tree / "README.md").write_text("changed\n")
+        (tree / "draft.md").write_text("new\n")
+        here = self.branch("issue/6-here")
+        there = self.branch("issue/7-there")
+        self.git("push", "-q", "origin", "issue/7-there:refs/heads/other-name", cwd=self.repo)
+        (self.repo / "README.md").write_text("stashed\n")
+        self.git("stash", "-q", cwd=self.repo)
+        (self.repo / ".env").write_text("SECRET=1\n")
+        (self.repo / "notes.txt").write_text("new\n")
+        self.workspace()
+        (self.retired / "workspaces" / "t_1").mkdir()
+        main = self.main_row()
+        out = self.look()
+        self.assertEqual(out, {
+            "slug": "widgets", "owner": "thebeast", "clone": {"path": str(self.repo), "bytes": self.size(self.repo)},
+            "worktrees": [{"path": str(tree), "branch": "issue/five", "changed": 2, "onOrigin": True}],
+            "branches": [{"name": "issue/6-here", "commit": here, "onOrigin": False},
+                         {"name": "issue/7-there", "commit": there, "onOrigin": True},
+                         {"name": "issue/five", "commit": main["commit"], "onOrigin": True}, main],
+            "stashes": 1, "changed": ["notes.txt", "ignored: .env"],
+            "boards": [self.board_row(workspaces=[{"card": "t_1", "bytes": 0}, {"card": "t_2", "bytes": 5}])],
+            "only": ["commits on branch issue/6-here", "1 stashes", f"1 changed files in {self.repo}",
+                     f"2 changed files in {tree}", f"1 ignored files in {self.repo}", "the workspace of card t_2 (5 B)"]})
+        self.assertNotIn("SECRET", json.dumps(out))
+
+    def test_only_is_empty_when_nothing_would_be_lost(self):
+        self.worktree()
+        out = self.look()
+        self.assertEqual((out["only"], out["changed"], "warnings" in out), ([], [], False))
+
+    def test_a_branch_that_origin_does_not_have_any_more_is_only_here(self):
+        """The remote-tracking branch of the clone still names the commit."""
+        self.branch("issue/8-merged")
+        self.git("push", "-q", "-u", "origin", "issue/8-merged", cwd=self.repo)
+        self.assertEqual(self.look()["only"], [])
+        self.git("update-ref", "-d", "refs/heads/issue/8-merged", cwd=self.origin)
+        self.assertEqual(self.look()["only"], ["commits on branch issue/8-merged"])
+
+    def test_commits_without_a_branch_are_named(self):
+        tree = self.worktree("loose", "--detach")
+        self.commit("loose", tree)
+        commit = self.branch("issue/9-x")
+        self.git("tag", "v1", commit, cwd=self.repo)
+        self.git("branch", "-D", "issue/9-x", cwd=self.repo)
+        self.git("tag", "v0", "main", cwd=self.repo)
+        out = self.look()
+        self.assertEqual(out["only"], ["commits on ref refs/tags/v1", f"commits of the detached worktree {tree}"])
+        self.assertEqual(out["worktrees"], [{"path": str(tree), "branch": None, "changed": 0, "onOrigin": False}])
+        self.git("push", "-q", "origin", "v1", cwd=self.repo)
+        self.assertEqual(self.look()["only"], [f"commits of the detached worktree {tree}"])
+
+    def test_ignored_folders_count_one_time_and_worktrees_do_not_count(self):
+        tree = self.worktree()
+        (self.repo / "build" / "deep").mkdir(parents=True)
+        self.assertEqual(self.look()["only"], [])       # an empty folder is no loss
+        for name in ("a", "b"):
+            (self.repo / "build" / "deep" / name).write_text("")
+        (self.repo / ".worktrees" / "log.txt").write_text("")
+        (tree / ".env").write_text("X=1\n")
+        out = self.look()
+        self.assertEqual(out["changed"], ["ignored: .worktrees/log.txt", "ignored: build/"])
+        self.assertEqual(out["only"], [f"2 ignored files in {self.repo}", f"1 ignored files in {tree}"])
+
+    def test_at_most_50_names(self):
+        for number in range(51):
+            (self.repo / f"f{number:02}").write_text("")
+        (self.repo / ".env").write_text("")
+        out = self.look()
+        self.assertEqual(out["changed"], [f"f{number:02}" for number in range(50)])
+        self.assertEqual(out["only"], [f"51 changed files in {self.repo}", f"1 ignored files in {self.repo}"])
+
+    def test_each_retired_board_and_the_board_that_is_still_there(self):
+        newer = self.retire("if-widgets-1700000009-1", [card(3, "done", 10)])
+        self.retire("if-widgets-two-1700000000", [])
+        active = self.boards / "if-widgets"
+        make_board_file(active / "kanban.db", [card(4, "done", 10)])
+        self.assertEqual(self.look()["boards"], [self.board_row(), self.board_row(newer, 1), self.board_row(active, 1)])
+
+    def test_a_card_that_is_only_in_the_write_ahead_log_counts(self):
+        db = sqlite3.connect(self.retired / "kanban.db")
+        self.addCleanup(db.close)
+        insert_cards(db, [card(3, "done", 30)])
+        self.assertGreater((self.retired / "kanban.db-wal").stat().st_size, 0)
+        self.assertEqual(self.look()["boards"], [self.board_row(cards=3)])
+
+    def test_a_board_file_that_cannot_be_read_has_no_number(self):
+        (self.retired / "kanban.db").write_text("no database, and long enough for the header of one" * 9)
+        self.assertEqual(self.look()["boards"], [self.board_row(cards=None)])
+
+    def test_without_an_answer_of_origin_no_commit_counts_as_on_origin(self):
+        self.origin.rename(self.tmp / "away")
+        out = self.look()
+        self.assertEqual((out["branches"], out["only"]), ([dict(self.main_row(), onOrigin=False)], ["commits on branch main"]))
+        (warning,) = out["warnings"]
+        said = warning.removeprefix("origin gave no answer, so no commit counts as on origin: ")
+        self.assertRegex(said, r"^git -C \S+ failed: .+$")
+        self.refused(f"{self.KEPT}{warning}\n", "--accept-loss")
+
+    def test_a_project_of_this_machine_has_no_leftovers(self):
+        self.give_away(self.repo, "local")
+        for options in ([], ["--clear"], ["--clear", "--dry-run"]):
+            self.assertEqual(self.fails("leftovers", "--slug", "widgets", *options, code=1),
+                             "projects.py: widgets runs on this machine; leftovers are of a project that moved away\n")
+        self.assertTrue(self.repo.exists())
+
+    def test_the_options_of_clear_need_clear(self):
+        for option in ("--dry-run", "--accept-loss"):
+            self.assertEqual(self.fails("leftovers", "--slug", "widgets", option, code=1),
+                             "projects.py: --dry-run and --accept-loss go with --clear\n")
+
+    def test_the_text_of_a_size(self):
+        module = load_module()
+        self.assertEqual([module.size_text(number) for number in (0, 999, 1000, 1234, 72_400_000, 5_100_000_000, 10**13)],
+                         ["0 B", "999 B", "1.0 KB", "1.2 KB", "72 MB", "5.1 GB", "10000 GB"])
+
+
+class LeftoversClear(LeftoversBase):
+    """`leftovers --clear`. Each refusal leaves every file as it is."""
+
+    def test_it_removes_the_worktrees_the_clone_and_the_boards_and_keeps_the_entry(self):
+        inside, outside = self.worktree(), self.tmp / "src" / "outside"
+        self.git("worktree", "add", "-q", "-b", "issue/six", str(outside), "main", cwd=self.repo)
+        nested = inside / "nested"
+        self.git("worktree", "add", "-q", "-b", "issue/seven", str(nested), "main", cwd=self.repo)
+        newer = self.retire("if-widgets-1700000009", [card(3, "done", 10)])
+        other = self.retire("if-gadgets-1700000000", [])
+        kept = {name: (folder / name.partition("/")[2]).read_bytes() for folder in (self.retired, newer)
+                for name in (f"{folder.name}/kanban.db", f"{folder.name}/attachments/t_1/note.txt")}
+        before = self.registry.read_bytes()
+        out = self.clear()
+        file, held = self.archive()
+        self.assertEqual(out, {"slug": "widgets", "removed": [str(nested), str(inside), str(outside), str(self.repo),
+                                                              str(self.retired), str(newer)],
+                               "backup": str(file), "only": []})
+        self.assertRegex(file.name, r"^widgets-\d{8}T\d{6}Z\.tar\.gz$")
+        self.assertEqual(held, kept)
+        self.assertEqual((file.stat().st_mode & 0o777, self.backups.stat().st_mode & 0o777), (0o600, 0o700))
+        self.assertEqual(self.registry.read_bytes(), before)
+        self.assertEqual(list((self.boards / "_archived").iterdir()), [other])
+        shutil.rmtree(other)
+        self.assert_cleared()
+        self.assertEqual(self.look(), self.DONE)
+        self.assertEqual(self.clear(), {"slug": "widgets", "removed": [], "backup": None, "only": []})
+
+    def test_the_backup_has_the_write_ahead_log_and_a_link_as_a_link(self):
+        db = sqlite3.connect(self.retired / "kanban.db")
+        self.addCleanup(db.close)
+        insert_cards(db, [card(3, "done", 30)])
+        (self.retired / "attachments" / "link").symlink_to("/nowhere")
+        log = (self.retired / "kanban.db-wal").read_bytes()
+        out = self.clear()
+        with tarfile.open(out["backup"]) as archive:
+            self.assertEqual(archive.extractfile("if-widgets-1700000000/kanban.db-wal").read(), log)
+            self.assertEqual(archive.getmember("if-widgets-1700000000/attachments/link").linkname, "/nowhere")
+
+    def test_what_is_only_here_and_in_git_is_refused_also_with_accept_loss(self):
+        def stash():
+            (self.repo / "README.md").write_text("stashed\n")
+            self.git("stash", "-q", cwd=self.repo)
+
+        cases = {
+            "commit": (lambda: self.branch("issue/6-here"), "commits on branch issue/6-here"),
+            "stash": (stash, "1 stashes"),
+            "changed": (lambda: (self.repo / "README.md").write_text("changed\n"), "1 changed files in {repo}"),
+            "untracked": (lambda: (self.repo / "new.md").write_text("new\n"), "1 changed files in {repo}"),
+            "worktree": (lambda: (self.worktree() / "new.md").write_text("new\n"), "1 changed files in {repo}/.worktrees/five"),
+        }
+        for name, (make, text) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                make()
+                for options in ([], ["--accept-loss"]):
+                    self.refused(self.ONLY.format(text.format(repo=self.repo)), *options)
+
+    def test_an_ignored_file_and_a_workspace_need_accept_loss(self):
+        cases = {"ignored": (lambda: (self.repo / ".env").write_text("X=1\n"), "1 ignored files in {repo}"),
+                 "workspace": (self.workspace, "the workspace of card t_2 (5 B)")}
+        for name, (make, text) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                make()
+                text = text.format(repo=self.repo)
+                self.refused(self.ONLY.format(text))
+                out = self.clear("--accept-loss")
+                self.assertEqual(out, {"slug": "widgets", "removed": [str(self.repo), str(self.retired)],
+                                       "backup": str(self.archive()[0]), "only": [text]})
+                self.assert_cleared()
+
+    def test_the_refusal_names_each_thing(self):
+        self.branch("issue/6-here")
+        (self.repo / ".env").write_text("X=1\n")
+        self.workspace()
+        for options in ([], ["--accept-loss"]):
+            self.refused(self.ONLY.format(f"commits on branch issue/6-here; 1 ignored files in {self.repo}; "
+                                          "the workspace of card t_2 (5 B)"), *options)
+
+    def test_a_backup_folder_that_cannot_be_written(self):
+        self.backups.mkdir()
+        self.backups.chmod(0o500)
+        self.addCleanup(self.backups.chmod, 0o700)
+        self.refused(f"{self.KEPT}the backup failed: {self.backups}: Permission denied\n")
+
+    def test_a_backup_that_differs_when_it_is_read_again(self):
+        def other_archive(module):
+            write = module.write_archive
+
+            def wrong(handle, files):
+                fake = self.tmp / "other"
+                fake.write_text("other bytes")
+                write(handle, {name: fake if name.endswith("note.txt") else path for name, path in files.items()})
+            return wrong
+
+        def cut_archive(module):
+            return lambda handle, files: handle.write(b"no archive")
+
+        for change, text in ((other_archive, "if-widgets-1700000000/attachments/t_1/note.txt has another SHA-256 in the archive"),
+                             (cut_archive, "the archive cannot be read again: not a gzip file")):
+            with self.subTest(text):
+                before = self.files()
+                self.assertEqual(self.module_says(write_archive=change), (1, f"{self.KEPT}the backup failed: {text}\n"))
+                after = self.files()
+                self.assertEqual({path: data for path, data in after.items() if path not in before},
+                                 {str(self.backups): None, str(self.home / "issue-flow" / "transfer-widgets.lock"): b""}
+                                 if change is other_archive else {})
+                self.assertEqual({path: after.get(path, "gone") for path in before}, before)
+
+    def test_a_change_during_the_backup_stops_the_clear(self):
+        def late(module):
+            write = module.write_backup
+
+            def slow(target, files):
+                write(target, files)
+                (self.repo / "late.md").write_text("new\n")
+            return slow
+
+        self.assertEqual(self.module_says(write_backup=late), (
+            1, f"{self.KEPT}the leftovers changed during the backup; run the same command again\n"))
+        self.assertTrue((self.repo / "late.md").exists() and self.retired.exists())
+
+    def test_a_project_that_came_back_during_the_backup_stays(self):
+        def late(module):
+            write = module.write_backup
+
+            def slow(target, files):
+                write(target, files)
+                self.give_away(self.repo, "local")
+            return slow
+
+        self.assertEqual(self.module_says(write_backup=late), (
+            1, "projects.py: widgets runs on this machine; leftovers are of a project that moved away\n"))
+        self.assertTrue(self.repo.exists() and self.retired.exists())
+
+    def test_the_dry_run_has_the_whole_output_and_writes_nothing(self):
+        tree = self.worktree()
+        self.branch("issue/6-here")
+        self.workspace()
+        before = self.files()
+        out = self.clear("--dry-run")
+        self.assertEqual(self.files(), before)
+        self.assertRegex(out["backup"], rf"^{re.escape(str(self.backups))}/widgets-\d{{8}}T\d{{6}}Z\.tar\.gz$")
+        self.assertEqual(out, {"slug": "widgets", "removes": [str(tree), str(self.repo), str(self.retired)],
+                               "backup": out["backup"],
+                               "only": ["commits on branch issue/6-here", "the workspace of card t_2 (5 B)"]})
+
+    def test_a_card_can_look_and_cannot_clear(self):
+        env = {"HERMES_KANBAN_TASK": "t_1234"}
+        for options in ([], ["--accept-loss"]):
+            self.refused("projects.py: a card cannot clear the leftovers of widgets; the operator does it in a normal "
+                         "session\n", *options, env=env)
+        before = self.files()
+        self.assertEqual(self.look(env=env)["only"], [])
+        self.assertEqual(self.clear("--dry-run", env=env)["removes"], [str(self.repo), str(self.retired)])
+        self.assertEqual(self.files(), before)
+
+    def test_a_clone_path_that_is_a_link_is_never_removed(self):
+        real = self.tmp / "src" / "real"
+        self.repo.rename(real)
+        self.repo.symlink_to(real)
+        for options in (["--accept-loss"], ["--accept-loss", "--dry-run"]):
+            self.refused(f"projects.py: {self.repo} is a link, and no link is followed\n", *options)
+
+    def test_an_entry_whose_path_is_no_clone_is_never_removed(self):
+        text = f"projects.py: {self.repo} is no clone of acme/widgets; look at it and move it away\n"
+        away = self.tmp / "src" / "away"
+
+        def plain():
+            self.repo.mkdir()
+            (self.repo / "a.txt").write_text("a\n")
+
+        def below_a_repository():
+            self.git("init", "-q", cwd=self.repo.parent)
+            plain()
+            (self.repo / ".git").mkdir()
+
+        for make in (plain, below_a_repository,
+                     lambda: self.git("worktree", "add", "-q", "-b", "x", str(self.repo), "main", cwd=away),
+                     lambda: self.git("clone", "-q", str(self.make_bare(repo="gadgets")), str(self.repo))):
+            self.setUp()
+            text, away = text.replace(text.split()[1], str(self.repo)), self.tmp / "src" / "away"
+            self.repo.rename(away)
+            make()
+            self.refused(text, "--accept-loss")
+
+    def test_a_worktree_that_the_clone_does_not_name_is_never_removed(self):
+        tree = self.tmp / "src" / "five"
+        self.git("worktree", "add", "-q", "-b", "issue/five", str(tree), "main", cwd=self.repo)
+        copy = self.tmp / "src" / "copy"        # its `.git` file names the same worktree
+        shutil.copytree(tree, copy)
+        other = self.tmp / "src" / "other"
+        self.git("clone", "-q", str(self.origin), str(other))
+        theirs = self.tmp / "src" / "theirs"
+        self.git("worktree", "add", "-q", "-b", "issue/six", str(theirs), "main", cwd=other)
+        self.assertEqual(self.clear()["removed"], [str(tree), str(self.repo), str(self.retired)])
+        self.assertEqual(sorted(path.name for path in (self.tmp / "src").iterdir()), ["copy", "other", "theirs"])
+        self.assertEqual([(folder / "README.md").read_text() for folder in (copy, other, theirs)], ["x\n"] * 3)
+
+    def test_a_link_in_the_place_of_a_board_or_in_the_clone_is_not_followed(self):
+        target = self.tmp / "src" / "target"
+        target.mkdir()
+        (target / "a.txt").write_text("a\n")
+        link = self.boards / "_archived" / "if-widgets-1700000005"
+        link.symlink_to(target)
+        self.refused(f"{self.KEPT}{link} is a link, and no link is followed\n", "--accept-loss")
+        link.unlink()
+        (self.repo / "build").mkdir()
+        (self.repo / "build" / "link").symlink_to(target)
+        self.clear("--accept-loss")
+        self.assertEqual((target / "a.txt").read_text(), "a\n")
+        self.assertFalse(self.repo.exists())
+
+    def test_what_else_stops_a_clear_before_the_first_removal(self):
+        active = self.boards / "if-widgets"
+
+        def lock():
+            self.git("worktree", "lock", str(self.worktree()), cwd=self.repo)
+
+        def second(**values):
+            data = json.loads(self.registry.read_text())
+            data["projects"].append({"slug": "gadgets", "client": "acme", "path": "/nowhere", "board": "if-gadgets", **values})
+            self.registry.write_text(json.dumps(data))
+
+        cases = [
+            (lambda: make_board_file(active / "kanban.db", []),
+             "the board if-widgets is still at {active}; archive it first: hermes kanban boards rm if-widgets"),
+            (lock, "the worktree {repo}/.worktrees/five is locked; unlock it first: "
+                   "git -C {repo} worktree unlock {repo}/.worktrees/five"),
+            (lambda: (self.repo / ".git" / "modules" / "lib").mkdir(parents=True),
+             "{repo} has submodules, and their commits are not checked; remove the clone by hand"),
+            (lambda: second(board="if-widgets"), "the board if-widgets is also the one of gadgets"),
+            (lambda: second(path=str(self.repo / "build" / "gadgets")),
+             "{repo} holds the folder of gadgets: {repo}/build/gadgets"),
+        ]
+        for make, text in cases:
+            with self.subTest(text):
+                self.setUp()
+                active = self.boards / "if-widgets"
+                make()
+                for options in (["--accept-loss"], ["--dry-run"]):
+                    self.refused(self.KEPT + text.format(repo=self.repo, active=active) + "\n", *options)
+
+    def test_a_clone_that_holds_the_hermes_home_is_never_removed(self):
+        """A person can keep the home folder in git."""
+        self.registry.write_text(self.registry.read_text().replace(str(self.repo), str(self.tmp)))
+        shutil.move(self.repo / ".git", self.tmp / ".git")
+        with open(self.tmp / ".git" / "info" / "exclude", "a") as handle:
+            handle.write("*\n")
+        self.git("reset", "-q", "--hard", cwd=self.tmp)
+        self.refused(f"{self.KEPT}{self.tmp} holds the Hermes home: {self.home}\n", "--accept-loss")
+
+    def test_a_clear_that_stops_after_the_clone_goes_on(self):
+        archived = self.boards / "_archived"
+        archived.chmod(0o500)
+        self.addCleanup(lambda: archived.exists() and archived.chmod(0o700))
+        r = self.cli("leftovers", "--slug", "widgets", "--clear")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (
+            1, "", f"projects.py: the clear stopped at {self.retired}: {self.retired}: Permission denied{self.AGAIN}"))
+        self.assertEqual((self.repo.exists(), self.retired.exists()), (False, True))
+        archived.chmod(0o700)
+        time.sleep(1.1)         # the name of the backup has the second
+        out = self.clear()
+        self.assertEqual(out["removed"], [str(self.retired)])
+        self.assert_cleared()
+        self.assertEqual(len(list(self.backups.iterdir())), 2)
+
+    def test_a_delete_that_stops_in_the_middle_of_a_folder_goes_on(self):
+        """The rest of the clone stays under another name, and the next run deletes it."""
+        fixed = self.repo / "build" / "fixed"
+        fixed.mkdir(parents=True)
+        (fixed / "a").write_text("a")
+        fixed.chmod(0o500)
+        rest = self.repo.parent / ".widgets.issue-flow-clear"
+        self.addCleanup(lambda: rest.exists() and (rest / "build" / "fixed").chmod(0o700))
+        text = self.fails("leftovers", "--slug", "widgets", "--clear", "--accept-loss", code=1)
+        # One version of Python names the file, and another one its folder.
+        self.assertEqual(text.replace("/fixed/a: ", "/fixed: "),
+                         f"projects.py: the clear stopped at {self.repo}: {rest}/build/fixed: Permission denied{self.AGAIN}")
+        out = self.look()
+        self.assertEqual((out["clone"], out["warnings"]), (
+            None, [f"an earlier clear stopped, and the rest of a folder is at {rest}"]))
+        self.assertEqual(self.clear("--dry-run")["removes"], [str(rest), str(self.retired)])
+        (rest / "build" / "fixed").chmod(0o700)
+        time.sleep(1.1)
+        self.assertEqual(self.clear("--accept-loss")["removed"], [str(rest), str(self.retired)])
+        self.assert_cleared()
+
+    def test_a_worktree_that_git_could_not_delete_whole_goes_on(self):
+        for place in (self.repo / "trees" / "five", self.repo / ".worktrees" / "five"):
+            with self.subTest(place.parent.name):
+                self.setUp()
+                tree = self.repo / place.parent.name / "five"
+                self.git("worktree", "add", "-q", "-b", "issue/five", str(tree), "main", cwd=self.repo)
+                fixed = tree / "build"
+                fixed.mkdir()
+                (fixed / "a").write_text("a")
+                fixed.chmod(0o500)
+                rest = tree.parent / ".five.issue-flow-clear"
+                self.addCleanup(lambda folder=rest / "build": folder.exists() and folder.chmod(0o700))
+                r = self.cli("leftovers", "--slug", "widgets", "--clear", "--accept-loss")
+                self.assertEqual((r.returncode, r.stderr.replace("/build/a: ", "/build: ")), (
+                    1, f"projects.py: the clear stopped at {tree}: {rest}/build: Permission denied{self.AGAIN}"))
+                self.assertEqual(self.look()["only"], [])
+                (rest / "build").chmod(0o700)
+                time.sleep(1.1)
+                self.assertEqual(self.clear()["removed"], [str(rest), str(self.repo), str(self.retired)])
+                self.assert_cleared()
+
+    def test_a_note_that_a_person_changed_deletes_no_other_folder(self):
+        other = self.tmp / "src" / "other"
+        other.mkdir()
+        (self.home / "issue-flow" / "clearing-widgets.json").write_text(json.dumps({"version": 1, "aside": [str(other), 5]}))
+        self.assertEqual(self.clear()["removed"], [str(self.repo), str(self.retired)])
+        self.assertTrue(other.exists())
+
+    def test_a_move_that_runs_stops_a_clear(self):
+        with open(self.home / "issue-flow" / "transfer-widgets.lock", "w") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            self.refused("projects.py: a transfer of project 'widgets' runs already\n")
 
 
 class Machines(RemoteBase):
