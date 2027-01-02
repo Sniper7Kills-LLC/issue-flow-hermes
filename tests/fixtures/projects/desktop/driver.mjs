@@ -389,6 +389,29 @@ async function visitProject(slug, check) {
   assert.ok(!findButtons(n => ['Release the hold', 'Hold the project'].includes(textOf(n))).length)
 }
 
+// The list asks origin only on request (12.192).
+{
+  const path = '/projects/widgets/leftovers', label = 'What is still here'
+  const h = await loaded([{ ...REGISTRY[0], owner: 'lab' }])
+  await openProject('widgets')
+  const requests = () => summary(h).filter(c => c[1].includes('leftovers'))
+  assert.deepEqual(requests(), [])
+  const full = { clone: { path: '/src', bytes: 25 }, worktrees: [{ path: '/tree', branch: 'dev' }], boards: [{ path: '/old', cards: 2 }] }
+  for (const only of [['a stash'], [], null]) {
+    await click(label)
+    assert.ok(pageText().includes('Reading. This can take a minute.'))
+    await reply(h, path, only ? { ...full, only } : { clone: null, worktrees: [], boards: [], only: [] })
+    const view = findAll('div', n => n.props.role === 'status' && textOf(n).includes('this machine'))
+    assert.deepEqual(view.map(n => textOf(n).trim()), [only ? 'Clone: /src (25 bytes) Worktree: /tree (dev) Old board: /old (2 cards) Only on this machine '
+      + (only[0] || 'Nothing here would be lost.') + ' To remove it, run this on this machine: python3 ~/.hermes/issue-flow/projects.py leftovers --slug widgets --clear'
+      : 'Nothing of this project is left on this machine.'])
+  }
+  await click(label); await fail(h, path, new Error('400: {"detail":"projects.py: unknown command leftovers"}'))
+  assert.ok(pageText().includes('projects.py: unknown command leftovers'))
+  assert.deepEqual(requests(), Array(4).fill(['GET', path, null, 320000]))
+  assert.ok(!findButtons(n => /clear|accept-loss/i.test(textOf(n))).length)
+}
+
 // Only a blocked WILL card adds a question to the row (12.112).
 {
   const cards = ['OPS', 'WILL', 'AIBOX', 'WILL'].map((parked, i) => ({
@@ -4782,7 +4805,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   async function checkBoard(read, state = '') {
     assert.equal(textOf(projectButton('gadgets')).trim(), `gadgets Runs on lab ${read ? '' : 'Last known: '}blocked 1`)
     await openProject('gadgets')
-    assert.equal(row(), `Runs on lab blocked 1 ${state}Waiting for you OPS: Choose blocked · age unknown Project details Repository github acme/gadgets Folder /src/gadgets Board if-gadgets ${read ? `Read at ${read} ` : ''}PM digest Bring to this machine`)
+    assert.equal(row(), `Runs on lab blocked 1 ${state}Waiting for you OPS: Choose blocked · age unknown Project details Repository github acme/gadgets Folder /src/gadgets Board if-gadgets ${read ? `Read at ${read} ` : ''}PM digest What is still here Bring to this machine`)
     await click('Back to projects')
   }
   const lost = new Error('It broke.')
@@ -5245,7 +5268,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     await click('Refresh'); await serve(h, 2, [BOARD, DIGEST], swapped)
     assert.equal(textOf(projectButton('gadgets')).trim(), 'gadgets Runs on lab loading… No confirmed owner.')
     await openProject('gadgets')
-    assert.equal(row(), 'Runs on lab loading… lab does not count as owner now, and no machine that answered does. No PM works on this project. To name this machine, run here: projects.py set --slug gadgets --owner local Project details Repository github acme/gadgets Folder /src/gadgets Board if-gadgets PM digest loading…')
+    assert.equal(row(), 'Runs on lab loading… lab does not count as owner now, and no machine that answered does. No PM works on this project. To name this machine, run here: projects.py set --slug gadgets --owner local Project details Repository github acme/gadgets Folder /src/gadgets Board if-gadgets PM digest loading… What is still here')
     await click('Back to projects')
     assert.equal(head(), 'Board gadgets: loading… PM digest gadgets: loading…')
     await serve(h, 3, [], swapped); await visitProject('gadgets', () => assert.ok(row().includes('blocked 3') && digestText().includes('Digest 3')))

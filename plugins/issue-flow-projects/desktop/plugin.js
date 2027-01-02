@@ -3517,6 +3517,39 @@ function ProjectRead({ source, name }) {
     h('details', { style: S.problem }, h('summary', null, 'Reasons'), h('div', null, source.error)))
 }
 
+function Leftovers({ api, slug }) {
+  const [list, setList] = useState(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function read() {
+    setBusy(true)
+    setError('')
+    setList(null)
+    try {
+      setList(await api.call('GET', '/projects/' + encodeURIComponent(slug) + '/leftovers', undefined, 320000))
+    } catch (err) {
+      setError(messageOf(err, 320000))
+    } finally {
+      setBusy(false)
+    }
+  }
+  function details({ clone, worktrees, boards, only, warnings = [] }) {
+    if (!clone && !worktrees.length && !boards.length) return 'Nothing of this project is left on this machine.'
+    return div(S.group,
+      clone ? div(null, `Clone: ${clone.path} (${clone.bytes} bytes)`) : null,
+      ...worktrees.map(t => h('div', { key: t.path }, `Worktree: ${t.path}` + (t.branch ? ` (${t.branch})` : ''))),
+      ...boards.map(b => h('div', { key: b.path }, `Old board: ${b.path} (${b.cards ?? 'unknown'} cards)`)),
+      ...warnings.map(text => div(null, text)),
+      div(S.title, 'Only on this machine'),
+      ...(only.length ? only : ['Nothing here would be lost.']).map(text => div(null, text)),
+      div(null, 'To remove it, run this on this machine:'),
+      div(S.mono, `python3 ~/.hermes/issue-flow/projects.py leftovers --slug ${slug} --clear`))
+  }
+  return div(S.group, div(S.row, sbtn('What is still here', read, busy)),
+    busy || list ? h('div', { role: 'status' }, busy ? 'Reading. This can take a minute.' : details(list)) : null,
+    h(ErrorBox, { text: error }))
+}
+
 function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow, says, next, controls, panels, manage, channelNames, loading, navigation }) {
   const remoteRow = useRef(null)
   const row = localRow || remoteRow
@@ -3595,6 +3628,7 @@ function ProjectRow({ project, api, active, stamp, moves, drafts, row: localRow,
       controls,
       moving ? null : says,
       panels,
+      remote ? h(Leftovers, { key: place, api, slug }) : null,
       remote && state?.spec ? div(S.row, sbtn('Spec', () => setSpecOpen(true), specOpen)) : null,
       specOpen ? h(SpecView, { key: 'spec:' + (project.key || ''), project, api, onClose: () => setSpecOpen(false) }) : null))
   const part = 'ifp-row-' + slug + '-'

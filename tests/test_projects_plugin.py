@@ -2754,7 +2754,7 @@ class DesktopHalf(unittest.TestCase):
         self.assertEqual(seen, {("GET", "/projects"), ("POST", "/projects"), ("PATCH", "/projects/{}"),
                                 ("DELETE", "/projects/{}"), ("GET", "/projects/{}/usage"),
                                 ("POST", "/projects/{}/transfer"), ("GET", "/projects/{}/transfer"),
-                                ("POST", "/projects/{}/hold"),
+                                ("POST", "/projects/{}/hold"), ("GET", "/projects/{}/leftovers"),
                                 ("POST", "/projects/{}/owner"), ("GET", "/machines/{}/projects"),
                                 ("GET", "/projects/{}/remote"), ("GET", "/projects/{}/digest"),
                                 ("GET", "/projects/{}/parked/{}"),
