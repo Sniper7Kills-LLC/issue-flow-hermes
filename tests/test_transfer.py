@@ -43,6 +43,8 @@ IGNORES = {**HELD, "discord.ignored_channels": CHANNEL}      # after a machine g
 AGAIN = "; run the same command again to continue\n"
 UNSAVED = "source: no saved SSH machine 'laptop' on this host; its status cannot be read here"
 OPEN = ["t_a", "t_b", "t_c"]
+# The last warning of a move whose source is the calling machine (contract 12.191).
+LEFT_HERE = "source: the clone and the old board are still here; projects.py leftovers --slug widgets lists them"
 TODO = "todo: {} (archive them)"
 
 
@@ -245,6 +247,8 @@ class TransferBase(Base):
             warnings = out["warnings"]
             place = next((n for n, text in enumerate(warnings) if text.startswith("source: no saved")), len(warnings))
             out["warnings"] = [*warnings[:place], f"target: {NO_TOKEN}", *warnings[place:]]
+        if self.way == "to":
+            out["warnings"] = [*out["warnings"], LEFT_HERE]
         return out
 
     def assert_moved(self, *others):
@@ -391,7 +395,7 @@ class TransferTo(TransferBase):
         discord = FakeDiscord([{"id": GUILD, "name": "Acme HQ"}], {GUILD: []})
         self.addCleanup(discord.stop)
         self.env.update(DISCORD_BOT_TOKEN=TOKEN, ISSUE_FLOW_DISCORD_API=discord.url)
-        self.assertEqual(self.transfer()["warnings"], [])
+        self.assertEqual(self.transfer()["warnings"], [LEFT_HERE])
         entry = self.entry(self.target)
         self.assertEqual((entry["discordChannel"], entry["notifyTarget"], "discordFirst" in entry), (None, None, False))
         self.assertEqual(discord.calls(), [])
@@ -589,7 +593,7 @@ class TransferTo(TransferBase):
         self.had_before()
         out = self.transfer("--dest", str(self.tmp / "chosen"))
         self.assertEqual(out["warnings"], [f"target: the project is at {self.copy} already; --dest was not used",
-                                           f"target: {NO_TOKEN}"])
+                                           f"target: {NO_TOKEN}", LEFT_HERE])
         self.assertFalse((self.tmp / "chosen").exists())
         self.assert_moved()
 
@@ -668,7 +672,7 @@ class ComesBack(TransferBase):
                 self.setUp()
                 self.begin_with_discord(way)
                 out = self.transfer()
-                self.assertEqual([] if way == "to" else [UNSAVED], out["warnings"])
+                self.assertEqual([LEFT_HERE if way == "to" else UNSAVED], out["warnings"])
                 topic = "widgets (acme): the PM of this project answers here. Name the bot and write your question to start a thread."
                 guide = {"message": "500000000000000001", "topic": topic,
                          "hash": guide_mark(self.discord.messages["500000000000000001"]["content"])}
@@ -689,24 +693,24 @@ class ComesBack(TransferBase):
         self.discord.script[("GET", f"/channels/{CHANNEL}")] = [(500, {}, {})]
         self.assertEqual(["target: no Hermes project was made: boom",
                           "target: the Hermes project of widgets was not found in the profile if-pm; its chats are not filed",
-                          "target: the topic of the channel of widgets was not set: 500"], self.transfer()["warnings"])
+                          "target: the topic of the channel of widgets was not set: 500", LEFT_HERE], self.transfer()["warnings"])
         self.assertEqual("local", self.entry(self.target)["owner"])
         self.assertNotIn("hermesProject", self.entry(self.target))
         # The same command again completes it. It files no chat: the project is of this machine already.
         self.edit_state(self.target, fail=[])
-        self.assertEqual([EARLIER], self.transfer()["warnings"])
+        self.assertEqual([EARLIER, LEFT_HERE], self.transfer()["warnings"])
         self.assertEqual(("p_fake", None), (self.entry(self.target)["hermesProject"], self.filed()["a"]))
 
     def test_a_chat_that_cannot_be_filed_is_a_warning(self):
         self.begin_with_discord("to")
         self.edit_state(self.target, chats={"a": "not_found"})
-        self.assertEqual(["target: 1 chat was not filed: not_found."], self.transfer()["warnings"])
+        self.assertEqual(["target: 1 chat was not filed: not_found.", LEFT_HERE], self.transfer()["warnings"])
 
     def test_a_channel_that_is_new_on_the_target_gets_no_chat_filed(self):
         """The chats there can be of another project, also when a run before this one added the entry."""
         self.begin_with_discord("to")
         self.set_entry(self.target, discordChannel=CHANNEL2)
-        self.assertEqual([EARLIER], self.transfer()["warnings"])
+        self.assertEqual([EARLIER, LEFT_HERE], self.transfer()["warnings"])
         self.assertEqual({"a": None, "b": "p_other", "c": None}, self.filed())
 
         self.setUp()
@@ -716,7 +720,7 @@ class ComesBack(TransferBase):
         self.edit_state(self.source, fail=["comment t_b"])
         self.fails(*self.args)
         self.edit_state(self.source, fail=[])
-        self.assertEqual([EARLIER], self.transfer()["warnings"])
+        self.assertEqual([EARLIER, LEFT_HERE], self.transfer()["warnings"])
         self.assertEqual({"a": None, "b": "p_other", "c": None}, self.filed())
 
     def test_a_channel_that_the_operator_of_the_source_ignores_stays_in_the_list(self):
@@ -1913,7 +1917,7 @@ class LeftBehind(TransferBase):
         self.assertEqual(out["left"]["dirty"],
                          [{"worktree": str(self.repo), "count": 51, "files": [f"f{number:02}" for number in range(50)]}])
         self.assertEqual(out["warnings"], [f"source: {self.repo} has 51 changed files; the list holds the first 50",
-                                           f"target: {NO_TOKEN}"])
+                                           f"target: {NO_TOKEN}", LEFT_HERE])
 
     def test_a_worktree_whose_folder_is_gone_is_left_out(self):
         self.begin("to")
@@ -2303,7 +2307,9 @@ class MoveState(MoveBase):
             folder.write_text("a file is in the place of the folder")
             here = "source" if way == "to" else "target"
             expected = self.expected()
-            # The record cannot be written in that folder either (contract 12.190). The state stays the last one.
+            # The record cannot be written in that folder either (contract 12.190). Only the line on what is left comes
+            # after the state (contract 12.191).
+            last = [expected["warnings"].pop()] if way == "to" else []
             record = "the record of the move cannot be written: File exists"
             if way == "to":
                 expected["warnings"].append(f"source: {record}")
@@ -2311,7 +2317,8 @@ class MoveState(MoveBase):
                 expected["warnings"][1:1] = [f"target: {record}"] * 2
             expected["warnings"] += [
                 f"{here}: the record of the move was not finished there: {record}",
-                f"{here}: the state of the move cannot be written to {self.move_file()}: File exists"]
+                f"{here}: the state of the move cannot be written to {self.move_file()}: File exists", *last]
+            self.assertEqual(last, [LEFT_HERE] if way == "to" else [])
             self.assertEqual(self.transfer(), expected)
             self.assert_moved()
             self.assertEqual(folder.read_text(), "a file is in the place of the folder")
@@ -2329,8 +2336,8 @@ class MoveState(MoveBase):
         with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.object(module, "write_json_atomic", write), \
                 contextlib.redirect_stdout(out):
             module.main(["--hermes-home", str(self.home), *self.args])
-        self.assertEqual(json.loads(out.getvalue())["warnings"], [*self.expected()["warnings"], (
-            f"source: the state of the move cannot be written to {self.move_file()}: No space left on device")])
+        self.assertEqual(json.loads(out.getvalue())["warnings"], [*self.expected()["warnings"][:-1], (
+            f"source: the state of the move cannot be written to {self.move_file()}: No space left on device"), LEFT_HERE])
 
 
 class OneMoveAtATime(MoveBase):
@@ -2851,7 +2858,8 @@ class StepsOfTheOtherMachine(MoveBase):
         expected = self.expected()
         record = "the record of the move cannot be written: Permission denied"       # contract 12.190
         expected["warnings"][1:1] = [f"target: {record}", f"target: {self.UNDELETED}", f"target: {record}"]
-        expected["warnings"].append(f"target: the record of the move was not finished there: {record}")
+        expected["warnings"].insert(-1, f"target: the record of the move was not finished there: {record}")
+        self.assertEqual(expected["warnings"][-1], LEFT_HERE)
         self.assertEqual(self.transfer(), expected)
 
     def test_a_state_that_goes_away_during_a_look_is_none(self):
@@ -3499,7 +3507,7 @@ class BoardMoves(BoardBase):
         self.transfer("--no-cards")
         self.cards(self.target, t_new="blocked")
         out = self.transfer()
-        self.assertEqual((out["board"], out["left"]["cards"], out["warnings"]), (None, ["t_a"], [f"target: {NO_TOKEN}"]))
+        self.assertEqual((out["board"], out["left"]["cards"], out["warnings"]), (None, ["t_a"], [f"target: {NO_TOKEN}", LEFT_HERE]))
         self.assertEqual([card["id"] for card in self.on_board(self.target)], ["t_new"])
 
     def test_a_worker_card_that_waits_lands_in_triage(self):
@@ -3818,7 +3826,8 @@ class BoardGoesOn(BoardBase):
                                          retired={"source": self.retired(self.source)[0], "target": target})
                 self.assertEqual(look["board"], {**board, "retired": {"source": None, "target": None}})
                 self.assertEqual((out["board"], out["commented"]), (board, []))
-                self.assertEqual(out["warnings"], [*([OLD_CARDS.format("t_old", target)] if old else []), f"target: {NO_TOKEN}"])
+                self.assertEqual(out["warnings"], [*([OLD_CARDS.format("t_old", target)] if old else []),
+                                                   f"target: {NO_TOKEN}", LEFT_HERE])
                 self.assertEqual(self.ok("transfer-status", "--slug", "widgets")["state"], "done")
                 self.assert_moved()
 
@@ -3831,7 +3840,7 @@ class BoardGoesOn(BoardBase):
         del state["boards"]["if-widgets"]
         self.source.state.write_text(json.dumps(state))
         out = self.transfer()
-        self.assertEqual((out["board"], out["warnings"]), (self.moved_board(), [f"target: {NO_TOKEN}"]))
+        self.assertEqual((out["board"], out["warnings"]), (self.moved_board(), [f"target: {NO_TOKEN}", LEFT_HERE]))
         self.assertEqual([card["id"] for card in self.on_board(self.target)], list(self.SENT))
         self.assertEqual(self.entry(self.source)["owner"], self.name)
 
@@ -4101,7 +4110,8 @@ class Records(TransferBase):
         self.fail_over_ssh("back", reason)
         said = f"the cards of board if-widgets {NO_BACK}".removesuffix(": ")
         expected = self.expected()
-        expected["warnings"].append(f"target: {said}: machine 'thebeast' gave no answer: {reason}")
+        expected["warnings"].insert(-1, f"target: {said}: machine 'thebeast' gave no answer: {reason}")
+        self.assertEqual(expected["warnings"][-1], LEFT_HERE)
         self.assertEqual(self.transfer(), expected)
         self.assertEqual(self.record(self.here, "given"), self.done([], steps=("take", "release")))
         self.assertEqual(self.record(self.box, "received"), self.done([NO_TOKEN, said], steps=("take", "release")))
@@ -4167,8 +4177,9 @@ class Records(TransferBase):
                 self.fail_over_ssh("note", "connection lost")
                 side = "target" if way == "to" else "source"
                 out = self.transfer()      # `ok` asserts the exit code 0
-                self.assertEqual(out["warnings"][-1],
+                self.assertEqual([text for text in out["warnings"] if text != LEFT_HERE][-1],
                                  NOT_FINISHED.format(side, "machine 'thebeast' gave no answer: connection lost"))
+                self.assertEqual(out["warnings"][-1] == LEFT_HERE, way == "to")
                 if way == "to":
                     # The request of `back` told the target the end time of `release`.
                     self.assertEqual(self.record(self.box, "received"),
@@ -4370,6 +4381,53 @@ class RecordsOfABoard(BoardBase):
                 items = [todo(source, RESTART), todo(target, RESTART), todo(source, COPY), old_cards_left(target, 2)]
                 self.assertEqual(self.stored(self.source, "given")["todo"], items)
                 self.assertEqual(self.stored(self.target, "received")["todo"], items)
+
+
+class LeftoversOfAMove(BoardBase):
+    """What a move with its board leaves on the source, a clear of it, and the way back (contract 12.191)."""
+
+    def setUp(self):
+        super().setUp()
+        self.maxDiff = None
+
+    def left(self, side, *options):
+        return self.on(side, "leftovers", "--slug", "widgets", *options)
+
+    def test_the_line_ends_the_warnings_of_a_move_to_another_machine_only(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.assertNotIn(LEFT_HERE, self.transfer("--dry-run")["warnings"])
+                warnings = self.transfer()["warnings"]
+                self.assertEqual(warnings, [f"target: {NO_TOKEN}", LEFT_HERE if way == "to" else UNSAVED])
+                last = self.on(self.here, "transfer-status", "--slug", "widgets")
+                self.assertEqual(last["result"]["warnings"], warnings)
+                self.assertNotIn(LEFT_HERE, last["last"]["warnings"])
+
+    def test_a_clear_and_then_the_way_back(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                work = Path(self.source.home) / "kanban" / "boards" / "if-widgets" / "workspaces" / "t_a"
+                work.mkdir(parents=True)
+                (work / "report.md").write_text("12345")
+                self.transfer()
+                (folder,) = self.retired(self.source)
+                out = self.left(self.source)
+                self.assertEqual((out["owner"], out["clone"]["path"], out["only"]), (
+                    self.name, str(self.repo), ["the workspace of card t_a (5 B)"]))
+                self.assertEqual([(board["path"], board["workspaces"]) for board in out["boards"]],
+                                 [(folder, [{"card": "t_a", "bytes": 5}])])
+                out = self.left(self.source, "--clear", "--accept-loss")
+                self.assertEqual(out["removed"], [str(self.repo), folder])
+                self.assertFalse(self.repo.exists() or Path(folder).exists())
+                back = ["--from", "thebeast", "--as", "laptop"] if way == "to" else ["--to", "thebeast"]
+                out = self.ok("transfer", "--slug", "widgets", *back)
+                self.assertEqual(out["target"], {"path": str(self.repo), "board": "if-widgets",
+                                                 "created": {"clone": True, "board": False}})
+                self.assertEqual(self.ok("transfer-status", "--slug", "widgets")["state"], "done")
+                self.assertEqual(self.entry(self.source)["owner"], "local")
+                self.assertEqual(self.git("remote", "get-url", "origin", cwd=self.repo).strip(), str(self.origin))
+                self.assertEqual([card["id"] for card in self.on_board(self.source)], list(self.SENT))
+                self.assertFalse(self.board(self.source)["archived"])
 
 
 class HeldProjectWithItsBoard(BoardBase):

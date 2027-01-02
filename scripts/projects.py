@@ -15,6 +15,7 @@
     projects.py [--hermes-home DIR] transfer --slug S (--to MACHINE | --from MACHINE) [--dest DIR]
                                         [--as NAME] [--no-cards] [--continue [--run RUN]] [--dry-run]
     projects.py [--hermes-home DIR] transfer-status --slug S
+    projects.py [--hermes-home DIR] leftovers --slug S [--clear [--dry-run] [--accept-loss]]
     projects.py [--hermes-home DIR] machine-projects --machine MACHINE
     projects.py [--hermes-home DIR] remove --slug S [--archive-board]
     projects.py [--hermes-home DIR] channel-prompt --slug S
@@ -55,7 +56,7 @@ bot): a `gateway.profile_routes` entry and `discord.free_response_channels` thro
 `hermes config set` CLI, `discord.channel_prompts.<id>` by a text edit of that one mapping (the CLI
 cannot store the text; see `edit_channel_prompt`). Every write is read back through `hermes config
 get` and the file is put back as it was when the read-back differs. `remove` never deletes the clone
-or the Discord channel. Only `request` creates a label. This script never writes `.issue-flow.json` and
+or the Discord channel. Only `leftovers --clear` deletes a clone. Only `request` creates a label. This script never writes `.issue-flow.json` and
 never starts a PM.
 
 Hermes reads `gateway.profile_routes` only at its start. So a command that changed a route asks the running gateway
@@ -85,6 +86,11 @@ names the earlier machine as `movedFrom` (contract 12.190). While a move runs on
 the project are refused (contract 12.95). `list` and `machine-projects` give the `key` of each project, because two
 machines can use one slug for two projects. `remove` deletes the state of the last move (contract 12.106).
 So do the steps `take` and `release` of a later move that the other machine calls (contract 12.109).
+
+`leftovers` (contract 12.191) lists what a project that moved away left on this machine: the clone, its worktrees and
+the retired boards. `only` names what exists nowhere else. With `--clear`, it makes a backup of the boards and then
+removes all three. The entry stays. It refuses commits, stashes and changed files that are only here. With
+`--accept-loss`, it also removes ignored files and the workspaces of cards. A Kanban card cannot clear.
 
 `machines` and `remote-status` (contract 12.21) only read. `remote-status` asks the owner of a project for its board
 over SSH ($ISSUE_FLOW_SSH_BIN, default `ssh`) and reads the newest PM digest from the forge with `gh`. With `--no-digest`
@@ -5157,6 +5163,15 @@ def origin_heads(path):
     return default, heads
 
 
+def fetch_heads(path):
+    """Download the commits of the branches of `origin`, for a comparison. It changes no ref.
+
+    With --dry-run, git downloads them and writes no ref and no FETCH_HEAD.
+    """
+    git_text(path, "fetch", "--dry-run", "--quiet", "--no-tags", "--no-auto-gc", "--no-recurse-submodules", "origin",
+             "+refs/heads/*:refs/remotes/origin/*")
+
+
 def names_one_repository(one, other):
     """True when two remote URLs name the same host, owner and name (contract 12.59).
 
@@ -5245,9 +5260,7 @@ def branches_to_push(path):
     default, origin = origin_heads(path)
     if default is None:
         raise ProjectsError(f"origin of {path} names no default branch")
-    # With --dry-run, git downloads the commits that the comparison needs and writes no ref and no FETCH_HEAD.
-    git_text(path, "fetch", "--dry-run", "--quiet", "--no-tags", "--no-auto-gc", "--no-recurse-submodules", "origin",
-             "+refs/heads/*:refs/remotes/origin/*")
+    fetch_heads(path)
     known = sorted(set(origin.values()))
     local = {}
     for line in git_text(path, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads").splitlines():
@@ -6238,7 +6251,8 @@ def cmd_transfer(home, args):
         except ProjectsError as error:
             record.write(state="failed", message=str(error).replace("\n", " "))
             raise
-        record.finish(out, "source" if args.source is None else "target")
+        here_is_source = args.source is None
+        record.finish(out, "source" if here_is_source else "target", [LEFT_HERE.format(slug)] if here_is_source else [])
         return out
 
 
@@ -6488,14 +6502,13 @@ class MoveRecord:
             self.source_key = key
         self.write(step=step, side=side)
 
-    def finish(self, out, here):
-        """Store the output of the move. `here` is the side of this machine, for the warning."""
-        noted = self.problem
-        if noted:
-            out["warnings"].append(f"{here}: {noted}")
+    def finish(self, out, here, last=()):
+        """Store the output of the move. `here` is the side of this machine, for the warning. `last` ends the warnings."""
+        noted, warnings = self.problem, out["warnings"]
+        out["warnings"] = [*warnings, *([f"{here}: {noted}"] if noted else []), *last]
         self.write(state="done", result=out)
         if self.problem and not noted:
-            out["warnings"].append(f"{here}: {self.problem}")
+            out["warnings"] = [*warnings, f"{here}: {self.problem}", *last]
 
 
 def read_move(home, slug):
@@ -6712,6 +6725,519 @@ def cmd_remove(home, args):
     if warnings:
         out["warnings"] = warnings
     return out
+
+
+# ---- what a move leaves on the source (contract 12.191) --------------------------------------
+# `leftovers` only reads. `leftovers --clear` is the one command of this script that deletes the clone of a project, so
+# each refusal comes before the first removal.
+
+LEFT_HERE = "source: the clone and the old board are still here; projects.py leftovers --slug {} lists them"
+KEPT = "nothing was removed: "
+IGNORED = "ignored: "
+CARD_CLEARS = "a card cannot clear the leftovers of {}; the operator does it in a normal session"
+LINK = "{} is a link, and no link is followed"
+CLEAR_MARK = ".issue-flow-clear"     # ends the name of a folder that a clear moved aside to delete it
+# With one of these, each `git -C <clone>` would read another repository.
+GIT_PLACES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE")
+
+
+def os_reason(error):
+    return f"{error.filename}: {error.strerror}" if error.filename else str(error.strerror or error)
+
+
+def is_there(path):
+    """True when something is at this path, also a link. Each other error than `not there` is raised."""
+    try:
+        os.lstat(path)
+    except NO_MOVE:
+        return False
+    return True
+
+
+def is_real_folder(path):
+    return os.path.isdir(path) and not os.path.islink(path)
+
+
+def files_below(folder):
+    """Each path below `folder` that is no folder. It follows no link. A folder that cannot be read raises OSError."""
+    if not is_real_folder(folder):
+        yield str(folder)
+        return
+
+    def stop(error):
+        raise error
+
+    for place, folders, files in os.walk(folder, onerror=stop):
+        links = [name for name in folders if os.path.islink(os.path.join(place, name))]
+        yield from (os.path.join(place, name) for name in (*files, *links))
+
+
+def bytes_of(paths):
+    return sum(os.lstat(path).st_size for path in paths)
+
+
+def size_text(number):
+    """A size for a person, such as `5 B`, `1.2 KB` and `72 MB`."""
+    for unit in ("B", "KB", "MB", "GB"):
+        if number < 1000 or unit == "GB":
+            break
+        number /= 1000
+    return f"{number:.1f} {unit}" if unit != "B" and number < 10 else f"{number:.0f} {unit}"
+
+
+def left_entry(data, slug):
+    """The entry of a project that another machine owns."""
+    entry = find(data, slug)
+    if owner_of(entry) == "local":
+        raise ProjectsError(f"{slug} runs on this machine; leftovers are of a project that moved away")
+    return entry
+
+
+def need_clone(entry):
+    """True when the clone of the entry is at its path, False when nothing is there. Anything else is refused."""
+    path, forge = entry["path"], entry.get("forge") or {}
+    name = f"{forge.get('owner')}/{forge.get('repo')}"
+    if not is_there(path):
+        return False
+    if os.path.islink(path):
+        raise ProjectsError(LINK.format(path))
+    # In a linked worktree and in a submodule, `.git` is a file, and the repository is somewhere else.
+    if is_real_folder(os.path.join(path, ".git")):
+        top, url = git_text(path, "rev-parse", "--show-toplevel").rstrip("\n"), origin_url(path)
+        if os.path.realpath(top) == os.path.realpath(path) and url and "/".join(owner_repo(url)).lower() == name.lower():
+            return True
+    raise ProjectsError(f"{path} is no clone of {name}; look at it and move it away")
+
+
+def clone_trees(path):
+    """(the fields of the main checkout, the fields of each other worktree) from `git worktree list`."""
+    text = run([git_bin(), "-C", str(path), "worktree", "list", "--porcelain"], errors="surrogateescape").stdout
+    blocks = [dict(line.partition(" ")[::2] for line in block.splitlines()) for block in text.split("\n\n") if block.strip()]
+    return blocks[0], blocks[1:]
+
+
+def live_trees(path, trees):
+    """The worktrees whose folder is there and belongs to the clone at `path`.
+
+    git still names a worktree when another repository is in its folder now. So the `.git` file there must name the clone.
+    """
+    def belongs(folder):
+        try:
+            text = Path(folder, ".git").read_text(encoding="utf-8", errors="surrogateescape")
+        except OSError:         # no file, or the `.git` folder of another clone
+            return False
+        own = os.path.join(folder, text.removeprefix("gitdir: ").strip())
+        return os.path.realpath(os.path.dirname(own)) == os.path.realpath(os.path.join(path, ".git", "worktrees"))
+
+    return [tree for tree in trees if "prunable" not in tree and belongs(tree["worktree"])]
+
+
+def origin_state(path):
+    """(the commits of the branches of `origin`, the objects of all its refs, None), or the reason as the third one.
+
+    It asks `origin` itself. A remote-tracking branch can be of a branch that `origin` does not have any more.
+    """
+    try:
+        refs = [line.partition("\t")[::2] for line in git_text(path, "ls-remote", "origin").splitlines()]
+        fetch_heads(path)
+    except ProjectsError as error:
+        return [], set(), str(error)
+    return sorted({commit for commit, ref in refs if ref.startswith("refs/heads/")}), {commit for commit, _ in refs}, None
+
+
+def beside_trees(folder, trees):
+    """What an ignored `folder` holds next to the worktrees in it. Without a worktree, it is the folder itself."""
+    if not any(tree.startswith(folder + "/") for tree in trees):
+        return [folder + "/"] if next(files_below(folder), None) else []
+    found = []
+    for name in sorted(os.listdir(folder)):
+        place = os.path.join(folder, name)
+        if is_real_folder(place):
+            found += [] if place in trees else beside_trees(place, trees)
+        else:
+            found.append(place)
+    return found
+
+
+def tree_files(folder, trees, asides):
+    """(the changed and untracked files, the ignored ones) of one worktree, without the other worktrees in it.
+
+    An ignored folder counts one time. The local file of this script is left out, because the registry has its values.
+    `asides` are folders that an earlier clear passed already and did not delete whole.
+    """
+    folder, changed, ignored = os.path.realpath(folder), [], []
+    text = run([git_bin(), "--no-optional-locks", "-C", folder, "status", "--porcelain", "-z", "--no-renames",
+                "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none"], errors="surrogateescape").stdout
+    for record in filter(None, text.split("\0")):
+        name = record[3:]
+        place = os.path.join(folder, name).rstrip("/")
+        if place in trees or any((place + "/").startswith(aside + "/") for aside in asides):
+            continue
+        if not record.startswith("!! "):
+            changed.append(name)
+        elif name == LOCAL_FILE:
+            continue
+        elif name.endswith("/"):
+            ignored += [found[len(folder) + 1:] for found in beside_trees(place, trees | asides)]
+        else:
+            ignored.append(name)
+    return changed, ignored
+
+
+def look_at_clone(path, out, asides):
+    """Put what the clone holds into `out`.
+
+    Returns (what no option removes, what --accept-loss removes, the reason why `origin` gave no answer or None).
+    """
+    heads, known, silent = origin_state(path)
+
+    def only_here(commit):
+        # A branch without a commit has only zeros.
+        return commit.strip("0") != "" and int(git_text(path, "rev-list", "--count", "--max-count=1", commit, "--not", *heads)) > 0
+
+    main, trees = clone_trees(path)
+    live = live_trees(path, trees)
+    folders = {os.path.realpath(tree["worktree"]) for tree in (main, *live)}
+    kept, other = [], []
+    for line in git_text(path, "for-each-ref", "--format=%(objectname) %(refname)").splitlines():
+        commit, _, ref = line.partition(" ")
+        if ref.startswith("refs/heads/"):
+            name, pushed = ref[len("refs/heads/"):], not only_here(commit)
+            out["branches"].append({"name": name, "commit": commit, "onOrigin": pushed})
+            kept += [] if pushed else [f"commits on branch {name}"]
+        elif ref == "refs/stash":
+            out["stashes"] = 1      # its reflog can be away, and then `git stash list` is empty
+        elif not ref.startswith("refs/remotes/") and commit not in known:
+            target = run([git_bin(), "-C", str(path), "rev-parse", "--verify", "--quiet", ref + "^{commit}"],
+                         check=False).stdout.strip()
+            # An annotated tag is an object with a text of its own, also on a commit that `origin` has.
+            other += [f"commits on ref {ref}"] if target != commit or only_here(target) else []
+    kept += other
+    kept += [f"commits of the detached worktree {tree['worktree']}" for tree in (main, *trees)
+             if "detached" in tree and only_here(tree["HEAD"])]
+    out["stashes"] = max(out["stashes"], len(git_text(path, "stash", "list").splitlines()))
+    kept += [f"{out['stashes']} stashes"] if out["stashes"] else []
+    loose = []
+    for tree in (main, *live):
+        folder = str(path) if tree is main else tree["worktree"]
+        changed, ignored = tree_files(folder, folders, asides)
+        kept += [f"{len(changed)} changed files in {folder}"] if changed else []
+        loose += [f"{len(ignored)} ignored files in {folder}"] if ignored else []
+        if tree is main:
+            out["changed"] = [*changed, *(IGNORED + name for name in ignored)][:LEFT_FILES]
+        else:
+            branch = tree.get("branch")
+            out["worktrees"].append({"path": folder, "branch": branch and branch.removeprefix("refs/heads/"),
+                                     "changed": len(changed), "onOrigin": not only_here(tree["HEAD"])})
+    out["clone"] = {"path": str(path), "bytes": bytes_of(files_below(path))}
+    return kept, loose, silent
+
+
+def count_cards(folder):
+    """The number of all cards of a board folder, or None when its `kanban.db` cannot be read.
+
+    It reads a copy: SQLite makes files beside a database in the write-ahead mode, also for a reader.
+    """
+    with tempfile.TemporaryDirectory(prefix="issue-flow-board-") as tmp:
+        try:
+            for name in ("kanban.db", "kanban.db-wal"):
+                if is_there(os.path.join(folder, name)):
+                    shutil.copyfile(os.path.join(folder, name), os.path.join(tmp, name))
+            db = sqlite3.connect(os.path.join(tmp, "kanban.db"))
+            try:
+                return db.execute("SELECT count(*) FROM tasks").fetchone()[0]
+            finally:
+                db.close()
+        except (OSError, sqlite3.Error):
+            return None
+
+
+def active_board(home, board):
+    """The folder of the board when it still holds more than the marker of an archived board, or None."""
+    place = boards_folder(home) / check_board(board)
+    return str(place) if is_there(place) and not is_marker(place) else None
+
+
+def look_at_leftovers(home, entry):
+    """(the object that `leftovers` prints, whether it has something that no option removes, why `origin` is silent)."""
+    out = {"slug": entry["slug"], "owner": owner_of(entry), "clone": None, "worktrees": [], "branches": [], "stashes": 0,
+           "changed": [], "boards": [], "only": []}
+    asides = {os.path.realpath(aside) for aside in read_clear_note(home, entry["slug"])}
+    kept, loose, silent = look_at_clone(entry["path"], out, asides) if need_clone(entry) else ([], [], None)
+    board = entry.get("board")
+    active = active_board(home, board) if board else None
+    for folder in [*(retired_folders(home, board) if board else []), *([active] if active else [])]:
+        place, workspaces = os.path.join(folder, "workspaces"), []
+        for card in sorted(os.listdir(place)) if is_real_folder(place) else []:
+            files = list(files_below(os.path.join(place, card)))
+            workspaces.append({"card": card, "bytes": bytes_of(files)})
+            loose += [f"the workspace of card {card} ({size_text(workspaces[-1]['bytes'])})"] if files else []
+        out["boards"].append({"path": folder, "bytes": bytes_of(files_below(folder)), "cards": count_cards(folder),
+                              "workspaces": workspaces})
+    out["only"] = kept + loose
+    return add_warnings(out, [f"origin gave no answer, so no commit counts as on origin: {silent}"] if silent else []), \
+        bool(kept), silent
+
+
+def has_submodule(folder):
+    """True when a submodule of this worktree has a repository. An old one keeps it in its own `.git` folder."""
+    text = run([git_bin(), "-C", str(folder), "ls-files", "-s", "-z"], errors="surrogateescape").stdout
+    return any(is_there(os.path.join(folder, row.partition("\t")[2], ".git")) for row in text.split("\0")
+               if row.startswith("160000 "))
+
+
+def clear_targets(home, data, entry, out):
+    """(the worktrees, the clone or None, the board folders) that a clear removes. Raises for a path that is not safe."""
+    path, board = entry["path"], entry.get("board")
+    # A worktree can hold another one. So the inner one goes first.
+    trees = sorted((tree["path"] for tree in out["worktrees"]), reverse=True)
+    clone = path if out["clone"] else None
+    active = active_board(home, board) if board else None
+    if active:
+        raise ProjectsError(f"{KEPT}the board {board} is still at {active}; archive it first: hermes kanban boards rm {board}")
+    boards = [one["path"] for one in out["boards"]]
+    for folder in (*trees, *boards):
+        if not is_real_folder(folder):
+            raise ProjectsError(KEPT + LINK.format(folder))
+    others = [other for other in (*data["projects"], *ideas_of(data)) if other is not entry]
+    for other in others:
+        if board and other.get("board") == board:
+            raise ProjectsError(f"{KEPT}the board {board} is also the one of {other.get('slug')}")
+    if clone:
+        for tree in clone_trees(path)[1]:
+            if "locked" in tree:
+                raise ProjectsError(f"{KEPT}the worktree {tree['worktree']} is locked; unlock it first: "
+                                    f"git -C {path} worktree unlock {tree['worktree']}")
+        # The commits of a submodule are in a repository of its own, and nothing above looked at it.
+        git = Path(path, ".git")
+        if (any(place.is_dir() and any(place.iterdir()) for place in (git / "modules", *git.glob("worktrees/*/modules")))
+                or any(has_submodule(folder) for folder in (path, *trees))):
+            raise ProjectsError(f"{KEPT}{path} has submodules, and their commits are not checked; remove the clone by hand")
+        # A rebase or a merge with --autostash keeps the changed files in a commit that only a file of these names.
+        if any(is_there(place / name) for place in (git, *git.glob("worktrees/*"))
+               for name in ("rebase-merge", "rebase-apply", "MERGE_AUTOSTASH")):
+            raise ProjectsError(f"{KEPT}{path} has a rebase or a merge that is not finished; finish it first")
+    # A clone can be a folder above other things, such as the home folder of a person who keeps it in git.
+    inside = [(str(home), "the Hermes home"), (str(boards_folder(home)), "the boards of Hermes"),
+              (str(Path.home()), "the home folder of this user"), *((path, "the clone") for _ in [0] if clone),
+              *((str(other["path"]), f"the folder of {other.get('slug')}") for other in others if other.get("path"))]
+    for folder in (*trees, *([clone] if clone else [])):
+        top = os.path.realpath(folder)
+        for place, what in inside:
+            if (folder, what) != (clone, "the clone") and (os.path.realpath(place) + "/").startswith(top + "/"):
+                raise ProjectsError(f"{KEPT}{folder} holds {what}: {place}")
+    return trees, clone, boards
+
+
+def backup_files(boards):
+    """{the name in the archive: the path} of the database and the attachments of each board folder."""
+    found = {}
+    for folder in boards:
+        # The last cards can be only in the write-ahead log.
+        places = [os.path.join(folder, name) for name in ("kanban.db", "kanban.db-wal")]
+        attachments = os.path.join(folder, "attachments")
+        files = [*filter(is_there, places), *(sorted(files_below(attachments)) if is_there(attachments) else [])]
+        found.update((os.path.relpath(path, os.path.dirname(folder)), path) for path in files)
+    return found
+
+
+def file_mark(path):
+    """The SHA-256 of a file, or the target of a link. Nothing else can be in the backup."""
+    if os.path.islink(path):
+        return "link: " + os.readlink(path)
+    if not os.path.isfile(path):
+        raise ProjectsError(f"{path} is no file")
+    with open(path, "rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def file_marks(files):
+    return {name: file_mark(path) for name, path in files.items()}
+
+
+def write_archive(handle, files):
+    with tarfile.open(fileobj=handle, mode="w:gz") as archive:
+        for name, path in files.items():
+            archive.add(path, arcname=name, recursive=False)
+
+
+def archive_marks(path):
+    """{name: `file_mark`} of each file in the archive, as it is on the disk."""
+    marks = {}
+    with tarfile.open(path, mode="r:gz") as archive:
+        for member in archive:
+            marks[member.name] = "link: " + member.linkname if member.issym() else \
+                hashlib.file_digest(archive.extractfile(member), "sha256").hexdigest()
+    return marks
+
+
+def backup_path(home, slug):
+    return home / "issue-flow" / "backups" / f"{slug}-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}.tar.gz"
+
+
+def write_backup(target, files):
+    """Write the archive and compare it with the files. Returns their `file_marks`. After a failure, no archive is there."""
+    part = target.with_name(target.name + ".part")
+    mine = part
+    try:
+        before = file_marks(files)
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if is_there(target):
+            raise ProjectsError(f"{target} is there already")
+        # Only this user reads it: the cards are in it.
+        with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "wb") as handle:
+            write_archive(handle, files)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            marks = archive_marks(part)
+        except (tarfile.TarError, EOFError, zlib.error) as error:
+            raise ProjectsError(f"the archive cannot be read again: {error}")
+        for name in sorted({*before, *marks}):
+            if before.get(name) != marks.get(name):
+                raise ProjectsError(f"{name} has another SHA-256 in the archive")
+        os.rename(part, target)
+        mine = target
+        folder = os.open(target.parent, os.O_RDONLY)
+        try:
+            os.fsync(folder)        # without it, a crash of the machine can lose the new name
+        finally:
+            os.close(folder)
+        return before
+    except (ProjectsError, OSError) as error:
+        with suppress(OSError):
+            mine.unlink()
+        # The name of the archive has the time, so a failure to write names only its folder.
+        named = isinstance(error, OSError) and str(error.filename) == str(part)
+        reason = f"{target.parent}: {error.strerror}" if named else os_reason(error) if isinstance(error, OSError) else error
+        raise ProjectsError(f"{KEPT}the backup failed: {reason}")
+
+
+def clear_note_path(home, slug):
+    return home / "issue-flow" / f"clearing-{slug}.json"
+
+
+def aside_of(path):
+    return os.path.join(os.path.dirname(path), f".{os.path.basename(path)}{CLEAR_MARK}")
+
+
+def read_clear_note(home, slug):
+    """The folders that an earlier clear moved aside and did not delete whole."""
+    try:
+        rows = read_json_object(clear_note_path(home, slug), "the note of the clear").get("aside")
+    except ProjectsError as error:
+        if isinstance(error.__context__, NO_MOVE):
+            return []
+        raise
+    # Only a name that `aside_of` makes. So a note that a person changed deletes no other folder.
+    return [row for row in rows if isinstance(row, str) and os.path.isabs(row) and os.path.basename(row).startswith(".")
+            and row.endswith(CLEAR_MARK) and is_there(row)] if isinstance(rows, list) else []
+
+
+def remove_aside(home, slug, aside):
+    """Delete a folder that a clear moved aside, and its row in the note."""
+    shutil.rmtree(aside)            # it follows no link, and it refuses a link as its argument
+    rest = read_clear_note(home, slug)
+    if rest:
+        write_json_atomic(clear_note_path(home, slug), {"version": 1, "aside": rest})
+    else:
+        clear_note_path(home, slug).unlink(missing_ok=True)
+
+
+def remove_folder(home, slug, path):
+    """Delete a folder that `clear_targets` passed.
+
+    It gets another name first. A delete that stops in the middle then leaves no half clone at the path of the project,
+    and the next run finds the rest by the note.
+    """
+    aside = aside_of(path)
+    if not is_real_folder(path):
+        raise ProjectsError(LINK.format(path) if is_there(path) else f"{path} is not there any more")
+    if is_there(aside):
+        raise ProjectsError(f"{aside} is in the way")
+    write_json_atomic(clear_note_path(home, slug), {"version": 1, "aside": [*read_clear_note(home, slug), aside]})
+    os.rename(path, aside)
+    remove_aside(home, slug, aside)
+
+
+def remove_tree(home, slug, clone, tree):
+    """Remove one worktree with git, without force. git then refuses a change that came after the look."""
+    try:
+        run([git_bin(), "-C", clone, "worktree", "remove", tree])
+    except ProjectsError:
+        # After a file that it cannot delete, git forgets the worktree and leaves the rest of the folder.
+        named = {os.path.realpath(one["worktree"]) for one in clone_trees(clone)[1]}
+        if os.path.realpath(tree) in named or not is_there(tree):
+            raise
+        remove_folder(home, slug, tree)
+
+
+def cmd_leftovers(home, args):
+    slug = check_name(args.slug, "slug")
+    if not args.clear and (args.dry_run or args.accept_loss):
+        raise ProjectsError("--dry-run and --accept-loss go with --clear")
+    if args.clear and not args.dry_run and os.environ.get("HERMES_KANBAN_TASK", "").strip():
+        raise ProjectsError(CARD_CLEARS.format(slug))
+    for name in GIT_PLACES:
+        os.environ.pop(name, None)
+    data = load_registry(home)
+    entry = left_entry(data, slug)
+    try:
+        if args.clear and not args.dry_run:
+            with transfer_lock(home, slug):     # a move that brings the project back must not start now
+                return clear_leftovers(home, slug, args.accept_loss)
+        out = look_at_leftovers(home, entry)[0]
+        rest = read_clear_note(home, slug)
+        if not args.clear:
+            return add_warnings(out, [f"an earlier clear stopped, and the rest of a folder is at {path}" for path in rest])
+        trees, clone, boards = clear_targets(home, data, entry, out)
+        files = backup_files(boards)
+        return add_warnings({"slug": slug, "removes": [*rest, *trees, *([clone] if clone else []), *boards],
+                             "backup": str(backup_path(home, slug)) if files else None, "only": out["only"]},
+                            out.get("warnings", []))
+    except OSError as error:
+        raise ProjectsError(os_reason(error))
+
+
+def same_leftovers(one, other):
+    """True when two looks saw the same. The size of the clone can change: the look itself can download commits."""
+    return {**one, "clone": bool(one["clone"])} == {**other, "clone": bool(other["clone"])}
+
+
+def clear_leftovers(home, slug, accept_loss):
+    """Remove the worktrees, the clone and the retired boards. The entry stays, so the project can come back."""
+    data = load_registry(home)
+    entry = left_entry(data, slug)
+    out, kept, silent = look_at_leftovers(home, entry)
+    trees, clone, boards = clear_targets(home, data, entry, out)
+    if silent:
+        raise ProjectsError(f"{KEPT}origin gave no answer, so no commit counts as on origin: {silent}")
+    if out["only"] and (kept or not accept_loss):
+        raise ProjectsError(f"{KEPT}these things are only on this machine: {'; '.join(out['only'])}")
+    files = backup_files(boards)
+    backup = backup_path(home, slug) if files else None
+    marks = write_backup(backup, files) if backup else {}
+    changed = f"{KEPT}the leftovers changed during the backup; run the same command again"
+    if not same_leftovers(out, look_at_leftovers(home, entry)[0]):      # a backup can need minutes
+        raise ProjectsError(changed)
+    removed = []
+    # With the lock of the registry, the other machine cannot make this one the owner between two removals.
+    with registry_lock(home):
+        if left_entry(load_registry(home), slug) != entry:
+            raise ProjectsError(f"{KEPT}the entry of {slug} changed; run the same command again")
+        if file_marks(backup_files(boards)) != marks:       # a changed row can leave each size and each number the same
+            raise ProjectsError(changed)
+        steps = [*((place, lambda place: remove_aside(home, slug, place)) for place in read_clear_note(home, slug)),
+                 *((place, lambda place: remove_tree(home, slug, clone, place)) for place in trees),
+                 *((place, lambda place: remove_folder(home, slug, place)) for place in ([clone] if clone else []) + boards)]
+        for place, remove in steps:
+            try:
+                remove(place)
+            except (ProjectsError, OSError) as error:
+                reason = os_reason(error) if isinstance(error, OSError) else error
+                raise ProjectsError(f"the clear stopped at {place}: {reason}; {AGAIN}")
+            removed.append(place)
+    return {"slug": slug, "removed": removed, "backup": str(backup) if backup else None, "only": out["only"]}
 
 
 # ---- ideas and planning rooms (contract 12) --------------------------------------------------
@@ -9406,7 +9932,9 @@ def check_receiver(settings, machine, entries, channel):
 def send_project(home, slug, machine_id):
     """Move one new project with the steps of `transfer --to`. Returns (the warnings, whether the target restarts)."""
     out = cmd_transfer(home, build_parser().parse_args(["transfer", f"--slug={slug}", f"--to={machine_id}"]))
-    return (out["warnings"] + [f"{side}: {note['reason']}" for side, note in out["gateway"].items() if note],
+    # The line on what is left is for a move that the operator called (contract 12.191). A hand-off moves a new project.
+    return ([text for text in out["warnings"] if text != LEFT_HERE.format(slug)]
+            + [f"{side}: {note['reason']}" for side, note in out["gateway"].items() if note],
             bool(out["gateway"]["target"]))
 
 
@@ -10497,6 +11025,13 @@ def build_parser():
     p.add_argument("--request", required=True)
     p = command("transfer-status")
     p.add_argument("--slug", required=True)
+    p = command("leftovers")
+    p.add_argument("--slug", required=True)
+    p.add_argument("--clear", action="store_true",
+                   help="remove the worktrees, the clone and the retired boards, after a backup of the boards")
+    p.add_argument("--dry-run", action="store_true", help="with --clear: print what it would remove")
+    p.add_argument("--accept-loss", action="store_true",
+                   help="with --clear: also remove ignored files and the workspaces of cards")
     p = command("machine-projects")
     p.add_argument("--machine", required=True)
     p = command("remove")
@@ -10667,6 +11202,7 @@ COMMANDS = {("pm-session", None): cmd_pm_session, ("list", None): cmd_list, ("sh
             ("remove", None): cmd_remove, ("channel-prompt", None): cmd_channel_prompt,
             ("transfer", None): cmd_transfer, ("transfer-step", None): cmd_transfer_step,
             ("transfer-status", None): cmd_transfer_status, ("machine-projects", None): cmd_machine_projects,
+            ("leftovers", None): cmd_leftovers,
             ("machines", None): cmd_machines, ("remote-status", None): cmd_remote_status,
             ("digest", None): cmd_digest,
             ("parked", "show"): cmd_parked_show, ("parked", "answer"): cmd_parked_answer,
