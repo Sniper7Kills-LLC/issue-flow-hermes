@@ -390,6 +390,8 @@ lists, no shell). Options for every command: `--hermes-home DIR`. Executables fr
 | `set --slug S --owner local\|M` | Change the owner, for every owner; no other option (section 12.20). | `{"project": {...}}`, with `gateway` and `warnings` when they apply |
 | `transfer --slug S (--to M \| --from M) [--dest DIR] [--as NAME] [--dry-run]` | Move the project to or from a saved SSH machine: inspect both sides, push the branches, take the project on the target, release it on the source (section 12.23). Without `--dry-run`, write the state of the move before each step (section 12.91). | the object of section 12.23 |
 | `transfer-status --slug S` | Print the state of the last move of the project, and change nothing (section 12.91). | the object of section 12.91 |
+| `leftovers --slug S` | List what a project that moved away left on this machine, and change nothing in it (section 12.191). | the object of section 12.191 |
+| `leftovers --slug S --clear [--dry-run] [--accept-loss]` | Make a backup of the retired boards, then remove the worktrees, the clone and these boards. The entry stays. A Kanban card cannot do it (section 12.191). | `{"slug", "removed", "backup", "only"}` |
 | `machine-projects --machine M` | Read the slugs in the registry of a saved SSH machine, and which of them that machine owns (section 12.91). | the object of section 12.91 |
 | `remove --slug S [--archive-board]` | Refuse a project of another owner (section 12.20). Remove the channel prompt and the registry entry. Unpin the message of the channel and empty its topic (section 12.84). What fails there stays in `discordLeft` of the registry (section 12.88). Never deletes the clone. The board is archived only with `--archive-board`. | `{"removed": S, "boardArchived": bool}` |
 | `channel-prompt --slug S` | Print the prompt text that step 6 would set, and change nothing. | `{"slug", "channel", "prompt"}` |
@@ -2705,6 +2707,13 @@ source: <worktree> has 51 changed files; the list holds the first 50
 target: the project is at <path> already; --dest was not used
 ```
 
+When the calling machine is the source, `warnings` ends with this line (section 12.191). A dry run and a move with
+`--from` do not have it:
+
+```
+source: the clone and the old board are still here; projects.py leftovers --slug <slug> lists them
+```
+
 **Limits:**
 
 - A card in `blocked` does not stop a transfer. Hermes frees it only after `unblock`, a new assignee or a
@@ -2718,8 +2727,9 @@ target: the project is at <path> already; --dest was not used
   a restart, the source first.
 - After a failed run, a side can have a route that its gateway did not take, and the next run does not ask for a route
   that it does not change. Restart that gateway when the channel gets no answer (section 12.180).
-- An ignored file such as `.env` is neither copied nor listed. Copy it by hand.
-- A stash and a tag are neither pushed nor listed.
+- An ignored file such as `.env` is neither copied nor listed. Copy it by hand. After the move, `leftovers` on the
+  source lists it (section 12.191).
+- A stash and a tag are neither pushed nor listed. `leftovers` names both when they hold something that is only there.
 - A target that had the project before has an old board. When the board moves, the old one is retired, and a warning
   names its open cards (section 12.188). With `--no-cards`, the target keeps the old board and its cards. Look at them
   before the PM starts there.
@@ -12090,7 +12100,8 @@ Issue #200, the first part of #192. The page itself is section 12.92. This secti
 - The hand-off (section 12.35) uses the same function. So it writes the file for each project that it sends.
 - The texts are the ones that the command prints, so an address in them has no password and no token (sections 12.44, 12.59 and 12.64).
 
-A file that cannot be written does not stop the move. The output then has this warning once, as the last one. Its first word is the
+A file that cannot be written does not stop the move. The output then has this warning once, as the last one. Only the
+line on `leftovers` comes after it (section 12.191). Its first word is the
 side of the calling machine. A move that fails prints only its error.
 
 ```
@@ -22727,7 +22738,8 @@ The warnings have these sources:
   ```
 
   The output of the move keeps the reason. The warnings `the record of the move was not finished there` and
-  `the state of the move cannot be written` come after the last step. They are only in the output.
+  `the state of the move cannot be written` come after the last step. They are only in the output. So is the last line
+  of a move from the calling machine, which names `leftovers` (section 12.191).
 
 Each warning then goes through these rules:
 
@@ -22797,7 +22809,228 @@ Each warning then goes through these rules:
 
 ### 12.191 What a move leaves on the source
 
-Reserved for issue #475.
+Issue #475, part of #481. It changes sections 10.2, 12.23, 12.91 and 12.190. Each place names it. It changes
+`scripts/projects.py` and `README.md`.
+
+**Readers:** the operator of the machine that gave a project away; must not see: the content of a file. The name of an
+ignored file such as `.env` is in the list, and no line of it.
+
+**Cause.** After `transfer` ends with `done`, the source still holds the whole project. No command said what is left, and
+none removed it. In the first live move, a person closed the eight old cards with `hermes kanban archive`. That
+deleted three scratch workspaces (one of 72 MB that nobody had read), three worktrees and two local branches. A backup
+step before it had failed, and the loop ran on. Since section 12.188, a move retires the whole board and deletes no
+workspace. This section is about the rest.
+
+**Facts.**
+
+- Hermes 1.1.2, `hermes_cli/kanban_db.py`: a board folder has `kanban.db`, `workspaces/<card>/`, `attachments/<card>/`
+  and `logs/`. `boards rm` moves the whole folder to `boards/_archived/<board>-<time>/`.
+- SQLite makes files beside a database in the write-ahead mode, also for a reader. So the number of cards comes from a
+  temporary copy of `kanban.db` and `kanban.db-wal`.
+- git 2.98: `git fetch --dry-run` downloads commits and writes no ref. A remote-tracking branch stays after `origin`
+  deleted the branch. So only `git ls-remote` says what `origin` has.
+- `git worktree remove` without force refuses a changed, untracked or locked worktree. It deletes ignored files. When it
+  cannot delete a file, it forgets the worktree and leaves the rest of the folder.
+
+#### Behaviour
+
+**1. `projects.py leftovers --slug S`** only reads. It works for a project that another machine owns:
+
+```
+{"slug": "widgets", "owner": "thebeast", "clone": {"path": "/srv/widgets", "bytes": 1234} or null,
+ "worktrees": [{"path": "<folder>", "branch": "issue/5-x" or null, "changed": 2, "onOrigin": true}],
+ "branches": [{"name": "issue/5-x", "commit": "<40 hex digits>", "onOrigin": true}], "stashes": 1,
+ "changed": ["notes.txt", "ignored: .env"],
+ "boards": [{"path": "<folder>", "bytes": 1234, "cards": 12, "workspaces": [{"card": "t_a", "bytes": 5}]}],
+ "only": ["..."]}
+```
+
+- `clone` is null when nothing is at the path of the entry. Then `worktrees`, `branches` and `changed` are empty, and
+  `stashes` is 0.
+- `worktrees` has the worktrees that `git worktree list` of the clone names and whose folder is there. `changed` counts
+  the changed and untracked files. `branch` is null for a detached worktree.
+- `onOrigin` is true when a branch of `origin` has the commit, whatever its name. The command asks `origin` itself and
+  downloads the commits of its branches. It uses `git fetch --dry-run origin`, as `transfer` does (section 12.23). So
+  only the object store of the clone can get new files. No ref and no other file changes.
+- `changed` has at most 50 names of the main checkout: first the changed and untracked files, then the ignored ones with
+  `ignored: ` in front. An ignored folder counts one time, with `/` at its end. An empty folder does not count, and
+  neither does a worktree in an ignored folder. `.issue-flow.hermes.local.json` is left out, because this script wrote it
+  from the registry.
+- `boards` has each folder `boards/_archived/<board>-<time>/` of the board of the entry, the oldest one first. Then comes
+  the folder of the board itself, when it holds more than the marker of an archived board.
+- `bytes` is the sum of the sizes of the files. `cards` counts all cards, also closed and archived ones. It is null when
+  `kanban.db` cannot be read.
+- `only` says in words what exists only here. It is empty when nothing would be lost. Its parts are in this order:
+
+  ```
+  commits on branch <name>
+  commits on ref <ref>
+  commits of the detached worktree <path>
+  <n> stashes
+  <n> changed files in <path>
+  <n> ignored files in <path>
+  the workspace of card <id> (<size>)
+  ```
+
+  The words stay the same for the number 1. `<ref>` is a tag or another ref that is no branch. A tag that `origin` has,
+  too, is not there. A workspace without a file is not there. `<size>` is `5 B`, `1.2 KB`, `72 MB` or `5.1 GB`, and
+  1 KB is 1000 bytes.
+- `warnings` is there only when it has a text:
+
+  ```
+  origin gave no answer, so no commit counts as on origin: <reason>
+  an earlier clear stopped, and the rest of a folder is at <path>
+  ```
+
+The command does not read the record `<slug>.given.json` of section 12.190. That record names the same machine and the
+same folder. The registry and the folders are true also for a move of an older version, which wrote no record.
+
+**2. `projects.py leftovers --slug S --clear [--dry-run] [--accept-loss]`** removes them. The registry entry stays, so the
+way back works. The order is:
+
+1. The list of point 1, and each refusal below.
+2. The backup.
+3. The list again. When it differs, nothing is removed. Then the entry is read again, with the lock of the registry.
+4. The worktrees, with `git worktree remove` and without force. An inner worktree goes before the one that holds it.
+5. The clone.
+6. The boards, the oldest one first.
+
+The command holds the lock of a move from before point 1 to its end (section 12.91). So a move that this machine calls
+in that time is refused with `a transfer of project 'widgets' runs already`, and so is a clear during a move. It holds the
+lock of the registry from the second look at the entry to its end.
+
+**The backup** is `<Hermes home>/issue-flow/backups/<slug>-<time>.tar.gz`, with a time in UTC such as
+`20270101T010203Z`. It has `kanban.db` and the attachments of each board, below the name of the board folder. It also
+has `kanban.db-wal` when that file is there, because the last cards can be only in it. Only this user can read the
+archive. The command reads the archive again and compares the SHA-256 of each file. `backup` is null when no board is
+left. When the backup fails, nothing is removed, and no archive stays.
+
+**`--accept-loss`** accepts the loss of ignored files and of workspaces. Commits, stashes, and changed or untracked files
+are refused also with it. Push or commit them first. The refusal names the whole list `only`.
+
+**A safe target.** Each path that is removed is the clone of the entry, a worktree that `git worktree list` of this clone
+names, or a folder below `boards/_archived/` with the name of this board. All of them are checked before the first
+removal. The clone must be a real folder with its own `.git` folder, and its `origin` must have the owner and the name of
+the entry. A link at one of these paths is an error, and a link inside a folder is deleted as a link.
+
+**`--dry-run`** runs the same checks of the paths and writes nothing. It prints what a clear would remove, also when
+`only` is not empty:
+
+```
+{"slug": "widgets", "removes": ["<path>"], "backup": "<path>" or null, "only": ["..."]}
+```
+
+`warnings` is there as in point 1. The name of the backup has the time of the dry run. The output of a clear is the same
+object with `removed` in place of `removes`.
+
+**A removal that fails** stops the command with exit code 1. The same command goes on. The clone and each board first get
+another name in the same folder: `.<name>.issue-flow-clear`. So no half clone is ever at the path of the project.
+`<Hermes home>/issue-flow/clearing-<slug>.json` names these folders, and the next run deletes their rest first. The
+same is true for the rest of a worktree that git could not delete whole. A clear with nothing left ends with exit code
+0 and `"removed": []`.
+
+**The refusals**, each with exit code 1:
+
+```
+projects.py: S runs on this machine; leftovers are of a project that moved away
+projects.py: --dry-run and --accept-loss go with --clear
+projects.py: a card cannot clear the leftovers of S; the operator does it in a normal session
+projects.py: <path> is a link, and no link is followed
+projects.py: <path> is no clone of <owner>/<name>; look at it and move it away
+projects.py: nothing was removed: these things are only on this machine: <only, joined with "; ">
+projects.py: nothing was removed: the backup failed: <reason>
+projects.py: nothing was removed: origin gave no answer, so no commit counts as on origin: <reason>
+projects.py: nothing was removed: <path> is a link, and no link is followed
+projects.py: nothing was removed: the board if-widgets is still at <path>; archive it first: hermes kanban boards rm if-widgets
+projects.py: nothing was removed: the board if-widgets is also the one of <slug>
+projects.py: nothing was removed: the worktree <path> is locked; unlock it first: git -C <clone> worktree unlock <path>
+projects.py: nothing was removed: <clone> has submodules, and their commits are not checked; remove the clone by hand
+projects.py: nothing was removed: <folder> holds <what>: <path>
+projects.py: nothing was removed: the leftovers changed during the backup; run the same command again
+projects.py: nothing was removed: the entry of S changed; run the same command again
+projects.py: the clear stopped at <path>: <reason>; run the same command again to continue
+```
+
+- The first line, and the two on the clone without `nothing was removed`, are also the ones of the list.
+- The card is known by `HERMES_KANBAN_TASK`. It can run the list and `--clear --dry-run`.
+- Some reasons of a backup that failed are `<folder>: Permission denied`, `<name> has another SHA-256 in the archive`
+  and `the archive cannot be read again: <reason>`.
+- `<what>` is `the Hermes home`, `the boards of Hermes`, `the home folder of this user`, `the clone`, or `the folder of
+  <slug>` for another project or idea. So a clone that is the home folder of a person is never removed.
+
+**3. `transfer` names it in one line.** When the calling machine is the source, `warnings` has this text as the last one:
+
+```
+source: the clone and the old board are still here; projects.py leftovers --slug <slug> lists them
+```
+
+It is in the state file, and not in the two records of section 12.190. A dry run does not have it. A hand-off with
+`--machine` uses the same steps (section 12.35), and its output does not have the line.
+
+**4. The way back** after a clear works: `take` clones again, and the board comes with the move (section 12.188).
+
+#### Rulings
+
+This section says more than the text of the issue, or something else, in these places:
+
+- The issue names five texts of `only`. Commits that only a tag, another ref or a detached worktree holds had none. So
+  they have two more texts, and they are refused as commits on a branch.
+- A board that is still active is in the list, and it is no safe target. So `--clear` refuses it and names the step. That
+  is the case after a move with `--no-cards`.
+- `git fetch --dry-run` takes the place of `git fetch origin`. It gives the same answer, and it changes no ref.
+- The backup also has `kanban.db-wal`.
+- A locked worktree, a submodule, a shared board, and another folder inside the clone are refused, too.
+
+#### Named limits
+
+- After a squash merge, the commits of the merged branch are on no branch of `origin`. They count as only here, and
+  `--clear` refuses them. Push the branch, or delete it by hand with `git branch -D`.
+- A commit that only the reflog or a remote-tracking branch holds is not named. Neither is a local change that
+  `git update-index --assume-unchanged` or `--skip-worktree` hides.
+- The worker logs of a board and its `board.json` are not in the backup, and `only` does not name them.
+- The command does not look inside an ignored folder. A repository in it counts as one ignored folder.
+- A worktree that lost its `.git` file is no worktree for git. Outside of the clone, it stays and is not named.
+- A parent folder of a path can be a link. Only the path itself is checked.
+- Each retired board with the name of the board counts, also one of an earlier project with the same board name. The
+  backup has it.
+- Something that is written between the second look and the removal of its folder is lost. For a worktree, git looks
+  once more.
+- The other machine can call a move back during a clear. Its step `take` can then see the old clone and fail later. The
+  same `transfer` command clones again.
+- A process that is killed while git deletes a worktree leaves a worktree with deleted files. They count as changed.
+  `git -C <worktree> restore .` brings them back.
+- Nothing deletes an old backup. A run that goes on after a stop makes one more archive.
+- Hermes keeps its marker of the archived board. The next move to this machine deletes it (section 12.188).
+- The pages show nothing of this yet. Section 12.192 does that.
+- Not run: a clear on a real machine. What is there from an earlier move is a decision of the owner.
+
+#### Tests
+
+No test uses a path outside of its temporary folder.
+
+- `tests/test_projects.py` `Leftovers`: the whole list, and that each file is the same before and after; a branch that
+  `origin` deleted; a tag and a detached worktree; ignored folders; 50 names; an active board; a card in the write-ahead
+  log; an `origin` that gives no answer; a project of this machine.
+- `tests/test_projects.py` `LeftoversClear`:
+  - the whole output, the files in the backup, and the entry that stays;
+  - each refusal with its whole text and no changed file, for commits, stashes and changed files also with
+    `--accept-loss`; an ignored file and a workspace without and with it;
+  - a backup folder that cannot be written, an archive that differs, and one that cannot be read;
+  - a change during the backup, and a project that came back during it;
+  - the dry run, and a card;
+  - a clone path that is a link, four paths that are no clone of the project, and worktrees that the clone does not name;
+  - a stop after the clone, one inside the clone, and one inside a worktree, each with the same command again.
+- `tests/test_transfer.py` `LeftoversOfAMove`: the line of point 3 in both directions; a clear and the way back in both
+  directions.
+- `tests/test_projects.py` `ReadmeTwoMachines`: the two commands.
+
+**Older tests that changed**, because the output of a move with `--to` has one more line at its end. Each one compares the
+whole list as before, with this line in it:
+
+- `tests/test_transfer.py`: `TransferBase.expected`, and the lists in `TransferTo`, `ComesBack`, `LeftBehind`, `MoveState`,
+  `StepsOfTheOtherMachine`, `Records`, `BoardMoves` and `BoardGoesOn`. Where a failed write or a failed last step was the
+  last warning, it is now the one before the line.
+- `tests/test_projects.py` `ReadmeTwoMachines`: the lists of the commands have the new lines of the README.
 
 ### 12.192 The pages show what a move carries, a hold, and what is left
 

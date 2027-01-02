@@ -1083,7 +1083,26 @@ worktree that has changes or commits that are not pushed.
    python3 $P transfer --slug widgets --from thebeast
    ```
 
-The limits of a transfer are in sections 12.23 and 12.188 of [the contract](docs/phase2-contract.md).
+**Clear the old machine.** After a move, the old machine still has the clone, its worktrees and the retired board. Run
+these commands there:
+
+```bash
+P=~/.hermes/issue-flow/projects.py
+python3 $P leftovers --slug widgets                     # lists what is left, changes nothing
+python3 $P leftovers --slug widgets --clear --dry-run   # names what a clear removes
+python3 $P leftovers --slug widgets --clear             # makes a backup of the boards, then removes all of it
+```
+
+`only` in the list names what exists nowhere else. `--clear` removes nothing while it has an entry. Copy the ignored files
+such as `.env`, and look at the workspaces of the cards. Then add `--accept-loss` to remove both. Commits, stashes and
+changed files that are only there are refused also with `--accept-loss`. Push or commit them first. After a squash merge,
+the old branch counts as such commits: push it, or delete it with `git branch -D`.
+
+The backup is in `~/.hermes/issue-flow/backups/`. When it fails, nothing is removed. The registry entry stays, so you can
+move the project back. A Kanban card can read the list and cannot clear. After `--no-cards`, the old board is still
+active. `--clear` then names the command that archives it. After a stop, run the same command again.
+
+The limits of a transfer are in sections 12.23, 12.188 and 12.191 of [the contract](docs/phase2-contract.md).
 
 A [hold](#a-project-on-hold) on the project goes with it. The output and the dry run show it under `hold`. When the
 `projects.py` on the other machine is older, the output warns that the hold did not move. Then install this version

@@ -9897,7 +9897,9 @@ def check_receiver(settings, machine, entries, channel):
 def send_project(home, slug, machine_id):
     """Move one new project with the steps of `transfer --to`. Returns (the warnings, whether the target restarts)."""
     out = cmd_transfer(home, build_parser().parse_args(["transfer", f"--slug={slug}", f"--to={machine_id}"]))
-    return (out["warnings"] + [f"{side}: {note['reason']}" for side, note in out["gateway"].items() if note],
+    # The line on what is left is for a move that the operator called (contract 12.191). A hand-off moves a new project.
+    return ([text for text in out["warnings"] if text != LEFT_HERE.format(slug)]
+            + [f"{side}: {note['reason']}" for side, note in out["gateway"].items() if note],
             bool(out["gateway"]["target"]))
 
 

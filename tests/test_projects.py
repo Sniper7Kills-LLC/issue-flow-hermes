@@ -2120,17 +2120,24 @@ class LeftoversClear(LeftoversBase):
             1, f"{self.KEPT}the leftovers changed during the backup; run the same command again\n"))
         self.assertTrue((self.repo / "late.md").exists() and self.retired.exists())
 
-    def test_a_project_that_came_back_during_the_backup_stays(self):
-        def late(module):
-            write = module.write_backup
+    def test_a_project_that_came_back_or_changed_during_the_backup_stays(self):
+        def late(change):
+            def wrapped(module):
+                write = module.write_backup
 
-            def slow(target, files):
-                write(target, files)
-                self.give_away(self.repo, "local")
-            return slow
+                def slow(target, files):
+                    write(target, files)
+                    change()
+                return slow
+            return wrapped
 
-        self.assertEqual(self.module_says(write_backup=late), (
+        self.assertEqual(self.module_says(write_backup=late(lambda: self.give_away(self.repo, "local"))), (
             1, "projects.py: widgets runs on this machine; leftovers are of a project that moved away\n"))
+        self.assertTrue(self.repo.exists() and self.retired.exists())
+        self.give_away(self.repo)
+        time.sleep(1.1)
+        self.assertEqual(self.module_says(write_backup=late(lambda: self.give_away(self.repo, "laptop"))), (
+            1, f"{self.KEPT}the entry of widgets changed; run the same command again\n"))
         self.assertTrue(self.repo.exists() and self.retired.exists())
 
     def test_the_dry_run_has_the_whole_output_and_writes_nothing(self):
@@ -3751,7 +3758,8 @@ class ReadmeTwoMachines(unittest.TestCase):
             "set --slug <slug> --owner <machine>",
             f"settings set --key discord.guildId --value {CHANNEL}", "machines", "remote-status --slug gadgets",
             "transfer --slug widgets --to thebeast --dry-run", "transfer --slug widgets --to thebeast",
-            "transfer --slug widgets --from thebeast --dry-run", "transfer --slug widgets --from thebeast"])
+            "transfer --slug widgets --from thebeast --dry-run", "transfer --slug widgets --from thebeast",
+            "leftovers --slug widgets", "leftovers --slug widgets --clear --dry-run", "leftovers --slug widgets --clear"])
         self.assertIn("discord.guildId", module.SETTINGS)
 
     def test_every_other_command_is_a_known_one(self):
@@ -3764,7 +3772,7 @@ class ReadmeTwoMachines(unittest.TestCase):
             "hermes -p default config set kanban.auto_decompose false",
             "P=~/.hermes/issue-flow/projects.py", *README_HOLD, "P=~/.hermes/issue-flow/projects.py",
             "hermes -p default gateway restart",
-            "P=~/.hermes/issue-flow/projects.py"])
+            "P=~/.hermes/issue-flow/projects.py", "P=~/.hermes/issue-flow/projects.py"])
         for option in ("--create-profiles", "--dashboard-plugin"):
             self.assertIn(f"\n    {option}) ", install)
 
