@@ -5576,7 +5576,7 @@ def forget_board_rows(home, slug):
         board_rows_path(home, slug).unlink()
 
 
-def refuse_newer_board(home, entry):
+def refuse_newer_board(home, entry, incoming):
     """Raise when the board here got a row after a move gave the project to this machine (contract 12.205).
 
     Two machines can each call a move of one project. The later `board-in` then finds the board on which the new owner
@@ -5588,7 +5588,7 @@ def refuse_newer_board(home, entry):
         return
     found = export_board(home, board, "--no-attachments")[1]
     # A later Hermes can count one more table. That alone is no new row.
-    if any(known[key] != found[key] for key in known if key in found):
+    if any(value != found.get(key, value) or incoming.get(key, value) < value for key, value in known.items()):
         raise ProjectsError(NEWER_BOARD.format(board))
 
 
@@ -5670,7 +5670,7 @@ def step_board_out(home, request):
 
 
 def read_board_archive(board, text, sha256):
-    """The bytes of the archive that came. Raises for an archive that did not come whole or cannot be read."""
+    """Return the archive bytes and the row counts after import. Refuse an incomplete or unreadable archive."""
     try:
         data = base64.b64decode(text, validate=True)
     except (ValueError, TypeError):
@@ -5679,12 +5679,16 @@ def read_board_archive(board, text, sha256):
         raise ProjectsError(f"the archive of board {board!r} did not arrive whole: it has another SHA-256")
     try:
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
-            names = {member.name.partition("/")[2] for member in archive.getmembers()}
-    except (tarfile.TarError, OSError, EOFError, zlib.error):
-        names = set()
-    if not {"manifest.json", "kanban.db"} <= names:
-        raise ProjectsError(f"the archive of board {board!r} cannot be read")
-    return data
+            members = {member.name.partition("/")[2]: member for member in archive if member.isfile()}
+            if "kanban.db" in members:
+                counts = json.load(archive.extractfile(members["manifest.json"]))["counts"]
+                if isinstance(counts, dict) and all(type(n) is int and n >= 0 for n in counts.values()):
+                    # Hermes adds one `imported` event per task. A kill can prevent us from reading its answer.
+                    counts["task_events"] += counts["tasks"]
+                    return data, counts
+    except (tarfile.TarError, OSError, EOFError, zlib.error, KeyError, TypeError, ValueError):
+        pass
+    raise ProjectsError(f"the archive of board {board!r} cannot be read")
 
 
 def free_board_name(home, slug, board):
@@ -5728,21 +5732,21 @@ def step_board_in(home, request):
     if folder:
         raise ProjectsError(OTHER_FOLDER.format(board, folder))
     refuse_start_on_target(home, board, request["cards"])       # a card or a setting can have changed since `inspect`
-    data = read_board_archive(board, request["archive"], request["sha256"])
+    data, incoming = read_board_archive(board, request["archive"], request["sha256"])
     # With the lock of the registry, no step `take` of another move makes this machine the owner between the look and
     # the import.
     with registry_lock(home):
         entry = next((e for e in load_registry(home)["projects"] if e.get("slug") == slug), None)
         if entry is not None:
-            refuse_newer_board(home, entry)
+            refuse_newer_board(home, entry, incoming)
         note = free_board_name(home, slug, board)
-        forget_board_rows(home, slug)       # it is of the retired board, and this run can stop behind the import
+        note_board_rows(home, slug, incoming)
         with tempfile.TemporaryDirectory(prefix="issue-flow-board-") as tmp:
             file = Path(tmp).resolve() / "board.tar.gz"
             file.write_bytes(data)
             out = board_file_command(home, file, "import", str(file), "--as", board)
         if out.get("board") == board:
-            with suppress(OSError):         # the step `take` tries it again, and it has a warning for a failure
+            with suppress(OSError):         # the counts from the manifest stay if the second write fails
                 note_board_rows(home, slug, out["counts"])
     boards = old_boards(home, slug, note)
     if out.get("board") != board or out["counts"]["tasks"] != request["tasks"]:

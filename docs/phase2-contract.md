@@ -24831,7 +24831,10 @@ same time or a rare state.
 
 - `board-in` writes it after the import, from the answer of Hermes. When no such file is there, `take` writes it at its
   end. That is the case after a move with `--no-cards`. `take` then counts with `boards export --no-attachments`.
-- The file goes away when the project gets another owner, and with `remove`. `board-in` deletes it before the import.
+- The file goes away when the project gets another owner, and with `remove`. Before the import, `board-in` writes the
+  counts from the manifest. It adds one event per card for the import. So a kill after the import leaves the counts.
+- A delayed export can have fewer rows than the board that arrived first. The same refusal applies in that case.
+  A new export with more rows on the source can still replace an unchanged copy.
 - Before it retires a board, `board-in` looks at three things: this machine owns the project, the board is active, and
   the file is there. When all three are true, it counts the rows. When a number differs, it refuses. A number that only
   one of the two has does not count. Nothing is changed:

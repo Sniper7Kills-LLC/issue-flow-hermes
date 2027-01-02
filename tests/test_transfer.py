@@ -4576,6 +4576,29 @@ class TwoMovesFromBothMachines(GapBase):
                 self.assertEqual((self.on_board(self.target), self.retired(self.target)), (self.kept, []))
                 self.assertEqual(self.comments(self.target)["t_a"], ["first comment", "work of the new owner"])
 
+    def test_a_delayed_export_keeps_the_newer_copy(self):
+        def before(step, number):
+            if step == "board-in":
+                self.kanban(self.source, "--board", "if-widgets", "comment", "t_a", "late")
+                self.other_move()
+
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.assertEqual(self.stepped(before), (
+                    1, "", f"projects.py: step board failed on the target machine: {self.NEWER}{AGAIN}"))
+                self.assertEqual(self.comments(self.target)["t_a"], ["first comment", "late"])
+
+    def test_a_kill_after_import_keeps_the_count_for_the_local_owner(self):
+        self.begin("from")
+        self.edit_state(self.source, fail=["--no-attachments"])
+        self.fails(*self.args)
+        self.edit_state(self.source, fail=[])
+        self.assertEqual(self.owners(), ("local", "local"))
+        BoardGoesOn.killed(self, self.target, "boards import", f"'{FIX / 'hermes'}' \"$@\" > /dev/null; ")
+        self.works()
+        self.refused_step("board", "target", self.NEWER)
+        self.assertEqual(self.comments(self.target)["t_a"], ["first comment", "work of the new owner"])
+
     def test_the_later_move_ends_well_when_the_board_got_no_row(self):
         for way in self.both_ways():
             with self.subTest(way=way):

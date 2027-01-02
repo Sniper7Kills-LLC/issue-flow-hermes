@@ -388,7 +388,7 @@ elif action == "export":
         print(f"kanban boards export: no space for {rest[2]} token=secret", file=sys.stderr)
         sys.exit(1)
     cards, work = state["cards"].get(slug, []), rest[2] + ".staged"
-    write_json(work, "manifest.json", {"format": "hermes-kanban-board", "board": slug})
+    write_json(work, "manifest.json", {"format": "hermes-kanban-board", "board": slug, "counts": count(cards, files)})
     write_json(work, "kanban.db", cards)
     with tarfile.open(rest[2], "w:gz") as archive:
         archive.add(work, arcname=slug)
