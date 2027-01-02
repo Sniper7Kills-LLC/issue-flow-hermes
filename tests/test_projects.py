@@ -9847,6 +9847,11 @@ class RealHermesBoardMove(unittest.TestCase):
             with self.subTest(args=args):
                 out = self.projects("transfer", "--slug", "widgets", *args)
                 self.assertEqual(self.cards(target), before)
+                # `board-in` notes the rows of the import, and the next one compares them with an export (12.205).
+                counts = json.loads(self.kanban(target, "boards", "export", "if-widgets", "-o", str(self.tmp / "rows.tar.gz"),
+                                                "--no-attachments", "--json"))["counts"]
+                noted = json.loads((target / "issue-flow" / "board-rows-widgets.json").read_text())["rows"]
+                self.assertEqual(noted, {key: value for key, value in counts.items() if not key.endswith("_files")})
                 (folder,) = self.boards(source)[1]
                 self.assertEqual(out["board"]["retired"], {"source": folder, "target": None})
                 self.assertEqual((out["board"]["cards"], out["board"]["leftOnOldBoard"], out["commented"]), (5, [], []))

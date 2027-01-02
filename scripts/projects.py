@@ -5587,7 +5587,8 @@ def refuse_newer_board(home, entry):
     if owner_of(entry) != "local" or known is None or meta is None or meta.get("archived"):
         return
     found = export_board(home, board, "--no-attachments")[1]
-    if any(known.get(key) != found.get(key) for key in {*known, *found} - {*FILE_COUNTS}):
+    # A later Hermes can count one more table. That alone is no new row.
+    if any(known[key] != found[key] for key in known if key in found):
         raise ProjectsError(NEWER_BOARD.format(board))
 
 
