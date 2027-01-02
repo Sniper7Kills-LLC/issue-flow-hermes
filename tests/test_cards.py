@@ -6938,6 +6938,14 @@ class QuotaSwitchTest(QuotaSwitchCase):
         self.assert_refused(self.switch(card), f"quota-switch: card {card} waits since {since}, and that is not more "
                             "than one hour ago", 2)
 
+    def test_refuses_a_hold_without_a_run_that_a_quota_ended(self):
+        ended = int(time.time()) - 9000
+        for runs in ([], [{"profile": "if-worker", "outcome": "crashed", "ended_at": ended}]):
+            with self.subTest(runs=runs):
+                card = self.waiting()
+                self.patch_card(card, runs=runs)
+                self.assert_refused(self.switch(card), f"quota-switch: card {card} has no run that a quota ended", 2)
+
     def test_refuses_without_another_provider(self):
         card = self.waiting()
         self.settings(quotaSwitch=True, designWorker=None)

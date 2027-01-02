@@ -2108,7 +2108,7 @@ class MoveBase(TransferBase):
         """The whole state file without its two times, its key and its run, which are checked here."""
         data = json.loads(self.move_file().read_text())
         self.assertEqual(list(data), ["version", "slug", "from", "to", "state", "step", "side", "startedAt", "at",
-                                      "message", "result", "key", "dest", "as", "noCards", "run"])
+                                      "message", "result", "key", "dest", "as", "noCards", "carriesBoard", "run"])
         self.assertRegex(data.pop("run"), r"^[0-9a-f]{16}$")
         times = data.pop("startedAt"), data.pop("at")
         for text in times:
@@ -2121,7 +2121,8 @@ class MoveBase(TransferBase):
         ends = ("local", "thebeast") if self.way == "to" else ("thebeast", "local")
         return {"version": 1, "slug": "widgets", "from": ends[0], "to": ends[1], "state": state, "step": step,
                 "side": side, "message": message, "result": result, "dest": dest,
-                "as": None if self.way == "to" else "laptop", "noCards": bool(self.CARDS)}
+                "as": None if self.way == "to" else "laptop", "noCards": bool(self.CARDS),
+                "carriesBoard": not self.CARDS and step != "inspect"}
 
     def watched(self):
         """Run the move in this process. Gives ([(step, the file before it)], exit code, stdout, stderr)."""
@@ -4479,6 +4480,460 @@ class HeldProjectWithItsBoard(BoardBase):
                 self.on(self.source, "set", "--slug", "widgets", "--release-hold")
                 self.assertEqual([call for call in self.calls_of(self.source) if call.startswith("kanban ")], [])
                 self.assertEqual(self.on_board(self.source), before)
+
+
+class GapBase(BoardBase):
+    """What the tests of contract 12.205 share: a hook before each step, and a move that the other machine calls."""
+
+    def setUp(self):
+        super().setUp()
+        self.maxDiff = None
+
+    def stepped(self, before, *extra):
+        """Run the move in this process. `before(step, number)` runs before each step. Gives (code, stdout, stderr)."""
+        module, count = load_module(), iter(range(1, 100))
+        far = module.remote_step
+
+        def near(name, function):
+            def step(home, request):
+                before(name, next(count))
+                return function(home, request)
+            return step
+
+        def remote(machine, name, request):
+            before(name, next(count))
+            return far(machine, name, request)
+
+        steps = {name: near(name, function) for name, function in module.TRANSFER_STEPS.items()}
+        out, err, code = io.StringIO(), io.StringIO(), 0
+        with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.dict(module.TRANSFER_STEPS, steps), \
+                mock.patch.object(module, "remote_step", remote), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                module.main(["--hermes-home", str(self.home), *self.args, *extra])
+            except SystemExit as stop:
+                code = stop.code
+        return code, out.getvalue(), err.getvalue()
+
+    def env_of(self, side):
+        return dict(self.env, FAKE_HERMES_STATE=str(side.state), FAKE_HERMES_LOG=str(side.log))
+
+    def kanban(self, side, *words):
+        """A call of `hermes kanban` that a person gives on one machine."""
+        subprocess.run([str(FIX / "hermes"), "-p", "default", "kanban", *words], check=True, capture_output=True,
+                       env=dict(self.env_of(side), HERMES_HOME=str(side.home)))
+
+    def other_move(self):
+        """The same move, called from the other machine. It runs to its end."""
+        shutil.copy(SCRIPT, self.here.home / "issue-flow" / "projects.py")
+        (self.box.home / "gateway-connections.json").write_text(json.dumps({"version": 2, "connections": [
+            {"id": "laptop", "kind": "ssh", "label": "Laptop", "host": "10.0.0.3", "user": "will",
+             "remoteHermesPath": str(FIX / "hermes")}]}))
+        ends = ["--from", "laptop", "--as", "thebeast"] if self.way == "to" else ["--to", "laptop"]
+        r = subprocess.run([sys.executable, str(SCRIPT), "--hermes-home", str(self.box.home), "transfer", "--slug",
+                            "widgets", *self.CARDS, *ends], capture_output=True, text=True, cwd=str(self.tmp),
+                           env=dict(self.env_of(self.box), FAKE_SSH_HOME=str(self.here.home),
+                                    FAKE_SSH_STATE=str(self.here.state), FAKE_SSH_HERMES_LOG=str(self.here.log)))
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        return json.loads(r.stdout)
+
+    def owners(self):
+        return self.entry(self.source).get("owner", "local"), self.entry(self.target).get("owner", "local")
+
+    def rows_file(self, side):
+        return side.home / "issue-flow" / "board-rows-widgets.json"
+
+
+class TwoMovesFromBothMachines(GapBase):
+    """Contract 12.205, point 1: the later `board-in` keeps the board on which the new owner works."""
+
+    NEWER = ("the board 'if-widgets' on the target got new rows after a move gave the project to that machine, so it was "
+             "not replaced. If the source machine still owns the project, add --no-cards to keep that board")
+
+    def works(self):
+        """The PM of the target writes a comment."""
+        self.kanban(self.target, "--board", "if-widgets", "comment", "t_a", "work of the new owner")
+
+    def without_todo(self):
+        """Without the board, no parent holds a card in `todo`, so `--no-cards` refuses it (contract 12.188)."""
+        self.cards(self.source, **{card: values for card, values in self.SENT.items() if card != "t_d"})
+
+    def test_the_later_move_keeps_a_board_with_new_work(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                def before(step, number):
+                    if step == "board-in":
+                        self.assertEqual(self.other_move()["board"]["cards"], len(self.SENT))
+                        self.works()
+                        self.kept = self.on_board(self.target)
+
+                self.assertEqual(self.stepped(before), (
+                    1, "", f"projects.py: step board failed on the target machine: {self.NEWER}{AGAIN}"))
+                self.assertEqual((self.on_board(self.target), self.retired(self.target)), (self.kept, []))
+                # The first move is complete, so the same command ends well and leaves the board.
+                out = self.transfer()
+                self.assertEqual((out["board"], self.owners()), (None, (self.name, "local")))
+                self.assertEqual((self.on_board(self.target), self.retired(self.target)), (self.kept, []))
+                self.assertEqual(self.comments(self.target)["t_a"], ["first comment", "work of the new owner"])
+
+    def test_the_later_move_ends_well_when_the_board_got_no_row(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                code, out, err = self.stepped(lambda step, number: step == "board-in" and self.other_move())
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(json.loads(out)["board"]["leftOnOldBoard"], [])
+                self.assertEqual(self.owners(), (self.name, "local"))
+                self.assert_cards()
+
+    def test_a_caller_without_a_run_is_refused_by_the_rows_too(self):
+        self.begin("to")
+        out = self.on(self.source, "transfer-step", "board-out", "--request", json.dumps({"slug": "widgets"}))
+        self.transfer()
+        self.works()
+        request = {"slug": "widgets", "board": "if-widgets", "client": "acme", "dest": None, "sha256": out["sha256"],
+                   "tasks": 6, "cards": {"review": [], "triage": [], "assignees": []}}
+        before = self.photo()
+        self.assertEqual(BoardIn.board_in(self, request, out["archive"]), f"projects.py: {self.NEWER}\n")
+        self.assertEqual(self.photo(), before)
+
+    def test_work_after_a_move_without_cards_is_kept_too(self):
+        """That move brings no board. So its step `take` notes the rows of the board that is on the target."""
+        self.begin("to")
+        self.without_todo()
+        out = self.on(self.source, "transfer-step", "board-out", "--request", json.dumps({"slug": "widgets"}))
+        self.cards(self.target, t_a="blocked")
+        self.transfer("--no-cards")
+        self.works()
+        request = {"slug": "widgets", "board": "if-widgets", "client": "acme", "dest": None, "sha256": out["sha256"],
+                   "tasks": 5, "cards": {"review": [], "triage": [], "assignees": []}}
+        self.assertEqual(BoardIn.board_in(self, request, out["archive"]), f"projects.py: {self.NEWER}\n")
+        self.assertEqual(self.comments(self.target), {"t_a": ["work of the new owner"]})
+
+    def test_work_on_the_target_after_a_stopped_move_is_kept_with_no_cards_or_archived(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.without_todo()
+                self.edit_state(self.source, fail=["--no-attachments"])
+                self.fails(*self.args)
+                self.edit_state(self.source, fail=[])
+                self.works()
+                self.assertEqual(self.owners(), ("local", "local"))
+                for _ in range(2):
+                    self.refused_step("board", "target", self.NEWER)
+                if way == "to":
+                    self.assertEqual(self.transfer("--no-cards")["board"], None)
+                    self.assertEqual(self.comments(self.target)["t_a"], ["first comment", "work of the new owner"])
+                else:
+                    self.kanban(self.target, "boards", "rm", "if-widgets")
+                    self.assertEqual(self.transfer()["board"]["cards"], 5)
+                    self.assertEqual(self.comments(self.target)["t_a"], ["first comment"])
+                self.assertEqual(self.owners(), (self.name, "local"))
+
+    def test_a_killed_run_goes_on_also_after_a_second_kill(self):
+        run = f"'{FIX / 'hermes'}' \"$@\" > /dev/null; "
+        for side, words, action in (("target", "boards import", ""), ("target", "boards import", run),
+                                    ("target", "boards set-default-workdir", run), ("source", "--no-attachments", ""),
+                                    ("source", "boards rm if-widgets", ""), ("source", "boards rm if-widgets", run)):
+            for way in self.both_ways():
+                with self.subTest(way=way, side=side, words=words, after=bool(action)):
+                    for _ in range(2):
+                        machine = getattr(self, side)
+                        self.wrap(machine, words, f"{action}kill -9 $PPID; exit 1")
+                        # A step of the other machine that is killed gives no answer, and the caller says so.
+                        # The second run of the last case finds the board of the source retired, and it is not killed.
+                        self.assertIn(self.cli(*self.args).returncode, (-9, 1, 0))
+                        self.unwrap()
+                    out = self.transfer()
+                    self.assertEqual(self.ok("transfer-status", "--slug", "widgets")["state"], "done")
+                    self.assertEqual((self.owners(), out["warnings"][-1]),
+                                     ((self.name, "local"), LEFT_HERE if way == "to" else UNSAVED))
+                    self.assert_cards()
+            self.setUp()
+
+    def test_the_note_of_the_rows(self):
+        """`board-in` writes it. It goes when the project leaves and with `remove`."""
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.transfer()
+                # The import adds one event to each of the six cards.
+                self.assertEqual(json.loads(self.rows_file(self.target).read_text()), {"version": 1, "rows": {
+                    "tasks": 6, "task_links": 1, "task_comments": 1, "task_events": 13, "task_runs": 0, "task_attachments": 1}})
+                self.assertFalse(self.rows_file(self.source).exists())
+                HeldProject.back(self)
+                self.assertEqual((self.rows_file(self.target).exists(), self.rows_file(self.source).exists()), (False, True))
+                self.on(self.source, "remove", "--slug", "widgets")
+                self.assertFalse(self.rows_file(self.source).exists())
+
+    def test_rows_that_cannot_be_counted_are_a_warning(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.without_todo()
+                self.edit_state(self.target, fail=["--no-attachments"])
+                out = self.transfer("--no-cards")
+                self.assertEqual(out["warnings"][0], "target: the rows of board if-widgets were not noted, so a second move "
+                                 f"does not see new work on it: {FIX / 'hermes'} kanban boards failed: boom")
+                self.assertEqual(self.owners(), (self.name, "local"))
+
+
+class HoldDuringAMove(GapBase):
+    """Contract 12.205, point 2: a hold that comes during a move is on the target after it, or the move stops."""
+
+    CHANGED = "the hold of the project changed during the move"
+
+    def late_hold(self):
+        """The shell text of a `set --hold` on the source that looked for a move before this one began.
+
+        So the lock of the move does not refuse it, whoever calls the move. It writes its error into a file."""
+        script = self.tmp / "late_hold.py"
+        script.write_text(
+            "import importlib.util, sys\nfrom pathlib import Path\nsys.dont_write_bytecode = True\n"
+            f"spec = importlib.util.spec_from_file_location('late', {str(SCRIPT)!r})\n"
+            "late = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(late)\n"
+            "args = late.build_parser().parse_args(['set', '--slug=widgets', '--hold=late', '--hold-by=Ada'])\n"
+            f"try:\n    late.change_project(Path({str(self.source.home)!r}), args)\n    said = 'held'\n"
+            f"except late.ProjectsError as error:\n    said = str(error)\n"
+            f"Path({str(self.tmp / 'said')!r}).write_text(said)\n")
+        return f"'{sys.executable}' '{script}' > /dev/null"
+
+    def said(self):
+        return (self.tmp / "said").read_text()
+
+    def run_late_hold(self):
+        subprocess.run(["/bin/sh", "-c", self.late_hold()], check=True, env=self.env_of(self.source))
+
+    def assert_stopped(self, result):
+        self.assertEqual(result, (1, "", f"projects.py: step release failed on the source machine: {self.CHANGED}{AGAIN}"))
+        self.assertEqual((self.said(), self.owners()), ("held", ("local", "local")))
+
+    def assert_next_run_has_it(self, *extra):
+        hold = self.entry(self.source)["hold"]
+        self.assertEqual((hold["reason"], hold["by"]), ("late", "Ada"))
+        self.assertEqual(self.transfer(*extra)["hold"], hold)
+        self.assertEqual((self.entry(self.target)["hold"], self.owners()), (hold, (self.name, "local")))
+        self.assertEqual(json.loads((self.copy / LOCAL).read_text())["hold"], hold)
+        self.assertEqual(json.loads((self.source.home / "fake-config.json").read_text()), IGNORES)
+
+    def test_a_hold_before_each_step(self):
+        # `inspect` has two calls. The first one reads the hold, so a hold before it goes with the move.
+        for number, step in enumerate(("inspect", "inspect", "push", "board-out", "board-in", "take", "release", "back",
+                                       "note", "note"), 1):
+            for way in self.both_ways():
+                with self.subTest(way=way, step=step, number=number):
+                    def before(name, count):
+                        if count == number:
+                            self.assertEqual(name, step)
+                            self.run_late_hold()
+
+                    code, out, err = self.stepped(before)
+                    if number in range(2, 8):
+                        self.assert_stopped((code, out, err))
+                        self.assertEqual(self.retired(self.source), [])
+                        self.assertNotIn("discordIgnored", self.entry(self.source))
+                        self.assert_next_run_has_it()
+                        self.assertEqual([card["id"] for card in self.on_board(self.target)], list(self.SENT))
+                        continue
+                    self.assertEqual((code, err), (0, ""))
+                    hold = json.loads(out)["hold"]
+                    if number == 1:
+                        self.assertEqual((self.said(), hold, hold["reason"]), ("held", self.entry(self.target)["hold"], "late"))
+                    else:       # the source is no owner any more, so it takes no hold
+                        self.assertEqual((self.said(), hold), (
+                            f"project 'widgets' is owned by machine '{self.name}'; change it on that machine", None))
+                        self.assertNotIn("hold", self.entry(self.source))
+            self.setUp()
+
+    def test_a_hold_inside_the_step_release(self):
+        """The export compares the board, and `boards rm` retires it. The owner is written after both."""
+        for words, retired in (("--no-attachments", 0), ("boards rm if-widgets", 1)):
+            for way in self.both_ways():
+                with self.subTest(way=way, words=words):
+                    self.wrap(self.source, words, self.late_hold())
+                    r = self.cli(*self.args)
+                    self.unwrap()
+                    self.assert_stopped((r.returncode, r.stdout, r.stderr))
+                    self.assertEqual(len(self.retired(self.source)), retired)
+                    self.assert_next_run_has_it()
+                    self.assertEqual([card["id"] for card in self.on_board(self.target)], list(self.SENT))
+            self.setUp()
+
+    def test_a_hold_during_the_comments_of_a_move_without_cards(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.cards(self.source, t_a="blocked", t_b="blocked")
+                self.wrap(self.source, "comment t_b", self.late_hold())
+                r = self.cli(*self.args, "--no-cards")
+                self.unwrap()
+                self.assert_stopped((r.returncode, r.stdout, r.stderr))
+                self.assert_next_run_has_it("--no-cards")
+
+
+class ReportsThatStay(GapBase):
+    """Contract 12.205, point 4: a move names each `verdictFile` of an auditor or explorer card, and copies none."""
+
+    def test_one_warning_names_each_card_and_its_file(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                place = self.source.home / "profiles" / "if-auditor" / "cache" / "scratch" / "card-x"
+                place.mkdir(parents=True)
+                audit, explore, worker, old = (place / f"{name}.json" for name in ("audit", "explore", "worker", "old"))
+                for file in (audit, explore, worker, old):
+                    file.write_text("{}")
+
+                def card(assignee, *files, status="done"):
+                    return {"status": status, "assignee": assignee, "runs": [
+                        {"metadata": None if file is None else {"verdictFile": file}} for file in files]}
+
+                self.cards(self.source, t_audit=card("if-auditor", str(old), str(audit)),
+                           t_explore=card("if-explorer", str(explore), status="archived"),
+                           t_gone=card("if-auditor", str(place / "gone.json")), t_short=card("if-auditor", ""),
+                           t_odd=card("if-auditor", 7), t_near=card("if-auditor", "audit.json"), t_none=card("if-explorer", None),
+                           t_new=card("if-auditor"), t_work=card("if-worker", str(worker)))
+                text = (f"the full reports of these cards stay on the source machine: t_audit ({audit}), t_explore "
+                        f"({explore}). Hermes deletes such a file when nobody used it for 24 hours. Copy each one that you "
+                        "still need")
+                self.assertEqual(self.transfer("--dry-run")["warnings"], [f"source: {text}"])
+                before = self.photo()
+                out = self.transfer()
+                self.assertEqual([line for line in out["warnings"] if "report" in line], [f"source: {text}"])
+                # Each record has the warnings of its own machine only (contract 12.190).
+                given = json.loads((self.source.home / "issue-flow" / "transfers" / "widgets.given.json").read_text())
+                received = (self.target.home / "issue-flow" / "transfers" / "widgets.received.json").read_text()
+                self.assertEqual(given["warnings"][0], text)
+                self.assertNotIn(str(self.source.home), received)
+                self.assertEqual({path for path in {*self.photo()} - {*before} if path.endswith(
+                    ("audit.json", "explore.json"))}, set())
+                self.assertTrue(audit.exists() and explore.exists())
+
+    def test_cards_that_stay_give_no_warning(self):
+        self.begin("to")
+        file = self.source.home / "report.json"
+        file.write_text("{}")
+        self.cards(self.source, t_a={"status": "done", "assignee": "if-auditor", "runs": [
+            {"metadata": {"verdictFile": str(file)}}]})
+        self.assertEqual(self.transfer("--no-cards")["warnings"], [f"target: {NO_TOKEN}", LEFT_HERE])
+
+
+class OldBoardThatWasCleared(GapBase):
+    """Contract 12.205, point 5: a move goes on after `leftovers --clear` deleted the old board of the target."""
+
+    def cleared(self, *cards):
+        """A move stopped in `take`. Then a person archived the board of the target and cleared it. Gives the backup."""
+        self.old_board(**{card: "blocked" for card in cards})
+        self.edit_state(self.target, fail=["boards set-default-workdir"])
+        self.assertIn("step take failed on the target machine", self.fails(*self.args))
+        self.edit_state(self.target, fail=[])
+        self.old = self.retired(self.target)[0]
+        self.kanban(self.target, "boards", "rm", "if-widgets")
+        backup = self.on(self.target, "leftovers", "--slug", "widgets", "--clear", "--accept-loss")["backup"]
+        self.assertEqual(self.retired(self.target), [])
+        return backup
+
+    def records(self):
+        return [json.loads((side.home / "issue-flow" / "transfers" / f"widgets.{kind}.json").read_text())
+                for side, kind in ((self.source, "given"), (self.target, "received"))]
+
+    def assert_names(self, place, items):
+        out = self.transfer("--continue")
+        warning = f"these open cards were only on the old board of the target: t_old, t_past. That board {place}"
+        self.assertEqual(out["warnings"][0], f"target: {warning}")
+        self.assertEqual(out["board"], self.moved_board(leftOnOldBoard=["t_old", "t_past"]))
+        self.assertNotIn(self.old, json.dumps(out))
+        source, target = (HOST, "thebeast") if self.way == "to" else ("thebeast", "laptop")
+        given, received = self.records()
+        self.assertEqual(given["todo"], [todo(source, COPY), *(todo(target, item, "agent") for item in items)])
+        self.assertEqual(received["todo"], given["todo"])
+        self.assertEqual(received["board"], {"retired": None, "leftOnOldBoard": ["t_old", "t_past"]})
+        self.assertEqual(received["warnings"][0], warning)
+        self.assertNotIn(str(self.target.home), json.dumps(given))
+
+    def test_the_texts_name_the_backup(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                backup = self.cleared("t_old", "t_past")
+                # A newer backup without this board, one that cannot be read, and one of another project.
+                folder = Path(backup).parent
+                (folder / "widgets-29990101T000000Z.tar.gz").write_bytes(b"no archive")
+                shutil.copy(backup, folder / "widgets-two-29990101T000000Z.tar.gz")
+                self.assert_names(f"is in the backup {backup}",
+                                  ["look at the backup of the old board: 2 cards are not on the new one"])
+
+    def test_without_a_backup_the_texts_name_no_place(self):
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                Path(self.cleared("t_old", "t_past")).rename(self.tmp / "moved-away.tar.gz")
+                self.assert_names("is not there any more", [])
+
+    def test_an_import_that_fails_names_the_backup(self):
+        self.begin("to")
+        backup = self.cleared("t_old")
+        self.edit_state(self.target, importAs="if-widgets-2")
+        self.refused_step("board", "target", "Hermes imported board 'if-widgets' as 'if-widgets-2' with 6 of 6 cards; "
+                          f"the old board of the target is in the backup {backup}")
+
+
+class OlderTarget(GapBase):
+    """Contract 12.205, points 6 and 7: a target that is too old for the board."""
+
+    SENT = {**CardsStay.SENT, "t_a": {"status": "blocked", "kinds": []}}      # only its failed runs hold `t_a`
+    older_box, assert_stayed = CardsStay.older_box, CardsStay.assert_stayed
+
+    def test_a_card_that_its_failed_runs_hold_stays_and_the_move_goes_on(self):
+        self.begin("to")
+        text = startable("blocked after failed runs: t_a (hold each one with 'hermes kanban --board if-widgets schedule "
+                         "<card>', because the move resets the count of its failed runs)")
+        self.refuses(text)
+        self.older_box()
+        look = self.transfer("--dry-run")
+        self.assertEqual((look["board"], look["left"]["cards"], look["warnings"]), (None, OPEN, [STAYS.format("target")]))
+        self.assert_stayed(self.transfer(), STAYS.format("target"))
+
+    def test_a_card_that_can_start_is_refused_as_with_no_cards(self):
+        self.begin("to")
+        self.older_box()
+        self.cards(self.source, t_a={"status": "blocked", "kinds": []}, t_b="ready")
+        self.refuses(startable(READY.format("t_b")))
+        self.refuses(startable(READY.format("t_b")), "--no-cards")
+
+    def test_a_target_that_gives_no_answer_leaves_the_refusal_of_the_source(self):
+        self.begin("to")
+        self.env.update(FAKE_SSH_MODE="fail", FAKE_SSH_STDERR="ssh: connect to host 10.0.0.2 port 22: Connection refused")
+        self.cards(self.source, t_b="ready")
+        self.refuses(startable(READY.format("t_b")))
+
+    def test_the_state_file_says_whether_the_board_moves(self):
+        """The keys are the ones of `move.json`, which the page reads (contract 12.192)."""
+        def state():
+            stored = self.ok("transfer-status", "--slug", "widgets")
+            return {key: stored[key] for key in ("state", "noCards", "carriesBoard")}
+
+        def done(**changes):
+            return {"state": "done", "noCards": False, "carriesBoard": True, **changes}
+
+        for way in self.both_ways():
+            with self.subTest(way=way):
+                self.cards(self.source, t_a="blocked")
+                self.transfer()
+                self.assertEqual(state(), done())
+                self.transfer()         # the board of the target is the newer one, so none moves
+                self.assertEqual(state(), done(carriesBoard=False))
+                self.setUp()
+                self.begin(way)
+                self.cards(self.source, t_a="blocked")
+                self.older_box()
+                self.transfer()
+                self.assertEqual(state(), done(carriesBoard=False))
+                self.setUp()
+                self.begin(way)
+                self.cards(self.source, t_a="blocked")
+                self.transfer("--no-cards")
+                self.assertEqual(state(), done(noCards=True, carriesBoard=False))
+
+    def test_a_run_that_goes_on_after_the_source_retired_its_board_carries_it(self):
+        self.begin("to")
+        self.cards(self.source, t_a="blocked")
+        BoardGoesOn.killed(self, self.source, "boards rm if-widgets", f"'{FIX / 'hermes'}' \"$@\" > /dev/null; ")
+        self.transfer()
+        self.assertIs(self.ok("transfer-status", "--slug", "widgets")["carriesBoard"], True)
 
 
 if __name__ == "__main__":

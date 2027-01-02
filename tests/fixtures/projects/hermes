@@ -309,10 +309,10 @@ if rest[:1] == ["--board"]:
         if card is None:
             print(f"no such task: {card_id}", file=sys.stderr)
             sys.exit(1)
-        task = {key: value for key, value in card.items() if key not in ("comments", "parents", "kinds")}
+        task = {key: value for key, value in card.items() if key not in ("comments", "parents", "kinds", "runs")}
         # "kinds": the events of a card that somebody did not block by hand.
         print(json.dumps({"task": task, "parents": card.get("parents", []), "comments": card.get("comments", []),
-                          "events": card.get("kinds", [{"kind": "blocked", "payload": None}])},
+                          "events": card.get("kinds", [{"kind": "blocked", "payload": None}]), "runs": card.get("runs", [])},
                          indent=2, ensure_ascii=False))
     elif action == "comment":
         assert len(rest) == 3, rest
