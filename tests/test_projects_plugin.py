@@ -2266,11 +2266,12 @@ class MoveOverRpc(PluginBase, BoardBase):
                 body = {way: "thebeast", "continue": True, "run": run}
                 route = "/projects/widgets/transfer"
                 self.assertEqual(self.api.dispatch("POST", route, body),
-                                 (200, self.transfer("--dry-run", "--no-cards")))
-                status, out = self.api.dispatch("POST", route, {**body, "dryRun": False})
-                self.assertEqual(status, 200, out)
-                self.assert_separate(out)
-                self.assertEqual(self.api.dispatch("GET", route)[1]["result"], out)
+                                 (200, self.legacy_preview()))
+                expected = self.legacy_result()
+                self.assertEqual(self.api.dispatch("POST", route, {**body, "dryRun": False}), (200, expected))
+                status, stored = self.api.dispatch("GET", route)
+                self.assertEqual((status, stored["state"], stored["result"]), (200, "done", expected))
+                self.assert_separate()
 
     def test_continue_on_the_page_keeps_the_options_of_a_move_from_a_shell(self):
         """Contract 12.106."""

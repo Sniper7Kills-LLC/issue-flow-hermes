@@ -3406,24 +3406,40 @@ class BoardBase(TransferBase):
         self.cards(self.source, t_a="blocked")
         self.old_board(t_other="blocked")
         hook = MoveBase.hook(self, "pre-receive", "exit 1\n")
-        self.assertIn("projects.py: step push failed on the ", self.fails(*self.args))
+        self.refused_step("push", "source", "git push failed: ! [remote rejected] issue/5-x -> "
+                          "issue/5-x (pre-receive hook declined)")
         hook.unlink()
         path = MoveBase.move_file(self)
         stored = json.loads(path.read_text())
         self.assertIs(stored["noCards"], False)
-        carry = self.transfer("--dry-run")
-        self.assertEqual(carry["board"]["cards"], 1)
+        separate = self.legacy_preview()
+        carry = {**separate, "left": {"dirty": [], "detached": [], "cards": []},
+                 "warnings": ["target: these open cards are only on the old board of the target: t_other. "
+                              "The move retires that board"],
+                 "board": {"cards": 1, "open": [self.row("t_a", "blocked")],
+                           "retired": {"source": None, "target": None}, "leftOnOldBoard": ["t_other"]}}
+        self.assertEqual(self.transfer("--dry-run"), carry)
         self.assertEqual(self.transfer("--continue", "--dry-run"), carry)
-        self.assertEqual(self.transfer("--continue", "--no-cards", "--dry-run"),
-                         self.transfer("--no-cards", "--dry-run"))
+        self.assertEqual(self.transfer("--no-cards", "--dry-run"), separate)
+        self.assertEqual(self.transfer("--continue", "--no-cards", "--dry-run"), separate)
         del stored["noCards"], stored["carriesBoard"]
         stored["state"] = state
         path.write_text(json.dumps(stored))
         return stored["run"]
 
-    def assert_separate(self, out):
-        self.assertEqual((out["board"], out["commented"], out["left"]),
-                         (None, ["t_a"], {"dirty": [], "detached": [], "cards": ["t_a"]}))
+    def legacy_preview(self):
+        ends = ("local", "thebeast") if self.way == "to" else ("thebeast", "local")
+        return {"slug": "widgets", "from": ends[0], "to": ends[1], "dryRun": True, "pushed": ["issue/5-x"],
+                "board": None, "left": {"dirty": [], "detached": [], "cards": ["t_a"]},
+                "replaces": [], "hold": None, "warnings": []}
+
+    def legacy_result(self):
+        return TransferBase.expected(self, commented=["t_a"],
+                                     left={"dirty": [], "detached": [], "cards": ["t_a"]},
+                                     target={"path": str(self.copy), "board": "if-widgets",
+                                             "created": {"clone": False, "board": False}})
+
+    def assert_separate(self):
         for side, name in ((self.source, "t_a"), (self.target, "t_other")):
             self.assertEqual(self.retired(side), [])
             self.assertEqual([card["id"] for card in self.on_board(side)], [name])
@@ -3933,8 +3949,9 @@ class CardsStay(BoardBase):
         for way in self.both_ways():
             with self.subTest(way=way):
                 self.legacy_move("failed" if way == "to" else "running")
-                self.assertEqual(self.transfer("--continue", "--dry-run"), self.transfer("--no-cards", "--dry-run"))
-                self.assert_separate(self.transfer("--continue"))
+                self.assertEqual(self.transfer("--continue", "--dry-run"), self.legacy_preview())
+                self.assertEqual(self.transfer("--continue"), self.legacy_result())
+                self.assert_separate()
 
     def test_continue_takes_the_stored_option(self):
         for _ in self.both_ways():
