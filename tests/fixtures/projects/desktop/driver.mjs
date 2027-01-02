@@ -2936,6 +2936,18 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const empty = { slug: 'widgets', from: 'local', to: 'lab', dryRun: true, pushed: [], warnings: [],
     left: { dirty: [], detached: [], cards: [] } }
   const note = 'The new machine gets a new board, or it keeps the board that it has. A file such as .env is not copied.'
+  const cards = [{ id: 'a', title: 'First', lands: 'review', assigneeHere: true },
+    { id: 'b', title: 'Second', lands: 'triage', assigneeHere: false, assignee: 'ops' }]
+  for (const board of [null, { open: [] }, { open: cards, leftOnOldBoard: ['c'] }]) {
+    const host = await row()
+    await click(move); await type('ifp-move-widgets', 'lab'); await click(show)
+    await reply(host, path, { ...empty, board })
+    const end = !board ? [note] : ['The board moves with its cards. A file such as .env is not copied.',
+      ...(!board.open.length ? ['No open card moves.'] : ['Open cards that move: 2', 'First', 'review on lab',
+        'Second', 'triage on lab', 'lab has no profile ops. The card waits there.'])]
+    assert.equal(textOf(findAll('details', n => textOf(n).startsWith('What will happen'))[0]).trim(),
+      ['What will happen', 'widgets moves from this machine to lab.', 'No branch has to be pushed.', ...end].join(' '))
+  }
   await row('local', [])
   assert.ok(!hasButton(move) && !hasButton(bring))
   await row('desk')
@@ -3026,6 +3038,17 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   await openProject('widgets'); steps()
   await click('Back to projects')
   await click('Clients'); assert.equal(h.polls.size, 0)
+  const labels482 = ['Check both machines', 'Push the branches', 'Move the cards', 'Set up on the new machine', 'Hand over']
+  for (const step of ['inspect', 'push', 'board', 'take', 'release']) {
+    await row('local', machines, { ...running, step, noCards: false })
+    const index = ['inspect', 'push', 'board', 'take', 'release'].indexOf(step)
+    assert.deepEqual(lines().filter(t => labels482.some(l => t.startsWith(l + ':'))),
+      labels482.map((l, i) => l + ': ' + (i < index ? 'done' : i === index ? 'running' : 'waiting')))
+  }
+  for (const extra of [{ noCards: true }, {}]) {
+    await row('local', machines, { ...running, ...extra })
+    steps(); assert.ok(!pageText().includes('Move the cards'))
+  }
   const loadedMove = await row('local', machines, running)
   const lab = '/machines/lab/projects', box = '/machines/box/projects'
   const owned = { machine: 'lab', ok: true, projects: [{ slug: 'widgets', owned: true, key: 'key-widgets' }], error: null }
@@ -3343,8 +3366,7 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
   const is = (says, offers, note = '') => assert.deepEqual({ says: lines().filter(t => sentence.test(t)).sort(), offers: controls().sort() },
     { says: [...says].sort(), offers: [...offers].sort() }, note)
   const STEP = { inspect: 'Check both machines', push: 'Push the branches', take: 'Set up on the new machine', release: 'Hand over' }
-  // The step `board` shows the line of `take` (contract 12.188).
-  const at = (step, state) => STEP[step === 'board' ? 'take' : step] + ': ' + state
+  const at = (step, state) => (step === 'board' ? 'Move the cards' : STEP[step]) + ': ' + state
 
   // ---- the table of all states ----
   const rows = out.scenarios.moveTable = []

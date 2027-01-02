@@ -2528,7 +2528,12 @@ function MovePreview({ answer }) {
     ...warnings.map(w => div(null, w)),
     div(S.quiet, (answer.board ? 'The board moves with its cards.'
       : 'The new machine gets a new board, or it keeps the board that it has.')
-      + ' A file such as .env is not copied.'))
+      + ' A file such as .env is not copied.'),
+    answer.board ? div(S.group,
+      div(S.title, answer.board.open.length ? `Open cards that move: ${answer.board.open.length}` : 'No open card moves.'),
+      ...answer.board.open.map(card => h('div', { key: card.id },
+        div(null, card.title), div(S.quiet, `${card.lands} on ${target}`),
+        card.assigneeHere === false ? div(null, `${target} has no profile ${card.assignee}. The card waits there.`) : null))) : null)
 }
 
 function MoveReport({ report, move, repeat, close }) {
@@ -2550,8 +2555,8 @@ function MoveReport({ report, move, repeat, close }) {
       at ? div(S.row, sbtn('Close', close)) : null)
   }
   const steps = [['inspect', 'Check both machines'], ['push', 'Push the branches'], ['take', 'Set up on the new machine'], ['release', 'Hand over']]
-  // The step `board` has no line of its own yet (contract 12.188).
-  const current = steps.findIndex(([name]) => name === (step === 'board' ? 'take' : step))
+  if (move.noCards === false || step === 'board') steps.splice(2, 0, ['board', 'Move the cards'])
+  const current = steps.findIndex(([name]) => name === step)
   return div(moveStyle,
     report.kind === 'running' || report.denied ? null : div(S.group,
       report.text ? div(null, report.text) : null,
