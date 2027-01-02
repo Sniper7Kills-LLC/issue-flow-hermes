@@ -25,6 +25,7 @@
     "ProjectBody": "pages-desktop--one-project",
     "OwnerQuestion": "blocks-desktop--owner-question",
     "MoveForm": "blocks-desktop--move-preview",
+    "Leftovers": "blocks-desktop--leftovers-only-here",
     "LocalProject": "pages-desktop--one-project",
     "GoneCard": "blocks-desktop--answer-without-its-card",
     "ParkedCard": "pages-desktop--parked-cards",

@@ -1,9 +1,12 @@
 import { expect } from 'storybook/test'
 
-import { changeAnswers, refusal } from '../host/backend.js'
+import { changeAnswers, noAnswer, refusal } from '../host/backend.js'
 import { showDesktop } from '../host/desktop.js'
 import { choose, click, fill, mark, openIdea, openProject, openTab, sees } from '../host/person.js'
-import { ALMANAC, LAB, MOVE_FAILED, PARKED, WIDGETS, registry } from '../samples/answers.js'
+import {
+  ALMANAC, HOLD, LAB, LEFT_AFTER_A_STOPPED_CLEAR, LEFT_NOTHING, LEFT_NOTHING_ONLY_HERE, LEFT_ONLY_HERE, MOVE_DONE, MOVE_FAILED,
+  MOVE_FAILED_AT_BOARD, MOVE_PREVIEW_WITH_CARDS, MOVE_RECORD, PARKED, WIDGETS, registry
+} from '../samples/answers.js'
 
 export default {
   title: 'Blocks/Desktop',
@@ -116,6 +119,126 @@ export const MoveFails = {
     await openProject(story, 'widgets')
     await sees(story, 'Push the branches: failed')
     mark((await story.canvas.findByRole('button', { name: 'Continue' })).parentElement.parentElement.parentElement)
+  }
+}
+
+export const MovePreviewWithCards = {
+  parameters: { answers: { 'POST /projects/widgets/transfer': MOVE_PREVIEW_WITH_CARDS } },
+  play: async story => {
+    const title = await previewMove(story)
+    await sees(story, 'Open cards that move: 2')
+    await sees(story, `${LAB} has no profile ops. The card waits there.`)
+    mark(title.closest('details').parentElement)
+  }
+}
+
+export const MoveStepsWithCards = {
+  parameters: { answers: { 'GET /projects/widgets/transfer': MOVE_FAILED_AT_BOARD } },
+  play: async story => {
+    await openProject(story, 'widgets')
+    await sees(story, 'Move the cards: failed')
+    mark((await story.canvas.findByRole('button', { name: 'Continue' })).parentElement.parentElement.parentElement)
+  }
+}
+
+export const MoveStillToDo = {
+  parameters: { answers: { 'GET /projects/gadgets/transfer': MOVE_DONE } },
+  play: async story => {
+    await openProject(story, 'gadgets')
+    await sees(story, `gadgets runs on ${LAB} now.`)
+    mark((await sees(story, 'Still to do')).parentElement.parentElement)
+  }
+}
+
+export const MoveRecord = {
+  parameters: { answers: { 'GET /projects/widgets/transfer': MOVE_RECORD } },
+  play: async story => {
+    await openProject(story, 'widgets')
+    await sees(story, 'Still to do')
+    mark((await sees(story, /^Moved from .* at noon\.$/)).parentElement)
+  }
+}
+
+export const HoldQuestion = {
+  play: async story => {
+    await openProject(story, 'widgets')
+    await click(story, 'Hold the project')
+    const field = await fill(story, 'Reason', HOLD.reason)
+    await sees(story, 'The pinned message of the channel shows the reason.')
+    mark(field.closest('div').parentElement)
+  }
+}
+
+export const ProjectOnHold = {
+  parameters: { answers: { 'GET /projects': registry([{ ...WIDGETS, hold: HOLD }]) } },
+  play: async story => {
+    await openProject(story, 'widgets')
+    await sees(story, 'On hold: Wait for Jo. Released by: Jo. Since noon.')
+    await click(story, 'Release the hold')
+    mark((await sees(story, 'Release the hold? The PM can start cards again.')).parentElement)
+  }
+}
+
+// `gadgets` runs on another machine, so this one can list what is still here.
+async function openLeftovers(story, { read = true } = {}) {
+  await openProject(story, 'gadgets')
+  await sees(story, 'What is still here')
+  if (read) await click(story, 'What is still here')
+}
+
+// The block of the button and of what it has read.
+const markLeftovers = async story => mark((await story.canvas.findByRole('button', { name: 'What is still here' })).parentElement.parentElement)
+
+export const LeftoversNotRead = {
+  play: async story => {
+    await openLeftovers(story, { read: false })
+    await markLeftovers(story)
+  }
+}
+
+export const LeftoversReading = {
+  parameters: { answers: { 'GET /projects/gadgets/leftovers': noAnswer } },
+  play: async story => {
+    await openLeftovers(story)
+    await sees(story, 'Reading. This can take a minute.')
+    await markLeftovers(story)
+  }
+}
+
+export const LeftoversOnlyHere = {
+  parameters: { answers: { 'GET /projects/gadgets/leftovers': LEFT_ONLY_HERE } },
+  play: async story => {
+    await openLeftovers(story)
+    await sees(story, 'commits on branch issue/45-stock-of-a-shelf')
+    await markLeftovers(story)
+  }
+}
+
+export const LeftoversNothingOnlyHere = {
+  parameters: { answers: { 'GET /projects/gadgets/leftovers': LEFT_NOTHING_ONLY_HERE } },
+  play: async story => {
+    await openLeftovers(story)
+    await sees(story, 'Nothing here would be lost.')
+    await markLeftovers(story)
+  }
+}
+
+export const LeftoversNothingLeft = {
+  parameters: { answers: { 'GET /projects/gadgets/leftovers': LEFT_NOTHING } },
+  play: async story => {
+    await openLeftovers(story)
+    await sees(story, 'Nothing of this project is left on this machine.')
+    await markLeftovers(story)
+  }
+}
+
+export const LeftoversClearStopped = {
+  parameters: { answers: { 'GET /projects/gadgets/leftovers': LEFT_AFTER_A_STOPPED_CLEAR } },
+  play: async story => {
+    await openLeftovers(story)
+    await sees(story, /^an earlier clear stopped, /)
+    await sees(story, 'python3 ~/.hermes/issue-flow/projects.py leftovers --slug gadgets --clear')
+    await markLeftovers(story)
   }
 }
 

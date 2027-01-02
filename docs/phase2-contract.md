@@ -23137,7 +23137,20 @@ each step, a failure, old answers, both reports, focus, the hold requests and th
 It checks all four size units and the warnings after a clear stops.
 `MoveOverRpc.test_desktop_move_answers_match_the_commands` compares the keys of the desktop examples with real answers
 for the preview, `board.open`, the hold, `transfer`, `transfer-status` and `leftovers`.
-The dashboard driver checks the badge and its title. Two older route lists now include the routes of point 6:
+The dashboard driver checks the badge and its title.
+
+The Storybook (12.172) shows these parts. `views.json` gives the view `Leftovers` to `blocks-desktop--leftovers-only-here`.
+
+| Part | Stories |
+|---|---|
+| What is still here: not read, and reading | `blocks-desktop--leftovers-not-read`, `blocks-desktop--leftovers-reading` |
+| Something only on this machine, and nothing only on it | `blocks-desktop--leftovers-only-here`, `blocks-desktop--leftovers-nothing-only-here` |
+| Nothing left, and a clear that stopped | `blocks-desktop--leftovers-nothing-left`, `blocks-desktop--leftovers-clear-stopped` |
+| A project on hold, and the two questions | `blocks-desktop--hold-question`, `blocks-desktop--project-on-hold`, `blocks-dashboard--project-on-hold` (the badge) |
+| The preview of a move with its cards, and the five steps | `blocks-desktop--move-preview-with-cards`, `blocks-desktop--move-steps-with-cards` |
+| `Still to do` after a move, and in the record of one | `blocks-desktop--move-still-to-do`, `blocks-desktop--move-record` |
+
+Two older route lists now include the routes of point 6:
 `test_every_route_is_mounted_under_the_plugin_prefix` and `test_every_rest_path_is_a_route_of_the_backend`.
 In `test_stub_sdk_run`, the move table and the refusal test expect `Move the cards` instead of the line of `take`.
 `checkBoard` and the test of a replacement project now expect `What is still here` in the whole row.
