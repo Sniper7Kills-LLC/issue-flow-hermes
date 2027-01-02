@@ -1057,7 +1057,10 @@ worktree that has changes or commits that are not pushed.
    - `retired` names the folder of the old board on each machine. Nothing in it is deleted. The workspaces of the
      cards stay there, too.
    - `leftOnOldBoard` names the open cards that only an older board of the new machine had. Look at them in the
-     folder `retired.target`.
+     folder `retired.target`. When `leftovers --clear` deleted that folder, a warning names the backup.
+
+   The full report of an auditor or explorer card stays on the old machine. `transfer` names each such file in one
+   warning. Copy the ones that you need within a day, because Hermes deletes them.
 
    A card of a worker has no worktree after the move. The PM archives such a card and launches its issue again from
    the branch.
@@ -1065,6 +1068,9 @@ worktree that has changes or commits that are not pushed.
    Nobody works on the board during a move. When `transfer` sees a new row on the old board, it stops. Run the same
    command again. It does not see a change without a new row, or a write directly before it retires the board. Such a
    write is only in the folder `retired.source`.
+
+   When the new owner has worked on its board already, a later `transfer` of the same move does not replace that board.
+   It stops and names the step. This is so for a move that both machines called, and for one that stopped.
 
    With `--no-cards`, the cards stay on the old machine, and each open card gets a comment that starts with "Moved:".
    A new machine without a board of the project gets an empty one. A machine that had the project before keeps its old
@@ -1110,9 +1116,10 @@ the old branch counts as such commits: push it, or delete it with `git branch -D
 The backup is in `~/.hermes/issue-flow/backups/`. When it fails, nothing is removed. The registry entry stays, so you can
 move the project back. A Kanban card can read the list and cannot clear. After `--no-cards`, the old board is still
 active. `--clear` then names the command that archives it. After a stop, run the same command again.
-After a clear, the hand-off of an amended plan stops at this project, because it needs the clone on this machine.
+After a clear, the hand-off of an amended plan leaves this project out, because it needs the clone on this machine. It
+goes on with the other projects and names the command that makes the clone again.
 
-The limits of a transfer are in sections 12.23, 12.188 and 12.191 of [the contract](docs/phase2-contract.md).
+The limits of a transfer are in sections 12.23, 12.188, 12.191 and 12.205 of [the contract](docs/phase2-contract.md).
 
 A [hold](#a-project-on-hold) on the project goes with it. The output and the dry run show it under `hold`. When the
 `projects.py` on the other machine is older, the output warns that the hold did not move. Then install this version

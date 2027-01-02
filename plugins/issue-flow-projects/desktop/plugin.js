@@ -2566,7 +2566,8 @@ function MoveReport({ report, move, repeat, close }) {
       at ? div(S.row, sbtn('Close', close)) : null)
   }
   const steps = [['inspect', 'Check both machines'], ['push', 'Push the branches'], ['take', 'Set up on the new machine'], ['release', 'Hand over']]
-  if (move.noCards === false || step === 'board') steps.splice(2, 0, ['board', 'Move the cards'])
+  // `carriesBoard` is false until both machines answered. A file of an older version has no such key (contract 12.205).
+  if ((move.carriesBoard ?? move.noCards === false) || step === 'board') steps.splice(2, 0, ['board', 'Move the cards'])
   const current = steps.findIndex(([name]) => name === step)
   return div(moveStyle,
     report.kind === 'running' || report.denied ? null : div(S.group,

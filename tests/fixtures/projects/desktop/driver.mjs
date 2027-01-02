@@ -3096,6 +3096,16 @@ const visibleButtons = () => findButtons(b => b.props.role !== 'tab').map(b => t
     assert.deepEqual(lines().filter(t => labels482.some(l => t.startsWith(l + ':'))),
       labels482.map((l, i) => l + ': ' + (i < index ? 'done' : i === index ? 'running' : 'waiting')))
   }
+  // The command says whether the board moves (contract 12.205). `noCards` is also false for an older other machine, and in a
+  // second run of a complete move.
+  const moveLines = () => lines().filter(t => labels482.some(l => t.startsWith(l + ':')))
+  for (const [step, states] of [['inspect', ['running', 'waiting', 'waiting', 'waiting']], ['take', ['done', 'done', 'running', 'waiting']],
+    ['release', ['done', 'done', 'done', 'running']]]) {
+    await row('local', machines, { ...running, step, noCards: false, carriesBoard: false })
+    assert.deepEqual(moveLines(), labels482.filter(l => l !== 'Move the cards').map((l, i) => l + ': ' + states[i]))
+  }
+  await row('local', machines, { ...running, step: 'take', noCards: false, carriesBoard: true })
+  assert.deepEqual(moveLines(), ['done', 'done', 'done', 'running', 'waiting'].map((state, i) => labels482[i] + ': ' + state))
   for (const extra of [{ noCards: true }, {}]) {
     await row('local', machines, { ...running, ...extra })
     steps(); assert.ok(!pageText().includes('Move the cards'))
